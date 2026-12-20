@@ -19,3 +19,6 @@ lux (`DIRECT_SUNLIGHT`), 38° elevation, with shadows; a sky-tinted
 and map size come from the `GraphicsQuality` budget and are re-applied when
 the tier changes. Stage 02 replaces all of this with the sky and time-of-day
 system.
+
+_Stage 02: the placeholder light, ambient and clear colour were removed. The
+sun, atmosphere and exposure in `src/sky/` replace them (see 0005)._

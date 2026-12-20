@@ -4,13 +4,23 @@
  * root directory of this project.
  */
 
-//! Sky, sun and time of day (stage 02) and clouds (stage 04). Empty for now;
-//! `render` provides a placeholder sun until this lands.
+//! Sky: atmosphere, sun, moon, stars and exposure, all driven by the
+//! world clock. Clouds follow in stage 04.
+
+mod atmosphere;
+mod sun;
 
 use bevy::prelude::*;
 
 pub struct SkyPlugin;
 
 impl Plugin for SkyPlugin {
-    fn build(&self, _app: &mut App) {}
+    fn build(&self, app: &mut App) {
+        // Space behind the atmosphere is black; ambient light comes from the
+        // atmosphere's environment map.
+        app.insert_resource(ClearColor(Color::BLACK))
+            .insert_resource(GlobalAmbientLight::NONE);
+        atmosphere::build(app);
+        sun::build(app);
+    }
 }

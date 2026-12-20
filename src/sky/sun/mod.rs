@@ -4,45 +4,38 @@
  * root directory of this project.
  */
 
-//! Placeholder lighting so the scene is visible until stage 02 adds the sky,
-//! sun and time of day.
+//! The sun: directional light in physical units and its shadows.
 
 use bevy::{
-    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, light_consts::lux},
+    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, SunDisk, light_consts::lux},
     prelude::*,
 };
 
 use crate::core::GraphicsQuality;
 
-/// The stand-in sun. Stage 02 replaces it.
+/// Marks the sun's directional light.
 #[derive(Component, Debug)]
-pub struct PlaceholderSun;
+pub struct Sun;
 
 pub(super) fn build(app: &mut App) {
-    app.insert_resource(ClearColor(Color::srgb(0.55, 0.70, 0.90)))
-        .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.75, 0.85, 1.0),
-            brightness: 3000.0,
-            ..default()
-        })
-        .add_systems(Startup, spawn_placeholder_sun)
-        .add_systems(
-            Update,
-            apply_shadow_quality.run_if(resource_changed::<GraphicsQuality>),
-        );
+    app.add_systems(Startup, spawn_sun).add_systems(
+        Update,
+        apply_shadow_quality.run_if(resource_changed::<GraphicsQuality>),
+    );
 }
 
-fn spawn_placeholder_sun(mut commands: Commands) {
+fn spawn_sun(mut commands: Commands) {
     commands.spawn((
-        PlaceholderSun,
-        Name::new("Placeholder sun"),
+        Sun,
+        Name::new("Sun"),
         DirectionalLight {
-            color: Color::srgb(1.0, 0.96, 0.9),
-            illuminance: lux::DIRECT_SUNLIGHT,
+            // Solar illuminance above the atmosphere; the atmosphere's
+            // transmittance turns it into ground-level sunlight.
+            illuminance: lux::RAW_SUNLIGHT,
             shadow_maps_enabled: true,
             ..default()
         },
-        // Afternoon sun, 38° above the horizon.
+        SunDisk::EARTH,
         Transform::from_rotation(Quat::from_euler(
             EulerRot::YXZ,
             0.7,
@@ -56,7 +49,7 @@ fn spawn_placeholder_sun(mut commands: Commands) {
 fn apply_shadow_quality(
     mut commands: Commands,
     quality: Res<GraphicsQuality>,
-    suns: Query<Entity, With<PlaceholderSun>>,
+    suns: Query<Entity, With<Sun>>,
 ) {
     let budget = quality.budget();
     commands.insert_resource(DirectionalLightShadowMap {

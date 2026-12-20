@@ -8,7 +8,6 @@
 //! settings live here; other modules only spawn a [`MainCamera`].
 
 mod camera;
-mod lighting;
 
 use bevy::prelude::*;
 
@@ -22,6 +21,5 @@ pub struct RenderSetupPlugin;
 impl Plugin for RenderSetupPlugin {
     fn build(&self, app: &mut App) {
         camera::build(app);
-        lighting::build(app);
     }
 }
