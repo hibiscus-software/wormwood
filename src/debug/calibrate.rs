@@ -37,15 +37,12 @@ use bevy::{
     light::NotShadowReceiver,
     post_process::bloom::Bloom,
     prelude::*,
-    render::view::{
-        ColorGrading,
-        screenshot::{Screenshot, ScreenshotCaptured},
-    },
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 
 use crate::{
     core::{
-        Settings,
+        GradingSettings, Settings,
         time::{TimeSystems, WorldClock},
     },
     input::{Actions, InputActionSystems},
@@ -109,11 +106,20 @@ pub(super) fn build(app: &mut App) {
     let Some(path) = std::env::var_os(ENV_VAR) else {
         return;
     };
-    // No moonlight; the card must only see the sun and the sky it lights.
-    app.world_mut()
-        .resource_mut::<Settings>()
-        .sky
-        .moonlight_multiplier = 0.0;
+    {
+        let mut settings = app.world_mut().resource_mut::<Settings>();
+        // No moonlight; the card must only see the sun and the sky it lights.
+        settings.sky.moonlight_multiplier = 0.0;
+        // Neutral grading, no vignette or grain on the card.
+        settings.grading = GradingSettings {
+            saturation: 1.0,
+            temperature: 0.0,
+            contrast: 1.0,
+            film_grain: false,
+            vignette: false,
+            ..default()
+        };
+    }
     let altitudes: Vec<f32> = match std::env::var(ALTITUDES_ENV_VAR) {
         Ok(list) => list
             .split(',')
@@ -210,17 +216,16 @@ fn setup_view(
 }
 
 /// Plain incident-light metering of the table illuminance (no night
-/// compensation, no floor), neutral grading.
+/// compensation, no floor). Grading is bypassed with the tone curve.
 fn meter(
     state: Res<SkyState>,
     run: Res<CalibrationRun>,
-    mut cameras: Query<(&mut Exposure, &mut ColorGrading), With<MainCamera>>,
+    mut cameras: Query<&mut Exposure, With<MainCamera>>,
 ) {
     let illuminance = table_illuminance(&state);
     let offset = run.steps.get(run.index).map_or(0.0, |step| step.ev_offset);
-    for (mut exposure, mut grading) in &mut cameras {
+    for mut exposure in &mut cameras {
         exposure.ev100 = (illuminance * 100.0 / 250.0).log2() - offset;
-        *grading = ColorGrading::default();
     }
 }
 

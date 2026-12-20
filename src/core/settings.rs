@@ -29,6 +29,7 @@ pub struct Settings {
     pub time: TimeSettings,
     pub sky: SkySettings,
     pub fog: FogSettings,
+    pub grading: GradingSettings,
 }
 
 /// 15 October in a common year (2026).
@@ -130,6 +131,42 @@ impl Default for FogSettings {
     }
 }
 
+/// Colour grading and lens effects (see `render::grading`). The look is
+/// set in `docs/art-direction.md`: if an effect is noticeable as an
+/// effect, it is too strong.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GradingSettings {
+    /// Saturation before the tone curve (1 is unchanged).
+    pub saturation: f32,
+    /// White balance: shift of the CIE x chromaticity, negative is cooler
+    /// (0 is D65).
+    pub temperature: f32,
+    /// Contrast around mid-grey (1 is unchanged, lower is softer).
+    pub contrast: f32,
+    pub film_grain: bool,
+    /// Standard deviation of the grain in display-encoded mid-grey (0.0 to
+    /// 0.1).
+    pub grain_strength: f32,
+    pub vignette: bool,
+    /// Darkening in the corners (0 none, 1 black).
+    pub vignette_strength: f32,
+}
+
+impl Default for GradingSettings {
+    fn default() -> Self {
+        Self {
+            saturation: 0.9,
+            temperature: -0.005,
+            contrast: 0.97,
+            film_grain: true,
+            grain_strength: 0.006,
+            vignette: true,
+            vignette_strength: 0.15,
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -140,6 +177,7 @@ impl Default for Settings {
             time: TimeSettings::default(),
             sky: SkySettings::default(),
             fog: FogSettings::default(),
+            grading: GradingSettings::default(),
         }
     }
 }

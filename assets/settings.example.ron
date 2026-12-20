@@ -42,4 +42,18 @@
         mist_height_m: 30.0,
         haze_height_m: 100.0,
     ),
+    grading: (
+        // Saturation before the tone curve and contrast around mid-grey
+        // (1.0 is unchanged).
+        saturation: 0.9,
+        contrast: 0.97,
+        // White balance: CIE x shift, negative is cooler (0.0 is D65).
+        temperature: -0.005,
+        // Film grain and lens vignette, each with an off switch.
+        film_grain: true,
+        grain_strength: 0.006,
+        vignette: true,
+        // Darkening in the corners (0.0 none, 1.0 black).
+        vignette_strength: 0.15,
+    ),
 )

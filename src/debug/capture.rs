@@ -62,7 +62,7 @@ struct CaptureRun {
 }
 
 /// Passes listed by name in the summary.
-const LISTED_PASSES: usize = 8;
+const LISTED_PASSES: usize = 16;
 
 pub(super) fn build(app: &mut App) {
     let Some(path) = std::env::var_os(ENV_VAR) else {

@@ -32,8 +32,8 @@ fn configure_main_camera(add: On<Add<MainCamera>>, mut commands: Commands) {
         Hdr,
         // AgX: filmic curve with graceful highlight desaturation.
         Tonemapping::AgX,
-        // Physical exposure; the sky's exposure control drives it (and the
-        // colour grading) from the time of day.
+        // Physical exposure; the sky's exposure control drives it from the
+        // time of day. Grading is set by `render::grading`.
         Exposure::SUNLIGHT,
         ColorGrading::default(),
         BLOOM,

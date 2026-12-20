@@ -11,9 +11,10 @@
 //! measured clear-sky table, plus an airglow/starlight floor. It is a pure
 //! function of the clock (no lag when scrubbing, reproducible screenshots).
 //! Below twilight levels a night compensation keeps night dark instead of
-//! metering it to mid-grey, and a mesopic shift drains colour as the eye does.
+//! metering it to mid-grey. The mesopic level ([`mesopic`]) drives the night
+//! grading in `render::grading`.
 
-use bevy::{camera::Exposure, prelude::*, render::view::ColorGrading};
+use bevy::{camera::Exposure, prelude::*};
 
 use super::celestial::{SkyState, SkySystems};
 use crate::render::MainCamera;
@@ -62,9 +63,6 @@ const MIN_EV100: f32 = -4.5;
 
 /// Mesopic range (log10 lux): photopic above, fully mesopic below.
 const MESOPIC_RANGE: (f32, f32) = (1.0, -1.5);
-const MESOPIC_SATURATION: f32 = 0.45;
-/// Colour temperature shift at full mesopic (negative is bluer).
-const MESOPIC_TEMPERATURE: f32 = -0.15;
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(Update, apply_exposure.in_set(SkySystems::Apply));
@@ -108,16 +106,10 @@ pub fn mesopic(illuminance: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn apply_exposure(
-    state: Res<SkyState>,
-    mut cameras: Query<(&mut Exposure, &mut ColorGrading), With<MainCamera>>,
-) {
+fn apply_exposure(state: Res<SkyState>, mut cameras: Query<&mut Exposure, With<MainCamera>>) {
     let illuminance = ground_illuminance(&state);
-    let night = mesopic(illuminance);
-    for (mut exposure, mut grading) in &mut cameras {
+    for mut exposure in &mut cameras {
         exposure.ev100 = ev100(illuminance);
-        grading.global.post_saturation = 1.0 + (MESOPIC_SATURATION - 1.0) * night;
-        grading.global.temperature = MESOPIC_TEMPERATURE * night;
     }
 }
 

@@ -8,11 +8,13 @@
 //! settings live here; other modules only spawn a [`MainCamera`].
 
 mod camera;
+mod grading;
 
 use bevy::prelude::*;
 
 /// Marks the camera that renders the game view. Render configuration (HDR,
-/// tonemapping, anti-aliasing, bloom) is attached to it by this module.
+/// tonemapping, anti-aliasing, bloom, grading, vignette, grain) is attached
+/// to it by this module.
 #[derive(Component, Debug, Default)]
 pub struct MainCamera;
 
@@ -21,5 +23,6 @@ pub struct RenderSetupPlugin;
 impl Plugin for RenderSetupPlugin {
     fn build(&self, app: &mut App) {
         camera::build(app);
+        grading::build(app);
     }
 }

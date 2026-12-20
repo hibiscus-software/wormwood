@@ -13,7 +13,7 @@ pub mod time;
 use bevy::prelude::*;
 
 pub use quality::GraphicsQuality;
-pub use settings::{FogSettings, Settings};
+pub use settings::{FogSettings, GradingSettings, Settings};
 
 /// Inserts [`Settings`] and the [`GraphicsQuality`] tier it selects.
 ///
