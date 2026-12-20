@@ -25,10 +25,10 @@ pub enum GraphicsQuality {
 }
 
 /// Per-tier resource budgets.
-#[expect(dead_code, reason = "read by render and later stages")]
 #[derive(Clone, Copy, Debug)]
 pub struct QualityBudget {
     /// Largest texture edge in pixels. Ultra uses the source's full size.
+    #[expect(dead_code, reason = "read once textures land")]
     pub max_texture_size: u32,
     /// Number of directional-light shadow cascades.
     pub shadow_cascades: usize,
@@ -37,6 +37,7 @@ pub struct QualityBudget {
     /// Shadow map edge in pixels.
     pub shadow_map_size: u32,
     /// Distance in metres at which terrain chunks get detail (grass, stage 03).
+    #[expect(dead_code, reason = "read by stage 03 grass")]
     pub detail_distance: f32,
 }
 

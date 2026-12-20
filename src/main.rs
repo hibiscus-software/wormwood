@@ -10,6 +10,7 @@ mod input;
 mod physics;
 mod player;
 mod render;
+mod sky;
 mod world;
 
 use bevy::prelude::*;

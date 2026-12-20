@@ -11,7 +11,6 @@ mod settings;
 
 use bevy::prelude::*;
 
-#[expect(unused_imports, reason = "read by render and debug")]
 pub use quality::GraphicsQuality;
 pub use settings::Settings;
 

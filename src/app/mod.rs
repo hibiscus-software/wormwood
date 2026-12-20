@@ -18,6 +18,8 @@ use crate::{
     input::ActionInputPlugin,
     physics::PhysicsSetupPlugin,
     player::PlayerPlugin,
+    render::RenderSetupPlugin,
+    sky::SkyPlugin,
     world::WorldPlugin,
 };
 
@@ -35,6 +37,8 @@ impl Plugin for AppPlugin {
                 PhysicsSetupPlugin,
                 WorldPlugin,
                 PlayerPlugin,
+                SkyPlugin,
+                RenderSetupPlugin,
             ));
         states::build(app);
     }
