@@ -16,6 +16,9 @@
 //! during a capture; `WORMWOOD_CAPTURE_VIEW=<azimuth>,<pitch>` (degrees,
 //! azimuth clockwise from north) fixes the view direction.
 //!
+//! `WORMWOOD_CAPTURE_MENU=pause` (or `settings`) opens that menu once the
+//! game is running, for UI screenshots.
+//!
 //! The summary also gives GPU time per frame from render-pass timestamp
 //! queries, which unlike wall-clock frame time is immune to the compositor
 //! pacing an unfocused window, plus the most expensive passes.
@@ -33,14 +36,24 @@ use bevy::{
 
 use super::overlay::DebugOverlay;
 use crate::{
+    app::PauseState,
     core::time::{TimeSystems, WorldClock},
     input::{Actions, InputActionSystems},
     player::PlayerLook,
+    ui::PauseScreen,
 };
 
 const ENV_VAR: &str = "WORMWOOD_CAPTURE";
 const TIME_ENV_VAR: &str = "WORMWOOD_CAPTURE_TIME";
 const VIEW_ENV_VAR: &str = "WORMWOOD_CAPTURE_VIEW";
+const MENU_ENV_VAR: &str = "WORMWOOD_CAPTURE_MENU";
+
+/// Which menu a capture opens.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureMenu {
+    Pause,
+    Settings,
+}
 /// Frames ignored while shaders compile and TAA history fills.
 const WARMUP_FRAMES: usize = 300;
 const MEASURED_FRAMES: usize = 1200;
@@ -85,6 +98,17 @@ pub(super) fn build(app: &mut App) {
             _ => panic!("{VIEW_ENV_VAR} must be <azimuth>,<pitch>, got {view:?}"),
         }
     });
+    let menu = std::env::var(MENU_ENV_VAR)
+        .ok()
+        .map(|menu| match menu.trim() {
+            "pause" => CaptureMenu::Pause,
+            "settings" => CaptureMenu::Settings,
+            _ => panic!("{MENU_ENV_VAR} must be pause or settings, got {menu:?}"),
+        });
+    if let Some(menu) = menu {
+        app.insert_resource(menu)
+            .add_systems(Update, open_menu.run_if(state_exists::<PauseState>));
+    }
     app.add_plugins(RenderDiagnosticsPlugin)
         .insert_resource(CaptureRun {
             path: path.into(),
@@ -102,6 +126,23 @@ pub(super) fn build(app: &mut App) {
                 .before(TimeSystems::Advance),
         )
         .add_systems(Last, run_capture);
+}
+
+/// Opens the requested menu and keeps it open.
+fn open_menu(
+    menu: Res<CaptureMenu>,
+    pause: Res<State<PauseState>>,
+    screen: Option<Res<State<PauseScreen>>>,
+    mut next_pause: ResMut<NextState<PauseState>>,
+    mut next_screen: ResMut<NextState<PauseScreen>>,
+) {
+    match (pause.get(), screen.as_deref().map(State::get)) {
+        (PauseState::Running, _) => next_pause.set(PauseState::Paused),
+        (PauseState::Paused, Some(PauseScreen::Main)) if *menu == CaptureMenu::Settings => {
+            next_screen.set(PauseScreen::Settings)
+        }
+        _ => {}
+    }
 }
 
 /// Keeps stray mouse and keyboard input out of the capture.

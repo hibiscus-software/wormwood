@@ -19,7 +19,7 @@ without them, using procedural stand-ins).
 | Input             | Action                              |
 | ----------------- | ----------------------------------- |
 | Left click        | Capture the mouse                   |
-| Esc               | Release the mouse                   |
+| Esc               | Pause menu (again: resume)          |
 | Mouse             | Look                                |
 | W A S D           | Move                                |
 | Shift             | Sprint (or fly faster)              |
@@ -70,8 +70,9 @@ See `assets/textures/CREDITS.md` for attribution.
 ## Layout
 
 `src/` is organized by category, one Bevy plugin each: `app`, `core`, `input`,
-`physics`, `player`, `world`, `sky`, `render`, `debug`. Design notes live in
-`docs/decisions/`, stage handoffs in `docs/handoffs/`.
+`physics`, `player`, `world`, `sky`, `render`, `ui`, `debug`. Design notes live
+in `docs/decisions/`, stage handoffs in `docs/handoffs/`, the UI style guide in
+`docs/ui/UI_STYLE.md`.
 
 ## License
 

@@ -13,7 +13,7 @@ use bevy::prelude::*;
 
 pub use clock::WorldClock;
 
-use crate::{core::Settings, input::Actions};
+use crate::{app::not_paused, core::Settings, input::Actions};
 
 /// Scrub speed for `[` / `]`, in game hours per real second.
 const SCRUB_HOURS_PER_SECOND: f64 = 3.0;
@@ -29,7 +29,7 @@ pub(super) fn build(app: &mut App) {
     let clock = WorldClock::from_settings(&app.world().resource::<Settings>().time);
     app.insert_resource(clock).add_systems(
         PreUpdate,
-        (apply_time_controls, advance_clock)
+        (apply_time_controls, advance_clock.run_if(not_paused))
             .chain()
             .in_set(TimeSystems::Advance)
             .after(crate::input::InputActionSystems),

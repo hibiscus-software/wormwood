@@ -9,7 +9,7 @@
 mod states;
 mod window;
 
-pub use states::AppState;
+pub use states::{AppState, PauseState, not_paused};
 
 use bevy::prelude::*;
 
@@ -21,6 +21,7 @@ use crate::{
     player::PlayerPlugin,
     render::RenderSetupPlugin,
     sky::SkyPlugin,
+    ui::GameUiPlugin,
     world::WorldPlugin,
 };
 
@@ -41,6 +42,7 @@ impl Plugin for AppPlugin {
                 SkyPlugin,
                 RenderSetupPlugin,
                 DebugToolsPlugin,
+                GameUiPlugin,
             ));
         states::build(app);
     }

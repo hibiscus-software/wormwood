@@ -35,7 +35,8 @@ stage and take precedence over any tool default.
 - Same rule for `assets/` (shaders, textures, models each split by feature).
 - Category modules: `app` (wiring, states, window), `core` (settings, quality
   tiers), `input` (action mapping), `physics`, `player`, `world`, `sky`,
-  `render` (all camera render config), `debug`.
+  `render` (all camera render config), `ui` (menus and widgets, style in
+  `docs/ui/UI_STYLE.md`), `debug`.
 
 ## Textures
 
@@ -54,6 +55,10 @@ stage and take precedence over any tool default.
 - Exception (Cody, stage 02): downloaded sources and generated textures are
   not committed at all; they stay local and are rebuilt with the two tools.
   See `docs/decisions/0006-textures-local.md`.
+- Exception (Cody, after stage 02b): the procedural UI textures in
+  `assets/ui/textures/` (made by `tools/ui/gen_ui_textures.py`, MIT) are
+  committed through LFS; credits in `assets/ui/CREDITS.md`. See
+  `docs/decisions/0007-ui-pack.md`.
 - `tools/fetch_textures` downloads the assets listed in
   `assets/textures/manifest.ron` by ID so the set is reproducible. Cody runs
   it; do not download assets unprompted.

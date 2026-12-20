@@ -4,12 +4,15 @@
  * root directory of this project.
  */
 
-//! Cursor capture: left click grabs the mouse, Esc or focus loss releases it.
+//! Cursor capture: left click grabs the mouse; focus loss or the pause menu
+//! (Esc) releases it, and leaving the pause menu grabs it again.
 
 use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
+
+use crate::app::PauseState;
 
 /// Whether the cursor is currently captured for mouse look.
 #[derive(Resource, Default, Debug)]
@@ -17,14 +20,20 @@ pub struct CursorGrab(pub bool);
 
 pub(super) fn update_cursor_grab(
     mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    pause: Option<Res<State<PauseState>>>,
+    mut resumed: MessageReader<StateTransitionEvent<PauseState>>,
     window: Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
     mut grab: ResMut<CursorGrab>,
 ) {
     let (window, mut cursor) = window.into_inner();
-    let wanted = if !window.focused || keys.just_pressed(KeyCode::Escape) {
+    let paused = pause.is_some_and(|state| *state.get() == PauseState::Paused);
+    let just_resumed = resumed.read().any(|transition| {
+        transition.exited == Some(PauseState::Paused)
+            && transition.entered == Some(PauseState::Running)
+    });
+    let wanted = if !window.focused || paused {
         false
-    } else if mouse.just_pressed(MouseButton::Left) {
+    } else if just_resumed || mouse.just_pressed(MouseButton::Left) {
         true
     } else {
         grab.0

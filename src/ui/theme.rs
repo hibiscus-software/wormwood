@@ -1,0 +1,93 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Palette, metrics and asset handles. Keep in sync with `docs/ui/UI_STYLE.md`
+//! and `tools/ui/preview_menus.py`.
+
+use bevy::prelude::*;
+
+/// Logical canvas height every size below is expressed against.
+pub const CANVAS_HEIGHT: f32 = 1080.0;
+/// Textures are authored at 2x, so a tile is drawn at half its pixel size.
+pub const TEXTURE_SCALE: f32 = 0.5;
+
+pub mod color {
+    use bevy::prelude::*;
+
+    pub const VOID: Color = Color::srgb_u8(0x08, 0x09, 0x0A);
+    pub const GUNMETAL_900: Color = Color::srgb_u8(0x15, 0x18, 0x1A);
+    pub const GUNMETAL_800: Color = Color::srgb_u8(0x1E, 0x22, 0x24);
+    pub const GUNMETAL_700: Color = Color::srgb_u8(0x2B, 0x30, 0x33);
+    pub const GUNMETAL_600: Color = Color::srgb_u8(0x3D, 0x44, 0x47);
+    pub const GUNMETAL_500: Color = Color::srgb_u8(0x58, 0x60, 0x64);
+    pub const STEEL: Color = Color::srgb_u8(0x8E, 0x96, 0x99);
+    pub const BONE: Color = Color::srgb_u8(0xD4, 0xD2, 0xC8);
+    pub const HOT: Color = Color::srgb_u8(0xF2, 0xF0, 0xE8);
+    pub const AMBER: Color = Color::srgb_u8(0xC9, 0xA2, 0x4A);
+    pub const RED: Color = Color::srgb_u8(0xB5, 0x52, 0x3C);
+}
+
+pub mod metric {
+    pub const HAIRLINE: f32 = 1.0;
+    pub const PAD: f32 = 12.0;
+    pub const GAP: f32 = 6.0;
+    pub const TAB_HEIGHT: f32 = 24.0;
+    pub const BUTTON_HEIGHT: f32 = 32.0;
+    pub const ACTION_HEIGHT: f32 = 28.0;
+    pub const ACTION_WIDTH: f32 = 96.0;
+    pub const TAB_BAR_HEIGHT: f32 = 32.0;
+    pub const TAB_WIDTH: f32 = 120.0;
+    pub const FOOTER_HEIGHT: f32 = 44.0;
+    pub const TEXT_TAB: f32 = 13.0;
+    pub const TEXT_BUTTON: f32 = 14.0;
+    pub const TEXT_ACTION: f32 = 13.0;
+    pub const TEXT_HINT: f32 = 11.0;
+    pub const TEXT_KEYCAP: f32 = 10.0;
+}
+
+#[derive(Resource)]
+pub struct UiAssets {
+    pub font_semibold: Handle<Font>,
+    pub font_regular: Handle<Font>,
+    pub noise_fine: Handle<Image>,
+    pub sheen_v: Handle<Image>,
+    pub chevron_right: Handle<Image>,
+    pub vignette: Handle<Image>,
+    pub grain: Handle<Image>,
+}
+
+impl FromWorld for UiAssets {
+    fn from_world(world: &mut World) -> Self {
+        let assets = world.resource::<AssetServer>();
+        Self {
+            font_semibold: assets.load("ui/fonts/RobotoCondensed-SemiBold.ttf"),
+            font_regular: assets.load("ui/fonts/RobotoCondensed-Regular.ttf"),
+            noise_fine: assets.load("ui/textures/surfaces/noise_fine.png"),
+            sheen_v: assets.load("ui/textures/surfaces/sheen_v.png"),
+            chevron_right: assets.load("ui/textures/decals/chevron_right.png"),
+            vignette: assets.load("ui/textures/overlays/vignette.png"),
+            grain: assets.load("ui/textures/overlays/grain.png"),
+        }
+    }
+}
+
+impl UiAssets {
+    pub fn semibold(&self, size: f32) -> TextFont {
+        TextFont {
+            font: self.font_semibold.clone().into(),
+            font_size: FontSize::Px(size),
+            ..default()
+        }
+    }
+
+    pub fn regular(&self, size: f32) -> TextFont {
+        TextFont {
+            font: self.font_regular.clone().into(),
+            font_size: FontSize::Px(size),
+            ..default()
+        }
+    }
+}

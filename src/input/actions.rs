@@ -9,6 +9,7 @@
 use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*};
 
 use super::cursor::CursorGrab;
+use crate::app::PauseState;
 
 /// Which physical keys drive which actions.
 #[derive(Resource, Clone, Debug)]
@@ -89,8 +90,17 @@ pub(super) fn collect_actions(
     bindings: Res<KeyBindings>,
     grab: Res<CursorGrab>,
     time: Res<Time>,
+    pause: Option<Res<State<PauseState>>>,
     mut actions: ResMut<Actions>,
 ) {
+    // The pause menu owns the keyboard and mouse while it is open.
+    if pause.is_some_and(|state| *state.get() == PauseState::Paused) {
+        *actions = Actions {
+            jump_pressed_at: actions.jump_pressed_at,
+            ..default()
+        };
+        return;
+    }
     let axis = |positive: KeyCode, negative: KeyCode| {
         keys.pressed(positive) as i8 as f32 - keys.pressed(negative) as i8 as f32
     };
