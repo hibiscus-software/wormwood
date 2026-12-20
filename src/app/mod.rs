@@ -6,9 +6,11 @@
 
 //! Plugin wiring, app states and window setup.
 
+mod asset_root;
 mod states;
 mod window;
 
+pub use asset_root::locate as locate_assets;
 pub use states::{AppState, PauseState, not_paused};
 
 use bevy::prelude::*;
