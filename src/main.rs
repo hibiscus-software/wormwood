@@ -6,6 +6,7 @@
 
 mod app;
 mod core;
+mod debug;
 mod input;
 mod physics;
 mod player;

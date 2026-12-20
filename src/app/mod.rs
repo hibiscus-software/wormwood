@@ -15,6 +15,7 @@ use bevy::prelude::*;
 
 use crate::{
     core::{CorePlugin, Settings},
+    debug::DebugToolsPlugin,
     input::ActionInputPlugin,
     physics::PhysicsSetupPlugin,
     player::PlayerPlugin,
@@ -39,6 +40,7 @@ impl Plugin for AppPlugin {
                 PlayerPlugin,
                 SkyPlugin,
                 RenderSetupPlugin,
+                DebugToolsPlugin,
             ));
         states::build(app);
     }
