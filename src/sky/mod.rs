@@ -14,7 +14,9 @@ mod moon;
 mod stars;
 mod sun;
 
-pub use celestial::SkyState;
+pub use atmosphere::calibration::correction as sky_calibration;
+pub use celestial::{SkyState, SkySystems};
+pub use exposure::clear_sky_fraction;
 
 use bevy::prelude::*;
 

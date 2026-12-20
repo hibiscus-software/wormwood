@@ -6,6 +6,7 @@
 
 //! Debug overlays and tools.
 
+mod calibrate;
 mod capture;
 mod overlay;
 
@@ -18,5 +19,6 @@ impl Plugin for DebugToolsPlugin {
         app.add_plugins(FrameTimeDiagnosticsPlugin::default());
         overlay::build(app);
         capture::build(app);
+        calibrate::build(app);
     }
 }

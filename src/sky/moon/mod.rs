@@ -15,7 +15,7 @@ mod texture;
 use bevy::{light::SunDisk, prelude::*};
 
 use super::{
-    atmosphere::twilight,
+    atmosphere::calibration,
     celestial::{
         SkyState, SkySystems,
         lights::{self, CelestialLight, SHADOW_HANDOVER_ALTITUDE},
@@ -66,12 +66,15 @@ fn spawn_moon(mut commands: Commands) {
 }
 
 /// The moon light's illuminance: the photometric value, faded in as the sun
-/// sets and corrected for the atmosphere's twilight like the sun's.
+/// sets and calibrated against the atmosphere like the sun's.
 pub(super) fn illuminance(state: &SkyState, multiplier: f32) -> f32 {
     let (fade_start, fade_end) = FADE_BAND;
     let night = ((fade_start - state.sun_altitude) / (fade_start - fade_end)).clamp(0.0, 1.0);
     let night = night * night * (3.0 - 2.0 * night);
-    state.moon_illuminance * multiplier.max(0.0) * night * twilight::correction(state.moon_altitude)
+    state.moon_illuminance
+        * multiplier.max(0.0)
+        * night
+        * calibration::correction(state.moon_altitude)
 }
 
 fn follow_ephemeris(

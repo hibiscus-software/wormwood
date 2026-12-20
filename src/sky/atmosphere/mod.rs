@@ -7,7 +7,7 @@
 //! Bevy's procedural atmosphere (Hillaire 2020) with Earth parameters, and
 //! its per-camera settings by quality tier.
 
-pub mod twilight;
+pub mod calibration;
 
 use bevy::{
     light::{
@@ -38,35 +38,86 @@ pub(super) fn build(app: &mut App) {
         );
 }
 
-/// Earth's atmosphere after Hillaire 2020.
+/// Height of the atmosphere shell in metres (`Atmosphere::earth`: 6360 to
+/// 6460 km). The medium's falloff profiles are parameterised over it.
+const ATMOSPHERE_HEIGHT: f32 = 100_000.0;
+/// Rayleigh (molecular) scale height, metres.
+const RAYLEIGH_SCALE_HEIGHT: f32 = 8_000.0;
+/// Aerosol scale height, metres: a mixed boundary layer.
+const AEROSOL_SCALE_HEIGHT: f32 = 1_200.0;
+/// Aerosol optical depth at 550 nm: a hazy, damp autumn day over the
+/// Polesia lowlands (continental aerosol swollen by humidity). Hillaire's
+/// clear reference is 0.005; 0.2 gives about 20 km visibility at the ground.
+const AEROSOL_OPTICAL_DEPTH: f32 = 0.2;
+/// Aerosol single-scattering albedo (continental aerosol at high humidity,
+/// OPAC: about 0.92).
+const AEROSOL_ALBEDO: f32 = 0.92;
+/// Ångström exponent of the aerosol extinction. Humid aerosol has larger
+/// particles and a flatter spectrum (about 1) than dry haze (1.3 to 1.5).
+const AEROSOL_ANGSTROM: f32 = 1.0;
+/// Henyey-Greenstein asymmetry of the aerosol phase function at 550 nm.
+const AEROSOL_ASYMMETRY: f32 = 0.75;
+/// Wavelengths (nm) the RGB channels stand for; Hillaire's Rayleigh
+/// coefficients are given at these.
+const CHANNEL_WAVELENGTHS: [f32; 3] = [680.0, 550.0, 440.0];
+/// Samples of the falloff profiles over the shell: 195 m per texel.
+const FALLOFF_RESOLUTION: u32 = 512;
+
+/// Aerosol (scattering, absorption) coefficients at the ground per channel,
+/// per metre.
+fn aerosol_coefficients() -> (Vec3, Vec3) {
+    let extinction_550 = AEROSOL_OPTICAL_DEPTH / AEROSOL_SCALE_HEIGHT;
+    let spectral =
+        Vec3::from_array(CHANNEL_WAVELENGTHS.map(|lambda| (550.0 / lambda).powf(AEROSOL_ANGSTROM)));
+    let extinction = spectral * extinction_550;
+    (
+        extinction * AEROSOL_ALBEDO,
+        extinction * (1.0 - AEROSOL_ALBEDO),
+    )
+}
+
+/// Earth's atmosphere after Hillaire 2020, retuned for the art direction.
 ///
-/// Bevy 0.20.1's `ScatteringMedium::earth` swaps the Mie absorption and
-/// scattering coefficients relative to the paper; this uses the paper's
-/// values (Mie scattering 3.996e-6 /m, extinction 4.44e-6 /m) with the
-/// engine's falloff profiles. See `docs/decisions/0005-sky.md`.
+/// Two departures from Bevy 0.20.1's `ScatteringMedium::earth` (see
+/// `docs/decisions/0002b-fog.md`):
+/// - The engine writes its exponential falloffs for a 60 km shell
+///   (`8 / 60`, `1.2 / 60`) but `Atmosphere::earth` is 100 km thick, so its
+///   scale heights come out at 13.3 km and 2 km. These use the real 8 km and
+///   1.2 km. (Its ozone tent is already in 100 km units.)
+/// - The aerosol is a humid continental haze (optical depth 0.2, albedo 0.92,
+///   Ångström exponent 1) instead of Hillaire's near-pristine reference with
+///   Mie absorption and scattering swapped.
 fn earth_medium() -> ScatteringMedium {
+    let (aerosol_scattering, aerosol_absorption) = aerosol_coefficients();
     ScatteringMedium::new(
-        256,
+        FALLOFF_RESOLUTION,
         256,
         [
             ScatteringTerm {
                 absorption: Vec3::ZERO,
                 scattering: Vec3::new(5.802e-6, 13.558e-6, 33.100e-6),
-                falloff: Falloff::Exponential { scale: 8.0 / 60.0 },
+                falloff: Falloff::Exponential {
+                    scale: RAYLEIGH_SCALE_HEIGHT / ATMOSPHERE_HEIGHT,
+                },
                 phase: PhaseFunction::Rayleigh,
             },
             ScatteringTerm {
-                absorption: Vec3::splat(0.444e-6),
-                scattering: Vec3::splat(3.996e-6),
-                falloff: Falloff::Exponential { scale: 1.2 / 60.0 },
-                phase: PhaseFunction::Mie { asymmetry: 0.8 },
+                absorption: aerosol_absorption,
+                scattering: aerosol_scattering,
+                falloff: Falloff::Exponential {
+                    scale: AEROSOL_SCALE_HEIGHT / ATMOSPHERE_HEIGHT,
+                },
+                phase: PhaseFunction::Mie {
+                    asymmetry: AEROSOL_ASYMMETRY,
+                },
             },
             ScatteringTerm {
+                // Ozone layer centred at 25 km, 30 km wide.
                 absorption: Vec3::new(0.650e-6, 1.881e-6, 0.085e-6),
                 scattering: Vec3::ZERO,
                 falloff: Falloff::Tent {
-                    center: 0.75,
-                    width: 0.3,
+                    center: 1.0 - 25_000.0 / ATMOSPHERE_HEIGHT,
+                    width: 30_000.0 / ATMOSPHERE_HEIGHT,
                 },
                 phase: PhaseFunction::Isotropic,
             },
@@ -77,6 +128,10 @@ fn earth_medium() -> ScatteringMedium {
 
 fn spawn_atmosphere(mut commands: Commands, mut media: ResMut<Assets<ScatteringMedium>>) {
     let mut atmosphere = Atmosphere::earth(media.add(earth_medium()));
+    debug_assert_eq!(
+        atmosphere.outer_radius - atmosphere.inner_radius,
+        ATMOSPHERE_HEIGHT
+    );
     atmosphere.ground_albedo = GROUND_ALBEDO;
     commands.spawn((
         Name::new("Atmosphere"),

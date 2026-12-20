@@ -16,7 +16,7 @@ use bevy::{
 };
 
 use super::{
-    atmosphere::twilight,
+    atmosphere::calibration,
     celestial::{
         SkyState, SkySystems,
         lights::{self, CelestialLight, SHADOW_HANDOVER_ALTITUDE},
@@ -56,10 +56,10 @@ fn spawn_sun(mut commands: Commands) {
 }
 
 /// The sun light's illuminance above the atmosphere. Below the horizon only
-/// the atmosphere sees the sun; this corrects its over-bright twilight (see
-/// `atmosphere::twilight`).
+/// the atmosphere sees the sun. Calibrated so sky and ground match the
+/// clear-sky table (see `atmosphere::calibration`).
 pub(super) fn illuminance(state: &SkyState) -> f32 {
-    state.sun_illuminance * twilight::correction(state.sun_altitude)
+    state.sun_illuminance * calibration::correction(state.sun_altitude)
 }
 
 fn follow_ephemeris(
