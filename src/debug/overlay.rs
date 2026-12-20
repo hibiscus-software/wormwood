@@ -13,7 +13,11 @@ use bevy::{
     prelude::*,
 };
 
-use crate::{core::GraphicsQuality, input::Actions, render::MainCamera};
+use crate::{
+    core::{GraphicsQuality, time::WorldClock},
+    input::Actions,
+    render::MainCamera,
+};
 
 #[derive(Component, Debug)]
 pub(super) struct DebugOverlay;
@@ -58,6 +62,7 @@ fn toggle_overlay(actions: Res<Actions>, mut overlay: Single<&mut Visibility, Wi
 fn update_overlay(
     diagnostics: Res<DiagnosticsStore>,
     quality: Res<GraphicsQuality>,
+    clock: Res<WorldClock>,
     overlay: Single<(&Visibility, &Children), With<DebugOverlay>>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut texts: Query<&mut Text>,
@@ -90,6 +95,27 @@ fn update_overlay(
             let _ = writeln!(out, "Camera     -");
         }
     }
-    let _ = write!(out, "Quality    {}", *quality);
+    let _ = writeln!(out, "Quality    {}", *quality);
+    let local = clock.local();
+    let _ = writeln!(
+        out,
+        "Clock      {}-{:02}-{:02} {:02}:{:02} UTC{:+} (day {})",
+        local.year,
+        local.month,
+        local.day,
+        local.hour(),
+        local.minute(),
+        clock.utc_offset_hours,
+        local.day_of_year()
+    );
+    let _ = write!(
+        out,
+        "Time       x{} ({:.2} h/day){}  {:.2}N {:.2}E",
+        clock.time_scale,
+        clock.real_day_length_hours(),
+        if clock.paused { " paused" } else { "" },
+        clock.latitude_deg,
+        clock.longitude_deg
+    );
     text.0 = out;
 }

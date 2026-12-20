@@ -26,6 +26,61 @@ pub struct Settings {
     /// Vertical field of view in degrees.
     pub fov_degrees: f32,
     pub vsync: bool,
+    pub time: TimeSettings,
+    pub sky: SkySettings,
+}
+
+/// Where and when the world is, and how fast time runs.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimeSettings {
+    /// Real hours per game day.
+    pub day_length_hours: f64,
+    /// Observer latitude in degrees, north positive.
+    pub latitude_deg: f64,
+    /// Observer longitude in degrees, east positive.
+    pub longitude_deg: f64,
+    /// Local clock offset from UT, in hours.
+    pub utc_offset_hours: f64,
+    pub start_year: i32,
+    /// 1-based day of the year.
+    pub start_day_of_year: u32,
+    /// Local clock time at start, in hours.
+    pub start_hour: f64,
+}
+
+impl Default for TimeSettings {
+    fn default() -> Self {
+        // Central Ukraine (Kyiv), summer time, the June solstice.
+        Self {
+            day_length_hours: 8.0,
+            latitude_deg: 50.45,
+            longitude_deg: 30.52,
+            utc_offset_hours: 3.0,
+            start_year: 2026,
+            start_day_of_year: 172,
+            start_hour: 9.0,
+        }
+    }
+}
+
+/// Artistic controls for the sky. Physical defaults are 1.0.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SkySettings {
+    /// Multiplier on the moon's direct light.
+    pub moonlight_multiplier: f32,
+    /// Multiplier on star brightness.
+    pub star_brightness: f32,
+}
+
+impl Default for SkySettings {
+    fn default() -> Self {
+        Self {
+            moonlight_multiplier: 1.0,
+            star_brightness: 1.0,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -35,6 +90,8 @@ impl Default for Settings {
             mouse_sensitivity: 0.0025,
             fov_degrees: 75.0,
             vsync: true,
+            time: TimeSettings::default(),
+            sky: SkySettings::default(),
         }
     }
 }

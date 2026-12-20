@@ -15,6 +15,10 @@ use bevy::{input::InputSystems, prelude::*};
 pub use actions::{Actions, KeyBindings};
 pub use cursor::CursorGrab;
 
+/// Systems that fill [`Actions`]. Readers in `PreUpdate` order after it.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InputActionSystems;
+
 pub struct ActionInputPlugin;
 
 impl Plugin for ActionInputPlugin {
@@ -26,6 +30,7 @@ impl Plugin for ActionInputPlugin {
                 PreUpdate,
                 (cursor::update_cursor_grab, actions::collect_actions)
                     .chain()
+                    .in_set(InputActionSystems)
                     .after(InputSystems),
             );
     }

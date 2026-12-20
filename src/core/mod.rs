@@ -4,10 +4,11 @@
  * root directory of this project.
  */
 
-//! Shared resources: user settings and graphics quality tiers.
+//! Shared resources: user settings, graphics quality tiers and world time.
 
 mod quality;
 mod settings;
+pub mod time;
 
 use bevy::prelude::*;
 
@@ -32,5 +33,6 @@ impl Plugin for CorePlugin {
         );
         app.insert_resource(quality)
             .insert_resource(self.settings.clone());
+        time::build(app);
     }
 }

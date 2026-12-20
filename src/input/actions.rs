@@ -23,6 +23,13 @@ pub struct KeyBindings {
     pub toggle_free_fly: KeyCode,
     pub toggle_physics_debug: KeyCode,
     pub toggle_overlay: KeyCode,
+    pub time_back: KeyCode,
+    pub time_forward: KeyCode,
+    pub time_pause: KeyCode,
+    pub time_slower: KeyCode,
+    pub time_faster: KeyCode,
+    pub day_back: KeyCode,
+    pub day_forward: KeyCode,
 }
 
 impl Default for KeyBindings {
@@ -38,6 +45,13 @@ impl Default for KeyBindings {
             toggle_free_fly: KeyCode::F1,
             toggle_physics_debug: KeyCode::F2,
             toggle_overlay: KeyCode::F3,
+            time_back: KeyCode::BracketLeft,
+            time_forward: KeyCode::BracketRight,
+            time_pause: KeyCode::KeyP,
+            time_slower: KeyCode::Minus,
+            time_faster: KeyCode::Equal,
+            day_back: KeyCode::PageDown,
+            day_forward: KeyCode::PageUp,
         }
     }
 }
@@ -60,6 +74,13 @@ pub struct Actions {
     pub toggle_free_fly: bool,
     pub toggle_physics_debug: bool,
     pub toggle_overlay: bool,
+    /// -1, 0 or 1 while `[` or `]` is held.
+    pub time_scrub: f32,
+    pub toggle_time_pause: bool,
+    pub time_slower: bool,
+    pub time_faster: bool,
+    /// Whole days to jump this frame (PageUp / PageDown).
+    pub day_step: i32,
 }
 
 pub(super) fn collect_actions(
@@ -92,4 +113,10 @@ pub(super) fn collect_actions(
     actions.toggle_free_fly = keys.just_pressed(bindings.toggle_free_fly);
     actions.toggle_physics_debug = keys.just_pressed(bindings.toggle_physics_debug);
     actions.toggle_overlay = keys.just_pressed(bindings.toggle_overlay);
+    actions.time_scrub = axis(bindings.time_forward, bindings.time_back);
+    actions.toggle_time_pause = keys.just_pressed(bindings.time_pause);
+    actions.time_slower = keys.just_pressed(bindings.time_slower);
+    actions.time_faster = keys.just_pressed(bindings.time_faster);
+    actions.day_step = keys.just_pressed(bindings.day_forward) as i32
+        - keys.just_pressed(bindings.day_back) as i32;
 }

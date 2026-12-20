@@ -26,12 +26,17 @@ Requires Rust 1.97.1 or newer and Git LFS for texture assets.
 | F1                | Toggle free-fly camera              |
 | F2                | Toggle physics debug rendering      |
 | F3                | Toggle debug overlay                |
+| [ / ]             | Scrub time backward / forward       |
+| P                 | Pause or resume the world clock     |
+| - / =             | Halve / double the time scale       |
+| PageDown / PageUp | Previous / next day                 |
 
 ## Settings
 
 Copy `assets/settings.example.ron` to `assets/settings.ron` to override the
 graphics quality tier (Low, Medium, High, Ultra), mouse sensitivity, field of
-view and vsync.
+view, vsync, the world clock (day length, latitude, longitude, start date) and
+sky multipliers. A game day lasts 8 real hours by default.
 
 ## Textures
 
