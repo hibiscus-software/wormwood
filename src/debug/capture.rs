@@ -10,6 +10,11 @@
 //! times, log a summary, save a screenshot to `<path.png>` and exit. The F3
 //! overlay is shown so the screenshot carries the numbers. Disable vsync in
 //! `assets/settings.ron` to measure uncapped frame times.
+//!
+//! `WORMWOOD_CAPTURE_TIME=<hours>` also sets the local time of day and pauses
+//! the clock, so screenshots show an exact hour. Player input is ignored
+//! during a capture; `WORMWOOD_CAPTURE_VIEW=<azimuth>,<pitch>` (degrees,
+//! azimuth clockwise from north) fixes the view direction.
 
 use std::path::PathBuf;
 
@@ -19,8 +24,15 @@ use bevy::{
 };
 
 use super::overlay::DebugOverlay;
+use crate::{
+    core::time::{TimeSystems, WorldClock},
+    input::{Actions, InputActionSystems},
+    player::PlayerLook,
+};
 
 const ENV_VAR: &str = "WORMWOOD_CAPTURE";
+const TIME_ENV_VAR: &str = "WORMWOOD_CAPTURE_TIME";
+const VIEW_ENV_VAR: &str = "WORMWOOD_CAPTURE_VIEW";
 /// Frames ignored while shaders compile and TAA history fills.
 const WARMUP_FRAMES: usize = 300;
 const MEASURED_FRAMES: usize = 1200;
@@ -30,6 +42,9 @@ const EXIT_DELAY_FRAMES: usize = 30;
 #[derive(Resource, Debug)]
 struct CaptureRun {
     path: PathBuf,
+    time_of_day: Option<f64>,
+    /// Azimuth and pitch in degrees.
+    view: Option<(f32, f32)>,
     frame: usize,
     samples_ms: Vec<f64>,
 }
@@ -38,12 +53,47 @@ pub(super) fn build(app: &mut App) {
     let Some(path) = std::env::var_os(ENV_VAR) else {
         return;
     };
+    let time_of_day = std::env::var(TIME_ENV_VAR).ok().map(|hours| {
+        hours
+            .trim()
+            .parse::<f64>()
+            .unwrap_or_else(|_| panic!("{TIME_ENV_VAR} must be hours, got {hours:?}"))
+    });
+    let view = std::env::var(VIEW_ENV_VAR).ok().map(|view| {
+        let parsed: Vec<f32> = view
+            .split(',')
+            .map(|part| part.trim().parse::<f32>())
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|_| panic!("{VIEW_ENV_VAR} must be <azimuth>,<pitch>, got {view:?}"));
+        match parsed[..] {
+            [azimuth, pitch] => (azimuth, pitch),
+            _ => panic!("{VIEW_ENV_VAR} must be <azimuth>,<pitch>, got {view:?}"),
+        }
+    });
     app.insert_resource(CaptureRun {
         path: path.into(),
+        time_of_day,
+        view,
         frame: 0,
         samples_ms: Vec::with_capacity(MEASURED_FRAMES),
     })
+    .add_systems(
+        PreUpdate,
+        hold_input
+            .after(InputActionSystems)
+            .before(TimeSystems::Advance),
+    )
     .add_systems(Last, run_capture);
+}
+
+/// Keeps stray mouse and keyboard input out of the capture.
+fn hold_input(run: Res<CaptureRun>, mut actions: ResMut<Actions>, mut look: ResMut<PlayerLook>) {
+    *actions = Actions::default();
+    if let Some((azimuth, pitch)) = run.view {
+        // Yaw turns -Z (north) towards -X (west); azimuth turns it east.
+        look.yaw = (-azimuth).to_radians();
+        look.pitch = pitch.to_radians();
+    }
 }
 
 fn run_capture(
@@ -52,12 +102,17 @@ fn run_capture(
     mut run: ResMut<CaptureRun>,
     mut exit: MessageWriter<AppExit>,
     mut overlay: Query<&mut Visibility, With<DebugOverlay>>,
+    mut clock: ResMut<WorldClock>,
 ) {
     run.frame += 1;
     let frame = run.frame;
     if frame == 1 {
         for mut visibility in &mut overlay {
             *visibility = Visibility::Inherited;
+        }
+        if let Some(hours) = run.time_of_day {
+            clock.set_time_of_day(hours);
+            clock.paused = true;
         }
     }
     if frame > WARMUP_FRAMES && frame <= WARMUP_FRAMES + MEASURED_FRAMES {

@@ -8,6 +8,7 @@
 //! world clock. Clouds follow in stage 04.
 
 mod atmosphere;
+mod celestial;
 mod sun;
 
 use bevy::prelude::*;
@@ -21,6 +22,7 @@ impl Plugin for SkyPlugin {
         app.insert_resource(ClearColor(Color::BLACK))
             .insert_resource(GlobalAmbientLight::NONE);
         atmosphere::build(app);
+        celestial::build(app);
         sun::build(app);
     }
 }

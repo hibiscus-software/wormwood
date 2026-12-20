@@ -36,7 +36,7 @@ Requires Rust 1.97.1 or newer and Git LFS for texture assets.
 Copy `assets/settings.example.ron` to `assets/settings.ron` to override the
 graphics quality tier (Low, Medium, High, Ultra), mouse sensitivity, field of
 view, vsync, the world clock (day length, latitude, longitude, start date) and
-sky multipliers. A game day lasts 8 real hours by default.
+sky multipliers (moonlight, stars, drawn sun size). A game day lasts 8 real hours by default.
 
 ## Textures
 

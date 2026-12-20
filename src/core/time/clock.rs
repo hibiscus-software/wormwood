@@ -68,10 +68,6 @@ impl WorldClock {
     }
 
     /// Moves to the given local clock time on the current local date.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the screenshot capture")
-    )]
     pub fn set_time_of_day(&mut self, hours: f64) {
         let local = self.local();
         self.set_local_date(local.year, local.day_of_year(), hours.rem_euclid(24.0));

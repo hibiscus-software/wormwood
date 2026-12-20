@@ -72,6 +72,11 @@ pub struct SkySettings {
     pub moonlight_multiplier: f32,
     /// Multiplier on star brightness.
     pub star_brightness: f32,
+    /// Drawn size of the sun disc relative to its true 0.53°. The real disc
+    /// is only a few pixels at game field-of-view, while the eye sees it
+    /// larger through glare. Total light is unchanged (the disc dims as it
+    /// grows); lighting and shadow softness always use the true size.
+    pub sun_disc_scale: f32,
 }
 
 impl Default for SkySettings {
@@ -79,6 +84,7 @@ impl Default for SkySettings {
         Self {
             moonlight_multiplier: 1.0,
             star_brightness: 1.0,
+            sun_disc_scale: 3.0,
         }
     }
 }
