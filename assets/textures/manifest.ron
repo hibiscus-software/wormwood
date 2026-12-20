@@ -1,0 +1,9 @@
+// Texture set fetched by `cargo run -p fetch_textures --release`.
+// CC0 only: Poly Haven (`PolyHaven`) or ambientCG (`AmbientCg`).
+// Omit `resolution` to take the largest the source offers (8K minimum rule).
+//
+// Example entry:
+//   (source: PolyHaven, id: "aerial_grass_rock", category: "terrain"),
+(
+    textures: [],
+)

@@ -1,0 +1,11 @@
+// Copy to `assets/settings.ron` to override the defaults. Every field is
+// optional; missing fields keep their default value.
+(
+    // Low, Medium, High or Ultra.
+    quality: High,
+    // Radians of view rotation per pixel of mouse motion.
+    mouse_sensitivity: 0.0025,
+    // Vertical field of view in degrees.
+    fov_degrees: 75.0,
+    vsync: true,
+)

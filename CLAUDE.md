@@ -1,0 +1,70 @@
+# wormwood — working rules
+
+Rust + Bevy 0.20 + Avian 0.8 (3D physics). Built in staged handoffs; the
+handoff documents live in `docs/handoffs/`. These standing rules apply to every
+stage and take precedence over any tool default.
+
+## Git
+
+- Commit with the git identity already configured on this machine. Never set or
+  override `user.name` / `user.email`, never use `--author`, never add
+  `Co-Authored-By` or "Generated with" trailers. Nothing may attribute a commit
+  to Claude.
+- If `git config user.name` or `git config user.email` is empty, stop and ask.
+- Messages: one short subject line only (`git commit -m "..."`), no body, no
+  description, about 50 characters max.
+- Commit at the commit points listed in each handoff. Do not push.
+
+## License
+
+- MIT. `LICENSE` in the repo root, copyright `2026 Hibiscus Software`.
+- Every source file (`.rs`, shaders, build scripts, tools) starts with exactly:
+
+```
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+```
+
+## Source layout
+
+- Organize by category. No flat `src/` full of files, no catch-all `utils.rs`.
+- One Bevy plugin per category module, registered from `app/`.
+- Same rule for `assets/` (shaders, textures, models each split by feature).
+- Category modules: `app` (wiring, states, window), `core` (settings, quality
+  tiers), `input` (action mapping), `physics`, `player`, `world`, `sky`,
+  `render` (all camera render config), `debug`.
+
+## Textures
+
+- CC0 only, from Poly Haven or ambientCG. No other licenses, no textures of
+  unknown origin, no AI-upscaled copies of non-CC0 sources.
+- Highest resolution the source offers: 8K minimum where available, 16K if
+  offered. Take the full PBR set (albedo, normal, roughness, AO, displacement).
+- Ship them GPU-compressed with full mip chains (KTX2: BC7 for colour, BC5 for
+  normals, or the closest format Bevy 0.20 supports). Keep the untouched
+  source files under `assets/source/`. Quality tiers select resolution; Ultra
+  uses the full size.
+- Every texture is listed in `assets/textures/CREDITS.md`: asset name, source
+  URL, license, resolution downloaded.
+- Texture binaries go through Git LFS, never plain git (`.gitattributes`). If
+  `git lfs` is not installed, stop and ask.
+- `tools/fetch_textures` downloads the assets listed in
+  `assets/textures/manifest.ron` by ID so the set is reproducible. Cody runs
+  it; do not download assets unprompted.
+- The only allowed exception is astronomical imagery (moon, star map), which
+  neither site carries. Those use NASA public-domain data and are marked as
+  such in `CREDITS.md`.
+
+## Engineering
+
+- Bevy's API changes every release. Before writing against any Bevy or Avian
+  API, read the 0.20 source, examples or docs.rs for that exact version. Do not
+  write from memory. The crate sources (including Bevy's `examples/` and
+  `_release-content/migration-guides/`) are in `~/.cargo/registry/src/`.
+- Pin exact versions in `Cargo.toml`. Commit `Cargo.lock`.
+- `cargo fmt`, `cargo clippy --workspace -- -D warnings` and `cargo build` must
+  pass before every commit.
+- Record non-obvious choices as short notes in `docs/decisions/`.

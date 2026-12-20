@@ -1,0 +1,55 @@
+# wormwood
+
+An open, walkable outdoor world built with [Bevy](https://bevy.org) 0.20 and
+[Avian](https://github.com/avianphysics/avian) 0.8 physics.
+
+## Running
+
+```sh
+cargo run --features dev     # fast iteration build (dynamic linking)
+cargo run --release          # optimized build
+```
+
+Requires Rust 1.97.1 or newer and Git LFS for texture assets.
+
+## Controls
+
+| Input             | Action                              |
+| ----------------- | ----------------------------------- |
+| Left click        | Capture the mouse                   |
+| Esc               | Release the mouse                   |
+| Mouse             | Look                                |
+| W A S D           | Move                                |
+| Shift             | Sprint (or fly faster)              |
+| Space             | Jump (free-fly: up)                 |
+| Ctrl              | Free-fly: down                      |
+| F1                | Toggle free-fly camera              |
+| F2                | Toggle physics debug rendering      |
+| F3                | Toggle debug overlay                |
+
+## Settings
+
+Copy `assets/settings.example.ron` to `assets/settings.ron` to override the
+graphics quality tier (Low, Medium, High, Ultra), mouse sensitivity, field of
+view and vsync.
+
+## Textures
+
+Texture sources are CC0 only (Poly Haven, ambientCG). To fetch the source set
+listed in `assets/textures/manifest.ron`:
+
+```sh
+cargo run -p fetch_textures --release
+```
+
+See `assets/textures/CREDITS.md` for attribution.
+
+## Layout
+
+`src/` is organized by category, one Bevy plugin each: `app`, `core`, `input`,
+`physics`, `player`, `world`, `sky`, `render`, `debug`. Design notes live in
+`docs/decisions/`, stage handoffs in `docs/handoffs/`.
+
+## License
+
+MIT, see `LICENSE`.

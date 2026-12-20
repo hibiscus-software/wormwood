@@ -1,0 +1,15 @@
+[package]
+name = "fetch_textures"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Downloads the CC0 texture set listed in assets/textures/manifest.ron"
+
+[dependencies]
+md-5 = "=0.11.0"
+ron = "=0.12.3"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+ureq = "=3.6.0"
+zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

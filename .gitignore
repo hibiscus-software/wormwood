@@ -1,0 +1,12 @@
+/target
+**/*.rs.bk
+*.pdb
+
+# User-local settings override (see assets/settings.example.ron)
+/assets/settings.ron
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
