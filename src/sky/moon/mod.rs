@@ -14,9 +14,12 @@ mod texture;
 
 use bevy::{light::SunDisk, prelude::*};
 
-use super::celestial::{
-    SkyState, SkySystems,
-    lights::{self, CelestialLight, SHADOW_HANDOVER_ALTITUDE},
+use super::{
+    atmosphere::twilight,
+    celestial::{
+        SkyState, SkySystems,
+        lights::{self, CelestialLight, SHADOW_HANDOVER_ALTITUDE},
+    },
 };
 use crate::core::Settings;
 
@@ -71,8 +74,10 @@ fn follow_ephemeris(
     let night = ((fade_start - state.sun_altitude) / (fade_start - fade_end)).clamp(0.0, 1.0);
     let night = night * night * (3.0 - 2.0 * night);
     for (mut light, mut transform, mut disk) in &mut moons {
-        light.illuminance =
-            state.moon_illuminance * settings.sky.moonlight_multiplier.max(0.0) * night;
+        light.illuminance = state.moon_illuminance
+            * settings.sky.moonlight_multiplier.max(0.0)
+            * night
+            * twilight::correction(state.moon_altitude);
         disk.angular_size = 2.0 * state.moon_angular_radius;
         // Only one shadow-casting light: the moon takes over once the sun
         // has set, and only while it is up itself.

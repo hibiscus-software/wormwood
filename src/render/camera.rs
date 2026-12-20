@@ -12,6 +12,7 @@ use bevy::{
     core_pipeline::tonemapping::Tonemapping,
     post_process::bloom::Bloom,
     prelude::*,
+    render::view::ColorGrading,
 };
 
 use super::MainCamera;
@@ -31,9 +32,10 @@ fn configure_main_camera(add: On<Add<MainCamera>>, mut commands: Commands) {
         Hdr,
         // AgX: filmic curve with graceful highlight desaturation.
         Tonemapping::AgX,
-        // Physical exposure for a sunlit outdoor scene (EV100 15). The
-        // placeholder sun and ambient light are tuned for it.
+        // Physical exposure; the sky's exposure control drives it (and the
+        // colour grading) from the time of day.
         Exposure::SUNLIGHT,
+        ColorGrading::default(),
         BLOOM,
         // TAA requires MSAA off; it pulls in the depth and motion-vector
         // prepasses, jitter and mip bias it needs.

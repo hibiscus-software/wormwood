@@ -15,9 +15,12 @@ use bevy::{
     prelude::*,
 };
 
-use super::celestial::{
-    SkyState, SkySystems,
-    lights::{self, CelestialLight, SHADOW_HANDOVER_ALTITUDE},
+use super::{
+    atmosphere::twilight,
+    celestial::{
+        SkyState, SkySystems,
+        lights::{self, CelestialLight, SHADOW_HANDOVER_ALTITUDE},
+    },
 };
 
 /// Marks the sun's directional light.
@@ -57,7 +60,9 @@ fn follow_ephemeris(
     mut suns: Query<(&mut DirectionalLight, &mut Transform, &mut SunDisk), With<Sun>>,
 ) {
     for (mut light, mut transform, mut disk) in &mut suns {
-        light.illuminance = state.sun_illuminance;
+        // Below the horizon only the atmosphere sees the sun; correct its
+        // over-bright twilight (see `atmosphere::twilight`).
+        light.illuminance = state.sun_illuminance * twilight::correction(state.sun_altitude);
         disk.angular_size = 2.0 * state.sun_angular_radius;
         lights::set_shadows(&mut light, state.sun_altitude > SHADOW_HANDOVER_ALTITUDE);
         lights::aim(&mut transform, state.sun_direction);

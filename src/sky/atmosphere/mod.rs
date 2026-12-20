@@ -7,6 +7,8 @@
 //! Bevy's procedural atmosphere (Hillaire 2020) with Earth parameters, and
 //! its per-camera settings by quality tier.
 
+pub mod twilight;
+
 use bevy::{
     light::{
         Atmosphere, AtmosphereEnvironmentMapLight,
