@@ -51,7 +51,7 @@ use crate::{
     input::{Actions, InputActionSystems},
     player::{PlayerCamera, PlayerLook},
     render::MainCamera,
-    sky::{SkyState, SkySystems, clear_sky_fraction, sky_calibration},
+    sky::{FogState, FogSystems, SkyState, SkySystems, clear_sky_fraction, sky_calibration},
 };
 
 const ENV_VAR: &str = "WORMWOOD_CALIBRATE";
@@ -147,7 +147,18 @@ pub(super) fn build(app: &mut App) {
             .before(TimeSystems::Advance),
     )
     .add_systems(Update, (setup_view, meter).after(SkySystems::Apply))
+    .add_systems(
+        Update,
+        disable_fog
+            .after(FogSystems::Drive)
+            .before(FogSystems::Apply),
+    )
     .add_systems(Last, run_calibration);
+}
+
+/// The table is for the open sky; the card must not sit in mist.
+fn disable_fog(mut fog: ResMut<FogState>) {
+    fog.enabled = false;
 }
 
 fn hold_input(mut actions: ResMut<Actions>, mut look: ResMut<PlayerLook>) {

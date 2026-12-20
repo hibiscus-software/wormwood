@@ -28,6 +28,7 @@ pub struct Settings {
     pub vsync: bool,
     pub time: TimeSettings,
     pub sky: SkySettings,
+    pub fog: FogSettings,
 }
 
 /// 15 October in a common year (2026).
@@ -97,6 +98,38 @@ impl Default for SkySettings {
     }
 }
 
+/// Ground mist and haze (see `sky::fog`). Visibilities are meteorological
+/// (5% contrast) at the ground; the time of day blends between them.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FogSettings {
+    pub enabled: bool,
+    /// Visibility in the densest mist, around sunrise, metres.
+    pub dawn_visibility_m: f32,
+    /// Visibility in the evening mist, half an hour after sunset, metres.
+    pub dusk_visibility_m: f32,
+    /// Scale height of the mist layer: density falls by e every this many
+    /// metres of altitude.
+    pub mist_height_m: f32,
+    /// Visibility in the haze that stays all day, metres.
+    pub haze_visibility_m: f32,
+    /// Scale height of the haze layer, metres.
+    pub haze_height_m: f32,
+}
+
+impl Default for FogSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            dawn_visibility_m: 300.0,
+            dusk_visibility_m: 800.0,
+            mist_height_m: 30.0,
+            haze_visibility_m: 15_000.0,
+            haze_height_m: 100.0,
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -106,6 +139,7 @@ impl Default for Settings {
             vsync: true,
             time: TimeSettings::default(),
             sky: SkySettings::default(),
+            fog: FogSettings::default(),
         }
     }
 }

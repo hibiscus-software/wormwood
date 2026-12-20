@@ -23,7 +23,7 @@ use crate::{core::GraphicsQuality, render::MainCamera};
 /// Earth radius used by the atmosphere, metres.
 pub const EARTH_RADIUS: f32 = 6_360_000.0;
 /// Ground albedo seen by the atmosphere (multiple scattering off the ground).
-const GROUND_ALBEDO: Vec3 = Vec3::splat(0.2);
+pub(in crate::sky) const GROUND_ALBEDO: Vec3 = Vec3::splat(0.2);
 /// Furthest distance at which aerial perspective is evaluated. The world is
 /// 512 m across; anything further is sky. Keeping this short spends the
 /// aerial-view LUT's depth slices where there is geometry.

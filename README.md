@@ -38,7 +38,8 @@ without them, using procedural stand-ins).
 Copy `assets/settings.example.ron` to `assets/settings.ron` to override the
 graphics quality tier (Low, Medium, High, Ultra), mouse sensitivity, field of
 view, vsync, the world clock (day length, latitude, longitude, start date) and
-sky multipliers (moonlight, stars, drawn sun and moon size). The world starts
+sky multipliers (moonlight, stars, drawn sun and moon size) and the fog
+(dawn and dusk mist, all-day haze, or off). The world starts
 at 09:00 on 15 October in Polesia (51° N); a game day lasts 8 real hours by
 default.
 

@@ -4,12 +4,13 @@
  * root directory of this project.
  */
 
-//! Sky: atmosphere, sun, moon, stars and exposure, all driven by the
+//! Sky: atmosphere, sun, moon, stars, fog and exposure, all driven by the
 //! world clock. Clouds follow in stage 04.
 
 mod atmosphere;
 mod celestial;
 mod exposure;
+mod fog;
 mod moon;
 mod stars;
 mod sun;
@@ -17,6 +18,7 @@ mod sun;
 pub use atmosphere::calibration::correction as sky_calibration;
 pub use celestial::{SkyState, SkySystems};
 pub use exposure::clear_sky_fraction;
+pub use fog::{FogState, FogSystems};
 
 use bevy::prelude::*;
 
@@ -39,6 +41,7 @@ impl Plugin for SkyPlugin {
         moon::build(app);
         stars::build(app);
         exposure::build(app);
+        fog::build(app);
     }
 }
 

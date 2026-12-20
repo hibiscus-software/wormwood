@@ -17,7 +17,7 @@ use crate::{
     core::{GraphicsQuality, time::WorldClock},
     input::Actions,
     render::MainCamera,
-    sky::SkyState,
+    sky::{FogState, SkyState},
 };
 
 #[derive(Component, Debug)]
@@ -64,7 +64,7 @@ fn update_overlay(
     diagnostics: Res<DiagnosticsStore>,
     quality: Res<GraphicsQuality>,
     clock: Res<WorldClock>,
-    sky: Res<SkyState>,
+    (sky, fog): (Res<SkyState>, Res<FogState>),
     overlay: Single<(&Visibility, &Children), With<DebugOverlay>>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut texts: Query<&mut Text>,
@@ -88,12 +88,12 @@ fn update_overlay(
     let mut out = String::new();
     let _ = writeln!(out, "FPS        {fps:>7.1}");
     let _ = writeln!(out, "Frame time {frame_ms:>7.2} ms");
-    match camera.single() {
-        Ok(transform) => {
-            let p = transform.translation();
+    let eye = camera.single().ok().map(GlobalTransform::translation);
+    match eye {
+        Some(p) => {
             let _ = writeln!(out, "Camera     {:>7.1} {:>7.1} {:>7.1}", p.x, p.y, p.z);
         }
-        Err(_) => {
+        None => {
             let _ = writeln!(out, "Camera     -");
         }
     }
@@ -117,6 +117,16 @@ fn update_overlay(
         sky.moon_altitude.to_degrees(),
         sky.moon_illuminated_fraction * 100.0
     );
+    if fog.enabled {
+        let height = eye.map_or(fog.base_height, |p| p.y);
+        let _ = writeln!(
+            out,
+            "Fog        visibility {:.0} m",
+            fog.visibility_at(height)
+        );
+    } else {
+        let _ = writeln!(out, "Fog        off");
+    }
     let _ = write!(
         out,
         "Time       x{} ({:.2} h/day){}  {:.2}N {:.2}E",

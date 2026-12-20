@@ -31,4 +31,15 @@
         // Drawn moon size relative to the true 0.5 degrees (1.0 to 8.0).
         moon_disc_scale: 3.0,
     ),
+    fog: (
+        enabled: true,
+        // Meteorological visibility at the ground (metres) in the densest
+        // dawn mist, in the evening mist and in the haze that stays all day.
+        dawn_visibility_m: 300.0,
+        dusk_visibility_m: 800.0,
+        haze_visibility_m: 15000.0,
+        // Scale heights (metres): density falls by e over this much altitude.
+        mist_height_m: 30.0,
+        haze_height_m: 100.0,
+    ),
 )

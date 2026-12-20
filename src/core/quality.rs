@@ -39,6 +39,10 @@ pub struct QualityBudget {
     /// Distance in metres at which terrain chunks get detail (grass, stage 03).
     #[expect(dead_code, reason = "read by stage 03 grass")]
     pub detail_distance: f32,
+    /// Fog ray-march segments inside the shadow distance (light shafts).
+    pub fog_near_steps: u32,
+    /// Fog segments beyond the shadow distance (unshadowed, smooth light).
+    pub fog_far_steps: u32,
 }
 
 impl GraphicsQuality {
@@ -50,6 +54,8 @@ impl GraphicsQuality {
                 shadow_distance: 60.0,
                 shadow_map_size: 1024,
                 detail_distance: 40.0,
+                fog_near_steps: 10,
+                fog_far_steps: 4,
             },
             Self::Medium => QualityBudget {
                 max_texture_size: 2048,
@@ -57,6 +63,8 @@ impl GraphicsQuality {
                 shadow_distance: 100.0,
                 shadow_map_size: 2048,
                 detail_distance: 80.0,
+                fog_near_steps: 16,
+                fog_far_steps: 6,
             },
             Self::High => QualityBudget {
                 max_texture_size: 4096,
@@ -64,6 +72,8 @@ impl GraphicsQuality {
                 shadow_distance: 150.0,
                 shadow_map_size: 2048,
                 detail_distance: 120.0,
+                fog_near_steps: 24,
+                fog_far_steps: 8,
             },
             Self::Ultra => QualityBudget {
                 max_texture_size: u32::MAX,
@@ -71,6 +81,8 @@ impl GraphicsQuality {
                 shadow_distance: 250.0,
                 shadow_map_size: 4096,
                 detail_distance: 200.0,
+                fog_near_steps: 40,
+                fog_far_steps: 12,
             },
         }
     }

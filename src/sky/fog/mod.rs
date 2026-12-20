@@ -1,0 +1,179 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Ground mist and haze: exponential height fog lit by the sun, moon and
+//! sky, with shadowed light shafts near the camera.
+//!
+//! [`FogState`] holds the medium. Each frame the time of day writes it
+//! (`FogSystems::Drive`); weather can then override it before
+//! `FogSystems::Apply` hands it to the renderer. The pass itself is in
+//! [`render`]; why it is a custom pass and not Bevy's distance or
+//! volumetric fog is in docs/decisions/0002b-fog.md.
+
+pub mod drive;
+mod render;
+
+use bevy::prelude::*;
+
+use super::{atmosphere::GROUND_ALBEDO, celestial::SkySystems, exposure::NIGHT_FLOOR_LUX};
+use crate::{
+    core::{GraphicsQuality, Settings, time::WorldClock},
+    render::MainCamera,
+};
+pub use render::HeightFog;
+
+/// One exponential layer: extinction `extinction × exp(−(y − base) / scale_height)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FogLayer {
+    /// Extinction coefficient at the base height, 1/m.
+    pub extinction: f32,
+    /// Altitude over which the density falls by e, metres.
+    pub scale_height: f32,
+}
+
+/// The fog medium. Written by the time of day, readable and writable by
+/// weather between [`FogSystems::Drive`] and [`FogSystems::Apply`].
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct FogState {
+    pub enabled: bool,
+    /// Radiation mist: dense, shallow, strongest around dawn.
+    pub mist: FogLayer,
+    /// Haze: thin, deep, present all day.
+    pub haze: FogLayer,
+    /// World height (metres) both layers are measured from.
+    pub base_height: f32,
+    /// Single-scattering albedo: fraction of extinction that is scattering
+    /// (water droplets and wet aerosol scatter nearly everything).
+    pub albedo: f32,
+    /// Henyey–Greenstein asymmetry of the droplets' phase function.
+    pub anisotropy: f32,
+}
+
+impl Default for FogState {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mist: FogLayer::default(),
+            haze: FogLayer::default(),
+            base_height: 0.0,
+            albedo: 0.95,
+            anisotropy: 0.75,
+        }
+    }
+}
+
+impl FogState {
+    /// Total extinction (1/m) at a world height.
+    pub fn extinction_at(&self, height: f32) -> f32 {
+        let above = height - self.base_height;
+        [self.mist, self.haze]
+            .iter()
+            .map(|layer| layer.extinction * (-above / layer.scale_height.max(1e-3)).exp())
+            .sum()
+    }
+
+    /// Meteorological visibility (metres) at a world height: the distance
+    /// at which a dark object's contrast falls to 5%, if the medium were
+    /// uniform at that height.
+    pub fn visibility_at(&self, height: f32) -> f32 {
+        drive::CONTRAST_LN / self.extinction_at(height).max(1e-7)
+    }
+}
+
+/// Fog ordering: the time of day drives, then (stage 04) weather may
+/// override, then the state is applied to the camera.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FogSystems {
+    Drive,
+    Apply,
+}
+
+pub(super) fn build(app: &mut App) {
+    app.init_resource::<FogState>()
+        .configure_sets(
+            Update,
+            (FogSystems::Drive, FogSystems::Apply)
+                .chain()
+                .after(SkySystems::State),
+        )
+        .add_systems(Update, drive_from_time_of_day.in_set(FogSystems::Drive))
+        .add_systems(Update, apply_to_camera.in_set(FogSystems::Apply));
+    render::build(app);
+}
+
+fn drive_from_time_of_day(
+    sky: Res<super::SkyState>,
+    clock: Res<WorldClock>,
+    settings: Res<Settings>,
+    mut fog: ResMut<FogState>,
+) {
+    let next = drive::fog_for(&sky, clock.latitude_deg, &settings.fog);
+    let next = FogState {
+        base_height: fog.base_height,
+        albedo: fog.albedo,
+        anisotropy: fog.anisotropy,
+        ..next
+    };
+    fog.set_if_neq(next);
+}
+
+/// Hands the fog to the main camera's render settings (removing them when
+/// fog is off, which skips the pass).
+fn apply_to_camera(
+    mut commands: Commands,
+    fog: Res<FogState>,
+    quality: Res<GraphicsQuality>,
+    cameras: Query<(Entity, Option<&HeightFog>), With<MainCamera>>,
+) {
+    let budget = quality.budget();
+    for (camera, current) in &cameras {
+        if !fog.enabled {
+            if current.is_some() {
+                commands.entity(camera).remove::<HeightFog>();
+            }
+            continue;
+        }
+        let next = HeightFog {
+            mist: Vec4::new(fog.mist.extinction, fog.mist.scale_height, 0.0, 0.0),
+            haze: Vec4::new(fog.haze.extinction, fog.haze.scale_height, 0.0, 0.0),
+            base_height: fog.base_height,
+            albedo: fog.albedo,
+            anisotropy: fog.anisotropy,
+            ground_albedo: GROUND_ALBEDO.x,
+            // Airglow and starlight: a uniform sky of radiance L gives π L.
+            ambient_floor: NIGHT_FLOOR_LUX / std::f32::consts::PI,
+            shadow_distance: budget.shadow_distance,
+            near_steps: budget.fog_near_steps,
+            far_steps: budget.fog_far_steps,
+        };
+        if current != Some(&next) {
+            commands.entity(camera).insert(next);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn density_falls_with_height() {
+        let fog = FogState {
+            mist: FogLayer {
+                extinction: 0.01,
+                scale_height: 30.0,
+            },
+            haze: FogLayer {
+                extinction: 0.001,
+                scale_height: 250.0,
+            },
+            ..default()
+        };
+        assert!((fog.extinction_at(0.0) - 0.011).abs() < 1e-6);
+        assert!(fog.extinction_at(30.0) < fog.extinction_at(0.0));
+        assert!(fog.extinction_at(1000.0) < 2e-5);
+    }
+}
