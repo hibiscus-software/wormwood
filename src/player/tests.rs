@@ -1,0 +1,224 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Headless simulations of the character controller on the real terrain.
+
+use std::time::Duration;
+
+use avian3d::prelude::*;
+use bevy::{mesh::MeshPlugin, prelude::*, time::TimeUpdateStrategy};
+
+use super::{
+    CameraMode, CharacterState, PLAYER_HEIGHT, Player, PlayerLook, controller, player_body,
+};
+use crate::{
+    input::Actions,
+    physics::{FIXED_HZ, GRAVITY, GameLayer},
+    world::terrain::{self, Heightmap, HillParams},
+};
+
+struct Sim {
+    app: App,
+    heightmap: Heightmap,
+}
+
+impl Sim {
+    fn new(spawn: Vec2) -> Self {
+        let heightmap = Heightmap::generate(512, 1.0, HillParams::default());
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            AssetPlugin::default(),
+            MeshPlugin,
+            bevy::world_serialization::WorldSerializationPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .insert_resource(Gravity(Vec3::NEG_Y * GRAVITY))
+        .insert_resource(Time::<Fixed>::from_hz(FIXED_HZ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / FIXED_HZ,
+        )))
+        .init_resource::<Actions>()
+        .init_resource::<CameraMode>()
+        .init_resource::<PlayerLook>()
+        .add_systems(FixedUpdate, controller::systems());
+
+        app.world_mut().spawn((
+            RigidBody::Static,
+            terrain::heightfield_collider(&heightmap),
+            GameLayer::terrain(),
+            Transform::default(),
+        ));
+        let feet = Vec3::new(
+            spawn.x,
+            heightmap.height_at(spawn.x, spawn.y) + 0.05,
+            spawn.y,
+        );
+        app.world_mut().spawn(player_body(feet));
+        // Plugins register some resources in `finish`, which `App::run` would
+        // call.
+        app.finish();
+        app.cleanup();
+        // The first update only initialises time.
+        app.update();
+        Self { app, heightmap }
+    }
+
+    fn step(&mut self) {
+        self.app.update();
+    }
+
+    fn actions(&mut self) -> Mut<'_, Actions> {
+        self.app.world_mut().resource_mut::<Actions>()
+    }
+
+    fn player(&mut self) -> (Vec3, bool) {
+        let world = self.app.world_mut();
+        let mut query = world.query_filtered::<(&Transform, &CharacterState), With<Player>>();
+        let (transform, state) = query.single(world).unwrap();
+        (transform.translation, state.grounded)
+    }
+
+    /// Height of the capsule's lowest point above the terrain right below its
+    /// centre. On a slope the sphere touches uphill of the centre, so this is
+    /// a little positive even when standing; never negative.
+    fn clearance(&mut self) -> f32 {
+        let (position, _) = self.player();
+        position.y - PLAYER_HEIGHT * 0.5 - self.heightmap.height_at(position.x, position.z)
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..60 {
+            self.step();
+        }
+    }
+}
+
+/// Sprinting across hills and chunk seams: the capsule stays on the ground
+/// the whole time, never sinks into it and its height changes smoothly.
+#[test]
+fn sprint_over_hills_without_hopping() {
+    // Start near the +Z edge and sprint towards -Z (yaw 0) across the map,
+    // crossing six 64 m chunk seams and several hills.
+    let mut sim = Sim::new(Vec2::new(-37.0, 200.0));
+    sim.settle();
+    sim.actions().movement = Vec2::Y;
+    sim.actions().sprint = true;
+
+    let ticks = 50 * FIXED_HZ as usize; // ~400 m
+    let mut heights = Vec::with_capacity(ticks);
+    let (mut airborne, mut min_clearance, mut max_clearance) = (0, f32::MAX, f32::MIN);
+    let start = sim.player().0;
+    for _ in 0..ticks {
+        sim.step();
+        let (position, grounded) = sim.player();
+        if position.z < -200.0 {
+            break;
+        }
+        let clearance = sim.clearance();
+        min_clearance = min_clearance.min(clearance);
+        max_clearance = max_clearance.max(clearance);
+        airborne += !grounded as usize;
+        heights.push(position.y);
+    }
+    let travelled = sim.player().0.distance(start);
+    let max_jerk = heights
+        .windows(3)
+        .map(|w| (w[2] - 2.0 * w[1] + w[0]).abs())
+        .fold(0.0, f32::max);
+
+    println!(
+        "travelled {travelled:.1} m over {} ticks, airborne {airborne}, clearance {min_clearance:.4}..{max_clearance:.4} m, max d2y {max_jerk:.5} m",
+        heights.len()
+    );
+    assert!(travelled > 300.0, "only travelled {travelled} m");
+    assert_eq!(airborne, 0, "lost ground contact on {airborne} ticks");
+    assert!(
+        min_clearance > -0.01,
+        "sank {min_clearance} m into the terrain"
+    );
+    assert!(
+        max_clearance < 0.15,
+        "floated {max_clearance} m above the terrain"
+    );
+    assert!(
+        max_jerk < 0.01,
+        "vertical jitter: second difference {max_jerk} m"
+    );
+}
+
+/// Standing still on a slope: no sliding, no drift.
+#[test]
+fn stands_still_on_slopes() {
+    let mut sim = Sim::new(Vec2::new(60.0, -80.0));
+    sim.settle();
+    let before = sim.player().0;
+    for _ in 0..(5 * FIXED_HZ as usize) {
+        sim.step();
+    }
+    let drift = sim.player().0.distance(before);
+    assert!(drift < 0.005, "drifted {drift} m while idle");
+    assert!(sim.player().1, "not grounded while idle");
+}
+
+/// A jump reaches roughly the configured apex height and lands again.
+#[test]
+fn jump_reaches_apex_and_lands() {
+    let mut sim = Sim::new(Vec2::new(10.0, 10.0));
+    sim.settle();
+    let ground_y = sim.player().0.y;
+    let now = sim
+        .app
+        .world()
+        .resource::<Time<Virtual>>()
+        .elapsed_secs_f64();
+    sim.actions().jump_pressed_at = Some(now);
+
+    let mut apex = ground_y;
+    let mut landed_after = None;
+    for tick in 0..(3 * FIXED_HZ as usize) {
+        sim.step();
+        let (position, grounded) = sim.player();
+        apex = apex.max(position.y);
+        if tick > 10 && grounded && landed_after.is_none() {
+            landed_after = Some(tick);
+        }
+    }
+    let height = apex - ground_y;
+    println!("jump apex {height:.3} m, landed after {landed_after:?} ticks");
+    assert!((0.95..1.25).contains(&height), "jump apex {height} m");
+    assert!(landed_after.is_some(), "never landed");
+}
+
+/// Walking into a crate pushes it.
+#[test]
+fn pushes_dynamic_bodies() {
+    let mut sim = Sim::new(Vec2::new(0.0, 0.0));
+    let size = 0.8;
+    let crate_y = sim.heightmap.height_at(0.0, -3.0) + size * 0.5 + 0.2;
+    let body = sim
+        .app
+        .world_mut()
+        .spawn((
+            RigidBody::Dynamic,
+            Collider::cuboid(size, size, size),
+            ColliderDensity(200.0),
+            GameLayer::dynamic(),
+            Transform::from_xyz(0.0, crate_y, -3.0),
+        ))
+        .id();
+    sim.settle();
+    let start = sim.app.world().get::<Transform>(body).unwrap().translation;
+    sim.actions().movement = Vec2::Y; // yaw 0 faces -Z, towards the crate
+    for _ in 0..(4 * FIXED_HZ as usize) {
+        sim.step();
+    }
+    let end = sim.app.world().get::<Transform>(body).unwrap().translation;
+    let pushed = start.z - end.z;
+    println!("crate pushed {pushed:.2} m");
+    assert!(pushed > 3.0, "crate only moved {pushed} m");
+}

@@ -128,7 +128,6 @@ impl Heightmap {
     ///
     /// Each cell is split along the diagonal from (x0, z1) to (x1, z0), the
     /// same split as parry's heightfield and the chunk meshes.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used once the player lands"))]
     pub fn height_at(&self, x: f32, z: f32) -> f32 {
         let origin = self.origin();
         let last = (self.side - 1) as f32;

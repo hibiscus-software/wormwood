@@ -6,6 +6,7 @@
 
 //! The world: terrain (later: grass, wind).
 
+mod props;
 pub mod terrain;
 
 use bevy::prelude::*;
@@ -14,6 +15,6 @@ pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(terrain::TerrainPlugin);
+        app.add_plugins((terrain::TerrainPlugin, props::PropsPlugin));
     }
 }

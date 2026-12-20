@@ -21,7 +21,6 @@ pub enum GameLayer {
     Dynamic,
 }
 
-#[expect(dead_code, reason = "used once the player lands")]
 impl GameLayer {
     pub fn terrain() -> CollisionLayers {
         CollisionLayers::new(Self::Terrain, [Self::Player, Self::Dynamic])

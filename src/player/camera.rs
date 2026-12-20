@@ -1,0 +1,112 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Camera rig: first-person view parented to the player, and a detached
+//! free-fly camera toggled with F1.
+
+use std::f32::consts::FRAC_PI_2;
+
+use bevy::prelude::*;
+
+use super::{EYE_HEIGHT, PLAYER_HEIGHT, Player};
+use crate::{core::Settings, input::Actions};
+
+/// Free-fly speed in m/s (multiplied while sprinting).
+const FLY_SPEED: f32 = 12.0;
+const FLY_SPRINT_MULTIPLIER: f32 = 6.0;
+const PITCH_LIMIT: f32 = FRAC_PI_2 - 0.01;
+
+/// Marks the camera driven by this rig.
+#[derive(Component, Debug)]
+pub struct PlayerCamera;
+
+/// Whether the camera follows the player or flies freely.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CameraMode {
+    #[default]
+    FirstPerson,
+    FreeFly,
+}
+
+/// View orientation shared by both camera modes, so toggling keeps the view.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct PlayerLook {
+    /// Radians around +Y; 0 looks down -Z.
+    pub yaw: f32,
+    /// Radians; positive looks up.
+    pub pitch: f32,
+}
+
+impl PlayerLook {
+    pub fn rotation(self) -> Quat {
+        Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0)
+    }
+}
+
+/// Camera position relative to the capsule centre.
+pub fn eye_offset() -> Vec3 {
+    Vec3::Y * (EYE_HEIGHT - PLAYER_HEIGHT * 0.5)
+}
+
+pub(super) fn toggle_free_fly(
+    mut commands: Commands,
+    actions: Res<Actions>,
+    mut mode: ResMut<CameraMode>,
+    player: Single<Entity, With<Player>>,
+    camera: Single<(Entity, &GlobalTransform, &mut Transform), With<PlayerCamera>>,
+) {
+    if !actions.toggle_free_fly {
+        return;
+    }
+    let (entity, global, mut transform) = camera.into_inner();
+    *mode = match *mode {
+        CameraMode::FirstPerson => {
+            // Detach in place: keep the current world position.
+            transform.translation = global.translation();
+            commands.entity(entity).remove::<ChildOf>();
+            CameraMode::FreeFly
+        }
+        CameraMode::FreeFly => {
+            transform.translation = eye_offset();
+            commands.entity(entity).insert(ChildOf(*player));
+            CameraMode::FirstPerson
+        }
+    };
+    info!("camera mode: {:?}", *mode);
+}
+
+pub(super) fn mouse_look(
+    actions: Res<Actions>,
+    settings: Res<Settings>,
+    mut look: ResMut<PlayerLook>,
+    mut camera: Single<&mut Transform, With<PlayerCamera>>,
+) {
+    let delta = actions.look * settings.mouse_sensitivity;
+    look.yaw = (look.yaw - delta.x).rem_euclid(std::f32::consts::TAU);
+    look.pitch = (look.pitch - delta.y).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    // The player body never rotates, so the local rotation is the view.
+    camera.rotation = look.rotation();
+}
+
+pub(super) fn free_fly(
+    time: Res<Time<Real>>,
+    actions: Res<Actions>,
+    mode: Res<CameraMode>,
+    mut camera: Single<&mut Transform, With<PlayerCamera>>,
+) {
+    if *mode != CameraMode::FreeFly {
+        return;
+    }
+    let vertical = actions.jump_held as i8 as f32 - actions.descend as i8 as f32;
+    let local = Vec3::new(actions.movement.x, 0.0, -actions.movement.y);
+    let direction = (camera.rotation * local + Vec3::Y * vertical).clamp_length_max(1.0);
+    let speed = if actions.sprint {
+        FLY_SPEED * FLY_SPRINT_MULTIPLIER
+    } else {
+        FLY_SPEED
+    };
+    camera.translation += direction * speed * time.delta_secs();
+}

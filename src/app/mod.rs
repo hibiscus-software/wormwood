@@ -6,7 +6,10 @@
 
 //! Plugin wiring, app states and window setup.
 
+mod states;
 mod window;
+
+pub use states::AppState;
 
 use bevy::prelude::*;
 
@@ -14,6 +17,7 @@ use crate::{
     core::{CorePlugin, Settings},
     input::ActionInputPlugin,
     physics::PhysicsSetupPlugin,
+    player::PlayerPlugin,
     world::WorldPlugin,
 };
 
@@ -30,6 +34,8 @@ impl Plugin for AppPlugin {
                 ActionInputPlugin,
                 PhysicsSetupPlugin,
                 WorldPlugin,
+                PlayerPlugin,
             ));
+        states::build(app);
     }
 }

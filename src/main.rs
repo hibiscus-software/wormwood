@@ -8,6 +8,8 @@ mod app;
 mod core;
 mod input;
 mod physics;
+mod player;
+mod render;
 mod world;
 
 use bevy::prelude::*;
