@@ -9,7 +9,7 @@
 // radiance in cd/m^2 times the view exposure, like every other lit surface.
 
 import bevy_pbr::render::mesh_view_bindings::view;
-import super::celestial_types::SkyParams;
+import super::celestial_types::{SkyParams, FLAG_STAR_TEXTURE};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sky: SkyParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var moon_albedo: texture_2d<f32>;
@@ -73,6 +73,121 @@ fn sun_radiance(dir: vec3<f32>, pixel: f32) -> vec3<f32> {
     let centre = sky.sun_illuminance / solid_angle * (LIMB_ALPHA + 2.0) * 0.5;
     return centre * pow(vec3<f32>(max(mu, 1e-4)), LIMB_ALPHA) * coverage;
 }
+
+// ---------------------------------------------------------------- stars --
+
+// Illuminance of a magnitude-0 star above the atmosphere, lux.
+const MAG0_LUX: f32 = 2.54e-6;
+// Procedural stars: one per cell of a cube-sphere grid.
+const STAR_CELLS: f32 = 160.0;
+const STAR_CELL_COUNT: f32 = 153600.0; // 6 faces * 160^2
+const LOG2_10: f32 = 3.321928;
+
+fn hash3(p: vec3<u32>) -> vec3<f32> {
+    // PCG3D (Jarzynski & Olano 2020).
+    var v = p * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> vec3<u32>(16u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return vec3<f32>(v) * (1.0 / 4294967295.0);
+}
+
+// Linear RGB of a star with colour index B-V, unit luminance.
+fn star_color(b_minus_v: f32) -> vec3<f32> {
+    // Ballesteros (2012) temperature, then a blackbody fit in sRGB.
+    let t = 46.0 * (1.0 / (0.92 * b_minus_v + 1.7) + 1.0 / (0.92 * b_minus_v + 0.62));
+    var srgb: vec3<f32>;
+    if t <= 66.0 {
+        srgb.r = 1.0;
+        srgb.g = clamp(0.3900816 * log(t) - 0.6318414, 0.0, 1.0);
+    } else {
+        srgb.r = clamp(1.292936 * pow(t - 60.0, -0.1332047), 0.0, 1.0);
+        srgb.g = clamp(1.1298909 * pow(t - 60.0, -0.0755148), 0.0, 1.0);
+    }
+    if t >= 66.0 {
+        srgb.b = 1.0;
+    } else if t <= 19.0 {
+        srgb.b = 0.0;
+    } else {
+        srgb.b = clamp(0.5432068 * log(t - 10.0) - 1.1962541, 0.0, 1.0);
+    }
+    let linear = pow(srgb, vec3<f32>(2.2));
+    return linear / max(dot(linear, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-4);
+}
+
+// Direction of point (u, v) in [-1, 1]^2 on cube face `axis` with `sign`.
+fn cube_direction(axis: u32, sign: f32, uv: vec2<f32>) -> vec3<f32> {
+    var d: vec3<f32>;
+    if axis == 0u {
+        d = vec3<f32>(sign, uv.x, uv.y);
+    } else if axis == 1u {
+        d = vec3<f32>(uv.y, sign, uv.x);
+    } else {
+        d = vec3<f32>(uv.x, uv.y, sign);
+    }
+    return normalize(d);
+}
+
+// Magnitude-calibrated random starfield. Cumulative counts over the sky
+// follow log10 N(<m) = 0.48 m + 0.68 (about 3600 stars brighter than m 6),
+// down to m 9.4. Each star is a pixel-sized Gaussian that integrates to its
+// illuminance, so its brightness does not depend on resolution.
+fn procedural_stars(eq: vec3<f32>, pixel: f32) -> vec3<f32> {
+    let a = abs(eq);
+    var axis = 2u;
+    var major = eq.z;
+    var uv = vec2<f32>(eq.x, eq.y) / a.z;
+    if a.x >= a.y && a.x >= a.z {
+        axis = 0u;
+        major = eq.x;
+        uv = vec2<f32>(eq.y, eq.z) / a.x;
+    } else if a.y >= a.z {
+        axis = 1u;
+        major = eq.y;
+        uv = vec2<f32>(eq.z, eq.x) / a.y;
+    }
+    let sign = select(-1.0, 1.0, major >= 0.0);
+    let face = axis * 2u + select(0u, 1u, major >= 0.0);
+    let cell = floor((uv * 0.5 + 0.5) * STAR_CELLS);
+    let sigma = max(pixel * 0.6, 1e-6);
+    var radiance = vec3<f32>(0.0);
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let c = cell + vec2<f32>(f32(dx), f32(dy));
+            if any(c < vec2<f32>(0.0)) || any(c >= vec2<f32>(STAR_CELLS)) {
+                continue;
+            }
+            let key = vec3<u32>(u32(c.x), u32(c.y), face * 7919u + 17u);
+            let h = hash3(key);
+            // Stars sit away from cell edges, so cutting the search at cube
+            // face edges loses nothing visible.
+            let star_uv = (c + 0.25 + 0.5 * h.xy) / STAR_CELLS * 2.0 - 1.0;
+            let star = cube_direction(axis, sign, star_uv);
+            let rank = max(h.z, 1e-7) * STAR_CELL_COUNT;
+            let magnitude = (log2(rank) / LOG2_10 - 0.68) / 0.48;
+            let lux = MAG0_LUX * exp2(-0.4 * magnitude * LOG2_10);
+            let d = length(cross(eq, star));
+            let weight = exp(-d * d / (2.0 * sigma * sigma)) / (2.0 * PI * sigma * sigma);
+            let colour = hash3(key + vec3<u32>(0u, 0u, 104729u)).x;
+            radiance += star_color(-0.25 + 1.9 * pow(colour, 1.4)) * lux * weight;
+        }
+    }
+    return radiance;
+}
+
+// Equirectangular star map coordinates: centred on RA 0h, RA increasing to
+// the left, north up.
+fn star_map_uv(eq: vec3<f32>) -> vec2<f32> {
+    let right_ascension = atan2(eq.y, eq.x);
+    let declination = asin(clamp(eq.z, -1.0, 1.0));
+    return vec2<f32>(0.5 - right_ascension / (2.0 * PI), 0.5 - declination / PI);
+}
+
+// ----------------------------------------------------------------- moon --
 
 struct MoonSample {
     uv: vec2<f32>,
@@ -160,8 +275,25 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let albedo = textureSample(moon_albedo, moon_sampler, moon.uv).rgb;
     let encoded_normal = textureSample(moon_normal_map, moon_normal_sampler, moon.uv).rg;
 
-    var radiance = sun_radiance(dir, pixel);
-    // The moon covers the sun during an eclipse.
+    // Stars, in the equatorial frame (turning with sidereal time). The map
+    // uses explicit gradients with the RA wrap removed, so there is no mip
+    // seam where RA jumps from 12h to -12h.
+    let eq = normalize(sky.equatorial_from_world * dir);
+    let star_uv = star_map_uv(eq);
+    var star_ddx = dpdx(star_uv);
+    var star_ddy = dpdy(star_uv);
+    star_ddx.x -= round(star_ddx.x);
+    star_ddy.x -= round(star_ddy.x);
+    let star_map = textureSampleGrad(stars, stars_sampler, star_uv, star_ddx, star_ddy).rgb;
+    var star_light: vec3<f32>;
+    if (sky.flags & FLAG_STAR_TEXTURE) != 0u {
+        star_light = star_map * sky.star_map_scale;
+    } else {
+        star_light = procedural_stars(eq, pixel);
+    }
+
+    var radiance = sun_radiance(dir, pixel) + star_light * sky.star_brightness;
+    // The moon covers the sun and stars.
     radiance = mix(radiance, moon_radiance(moon, albedo, encoded_normal, dir), moon.coverage);
 
     let color = min(radiance * above * view.exposure, vec3<f32>(MAX_OUTPUT));

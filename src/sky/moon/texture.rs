@@ -9,11 +9,8 @@
 //! `tools/compress_textures`, with procedural stand-ins when missing.
 
 use bevy::{
-    asset::{RenderAssetUsages, io::file::FileAssetReader},
-    image::{
-        ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler,
-        ImageSamplerDescriptor,
-    },
+    asset::RenderAssetUsages,
+    image::ImageSampler,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
@@ -22,7 +19,10 @@ use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 use super::photometry::MEAN_ALBEDO;
 use crate::{
     core::GraphicsQuality,
-    sky::celestial::background::{SkyMaterial, SkyMaterialHandle},
+    sky::celestial::{
+        background::{SkyMaterial, SkyMaterialHandle},
+        textures::{equirect_sampler, load_tier, tier_name},
+    },
 };
 
 /// Equirectangular maps, longitude 0 at the centre, north up.
@@ -37,15 +37,6 @@ pub(super) fn build(app: &mut App) {
         Update,
         select_texture.run_if(resource_changed::<GraphicsQuality>),
     );
-}
-
-fn tier_name(quality: GraphicsQuality) -> &'static str {
-    match quality {
-        GraphicsQuality::Low => "low",
-        GraphicsQuality::Medium => "medium",
-        GraphicsQuality::High => "high",
-        GraphicsQuality::Ultra => "ultra",
-    }
 }
 
 /// The procedural stand-ins, built on first use.
@@ -89,29 +80,6 @@ fn select_texture(
     material.moon_normal = Some(normal);
 }
 
-/// Loads `<prefix>.<tier>.ktx2`, or returns its path on disk if it is missing.
-/// Bevy takes the sRGB-ness of BC7 from the loader settings, not the file.
-fn load_tier(
-    asset_server: &AssetServer,
-    prefix: &str,
-    tier: &str,
-    srgb: bool,
-) -> Result<Handle<Image>, String> {
-    let path = format!("{prefix}.{tier}.ktx2");
-    let on_disk = FileAssetReader::get_base_path().join("assets").join(&path);
-    if !on_disk.is_file() {
-        return Err(on_disk.display().to_string());
-    }
-    info!("moon texture: {path}");
-    Ok(asset_server
-        .load_builder()
-        .with_settings(move |settings: &mut ImageLoaderSettings| {
-            settings.is_srgb = srgb;
-            settings.sampler = ImageSampler::Descriptor(sampler());
-        })
-        .load(path))
-}
-
 /// A single texel pointing straight up (no relief).
 fn flat_normal() -> Image {
     let mut image = Image::new(
@@ -125,21 +93,8 @@ fn flat_normal() -> Image {
         TextureFormat::Rg8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
-    image.sampler = ImageSampler::Descriptor(sampler());
+    image.sampler = ImageSampler::Descriptor(equirect_sampler());
     image
-}
-
-/// Longitude wraps; latitude clamps at the poles.
-fn sampler() -> ImageSamplerDescriptor {
-    ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::ClampToEdge,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 16,
-        ..default()
-    }
 }
 
 /// A plausible stand-in: dark maria on bright highlands with fine detail,
@@ -217,7 +172,7 @@ fn procedural_moon(width: u32) -> Image {
     );
     image.data = Some(data);
     image.texture_descriptor.mip_level_count = levels;
-    image.sampler = ImageSampler::Descriptor(sampler());
+    image.sampler = ImageSampler::Descriptor(equirect_sampler());
     image
 }
 

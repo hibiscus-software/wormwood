@@ -10,6 +10,7 @@
 mod atmosphere;
 mod celestial;
 mod moon;
+mod stars;
 mod sun;
 
 pub use celestial::SkyState;
@@ -28,5 +29,6 @@ impl Plugin for SkyPlugin {
         celestial::build(app);
         sun::build(app);
         moon::build(app);
+        stars::build(app);
     }
 }

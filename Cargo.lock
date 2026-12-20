@@ -2415,6 +2415,7 @@ dependencies = [
  "bevy_asset",
  "bevy_image",
  "exr",
+ "flate2",
  "half",
  "image",
  "intel_tex_2",

@@ -49,9 +49,14 @@ pub struct SkyParams {
     /// Night-side radiance per unit albedo (earthshine).
     pub earthshine: f32,
     pub star_brightness: f32,
-    /// Bit 1: star map present (bit 0 reserved).
+    /// See `FLAG_*`.
     pub flags: u32,
+    /// Star map radiance in cd/m² per unit of map luminance.
+    pub star_map_scale: f32,
 }
+
+/// The star map is bound (otherwise the shader draws procedural stars).
+pub const FLAG_STAR_TEXTURE: u32 = 1;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub struct SkyMaterial {
@@ -159,4 +164,5 @@ pub(super) fn update_params(
     params.earthshine = state.moon_disc.earthshine;
     params.sun_illuminance = state.sun_illuminance;
     params.equatorial_from_world = state.world_from_equatorial.transpose();
+    params.star_brightness = settings.sky.star_brightness.max(0.0);
 }

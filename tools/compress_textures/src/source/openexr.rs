@@ -17,7 +17,7 @@ use exr::{
 };
 use rayon::prelude::*;
 
-use super::Progress;
+use super::{HdrStats, Progress};
 use crate::filter::{AreaResampler, LinearImage};
 
 /// Largest finite half-float. Infinite samples are clamped to this.
@@ -48,6 +48,15 @@ fn sanitize(v: f32) -> f32 {
 }
 
 pub fn load(path: &Path, width: usize, height: usize) -> Result<LinearImage, String> {
+    load_with_stats(path, width, height).map(|(image, _)| image)
+}
+
+/// Streams the EXR, resampling it, and collects full-resolution statistics.
+pub fn load_with_stats(
+    path: &Path,
+    width: usize,
+    height: usize,
+) -> Result<(LinearImage, HdrStats), String> {
     let reader = open(path)?;
     let header = reader
         .headers()
@@ -85,6 +94,7 @@ pub fn load(path: &Path, width: usize, height: usize) -> Result<LinearImage, Str
     );
 
     let mut resampler = AreaResampler::new(src_w, src_h, width, height, 3);
+    let mut stats = HdrStats::new();
     let mut progress = Progress::new(src_h);
     let channel_count = slots.len();
 
@@ -143,13 +153,14 @@ pub fn load(path: &Path, width: usize, height: usize) -> Result<LinearImage, Str
                         }
                     }
                 });
+            stats.observe(&data);
             resampler.push_rows(first_row, &data);
             progress.advance(rows);
             Ok(())
         })
         .map_err(|e| format!("{}: {e}", path.display()))?;
 
-    resampler.finish()
+    Ok((resampler.finish()?, stats))
 }
 
 #[cfg(test)]
@@ -188,7 +199,16 @@ mod tests {
         Image::from_layer(layer).write().to_file(&path).unwrap();
 
         assert_eq!(dimensions(&path).unwrap(), (w, h));
-        let out = load(&path, 32, 16).unwrap();
+        let (out, stats) = load_with_stats(&path, 32, 16).unwrap();
+        let peaks = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| (0..3).any(|c| value(x, y, c) == 1000.0))
+            .count() as u64;
+        assert_eq!(stats.max_channel, [1000.0; 3]);
+        assert_eq!(stats.texels, (w * h) as u64);
+        assert_eq!(stats.texels_at_max, peaks);
+        assert_eq!(stats.texels_at_or_above_one, peaks);
+        assert_eq!(stats.histogram.iter().sum::<u64>(), (w * h) as u64);
         for c in 0..3 {
             let mut src_sum = 0.0f64;
             for y in 0..h {

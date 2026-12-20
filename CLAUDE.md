@@ -51,6 +51,9 @@ stage and take precedence over any tool default.
   URL, license, resolution downloaded.
 - Texture binaries go through Git LFS, never plain git (`.gitattributes`). If
   `git lfs` is not installed, stop and ask.
+- Exception (Cody, stage 02): downloaded sources and generated textures are
+  not committed at all; they stay local and are rebuilt with the two tools.
+  See `docs/decisions/0006-textures-local.md`.
 - `tools/fetch_textures` downloads the assets listed in
   `assets/textures/manifest.ron` by ID so the set is reproducible. Cody runs
   it; do not download assets unprompted.

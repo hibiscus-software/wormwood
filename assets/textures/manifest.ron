@@ -4,8 +4,8 @@
 // Omit `resolution` to take the largest the source offers (8K minimum rule).
 // Stored untouched under `assets/source/<category>/<id>/`.
 //
-// The only exception is astronomical imagery (moon, star map), which neither
-// site carries: `Nasa` entries are NASA public-domain files fetched from a
+// The only exception is astronomical data (moon, Milky Way, star catalogue),
+// which neither site carries: `Nasa` entries are NASA public files fetched from a
 // direct `url: Some("...")` and stored untouched as
 // `assets/source/<category>/<file name>`.
 // `tools/compress_textures` turns them into the shipped KTX2 tiers.
@@ -31,14 +31,24 @@
             category: "sky",
             url: Some("https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/ldem_64.tif"),
         ),
-        // NASA SVS Deep Star Maps 2020 (SVS 4851), celestial (equatorial)
-        // coordinates. 65536 x 32768, half-float RGB EXR (ZIP), 4.0 GB.
-        // Largest offered.
+        // NASA SVS Deep Star Maps 2020 (SVS 4851), Milky Way background: the
+        // star map without the Hipparcos/Tycho stars. Celestial (equatorial)
+        // coordinates, 65536 x 32768, half-float RGB EXR (ZIP), 3.95 GB.
+        // Largest offered. The bright stars are baked from the BSC5 below.
         (
             source: Nasa,
-            id: "starmap_2020_64k",
+            id: "milkyway_2020_64k",
             category: "sky",
-            url: Some("https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004800/a004851/starmap_2020_64k.exr"),
+            url: Some("https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004800/a004851/milkyway_2020_64k.exr"),
+        ),
+        // Yale Bright Star Catalogue, 5th revised ed. (Hoffleit & Warren 1991),
+        // NASA HEASARC table BSC5P in TDAT format, gzip kept as-is (0.9 MB).
+        // Catalogue data, not a texture.
+        (
+            source: Nasa,
+            id: "heasarc_bsc5p",
+            category: "sky",
+            url: Some("https://heasarc.gsfc.nasa.gov/FTP/heasarc/dbase/tdat_files/heasarc_bsc5p.tdat.gz"),
         ),
     ],
 )

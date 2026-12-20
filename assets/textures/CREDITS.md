@@ -6,19 +6,27 @@ to CC0 assets from [Poly Haven](https://polyhaven.com) and
 (moon, star map) from NASA, which is public domain and marked as such.
 
 Untouched downloads live in `assets/source/`, are fetched with
-`tools/fetch_textures` from `assets/textures/manifest.ron`, and are stored in
-Git LFS.
+`tools/fetch_textures` from `assets/textures/manifest.ron`. Neither they nor
+the generated KTX2 files are committed: they stay local and are rebuilt with
+the tools (see `docs/decisions/0006-textures-local.md`).
 
 | Asset | Source URL | License | Resolution downloaded |
 | ----- | ---------- | ------- | --------------------- |
 | CGI Moon Kit: LROC colour mosaic (`lroc_color_16bit_srgb.tif`), NASA SVS 4720 | https://svs.gsfc.nasa.gov/4720 (file: https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/lroc_color_16bit_srgb.tif) | Public domain (NASA) | 27360 × 13680, 16-bit sRGB TIFF (largest offered) |
 | CGI Moon Kit: LOLA displacement map (`ldem_64.tif`), NASA SVS 4720 | https://svs.gsfc.nasa.gov/4720 (file: https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/ldem_64.tif) | Public domain (NASA) | 23040 × 11520 (64 px/deg), float32 km TIFF (largest offered) |
-| Deep Star Maps 2020 (`starmap_2020_64k.exr`), NASA SVS 4851 | https://svs.gsfc.nasa.gov/4851 (file: https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004800/a004851/starmap_2020_64k.exr) | Public domain (NASA) | 65536 × 32768, half-float EXR (largest offered) |
+| Deep Star Maps 2020: Milky Way without Hipparcos/Tycho stars (`milkyway_2020_64k.exr`), NASA SVS 4851 | https://svs.gsfc.nasa.gov/4851 (file: https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004800/a004851/milkyway_2020_64k.exr) | Public domain (NASA) | 65536 × 32768, half-float EXR (largest offered), 3,951,844,673 bytes |
+| Yale Bright Star Catalogue, 5th revised ed. (`heasarc_bsc5p.tdat.gz`), HEASARC table BSC5P. **Data, not a texture**: star positions, V magnitudes and B−V colours baked into the star map | https://heasarc.gsfc.nasa.gov/W3Browse/star-catalog/bsc5p.html (file: https://heasarc.gsfc.nasa.gov/FTP/heasarc/dbase/tdat_files/heasarc_bsc5p.tdat.gz) | Public data, NASA HEASARC | 9110 rows, gzipped TDAT, 913,895 bytes |
 
 NASA imagery credit: NASA's Scientific Visualization Studio. Moon Kit: LRO
-LROC (Arizona State University) and LOLA (NASA GSFC) data; star map: Hipparcos-2,
-Tycho-2 and Gaia DR2 catalogues. The star map is in celestial (equatorial)
-coordinates, centred on 0h right ascension, with RA increasing to the left.
+LROC (Arizona State University) and LOLA (NASA GSFC) data; Milky Way map: Gaia
+DR2 data, with the Hipparcos-2 and Tycho-2 stars left out. The map is in
+celestial (equatorial) coordinates, centred on 0h right ascension, with RA
+increasing to the left.
+
+Bright Star Catalogue: Hoffleit, D. & Warren, W. H. Jr. (1991), *The Bright
+Star Catalogue, 5th Revised Ed.* (Preliminary Version), Yale University
+Observatory / NASA ADC (catalogue V/50), served by NASA's HEASARC. It is
+catalogue data, not imagery; `compress_textures` renders it into the star map.
 
 ### Processed outputs
 
@@ -30,4 +38,5 @@ quality tier (`low`, `medium`, `high`, `ultra`):
 | ------ | ---- | ------ | ----------- |
 | `assets/textures/sky/moon_albedo.<tier>.ktx2` | `lroc_color_16bit_srgb.tif` | BC7 sRGB | 1024, 2048, 4096, 16384 |
 | `assets/textures/sky/moon_normal.<tier>.ktx2` | `ldem_64.tif` | BC5 UNORM (tangent-space normals, east/north) | 1024, 2048, 4096, 16384 |
-| `assets/textures/sky/stars.<tier>.ktx2` | `starmap_2020_64k.exr` | BC6H UFLOAT | 2048, 4096, 8192, 16384 |
+| `assets/textures/sky/stars.<tier>.ktx2` | `milkyway_2020_64k.exr` + `heasarc_bsc5p.tdat.gz` (baked) | BC6H UFLOAT, cd/m² × 100 | 2048, 4096, 8192, 16384 |
+| `assets/textures/sky/stars.calibration.ron` | the same bake | RON: cd/m² per stored unit (0.01), faint anchor, sky integrals, self-check photometry | baked at 16384 |

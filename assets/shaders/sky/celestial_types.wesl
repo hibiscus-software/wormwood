@@ -19,4 +19,7 @@ struct SkyParams {
     earthshine: f32,
     star_brightness: f32,
     flags: u32,
+    star_map_scale: f32,
 }
+
+const FLAG_STAR_TEXTURE: u32 = 1u;

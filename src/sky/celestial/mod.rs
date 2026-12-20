@@ -11,6 +11,7 @@
 pub mod background;
 pub mod frames;
 pub mod lights;
+pub mod textures;
 
 use bevy::{light::light_consts::lux, math::DVec3, prelude::*};
 

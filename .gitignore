@@ -10,3 +10,10 @@
 .idea/
 .DS_Store
 Thumbs.db
+
+# Texture sources and generated textures stay local (reproducible with
+# `cargo run -p fetch_textures --release` then
+# `cargo run -p compress_textures --release`). See docs/decisions/0006.
+/assets/source/
+/assets/textures/**/*.ktx2
+/assets/textures/**/*.calibration.ron

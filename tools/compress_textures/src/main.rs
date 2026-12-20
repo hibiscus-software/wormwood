@@ -13,7 +13,9 @@
 //! chain by box filtering each level from the previous one, encode each level
 //! once with the ISPC kernels, then write one KTX2 per tier from the matching
 //! tail of the chain. Normal-map jobs build the chain on the height and derive
-//! each level's normals from the height at that level.
+//! each level's normals from the height at that level. Star-bake jobs scale
+//! the Milky Way source to physical radiance and splat the Bright Star
+//! Catalogue into the base level before the chain is built.
 //!
 //! Usage (from the repo root):
 //!
@@ -31,6 +33,7 @@ mod job;
 mod ktx_file;
 mod normal;
 mod source;
+mod starfield;
 
 use std::{
     fs,
@@ -128,18 +131,26 @@ fn run_job(job: &Job, force: bool) -> Result<(), String> {
         return Ok(());
     }
 
+    let tier_missing = |tier: &Tier| !job.output_path(tier).exists();
+    // A bake's tiers and calibration come from one pass: rebuild all or none.
+    let coupled = job.star_bake.as_ref().is_some_and(|bake| {
+        !bake.calibration_output.exists() || job.tiers.iter().any(tier_missing)
+    });
+    if coupled && !force {
+        println!("  baked outputs incomplete: rebuilding the tiers and the calibration");
+    }
     let pending: Vec<&Tier> = job
         .tiers
         .iter()
         .filter(|tier| {
-            let exists = job.output_path(tier).exists();
-            if exists && !force {
+            let rebuild = force || coupled || tier_missing(tier);
+            if !rebuild {
                 println!(
                     "  {} exists, skipping (--force to rebuild)",
                     job.output_path(tier).display()
                 );
             }
-            force || !exists
+            rebuild
         })
         .collect();
     if pending.is_empty() {
@@ -164,15 +175,19 @@ fn run_job(job: &Job, force: bool) -> Result<(), String> {
             ));
         }
     }
-    let &(base_w, base_h) = sizes.iter().max().expect("pending is not empty");
+    let (base_w, base_h) = sizes.iter().copied().max().expect("a tier is pending");
 
-    let base = timed(&format!("decode + resample to {base_w}x{base_h}"), || {
-        if job.normal_map.is_some() {
-            source::load_height(&job.source, base_w, base_h)
-        } else {
-            source::load(&job.source, job.transfer, base_w, base_h)
-        }
-    })?;
+    let base = if let Some(bake) = &job.star_bake {
+        star_bake(job, bake, (src_w, src_h), (base_w, base_h))?
+    } else {
+        timed(&format!("decode + resample to {base_w}x{base_h}"), || {
+            if job.normal_map.is_some() {
+                source::load_height(&job.source, base_w, base_h)
+            } else {
+                source::load(&job.source, job.transfer, base_w, base_h)
+            }
+        })?
+    };
     let chain = timed("mip chain", || filter::mip_chain(base));
     let mut encoded: Vec<Option<Vec<u8>>> = vec![None; chain.len()];
 
@@ -214,6 +229,32 @@ fn run_job(job: &Job, force: bool) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Streams the faint layer, bakes the catalogue into it and writes the
+/// calibration file. Returns the baked base level.
+fn star_bake(
+    job: &Job,
+    bake: &starfield::StarBake,
+    source_size: (usize, usize),
+    (base_w, base_h): (usize, usize),
+) -> Result<LinearImage, String> {
+    let catalog = timed("read catalogue", || starfield::load_catalog(&bake.catalog))?;
+    let (faint, stats) = timed(&format!("stream + resample to {base_w}x{base_h}"), || {
+        source::load_hdr(&job.source, base_w, base_h)
+    })?;
+    let source = starfield::source_stats(&stats, source_size);
+    let (base, report) = timed("bake (anchor, splat, self-check)", || {
+        starfield::bake(faint, source, &catalog, bake)
+    })?;
+    starfield::print_report(&stats, &report);
+    let text = starfield::to_ron(&report)?;
+    write_atomically(&bake.calibration_output, |out| {
+        out.write_all(text.as_bytes())
+    })
+    .map_err(|e| format!("{}: {e}", bake.calibration_output.display()))?;
+    println!("  wrote {}", bake.calibration_output.display());
+    Ok(base)
 }
 
 /// Encodes one chain level. For normal-map jobs `image` is the height at

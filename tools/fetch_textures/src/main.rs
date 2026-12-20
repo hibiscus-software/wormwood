@@ -68,7 +68,8 @@ struct Entry {
 enum Source {
     PolyHaven,
     AmbientCg,
-    /// NASA public-domain file at a direct URL (astronomical imagery only).
+    /// NASA file at a direct URL, stored as-is: public-domain astronomical
+    /// imagery, and public catalogue data (e.g. the BSC5 from HEASARC).
     Nasa,
 }
 
@@ -251,15 +252,11 @@ fn nasa_downloads(entry: &Entry) -> Result<(String, Vec<Download>), String> {
         .ok_or_else(|| format!("{}: Nasa entries need a `url`", entry.id))?;
     let file_name = file_name_from_url(&url)
         .ok_or_else(|| format!("{}: cannot take a file name from {url}", entry.id))?;
-    // HEAD for the size, so a present file can be checked for completeness.
-    let size = ureq::head(&url)
-        .header("User-Agent", USER_AGENT)
-        .call()
-        .map_err(|e| format!("HEAD {url}: {e}"))?
-        .headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse().ok());
+    // Size, so a present file can be checked for completeness.
+    let size = remote_size(&url);
+    if size.is_none() {
+        eprintln!("  warning: {url}: size unknown; a present file is taken as complete");
+    }
     Ok((
         "original".into(),
         vec![Download {
@@ -270,6 +267,39 @@ fn nasa_downloads(entry: &Entry) -> Result<(String, Vec<Download>), String> {
             extract: false,
         }],
     ))
+}
+
+/// Remote file size from HEAD, or, where HEAD is refused (some NASA asset
+/// servers answer 404 to HEAD), from the `Content-Range` of a one-byte GET.
+/// Both ask for identity encoding so the CDN reports the real file size.
+fn remote_size(url: &str) -> Option<u64> {
+    let header = |response: &ureq::http::Response<ureq::Body>, name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if let Ok(response) = ureq::head(url)
+        .header("User-Agent", USER_AGENT)
+        .header("Accept-Encoding", "identity")
+        .call()
+        && let Some(size) = header(&response, "content-length").and_then(|v| v.parse().ok())
+    {
+        return Some(size);
+    }
+    let response = ureq::get(url)
+        .header("User-Agent", USER_AGENT)
+        .header("Accept-Encoding", "identity")
+        .header("Range", "bytes=0-0")
+        .call()
+        .ok()?;
+    header(&response, "content-range").and_then(|v| parse_content_range_total(&v))
+}
+
+/// Total size from a `Content-Range: bytes 0-0/1234` value.
+fn parse_content_range_total(value: &str) -> Option<u64> {
+    value.rsplit('/').next()?.trim().parse().ok()
 }
 
 /// Last path segment of a URL, without query or fragment.
@@ -314,8 +344,11 @@ fn fetch(download: &Download, dir: &Path) -> Result<(), String> {
 }
 
 fn stream_to_file(url: &str, path: &Path) -> Result<(), String> {
+    // Identity transfer: the CDN otherwise gzips large files on the fly,
+    // dropping Content-Length and Range support (bytes stay the same).
     let response = ureq::get(url)
         .header("User-Agent", USER_AGENT)
+        .header("Accept-Encoding", "identity")
         .call()
         .map_err(|e| format!("GET {url}: {e}"))?;
     let mut reader = response
@@ -384,6 +417,15 @@ mod tests {
         );
         assert_eq!(file_name_from_url("https://example.org/dir/"), None);
         assert_eq!(file_name_from_url("https://example.org/.."), None);
+    }
+
+    #[test]
+    fn content_range_totals() {
+        assert_eq!(
+            parse_content_range_total("bytes 0-0/3951844673"),
+            Some(3_951_844_673)
+        );
+        assert_eq!(parse_content_range_total("bytes 0-0/*"), None);
     }
 
     #[test]

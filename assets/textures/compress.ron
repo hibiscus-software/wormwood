@@ -16,6 +16,27 @@
 // from the height area-filtered to that resolution, with spherical texel
 // spacing (`radius` in the height map's unit). `height_scale` exaggerates
 // relief; 1.0 is true.
+//
+// `star_bake` (HDR jobs) builds a physically calibrated star map. The source
+// is the faint layer (NASA SVS 4851 Milky Way map without Hipparcos/Tycho
+// stars), area-resampled (Y-preserving) to the largest tier. Steps, in f32 on
+// that level before any mip is built:
+//   1. Faint anchor: the `percentile` of solid-angle-weighted luminance
+//      Y = 0.2126 R + 0.7152 G + 0.0722 B, measured on a copy area-resampled
+//      to `resolution_deg` per texel, is set to the V surface brightness
+//      `surface_brightness` (mag/arcsec²): L = 1.08e5 × 10^(−0.4 μ) cd/m².
+//   2. Bright layer: every Yale Bright Star Catalogue (BSC5) star with a
+//      J2000 position and V magnitude, illuminance E = 2.54e-6 × 10^(−0.4 V)
+//      lux, colour = blackbody at the Ballesteros temperature of B−V
+//      (`missing_bv` when unlisted) in linear Rec. 709 at unit luminance,
+//      splatted bilinearly as radiance E·w_i/Ω_i (Σ L·Ω = E exactly).
+//   3. Stored value = cd/m² × `store_scale`; values above 65504 (BC6H max)
+//      are clamped and reported.
+//   4. Self-check: aperture photometry of `self_check.stars` isolated BSC
+//      stars on the baked level (residuals should be ~0 mag).
+// Writes `calibration_output` (candela_per_unit = 1 / store_scale, slope 1,
+// sky integrals, anchor, source statistics, self-check). Tiers and the
+// calibration are always rebuilt together.
 (
     jobs: [
         (
@@ -48,10 +69,31 @@
         ),
         (
             name: "stars",
-            source: "assets/source/sky/starmap_2020_64k.exr",
+            // Faint layer: Milky Way without catalogue stars, 65536×32768
+            // half-float. Units are arbitrary; the anchor fixes them.
+            source: "assets/source/sky/milkyway_2020_64k.exr",
             transfer: Linear,
             output: "assets/textures/sky/stars",
             format: Bc6hUfloat,
+            star_bake: Some((
+                // HEASARC BSC5 (Hoffleit & Warren 1991), TDAT, gzipped.
+                catalog: "assets/source/sky/heasarc_bsc5p.tdat.gz",
+                calibration_output: "assets/textures/sky/stars.calibration.ron",
+                store_scale: 100.0,
+                faint_anchor: (
+                    surface_brightness: 20.5,
+                    percentile: 99.9,
+                    resolution_deg: 1.0,
+                ),
+                missing_bv: 0.6,
+                // 16384 px wide: 1.32' texels. The annulus outer radius is
+                // also the isolation radius for picking check stars.
+                self_check: (
+                    stars: 10,
+                    aperture_arcmin: 5.0,
+                    annulus_arcmin: (8.0, 15.0),
+                ),
+            )),
             tiers: [
                 (name: "low", width: 2048),
                 (name: "medium", width: 4096),

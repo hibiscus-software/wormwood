@@ -10,7 +10,9 @@ cargo run --features dev     # fast iteration build (dynamic linking)
 cargo run --release          # optimized build
 ```
 
-Requires Rust 1.97.1 or newer and Git LFS for texture assets.
+Requires Rust 1.97.1 or newer. Textures are not in the repository; build them
+locally with the two commands under "Texture pipeline" (the game runs
+without them, using procedural stand-ins).
 
 ## Controls
 
@@ -41,7 +43,8 @@ sky multipliers (moonlight, stars, drawn sun and moon size). A game day lasts 8 
 ## Textures
 
 Material textures are CC0 only (Poly Haven, ambientCG). The sky's moon and
-star maps are NASA public-domain imagery, the only exception.
+Milky Way maps are NASA public-domain imagery, the only exception; the star
+map also bakes in the Yale Bright Star Catalogue (public data, NASA HEASARC).
 
 ### Texture pipeline
 
@@ -53,7 +56,7 @@ cargo run -p compress_textures --release   # build the KTX2 tiers in assets/text
 ```
 
 `fetch_textures` stores untouched sources under `assets/source/` and skips
-files already present (the NASA sky set is about 7.7 GB). `compress_textures`
+files already present (the NASA sky set is about 7.6 GB). `compress_textures`
 writes BC7/BC6H/BC5 KTX2 files with full mip chains, one per quality tier, and
 skips outputs that exist; add `-- --job moon` to run one job or `-- --force`
 to rebuild. Jobs whose source is missing are skipped with a message.

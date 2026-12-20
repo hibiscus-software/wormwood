@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-use crate::{color::Transfer, format::Format, normal::NormalMap};
+use crate::{color::Transfer, format::Format, normal::NormalMap, starfield::StarBake};
 
 #[derive(Deserialize)]
 pub struct JobFile {
@@ -31,6 +31,12 @@ pub struct Job {
     /// from the area-filtered height at that resolution.
     #[serde(default)]
     pub normal_map: Option<NormalMap>,
+    /// When set, the source is the faint (Milky Way) layer of a calibrated
+    /// star map: it is scaled to physical radiance, catalogue stars are
+    /// splatted into the base level, and the calibration file is written.
+    /// The tiers and the calibration are always rebuilt together.
+    #[serde(default)]
+    pub star_bake: Option<StarBake>,
     /// Output path without the tier suffix: `<output>.<tier>.ktx2`.
     pub output: String,
     pub format: Format,
@@ -60,6 +66,16 @@ impl Job {
                 "job {}: height maps are `transfer: Linear`",
                 self.name
             ));
+        }
+        if let Some(bake) = &self.star_bake {
+            if self.format != Format::Bc6hUfloat || self.transfer != Transfer::Linear {
+                return Err(format!(
+                    "job {}: star_bake needs a linear HDR (Bc6hUfloat) job",
+                    self.name
+                ));
+            }
+            bake.validate()
+                .map_err(|e| format!("job {}: {e}", self.name))?;
         }
         if self.tiers.is_empty() {
             return Err(format!("job {}: no tiers", self.name));
@@ -97,6 +113,10 @@ mod tests {
         assert!(file.jobs.iter().any(|j| j.name == "stars"));
         let normal = file.jobs.iter().find(|j| j.name == "moon_normal").unwrap();
         assert_eq!(normal.normal_map.unwrap().height_scale, 1.0);
+        let stars = file.jobs.iter().find(|j| j.name == "stars").unwrap();
+        let bake = stars.star_bake.as_ref().unwrap();
+        assert_eq!(bake.store_scale, 100.0);
+        assert_eq!(bake.faint_anchor.surface_brightness, 20.5);
         for job in &file.jobs {
             job.validate().unwrap();
         }
