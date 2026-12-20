@@ -183,8 +183,12 @@ mod tests {
 
     #[test]
     fn noon_altitude_matches_geometry() {
-        // Solar noon altitude = 90° - latitude + declination.
-        let clock = WorldClock::from_settings(&Settings::default().time);
+        // Solar noon altitude = 90° - latitude + declination, at Kyiv on
+        // the June solstice.
+        let mut time = Settings::default().time;
+        time.latitude_deg = 50.45;
+        time.start_day_of_year = 172;
+        let clock = WorldClock::from_settings(&time);
         let mut best: f32 = -1.0;
         let mut probe = clock.clone();
         for _ in 0..(24 * 60) {

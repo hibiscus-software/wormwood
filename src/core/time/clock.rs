@@ -109,6 +109,16 @@ mod tests {
     }
 
     #[test]
+    fn default_place_and_date() {
+        // docs/art-direction.md: Polesia, about 51° N, 15 October, 09:00.
+        let clock = WorldClock::from_settings(&TimeSettings::default());
+        let local = clock.local();
+        assert_eq!(clock.latitude_deg, 51.0);
+        assert_eq!((local.month, local.day), (10, 15));
+        assert_eq!((local.hour(), local.minute()), (9, 0));
+    }
+
+    #[test]
     fn default_day_length() {
         let clock = WorldClock::from_settings(&TimeSettings::default());
         assert!((clock.real_day_length_hours() - 8.0).abs() < 1e-9);

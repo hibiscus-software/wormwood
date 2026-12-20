@@ -30,6 +30,9 @@ pub struct Settings {
     pub sky: SkySettings,
 }
 
+/// 15 October in a common year (2026).
+const DAY_OF_YEAR_15_OCTOBER: u32 = 288;
+
 /// Where and when the world is, and how fast time runs.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -51,14 +54,15 @@ pub struct TimeSettings {
 
 impl Default for TimeSettings {
     fn default() -> Self {
-        // Central Ukraine (Kyiv), summer time, the June solstice.
+        // Polesia lowlands, northern Ukraine (docs/art-direction.md), on
+        // 15 October, still on summer time (UTC+3 until late October).
         Self {
             day_length_hours: 8.0,
-            latitude_deg: 50.45,
-            longitude_deg: 30.52,
+            latitude_deg: 51.0,
+            longitude_deg: 30.1,
             utc_offset_hours: 3.0,
             start_year: 2026,
-            start_day_of_year: 172,
+            start_day_of_year: DAY_OF_YEAR_15_OCTOBER,
             start_hour: 9.0,
         }
     }
