@@ -43,10 +43,10 @@
         haze_height_m: 100.0,
     ),
     grading: (
-        // Saturation before the tone curve and contrast around mid-grey
-        // (1.0 is unchanged).
+        // Saturation and contrast before the tone curve (1.0 is unchanged).
+        // Contrast pivots at 0.5 in scene light: below 1.0 it lifts black.
         saturation: 0.9,
-        contrast: 0.97,
+        contrast: 1.0,
         // White balance: CIE x shift, negative is cooler (0.0 is D65).
         temperature: -0.005,
         // Film grain and lens vignette, each with an off switch.

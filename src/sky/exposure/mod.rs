@@ -57,7 +57,7 @@ const METER_CALIBRATION: f32 = 250.0;
 /// the scene to mid-grey...
 const COMPENSATION_START_LUX: f32 = 100.0;
 /// ...but only follows this fraction of each further stop of darkening.
-const COMPENSATION_STRENGTH: f32 = 0.45;
+const COMPENSATION_STRENGTH: f32 = 0.4;
 /// Never expose brighter than this.
 const MIN_EV100: f32 = -4.5;
 

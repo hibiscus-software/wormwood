@@ -142,7 +142,8 @@ pub struct GradingSettings {
     /// White balance: shift of the CIE x chromaticity, negative is cooler
     /// (0 is D65).
     pub temperature: f32,
-    /// Contrast around mid-grey (1 is unchanged, lower is softer).
+    /// Contrast before the tone curve (1 is unchanged). Bevy pivots it at
+    /// 0.5 in scene light, so below 1 it also lifts black.
     pub contrast: f32,
     pub film_grain: bool,
     /// Standard deviation of the grain in display-encoded mid-grey (0.0 to
@@ -158,7 +159,7 @@ impl Default for GradingSettings {
         Self {
             saturation: 0.9,
             temperature: -0.005,
-            contrast: 0.97,
+            contrast: 1.0,
             film_grain: true,
             grain_strength: 0.006,
             vignette: true,

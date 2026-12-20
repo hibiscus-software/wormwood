@@ -27,10 +27,9 @@ use crate::{
 pub use grain::FilmGrain;
 
 /// Mesopic vision at night: the eye loses colour as the rods take over.
-/// Saturation multiplier at full mesopic.
+/// Saturation multiplier at full mesopic. There is no blue shift: rods see
+/// no hue, and a blue night is a film convention (docs/art-direction.md).
 const MESOPIC_SATURATION: f32 = 0.45;
-/// White balance shift at full mesopic (CIE x; negative is cooler).
-const MESOPIC_TEMPERATURE: f32 = -0.15;
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(Update, apply_grading.after(SkySystems::Apply));
@@ -40,7 +39,7 @@ pub(super) fn build(app: &mut App) {
 /// The camera's grading for the settings at a mesopic level (0 day, 1 night).
 fn color_grading(settings: &GradingSettings, night: f32) -> ColorGrading {
     let mut grading = ColorGrading::default();
-    grading.global.temperature = settings.temperature + MESOPIC_TEMPERATURE * night;
+    grading.global.temperature = settings.temperature;
     grading.global.post_saturation = 1.0 + (MESOPIC_SATURATION - 1.0) * night;
     for section in [
         &mut grading.shadows,
