@@ -55,14 +55,19 @@ fn spawn_sun(mut commands: Commands) {
     ));
 }
 
+/// The sun light's illuminance above the atmosphere. Below the horizon only
+/// the atmosphere sees the sun; this corrects its over-bright twilight (see
+/// `atmosphere::twilight`).
+pub(super) fn illuminance(state: &SkyState) -> f32 {
+    state.sun_illuminance * twilight::correction(state.sun_altitude)
+}
+
 fn follow_ephemeris(
     state: Res<SkyState>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform, &mut SunDisk), With<Sun>>,
 ) {
     for (mut light, mut transform, mut disk) in &mut suns {
-        // Below the horizon only the atmosphere sees the sun; correct its
-        // over-bright twilight (see `atmosphere::twilight`).
-        light.illuminance = state.sun_illuminance * twilight::correction(state.sun_altitude);
+        light.illuminance = illuminance(&state);
         disk.angular_size = 2.0 * state.sun_angular_radius;
         lights::set_shadows(&mut light, state.sun_altitude > SHADOW_HANDOVER_ALTITUDE);
         lights::aim(&mut transform, state.sun_direction);

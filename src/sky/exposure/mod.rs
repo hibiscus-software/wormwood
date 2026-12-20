@@ -72,7 +72,7 @@ pub(super) fn build(app: &mut App) {
 
 /// Ground illuminance from a body at `altitude` (radians) relative to its
 /// brightness above the atmosphere, from the clear-sky table.
-fn clear_sky_fraction(altitude: f32) -> f32 {
+pub(super) fn clear_sky_fraction(altitude: f32) -> f32 {
     let degrees = altitude.to_degrees();
     let (first, last) = (CLEAR_SKY[0], CLEAR_SKY[CLEAR_SKY.len() - 1]);
     let log_lux = if degrees <= first.0 {

@@ -65,19 +65,22 @@ fn spawn_moon(mut commands: Commands) {
     ));
 }
 
+/// The moon light's illuminance: the photometric value, faded in as the sun
+/// sets and corrected for the atmosphere's twilight like the sun's.
+pub(super) fn illuminance(state: &SkyState, multiplier: f32) -> f32 {
+    let (fade_start, fade_end) = FADE_BAND;
+    let night = ((fade_start - state.sun_altitude) / (fade_start - fade_end)).clamp(0.0, 1.0);
+    let night = night * night * (3.0 - 2.0 * night);
+    state.moon_illuminance * multiplier.max(0.0) * night * twilight::correction(state.moon_altitude)
+}
+
 fn follow_ephemeris(
     state: Res<SkyState>,
     settings: Res<Settings>,
     mut moons: Query<(&mut DirectionalLight, &mut Transform, &mut SunDisk), With<Moon>>,
 ) {
-    let (fade_start, fade_end) = FADE_BAND;
-    let night = ((fade_start - state.sun_altitude) / (fade_start - fade_end)).clamp(0.0, 1.0);
-    let night = night * night * (3.0 - 2.0 * night);
     for (mut light, mut transform, mut disk) in &mut moons {
-        light.illuminance = state.moon_illuminance
-            * settings.sky.moonlight_multiplier.max(0.0)
-            * night
-            * twilight::correction(state.moon_altitude);
+        light.illuminance = illuminance(&state, settings.sky.moonlight_multiplier);
         disk.angular_size = 2.0 * state.moon_angular_radius;
         // Only one shadow-casting light: the moon takes over once the sun
         // has set, and only while it is up itself.

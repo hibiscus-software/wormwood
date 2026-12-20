@@ -4,23 +4,25 @@
  * root directory of this project.
  */
 
-//! Twilight correction for the engine atmosphere.
+//! Low-sun and twilight correction for the engine atmosphere.
 //!
-//! Bevy's sky (Hillaire 2020) matches reality by day (measured ground
-//! illuminance at 60° sun: 0.99 × the clear-sky table) but is far too bright
-//! once the sun has set: its multiple-scattering term spreads light from the
-//! still-sunlit upper atmosphere as if it were unshadowed, so the ground and
-//! sky come out 7× too bright at −2°, 17× at −6° and up to 50× at −12°.
+//! Bevy's sky (Hillaire 2020) matches reality with the sun high (measured
+//! ground illuminance 0.96–1.03 × the clear-sky table from 30° up) but is too
+//! bright with the sun low and far too bright once it has set: its
+//! multiple-scattering term spreads light from the still-sunlit upper
+//! atmosphere as if it were unshadowed. Measured: 1.5× at 10°, 2.5× at the
+//! horizon, 7× at −2°, 17× at −6° and up to 50× at −12°.
 //!
-//! Below the horizon a light no longer reaches the ground directly, so its
-//! illuminance only feeds the atmosphere. Scaling it by the measured
-//! `table / rendered` ratio brings twilight back to real levels without
-//! touching anything the sun lights directly. Measured with
-//! `WORMWOOD_CAPTURE` on a grey ground (albedo 0.18, E = π L / ρ), tone
-//! mapping off, moon and stars off; see docs/decisions/0005-sky.md.
+//! The fix scales a sun or moon light's illuminance by the measured
+//! `table / rendered` ratio, so sky and ground come out at real levels
+//! together (below the horizon the light only feeds the atmosphere; above it,
+//! direct and sky light scale alike). Measured with `WORMWOOD_CAPTURE` on a
+//! grey ground (albedo 0.18, E = π L / ρ), tone mapping off, moon and stars
+//! off; above the horizon as the geometric mean of morning and evening, which
+//! cancels the slope of the patch. See docs/decisions/0005-sky.md.
 
 /// (altitude in degrees, illuminance factor), measured.
-const CORRECTION: [(f32, f32); 10] = [
+const CORRECTION: [(f32, f32); 15] = [
     (-15.8, 0.045),
     (-14.0, 0.048),
     (-12.0, 0.020),
@@ -29,12 +31,17 @@ const CORRECTION: [(f32, f32); 10] = [
     (-6.0, 0.060),
     (-4.0, 0.076),
     (-2.0, 0.140),
-    (-1.0, 0.374),
-    (0.0, 1.0),
+    (0.0, 0.402),
+    (2.0, 0.460),
+    (5.0, 0.562),
+    (10.0, 0.684),
+    (15.0, 0.814),
+    (20.0, 0.874),
+    (30.0, 1.0),
 ];
 
-/// Factor on a sun or moon light's illuminance at `altitude` (radians).
-/// 1 above the horizon; interpolated in log space below it.
+/// Factor on a sun or moon light's illuminance at `altitude` (radians):
+/// interpolated in log space, 1 from 30° up.
 pub fn correction(altitude: f32) -> f32 {
     let degrees = altitude.to_degrees();
     let (first, last) = (CORRECTION[0], CORRECTION[CORRECTION.len() - 1]);
@@ -55,11 +62,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn identity_above_horizon_and_continuous_below() {
-        assert_eq!(correction(0.5), 1.0);
-        assert_eq!(correction(0.0), 1.0);
-        let mut previous = correction(0.0);
-        let mut degrees = 0.0f32;
+    fn identity_by_day_and_continuous_below() {
+        assert_eq!(correction(30f32.to_radians()), 1.0);
+        assert_eq!(correction(90f32.to_radians()), 1.0);
+        let mut previous = correction(30f32.to_radians());
+        let mut degrees = 30.0f32;
         while degrees > -30.0 {
             degrees -= 0.01;
             let k = correction(degrees.to_radians());

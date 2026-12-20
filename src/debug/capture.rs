@@ -15,12 +15,20 @@
 //! the clock, so screenshots show an exact hour. Player input is ignored
 //! during a capture; `WORMWOOD_CAPTURE_VIEW=<azimuth>,<pitch>` (degrees,
 //! azimuth clockwise from north) fixes the view direction.
+//!
+//! The summary also gives GPU time per frame from render-pass timestamp
+//! queries, which unlike wall-clock frame time is immune to the compositor
+//! pacing an unfocused window, plus the most expensive passes.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use bevy::{
+    diagnostic::DiagnosticsStore,
     prelude::*,
-    render::view::screenshot::{Screenshot, save_to_disk},
+    render::{
+        diagnostic::RenderDiagnosticsPlugin,
+        view::screenshot::{Screenshot, save_to_disk},
+    },
 };
 
 use super::overlay::DebugOverlay;
@@ -47,7 +55,14 @@ struct CaptureRun {
     view: Option<(f32, f32)>,
     frame: usize,
     samples_ms: Vec<f64>,
+    /// GPU milliseconds per frame, summed over top-level render passes.
+    gpu_samples_ms: Vec<f64>,
+    /// Summed GPU milliseconds per top-level pass over the measured frames.
+    gpu_passes_ms: BTreeMap<String, f64>,
 }
+
+/// Passes listed by name in the summary.
+const LISTED_PASSES: usize = 8;
 
 pub(super) fn build(app: &mut App) {
     let Some(path) = std::env::var_os(ENV_VAR) else {
@@ -70,20 +85,23 @@ pub(super) fn build(app: &mut App) {
             _ => panic!("{VIEW_ENV_VAR} must be <azimuth>,<pitch>, got {view:?}"),
         }
     });
-    app.insert_resource(CaptureRun {
-        path: path.into(),
-        time_of_day,
-        view,
-        frame: 0,
-        samples_ms: Vec::with_capacity(MEASURED_FRAMES),
-    })
-    .add_systems(
-        PreUpdate,
-        hold_input
-            .after(InputActionSystems)
-            .before(TimeSystems::Advance),
-    )
-    .add_systems(Last, run_capture);
+    app.add_plugins(RenderDiagnosticsPlugin)
+        .insert_resource(CaptureRun {
+            path: path.into(),
+            time_of_day,
+            view,
+            frame: 0,
+            samples_ms: Vec::with_capacity(MEASURED_FRAMES),
+            gpu_samples_ms: Vec::with_capacity(MEASURED_FRAMES),
+            gpu_passes_ms: BTreeMap::new(),
+        })
+        .add_systems(
+            PreUpdate,
+            hold_input
+                .after(InputActionSystems)
+                .before(TimeSystems::Advance),
+        )
+        .add_systems(Last, run_capture);
 }
 
 /// Keeps stray mouse and keyboard input out of the capture.
@@ -103,6 +121,7 @@ fn run_capture(
     mut exit: MessageWriter<AppExit>,
     mut overlay: Query<&mut Visibility, With<DebugOverlay>>,
     mut clock: ResMut<WorldClock>,
+    diagnostics: Res<DiagnosticsStore>,
 ) {
     run.frame += 1;
     let frame = run.frame;
@@ -117,6 +136,19 @@ fn run_capture(
     }
     if frame > WARMUP_FRAMES && frame <= WARMUP_FRAMES + MEASURED_FRAMES {
         run.samples_ms.push(time.delta_secs_f64() * 1000.0);
+        // Top-level passes only (`render/<pass>/elapsed_gpu`): nested spans
+        // are already inside their parent's time.
+        let mut total = 0.0;
+        for diagnostic in diagnostics.iter() {
+            let components: Vec<&str> = diagnostic.path().components().collect();
+            if let (["render", pass, "elapsed_gpu"], Some(value)) =
+                (components.as_slice(), diagnostic.value())
+            {
+                total += value;
+                *run.gpu_passes_ms.entry((*pass).to_owned()).or_default() += value;
+            }
+        }
+        run.gpu_samples_ms.push(total);
     }
     if frame == WARMUP_FRAMES + MEASURED_FRAMES {
         let mut sorted = run.samples_ms.clone();
@@ -132,6 +164,20 @@ fn run_capture(
             percentile(0.99),
             sorted[sorted.len() - 1],
         );
+        let frames = run.gpu_samples_ms.len() as f64;
+        let gpu_mean = run.gpu_samples_ms.iter().sum::<f64>() / frames;
+        let mut passes: Vec<(&String, f64)> = run
+            .gpu_passes_ms
+            .iter()
+            .map(|(pass, ms)| (pass, ms / frames))
+            .collect();
+        passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let listed: Vec<String> = passes
+            .iter()
+            .take(LISTED_PASSES)
+            .map(|(pass, ms)| format!("{pass} {ms:.3}"))
+            .collect();
+        info!("capture gpu: mean {gpu_mean:.3} ms; {}", listed.join(", "));
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(run.path.clone()));
