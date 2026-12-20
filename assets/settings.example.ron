@@ -27,5 +27,7 @@
         // Drawn sun size relative to the true 0.53 degrees (1.0 to 8.0).
         // Total light is unchanged; lighting always uses the true size.
         sun_disc_scale: 3.0,
+        // Drawn moon size relative to the true 0.5 degrees (1.0 to 8.0).
+        moon_disc_scale: 3.0,
     ),
 )

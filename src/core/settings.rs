@@ -77,6 +77,9 @@ pub struct SkySettings {
     /// larger through glare. Total light is unchanged (the disc dims as it
     /// grows); lighting and shadow softness always use the true size.
     pub sun_disc_scale: f32,
+    /// Drawn size of the moon disc relative to its true 0.5°. Surface
+    /// brightness is kept, so the moon shows more detail as it grows.
+    pub moon_disc_scale: f32,
 }
 
 impl Default for SkySettings {
@@ -85,6 +88,7 @@ impl Default for SkySettings {
             moonlight_multiplier: 1.0,
             star_brightness: 1.0,
             sun_disc_scale: 3.0,
+            moon_disc_scale: 3.0,
         }
     }
 }

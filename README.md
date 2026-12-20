@@ -36,16 +36,27 @@ Requires Rust 1.97.1 or newer and Git LFS for texture assets.
 Copy `assets/settings.example.ron` to `assets/settings.ron` to override the
 graphics quality tier (Low, Medium, High, Ultra), mouse sensitivity, field of
 view, vsync, the world clock (day length, latitude, longitude, start date) and
-sky multipliers (moonlight, stars, drawn sun size). A game day lasts 8 real hours by default.
+sky multipliers (moonlight, stars, drawn sun and moon size). A game day lasts 8 real hours by default.
 
 ## Textures
 
-Texture sources are CC0 only (Poly Haven, ambientCG). To fetch the source set
-listed in `assets/textures/manifest.ron`:
+Material textures are CC0 only (Poly Haven, ambientCG). The sky's moon and
+star maps are NASA public-domain imagery, the only exception.
+
+### Texture pipeline
+
+Two commands, run from the repo root:
 
 ```sh
-cargo run -p fetch_textures --release
+cargo run -p fetch_textures --release      # download the sources in assets/textures/manifest.ron
+cargo run -p compress_textures --release   # build the KTX2 tiers in assets/textures/compress.ron
 ```
+
+`fetch_textures` stores untouched sources under `assets/source/` and skips
+files already present (the NASA sky set is about 7.7 GB). `compress_textures`
+writes BC7/BC6H/BC5 KTX2 files with full mip chains, one per quality tier, and
+skips outputs that exist; add `-- --job moon` to run one job or `-- --force`
+to rebuild. Jobs whose source is missing are skipped with a message.
 
 See `assets/textures/CREDITS.md` for attribution.
 

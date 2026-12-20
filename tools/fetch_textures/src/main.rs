@@ -4,12 +4,19 @@
  * root directory of this project.
  */
 
-//! Downloads the CC0 texture set listed in `assets/textures/manifest.ron`.
+//! Downloads the texture set listed in `assets/textures/manifest.ron`.
 //!
-//! Sources are Poly Haven and ambientCG only. For each entry the highest
-//! resolution the source offers is taken (unless the manifest pins one), and
-//! the full PBR set is stored untouched under `assets/source/<category>/<id>/`.
-//! Already-downloaded files are skipped.
+//! Material sources are Poly Haven and ambientCG (CC0) only. For each entry
+//! the highest resolution the source offers is taken (unless the manifest pins
+//! one), and the full PBR set is stored untouched under
+//! `assets/source/<category>/<id>/`.
+//!
+//! The one exception is astronomical imagery (moon, star map), which neither
+//! site carries: `Nasa` entries name a NASA public-domain file by direct URL
+//! and store it untouched as `assets/source/<category>/<file name>`.
+//!
+//! Already-downloaded files are skipped. Downloads stream to a `.part` file
+//! that is renamed into place once complete.
 //!
 //! Usage (from the repo root):
 //!
@@ -52,12 +59,17 @@ struct Entry {
     /// Pin a resolution such as `"8k"`. `None` takes the largest offered.
     #[serde(default)]
     resolution: Option<String>,
+    /// Direct download URL (`Nasa` entries only).
+    #[serde(default)]
+    url: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Copy)]
 enum Source {
     PolyHaven,
     AmbientCg,
+    /// NASA public-domain file at a direct URL (astronomical imagery only).
+    Nasa,
 }
 
 /// One file to download.
@@ -92,10 +104,16 @@ fn run(list_only: bool) -> Result<(), String> {
     }
 
     for entry in &manifest.textures {
-        let dir = Path::new(SOURCE_DIR).join(&entry.category).join(&entry.id);
+        let category_dir = Path::new(SOURCE_DIR).join(&entry.category);
+        let dir = match entry.source {
+            // A single file: no per-asset folder.
+            Source::Nasa => category_dir,
+            Source::PolyHaven | Source::AmbientCg => category_dir.join(&entry.id),
+        };
         let (resolution, downloads) = match entry.source {
             Source::PolyHaven => polyhaven_downloads(entry)?,
             Source::AmbientCg => ambientcg_downloads(entry)?,
+            Source::Nasa => nasa_downloads(entry)?,
         };
         println!(
             "{} [{}] {} -> {}",
@@ -122,6 +140,7 @@ fn source_name(source: Source) -> &'static str {
     match source {
         Source::PolyHaven => "Poly Haven",
         Source::AmbientCg => "ambientCG",
+        Source::Nasa => "NASA",
     }
 }
 
@@ -225,6 +244,42 @@ fn ambientcg_downloads(entry: &Entry) -> Result<(String, Vec<Download>), String>
     ))
 }
 
+fn nasa_downloads(entry: &Entry) -> Result<(String, Vec<Download>), String> {
+    let url = entry
+        .url
+        .clone()
+        .ok_or_else(|| format!("{}: Nasa entries need a `url`", entry.id))?;
+    let file_name = file_name_from_url(&url)
+        .ok_or_else(|| format!("{}: cannot take a file name from {url}", entry.id))?;
+    // HEAD for the size, so a present file can be checked for completeness.
+    let size = ureq::head(&url)
+        .header("User-Agent", USER_AGENT)
+        .call()
+        .map_err(|e| format!("HEAD {url}: {e}"))?
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok());
+    Ok((
+        "original".into(),
+        vec![Download {
+            url,
+            file_name,
+            size,
+            md5: None,
+            extract: false,
+        }],
+    ))
+}
+
+/// Last path segment of a URL, without query or fragment.
+fn file_name_from_url(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next()?;
+    let name = path.rsplit('/').next()?;
+    let valid = !name.is_empty() && !name.contains(['\\', ':']) && name != "." && name != "..";
+    valid.then(|| name.to_string())
+}
+
 fn fetch(download: &Download, dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let target = dir.join(&download.file_name);
@@ -311,4 +366,39 @@ fn is_complete(path: &Path, download: &Download) -> Result<bool, String> {
         .map(|b| format!("{b:02x}"))
         .collect();
     Ok(&digest == expected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_from_urls() {
+        assert_eq!(
+            file_name_from_url("https://example.org/a/b/ldem_64.tif").as_deref(),
+            Some("ldem_64.tif")
+        );
+        assert_eq!(
+            file_name_from_url("https://example.org/x.exr?download=1").as_deref(),
+            Some("x.exr")
+        );
+        assert_eq!(file_name_from_url("https://example.org/dir/"), None);
+        assert_eq!(file_name_from_url("https://example.org/.."), None);
+    }
+
+    #[test]
+    fn repo_manifest_parses() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/textures/manifest.ron"
+        );
+        let manifest: Manifest = ron::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        for entry in &manifest.textures {
+            if matches!(entry.source, Source::Nasa) {
+                let url = entry.url.as_deref().expect("Nasa entries have a url");
+                assert!(url.starts_with("https://"));
+                assert!(file_name_from_url(url).is_some());
+            }
+        }
+    }
 }

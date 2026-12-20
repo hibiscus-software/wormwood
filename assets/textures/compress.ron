@@ -1,0 +1,63 @@
+// Jobs run by `cargo run -p compress_textures --release`.
+//
+// Each job reads an untouched source from `assets/source/` and writes one
+// KTX2 per quality tier to `<output>.<tier>.ktx2`, with a full mip chain.
+// Tiers give the width; the height follows the source's aspect ratio.
+// Filtering is area (box) in linear light; `transfer` says how the source's
+// samples are encoded (EXR is always `Linear`).
+//
+// Formats: `Bc7Srgb` (VK_FORMAT_BC7_SRGB_BLOCK, colour),
+//          `Bc6hUfloat` (VK_FORMAT_BC6H_UFLOAT_BLOCK, HDR),
+//          `Bc5Unorm` (VK_FORMAT_BC5_UNORM_BLOCK, normal maps).
+//
+// `normal_map` jobs read a float height map and store tangent-space normals
+// in the local (east, north, up) frame: R = 0.5 + 0.5·east, G = 0.5 +
+// 0.5·north, up reconstructed in the shader. Every tier and mip is computed
+// from the height area-filtered to that resolution, with spherical texel
+// spacing (`radius` in the height map's unit). `height_scale` exaggerates
+// relief; 1.0 is true.
+(
+    jobs: [
+        (
+            name: "moon",
+            source: "assets/source/sky/lroc_color_16bit_srgb.tif",
+            transfer: Srgb,
+            output: "assets/textures/sky/moon_albedo",
+            format: Bc7Srgb,
+            tiers: [
+                (name: "low", width: 1024),
+                (name: "medium", width: 2048),
+                (name: "high", width: 4096),
+                (name: "ultra", width: 16384),
+            ],
+        ),
+        (
+            name: "moon_normal",
+            // LOLA LDEM, 64 px/deg, float32 km relative to 1737.4 km.
+            source: "assets/source/sky/ldem_64.tif",
+            transfer: Linear,
+            normal_map: Some((radius: 1737.4, height_scale: 1.0)),
+            output: "assets/textures/sky/moon_normal",
+            format: Bc5Unorm,
+            tiers: [
+                (name: "low", width: 1024),
+                (name: "medium", width: 2048),
+                (name: "high", width: 4096),
+                (name: "ultra", width: 16384),
+            ],
+        ),
+        (
+            name: "stars",
+            source: "assets/source/sky/starmap_2020_64k.exr",
+            transfer: Linear,
+            output: "assets/textures/sky/stars",
+            format: Bc6hUfloat,
+            tiers: [
+                (name: "low", width: 2048),
+                (name: "medium", width: 4096),
+                (name: "high", width: 8192),
+                (name: "ultra", width: 16384),
+            ],
+        ),
+    ],
+)

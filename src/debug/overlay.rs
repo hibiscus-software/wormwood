@@ -17,6 +17,7 @@ use crate::{
     core::{GraphicsQuality, time::WorldClock},
     input::Actions,
     render::MainCamera,
+    sky::SkyState,
 };
 
 #[derive(Component, Debug)]
@@ -63,6 +64,7 @@ fn update_overlay(
     diagnostics: Res<DiagnosticsStore>,
     quality: Res<GraphicsQuality>,
     clock: Res<WorldClock>,
+    sky: Res<SkyState>,
     overlay: Single<(&Visibility, &Children), With<DebugOverlay>>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut texts: Query<&mut Text>,
@@ -107,6 +109,13 @@ fn update_overlay(
         local.minute(),
         clock.utc_offset_hours,
         local.day_of_year()
+    );
+    let _ = writeln!(
+        out,
+        "Sky        sun alt {:+.1}  moon alt {:+.1} ({:.0}% lit)",
+        sky.sun_altitude.to_degrees(),
+        sky.moon_altitude.to_degrees(),
+        sky.moon_illuminated_fraction * 100.0
     );
     let _ = write!(
         out,

@@ -1,0 +1,157 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! PNG / JPEG / TIFF through the `image` crate. These are decoded whole (the
+//! 27360 × 13680 16-bit moon TIFF is ~2.2 GB), so `image`'s default 512 MiB
+//! allocation limit is lifted.
+
+use std::path::Path;
+
+use image::{DynamicImage, ImageReader};
+use rayon::prelude::*;
+
+use super::Progress;
+use crate::{
+    color::{self, Transfer},
+    filter::{AreaResampler, LinearImage},
+};
+
+/// Source rows converted and pushed per batch.
+const BATCH_ROWS: usize = 64;
+
+fn reader(path: &Path) -> Result<ImageReader<std::io::BufReader<std::fs::File>>, String> {
+    let mut reader = ImageReader::open(path)
+        .and_then(ImageReader::with_guessed_format)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    reader.no_limits();
+    Ok(reader)
+}
+
+pub fn dimensions(path: &Path) -> Result<(usize, usize), String> {
+    let (w, h) = reader(path)?
+        .into_dimensions()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((w as usize, h as usize))
+}
+
+pub fn load(
+    path: &Path,
+    transfer: Transfer,
+    width: usize,
+    height: usize,
+) -> Result<LinearImage, String> {
+    println!("    decoding {}", path.display());
+    let image = reader(path)?
+        .decode()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let (src_w, src_h) = (image.width() as usize, image.height() as usize);
+    println!("    decoded {src_w}x{src_h} {:?}", image.color());
+    let mut resampler = AreaResampler::new(src_w, src_h, width, height, 3);
+
+    match &image {
+        DynamicImage::ImageRgb16(buffer) => {
+            let table = color::decode_table_u16(transfer);
+            push(&mut resampler, buffer.as_raw(), src_w, src_h, 3, |v| {
+                table[usize::from(v)]
+            });
+        }
+        DynamicImage::ImageRgba16(buffer) => {
+            let table = color::decode_table_u16(transfer);
+            push(&mut resampler, buffer.as_raw(), src_w, src_h, 4, |v| {
+                table[usize::from(v)]
+            });
+        }
+        DynamicImage::ImageRgb8(buffer) => {
+            let table = color::decode_table_u8(transfer);
+            push(&mut resampler, buffer.as_raw(), src_w, src_h, 3, |v| {
+                table[usize::from(v)]
+            });
+        }
+        DynamicImage::ImageRgba8(buffer) => {
+            let table = color::decode_table_u8(transfer);
+            push(&mut resampler, buffer.as_raw(), src_w, src_h, 4, |v| {
+                table[usize::from(v)]
+            });
+        }
+        other => {
+            let converted = other.to_rgb32f();
+            let decode = |v: f32| match transfer {
+                Transfer::Srgb => color::srgb_to_linear(v),
+                Transfer::Linear => v,
+            };
+            push(&mut resampler, converted.as_raw(), src_w, src_h, 3, decode);
+        }
+    }
+    drop(image);
+    resampler.finish()
+}
+
+/// Converts interleaved samples (`channels` per pixel, alpha ignored) to
+/// linear RGB rows in parallel and feeds them to the resampler.
+fn push<T: Copy + Sync>(
+    resampler: &mut AreaResampler,
+    samples: &[T],
+    width: usize,
+    height: usize,
+    channels: usize,
+    decode: impl Fn(T) -> f32 + Sync,
+) {
+    let mut progress = Progress::new(height);
+    let mut rows = vec![0.0f32; BATCH_ROWS * width * 3];
+    for first in (0..height).step_by(BATCH_ROWS) {
+        let count = BATCH_ROWS.min(height - first);
+        let rows = &mut rows[..count * width * 3];
+        let src = &samples[first * width * channels..(first + count) * width * channels];
+        rows.par_chunks_mut(width * 3)
+            .zip(src.par_chunks(width * channels))
+            .for_each(|(dst, src)| {
+                for (d, s) in dst
+                    .as_chunks_mut::<3>()
+                    .0
+                    .iter_mut()
+                    .zip(src.chunks_exact(channels))
+                {
+                    d[0] = decode(s[0]);
+                    d[1] = decode(s[1]);
+                    d[2] = decode(s[2]);
+                }
+            });
+        resampler.push_rows(first, rows);
+        progress.advance(count);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn png_16_bit_srgb_is_decoded_to_linear_and_resampled() {
+        let dir = std::env::temp_dir().join("compress_textures_raster_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("grey.png");
+        // 8×4 image, sRGB code 0.5 everywhere except one white pixel per 2×2.
+        let mut img = image::ImageBuffer::<image::Rgb<u16>, Vec<u16>>::new(8, 4);
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            let v = if x % 2 == 0 && y % 2 == 0 {
+                65535
+            } else {
+                32768
+            };
+            *p = image::Rgb([v, v, v]);
+        }
+        img.save(&path).unwrap();
+
+        assert_eq!(dimensions(&path).unwrap(), (8, 4));
+        let out = load(&path, Transfer::Srgb, 4, 2).unwrap();
+        let grey = color::srgb_to_linear(32768.0 / 65535.0);
+        let expected = (1.0 + 3.0 * grey) / 4.0;
+        for v in &out.data {
+            assert!((v - expected).abs() < 1e-5, "{v} vs {expected}");
+        }
+        std::fs::remove_file(&path).ok();
+    }
+}

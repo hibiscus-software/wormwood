@@ -25,8 +25,8 @@ use crate::core::Settings;
 
 const SHADER: &str = "shaders/sky/celestial.wesl";
 
-/// Bounds for the `sun_disc_scale` setting.
-const SUN_DISC_SCALE_RANGE: (f32, f32) = (1.0, 8.0);
+/// Bounds for the `sun_disc_scale` and `moon_disc_scale` settings.
+const DISC_SCALE_RANGE: (f32, f32) = (1.0, 8.0);
 
 /// Uniform block shared with `celestial.wesl`. Field order matters.
 #[derive(ShaderType, Clone, Copy, Debug, Default)]
@@ -40,16 +40,16 @@ pub struct SkyParams {
     pub moon_angular_radius: f32,
     /// Lunar north, perpendicular to `moon_direction`.
     pub moon_north: Vec3,
-    /// Scale from albedo × sunlight to radiance, see `moon` module.
+    /// Sunlit radiance = scale × albedo × Lommel–Seeliger factor.
     pub moon_radiance_scale: f32,
     /// Rotation from world to equatorial coordinates.
     pub equatorial_from_world: Mat3,
     /// Solar illuminance above the atmosphere, lux.
     pub sun_illuminance: f32,
-    /// Earthshine illuminance on the moon's night side relative to sunlight.
+    /// Night-side radiance per unit albedo (earthshine).
     pub earthshine: f32,
     pub star_brightness: f32,
-    /// Bit 0: moon albedo texture present. Bit 1: star map present.
+    /// Bit 1: star map present (bit 0 reserved).
     pub flags: u32,
 }
 
@@ -63,6 +63,10 @@ pub struct SkyMaterial {
     #[texture(3)]
     #[sampler(4)]
     pub stars: Option<Handle<Image>>,
+    /// Tangent-space lunar normals: R east, G north, as 0.5 + 0.5 n.
+    #[texture(5)]
+    #[sampler(6)]
+    pub moon_normal: Option<Handle<Image>>,
 }
 
 impl Material for SkyMaterial {
@@ -112,6 +116,7 @@ fn spawn_background(
         params: SkyParams::default(),
         moon_albedo: None,
         stars: None,
+        moon_normal: None,
     });
     commands.insert_resource(SkyMaterialHandle(material.clone()));
     // Vertices are used as directions only, so the mesh's size and position
@@ -139,11 +144,19 @@ pub(super) fn update_params(
     };
     let params = &mut material.params;
     params.sun_direction = state.sun_direction;
-    let (min_scale, max_scale) = SUN_DISC_SCALE_RANGE;
-    let disc_scale = settings.sky.sun_disc_scale.clamp(min_scale, max_scale);
-    // The shader spreads the illuminance over the drawn disc, so a larger
-    // disc gets a lower radiance and the same total light.
-    params.sun_angular_radius = state.sun_angular_radius * disc_scale;
+    let (min_scale, max_scale) = DISC_SCALE_RANGE;
+    // The shader spreads the sun's illuminance over the drawn disc, so a
+    // larger disc gets a lower radiance and the same total light.
+    params.sun_angular_radius =
+        state.sun_angular_radius * settings.sky.sun_disc_scale.clamp(min_scale, max_scale);
+    // The moon keeps its surface brightness when enlarged: it is far too dim
+    // to glare, so a bigger disc simply shows more detail.
+    params.moon_direction = state.moon_direction;
+    params.moon_angular_radius =
+        state.moon_angular_radius * settings.sky.moon_disc_scale.clamp(min_scale, max_scale);
+    params.moon_north = state.moon_north;
+    params.moon_radiance_scale = state.moon_disc.sunlit_scale;
+    params.earthshine = state.moon_disc.earthshine;
     params.sun_illuminance = state.sun_illuminance;
     params.equatorial_from_world = state.world_from_equatorial.transpose();
 }

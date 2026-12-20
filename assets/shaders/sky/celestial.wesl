@@ -16,6 +16,8 @@ import super::celestial_types::SkyParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var moon_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var stars: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var stars_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var moon_normal_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var moon_normal_sampler: sampler;
 
 const PI: f32 = 3.14159265358979;
 
@@ -72,6 +74,78 @@ fn sun_radiance(dir: vec3<f32>, pixel: f32) -> vec3<f32> {
     return centre * pow(vec3<f32>(max(mu, 1e-4)), LIMB_ALPHA) * coverage;
 }
 
+struct MoonSample {
+    uv: vec2<f32>,
+    // Surface normal of the lunar sphere at this pixel.
+    normal: vec3<f32>,
+    coverage: f32,
+}
+
+// Lunar surface point under the pixel. Selenographic longitude 0 faces the
+// observer; east (+90°) is `cross(north, towards observer)`. The albedo map is
+// equirectangular with longitude 0 at its centre and north up.
+fn moon_sample(dir: vec3<f32>, pixel: f32) -> MoonSample {
+    let to_moon = sky.moon_direction;
+    let cos_angle = dot(dir, to_moon);
+    let angle = acos(clamp(cos_angle, -1.0, 1.0));
+    let radius = sky.moon_angular_radius;
+    let r = min(angle / radius, 0.9999);
+    let tangent = dir - to_moon * cos_angle;
+    let tangent_length = length(tangent);
+    var offset = vec3<f32>(0.0);
+    if tangent_length > 1e-9 {
+        offset = tangent / tangent_length * r;
+    }
+    let normal = offset - to_moon * sqrt(1.0 - r * r);
+    let x_axis = -to_moon;
+    let z_axis = sky.moon_north;
+    let y_axis = cross(z_axis, x_axis);
+    let longitude = atan2(dot(normal, y_axis), dot(normal, x_axis));
+    let latitude = asin(clamp(dot(normal, z_axis), -1.0, 1.0));
+    var out: MoonSample;
+    out.uv = vec2<f32>(0.5 + longitude / (2.0 * PI), 0.5 - latitude / PI);
+    out.normal = normal;
+    out.coverage = disc_coverage(angle, radius, pixel);
+    return out;
+}
+
+// Applies the LOLA relief: the map stores the surface normal in the local
+// east/north/up frame of the lunar sphere.
+fn relief_normal(sphere_normal: vec3<f32>, encoded: vec2<f32>) -> vec3<f32> {
+    let tangent = encoded * 2.0 - 1.0;
+    let up = sqrt(max(1.0 - dot(tangent, tangent), 0.0));
+    var east = cross(sky.moon_north, sphere_normal);
+    let east_length = length(east);
+    if east_length < 1e-5 {
+        return sphere_normal;
+    }
+    east = east / east_length;
+    let north = cross(sphere_normal, east);
+    return normalize(east * tangent.x + north * tangent.y + sphere_normal * up);
+}
+
+fn moon_radiance(
+    sample: MoonSample,
+    albedo: vec3<f32>,
+    encoded_normal: vec2<f32>,
+    dir: vec3<f32>,
+) -> vec3<f32> {
+    // Lommel-Seeliger: the lunar regolith has almost no limb darkening, so
+    // a full moon looks flat and the terminator stays sharp. The relief
+    // normal makes slopes catch or lose the light near the terminator, and
+    // lets peaks just past it stay lit.
+    let normal = relief_normal(sample.normal, encoded_normal);
+    let mu0 = dot(normal, sky.sun_direction);
+    let mu = max(dot(normal, -dir), 1e-4);
+    let sphere_mu0 = dot(sample.normal, sky.sun_direction);
+    var sunlit = 0.0;
+    if mu0 > 0.0 && sphere_mu0 > -0.05 {
+        sunlit = mu0 / (mu0 + mu);
+    }
+    // Earthshine arrives from the observer's direction (Lambertian).
+    return albedo * (sky.moon_radiance_scale * sunlit + sky.earthshine * mu);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dir = normalize(in.direction);
@@ -80,7 +154,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The ground hides everything below the horizon.
     let above = clamp(dir.y / max(pixel, 1e-7) + 0.5, 0.0, 1.0);
 
+    // Sampled unconditionally so implicit derivatives stay in uniform
+    // control flow.
+    let moon = moon_sample(dir, pixel);
+    let albedo = textureSample(moon_albedo, moon_sampler, moon.uv).rgb;
+    let encoded_normal = textureSample(moon_normal_map, moon_normal_sampler, moon.uv).rg;
+
     var radiance = sun_radiance(dir, pixel);
+    // The moon covers the sun during an eclipse.
+    radiance = mix(radiance, moon_radiance(moon, albedo, encoded_normal, dir), moon.coverage);
 
     let color = min(radiance * above * view.exposure, vec3<f32>(MAX_OUTPUT));
     return vec4<f32>(color, 1.0);

@@ -9,7 +9,10 @@
 
 mod atmosphere;
 mod celestial;
+mod moon;
 mod sun;
+
+pub use celestial::SkyState;
 
 use bevy::prelude::*;
 
@@ -24,5 +27,6 @@ impl Plugin for SkyPlugin {
         atmosphere::build(app);
         celestial::build(app);
         sun::build(app);
+        moon::build(app);
     }
 }

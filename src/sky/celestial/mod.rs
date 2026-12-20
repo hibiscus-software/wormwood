@@ -10,12 +10,16 @@
 
 pub mod background;
 pub mod frames;
+pub mod lights;
 
-use bevy::{light::light_consts::lux, prelude::*};
+use bevy::{light::light_consts::lux, math::DVec3, prelude::*};
 
 use crate::core::time::{TimeSystems, WorldClock};
 
-use super::sun::solar;
+use super::{
+    moon::{lunar, photometry},
+    sun::solar,
+};
 
 /// The sun's angular radius at 1 AU, radians (959.63 arcseconds).
 const SUN_ANGULAR_RADIUS_1AU: f64 = 959.63 / 3600.0 * std::f64::consts::PI / 180.0;
@@ -33,6 +37,19 @@ pub struct SkyState {
     pub sun_angular_radius: f32,
     /// Solar illuminance above the atmosphere, lux (varies with distance).
     pub sun_illuminance: f32,
+    /// Unit vector towards the Moon, as seen from the observer.
+    pub moon_direction: Vec3,
+    pub moon_altitude: f32,
+    /// Angular radius of the lunar disc, radians.
+    pub moon_angular_radius: f32,
+    /// Lunar north on the sky, perpendicular to `moon_direction`.
+    pub moon_north: Vec3,
+    /// Fraction of the disc that is lit.
+    pub moon_illuminated_fraction: f32,
+    /// Lunar illuminance above the atmosphere, lux.
+    pub moon_illuminance: f32,
+    /// Shader calibration for the lunar disc.
+    pub moon_disc: photometry::DiscRadiance,
 }
 
 impl SkyState {
@@ -47,13 +64,38 @@ impl SkyState {
         let sun_direction = (world_from_equatorial
             * frames::equatorial_direction(sun.right_ascension, sun.declination))
         .normalize();
+        let sun_illuminance = lux::RAW_SUNLIGHT as f64 / (sun.distance_au * sun.distance_au);
+
+        // Topocentric Moon: the observer stands one Earth radius from the
+        // centre, along world +Y, which shifts the Moon by up to 1°.
+        let moon = lunar::lunar_position(jd);
+        let moon_offset = world_from_equatorial * moon.equatorial - DVec3::Y;
+        let moon_direction = moon_offset.normalize();
+        let moon_distance_km = moon_offset.length() * lunar::EARTH_RADIUS_KM;
+        let moon_angular_radius = (lunar::MOON_RADIUS_KM / moon_distance_km).asin();
+        let pole = world_from_equatorial * lunar::ecliptic_pole(moon.obliquity);
+        let moon_north = (pole - moon_direction * pole.dot(moon_direction)).normalize();
+        let phase_angle = sun_direction.angle_between(-moon_direction);
+        let moon_illuminance = photometry::illuminance(phase_angle.to_degrees(), moon_distance_km);
+
         Self {
             world_from_equatorial: world_from_equatorial.as_mat3(),
             sun_direction: sun_direction.as_vec3(),
             sun_altitude: frames::altitude(sun_direction) as f32,
             sun_angular_radius: (SUN_ANGULAR_RADIUS_1AU / sun.distance_au) as f32,
-            sun_illuminance: (lux::RAW_SUNLIGHT as f64 / (sun.distance_au * sun.distance_au))
-                as f32,
+            sun_illuminance: sun_illuminance as f32,
+            moon_direction: moon_direction.as_vec3(),
+            moon_altitude: frames::altitude(moon_direction) as f32,
+            moon_angular_radius: moon_angular_radius as f32,
+            moon_north: moon_north.as_vec3(),
+            moon_illuminated_fraction: ((1.0 + phase_angle.cos()) * 0.5) as f32,
+            moon_illuminance: moon_illuminance as f32,
+            moon_disc: photometry::disc_radiance(
+                phase_angle,
+                moon_illuminance,
+                moon_angular_radius,
+                sun_illuminance,
+            ),
         }
     }
 }
@@ -76,6 +118,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Update, update_sky_state.in_set(SkySystems::State))
         .add_systems(Update, background::update_params.in_set(SkySystems::Apply));
     background::build(app);
+    lights::build(app);
 }
 
 fn update_sky_state(clock: Res<WorldClock>, mut state: ResMut<SkyState>) {

@@ -1,0 +1,24 @@
+[package]
+name = "compress_textures"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Builds tiered, mipmapped BCn KTX2 textures from the sources in assets/source"
+
+[dependencies]
+exr = "=1.74.3"
+half = "=2.7.1"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "tiff"] }
+intel_tex_2 = "=0.5.0"
+rayon = "=1.12.0"
+ron = "=0.12.3"
+serde = { version = "=1.0.230", features = ["derive"] }
+tiff = "=0.11.3"
+
+[dev-dependencies]
+bcdec_rs = "=0.2.1"
+bevy_asset = { version = "=0.20.1", default-features = false }
+bevy_image = { version = "=0.20.1", default-features = false, features = ["ktx2"] }
+ktx2 = "=0.5.0"
+wgpu-types = { version = "=30.0.2", default-features = false }

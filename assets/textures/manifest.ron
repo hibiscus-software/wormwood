@@ -1,9 +1,44 @@
 // Texture set fetched by `cargo run -p fetch_textures --release`.
-// CC0 only: Poly Haven (`PolyHaven`) or ambientCG (`AmbientCg`).
+//
+// Materials are CC0 only: Poly Haven (`PolyHaven`) or ambientCG (`AmbientCg`).
 // Omit `resolution` to take the largest the source offers (8K minimum rule).
+// Stored untouched under `assets/source/<category>/<id>/`.
+//
+// The only exception is astronomical imagery (moon, star map), which neither
+// site carries: `Nasa` entries are NASA public-domain files fetched from a
+// direct `url: Some("...")` and stored untouched as
+// `assets/source/<category>/<file name>`.
+// `tools/compress_textures` turns them into the shipped KTX2 tiers.
 //
 // Example entry:
 //   (source: PolyHaven, id: "aerial_grass_rock", category: "terrain"),
 (
-    textures: [],
+    textures: [
+        // NASA SVS CGI Moon Kit (SVS 4720), LROC WAC colour mosaic.
+        // 27360 x 13680, 16-bit sRGB RGB TIFF (LZW), 2.6 GB. Largest offered.
+        (
+            source: Nasa,
+            id: "lroc_color_16bit_srgb",
+            category: "sky",
+            url: Some("https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/lroc_color_16bit_srgb.tif"),
+        ),
+        // NASA SVS CGI Moon Kit (SVS 4720), LOLA displacement map, 64 px/deg.
+        // 23040 x 11520, float32 km relative to a 1737.4 km radius, 1.06 GB.
+        // Largest offered.
+        (
+            source: Nasa,
+            id: "ldem_64",
+            category: "sky",
+            url: Some("https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/ldem_64.tif"),
+        ),
+        // NASA SVS Deep Star Maps 2020 (SVS 4851), celestial (equatorial)
+        // coordinates. 65536 x 32768, half-float RGB EXR (ZIP), 4.0 GB.
+        // Largest offered.
+        (
+            source: Nasa,
+            id: "starmap_2020_64k",
+            category: "sky",
+            url: Some("https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004800/a004851/starmap_2020_64k.exr"),
+        ),
+    ],
 )
