@@ -6,19 +6,26 @@
 
 //! Plugin wiring, app states and window setup.
 
+mod window;
+
 use bevy::prelude::*;
+
+use crate::{
+    core::CorePlugin, core::Settings, input::ActionInputPlugin, physics::PhysicsSetupPlugin,
+};
 
 /// Root plugin: adds Bevy's defaults and every category plugin.
 pub struct AppPlugin;
 
 impl Plugin for AppPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "wormwood".into(),
-                ..default()
-            }),
-            ..default()
-        }));
+        let settings = Settings::load();
+
+        app.add_plugins(DefaultPlugins.set(window::window_plugin(&settings)))
+            .add_plugins((
+                CorePlugin { settings },
+                ActionInputPlugin,
+                PhysicsSetupPlugin,
+            ));
     }
 }

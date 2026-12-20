@@ -5,6 +5,9 @@
  */
 
 mod app;
+mod core;
+mod input;
+mod physics;
 
 use bevy::prelude::*;
 

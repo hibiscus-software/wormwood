@@ -1,0 +1,37 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Shared resources: user settings and graphics quality tiers.
+
+mod quality;
+mod settings;
+
+use bevy::prelude::*;
+
+#[expect(unused_imports, reason = "read by render and debug")]
+pub use quality::GraphicsQuality;
+pub use settings::Settings;
+
+/// Inserts [`Settings`] and the [`GraphicsQuality`] tier it selects.
+///
+/// Settings are passed in because the app reads them before plugins are
+/// built (window options depend on them).
+pub struct CorePlugin {
+    pub settings: Settings,
+}
+
+impl Plugin for CorePlugin {
+    fn build(&self, app: &mut App) {
+        let quality = self.settings.quality;
+        info!(
+            "graphics quality {quality} (settings file {}): {:?}",
+            Settings::path().display(),
+            quality.budget()
+        );
+        app.insert_resource(quality)
+            .insert_resource(self.settings.clone());
+    }
+}
