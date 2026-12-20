@@ -61,6 +61,14 @@ stage and take precedence over any tool default.
   neither site carries. Those use NASA public-domain data and are marked as
   such in `CREDITS.md`.
 
+## Art direction
+
+- The look of the project is fixed in `docs/art-direction.md`: photorealistic
+  late-Soviet northern Ukraine (Polesia, about 51° N, mid-October), overcast-
+  capable light, muted cool colour, permanent haze, subtle post-processing.
+- Every stage follows it. Read it before any work on lighting, sky, weather,
+  materials, ground cover or post-processing.
+
 ## Engineering
 
 - Bevy's API changes every release. Before writing against any Bevy or Avian
