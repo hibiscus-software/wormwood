@@ -12,7 +12,6 @@ mod layers;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-#[expect(unused_imports, reason = "used once terrain and player land")]
 pub use layers::GameLayer;
 
 /// Standard gravity in m/s².

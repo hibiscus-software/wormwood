@@ -11,7 +11,10 @@ mod window;
 use bevy::prelude::*;
 
 use crate::{
-    core::CorePlugin, core::Settings, input::ActionInputPlugin, physics::PhysicsSetupPlugin,
+    core::{CorePlugin, Settings},
+    input::ActionInputPlugin,
+    physics::PhysicsSetupPlugin,
+    world::WorldPlugin,
 };
 
 /// Root plugin: adds Bevy's defaults and every category plugin.
@@ -26,6 +29,7 @@ impl Plugin for AppPlugin {
                 CorePlugin { settings },
                 ActionInputPlugin,
                 PhysicsSetupPlugin,
+                WorldPlugin,
             ));
     }
 }

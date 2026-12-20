@@ -10,7 +10,6 @@ use avian3d::prelude::*;
 
 /// Collision layers. Every collider in the game picks one of the presets
 /// below instead of building masks ad hoc.
-#[expect(dead_code, reason = "used once terrain and player land")]
 #[derive(PhysicsLayer, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GameLayer {
     /// Static ground. Also Avian's default layer (bit 0).
@@ -22,7 +21,7 @@ pub enum GameLayer {
     Dynamic,
 }
 
-#[expect(dead_code, reason = "used once terrain and player land")]
+#[expect(dead_code, reason = "used once the player lands")]
 impl GameLayer {
     pub fn terrain() -> CollisionLayers {
         CollisionLayers::new(Self::Terrain, [Self::Player, Self::Dynamic])
