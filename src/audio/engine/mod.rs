@@ -35,7 +35,7 @@ use bevy_seedling::{firewheel::dsp::distance_attenuation::DistanceAttenuation, p
 
 use crate::{core::Settings, render::MainCamera};
 
-pub use bank::{SoundBank, UsedSounds};
+pub use bank::{Sound, SoundBank, Take, UsedSounds};
 
 /// Seconds a bus takes to follow a volume setting.
 pub const BUS_SMOOTH_SECONDS: f32 = 0.3;
@@ -94,6 +94,22 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<UsedSounds>()
         .add_systems(Startup, (spawn_buses, bank::report_missing))
         .add_systems(Update, (attach_listener, follow_volumes));
+}
+
+/// A volume from a raw amplitude factor (1 is unity gain).
+/// `Volume::Linear` is a fader position whose square is the amplitude.
+pub fn amplitude(amp: f32) -> Volume {
+    Volume::Linear(amp.max(0.0).sqrt())
+}
+
+/// Sets a sample's volume effect, leaving it untouched (and unmarked)
+/// when the change is inaudible. The node smooths the step.
+pub fn set_volume(volumes: &mut Query<&mut VolumeNode>, effects: &SampleEffects, volume: Volume) {
+    if let Ok(mut node) = volumes.get_effect_mut(effects)
+        && (node.volume.amp() - volume.amp()).abs() > 1e-5
+    {
+        node.volume = volume;
+    }
 }
 
 /// The spatial node every placed sound starts from.

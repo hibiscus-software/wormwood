@@ -10,8 +10,10 @@
 //!   effects) with their volume settings, the sampler pools, the listener
 //!   on the main camera, and the sound bank (where each sound's files live,
 //!   its playback gain).
+//! - [`weather`]: weather sound (wind now; rain, thunder and snow later).
 
 pub mod engine;
+pub mod weather;
 
 use bevy::prelude::*;
 
@@ -20,5 +22,6 @@ pub struct AudioPlugin;
 impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         engine::build(app);
+        weather::build(app);
     }
 }

@@ -30,10 +30,6 @@ pub struct Sound {
 }
 
 impl Sound {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wind and ambience audio name their sounds")
-    )]
     pub const fn new(category: &'static str, id: &'static str) -> Self {
         Self { id, category }
     }
@@ -57,16 +53,11 @@ struct Levels {
 
 /// The sounds that are present, their takes and their gains.
 #[derive(Resource, Debug, Clone)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wind and ambience audio read the gains")
-)]
 pub struct SoundBank {
     root: PathBuf,
     gains_db: HashMap<String, f32>,
 }
 
-#[expect(dead_code, reason = "wind and ambience audio play through the bank")]
 impl SoundBank {
     pub fn load() -> Self {
         let levels: Levels = ron::from_str(include_str!("../../../assets/data/audio_levels.ron"))
@@ -89,7 +80,7 @@ impl SoundBank {
     }
 
     /// A one-shot's takes, in file-name order (empty if absent).
-    pub fn takes(&self, assets: &AssetServer, sound: Sound) -> Vec<Handle<AudioSample>> {
+    pub fn takes(&self, assets: &AssetServer, sound: Sound) -> Vec<Take> {
         let folder = sound.takes_folder();
         let Ok(entries) = std::fs::read_dir(self.root.join(&folder)) else {
             return Vec::new();
@@ -102,13 +93,94 @@ impl SoundBank {
         names.sort();
         names
             .into_iter()
-            .map(|name| assets.load(format!("{folder}/{name}")))
+            .map(|name| {
+                let path = format!("{folder}/{name}");
+                let peak = std::fs::read(self.root.join(&path))
+                    .ok()
+                    .and_then(|bytes| loudest_moment(&bytes));
+                Take {
+                    sample: assets.load(path),
+                    peak_seconds: peak.unwrap_or(0.0),
+                }
+            })
             .collect()
     }
 
     fn present(&self, sound: Sound) -> bool {
         self.root.join(sound.loop_path()).is_file() || self.root.join(sound.takes_folder()).is_dir()
     }
+}
+
+/// One take of a one-shot.
+#[derive(Clone, Debug)]
+pub struct Take {
+    pub sample: Handle<AudioSample>,
+    /// When the take is loudest, seconds from its start (for sounds that
+    /// must peak at a moment, like a gust swell reaching the listener).
+    pub peak_seconds: f32,
+}
+
+/// Seconds into a WAV file (PCM 16 or 24 bit, or 32-bit float) of its
+/// loudest 100 ms, or `None` if it cannot be read.
+pub fn loudest_moment(bytes: &[u8]) -> Option<f32> {
+    let u16_at = |i: usize| Some(u16::from_le_bytes(bytes.get(i..i + 2)?.try_into().ok()?));
+    let u32_at = |i: usize| Some(u32::from_le_bytes(bytes.get(i..i + 4)?.try_into().ok()?));
+    if bytes.get(0..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    let (mut format, mut channels, mut rate, mut bits) = (0, 0, 0, 0);
+    let mut at = 12;
+    while at + 8 <= bytes.len() {
+        let id = bytes.get(at..at + 4)?;
+        let size = u32_at(at + 4)? as usize;
+        let body = at + 8;
+        if id == b"fmt " {
+            format = u16_at(body)?;
+            channels = usize::from(u16_at(body + 2)?);
+            rate = u32_at(body + 4)?;
+            bits = u16_at(body + 14)?;
+            if format == 0xfffe {
+                // WAVE_FORMAT_EXTENSIBLE: the sub-format's first two bytes.
+                format = u16_at(body + 24)?;
+            }
+        } else if id == b"data" {
+            let data = bytes.get(body..(body + size).min(bytes.len()))?;
+            let width = usize::from(bits / 8);
+            if channels == 0 || rate == 0 || width == 0 {
+                return None;
+            }
+            let sample = |frame: usize, channel: usize| -> Option<f32> {
+                let i = (frame * channels + channel) * width;
+                let b = data.get(i..i + width)?;
+                Some(match (format, bits) {
+                    (1, 16) => f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0,
+                    (1, 24) => {
+                        (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0
+                    }
+                    (3, 32) => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                    _ => return None,
+                })
+            };
+            let frames = data.len() / (channels * width);
+            let window = (rate as usize / 10).max(1);
+            let mut best = (f32::MIN, 0usize);
+            for start in (0..frames.saturating_sub(window)).step_by(window / 2) {
+                let mut power = 0.0;
+                for frame in (start..start + window).step_by(4) {
+                    for channel in 0..channels {
+                        let v = sample(frame, channel)?;
+                        power += v * v;
+                    }
+                }
+                if power > best.0 {
+                    best = (power, start + window / 2);
+                }
+            }
+            return Some(best.1 as f32 / rate as f32);
+        }
+        at = body + size + (size & 1);
+    }
+    None
 }
 
 /// Sounds the game plays, registered by each feature for the startup
@@ -137,6 +209,38 @@ pub(super) fn report_missing(bank: Res<SoundBank>, used: Res<UsedSounds>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 16-bit stereo file, quiet but for a burst at 1.5 s.
+    #[test]
+    fn finds_the_loudest_moment() {
+        let rate = 48_000u32;
+        let frames = rate as usize * 3;
+        let mut data = Vec::with_capacity(frames * 4);
+        for frame in 0..frames {
+            let t = frame as f32 / rate as f32;
+            let level = if (1.45..1.55).contains(&t) { 0.8 } else { 0.01 };
+            let v = ((t * 440.0 * std::f32::consts::TAU).sin() * level * 32_767.0) as i16;
+            data.extend(v.to_le_bytes());
+            data.extend(v.to_le_bytes());
+        }
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + data.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(rate.to_le_bytes());
+        wav.extend((rate * 4).to_le_bytes());
+        wav.extend(4u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((data.len() as u32).to_le_bytes());
+        wav.extend(data);
+        let peak = loudest_moment(&wav).unwrap();
+        assert!((peak - 1.5).abs() < 0.06, "{peak}");
+        assert_eq!(loudest_moment(b"not a wav"), None);
+    }
 
     #[test]
     fn levels_parse_and_ladders_rise() {
