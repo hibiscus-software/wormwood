@@ -34,7 +34,7 @@ import bevy_pbr::render::view_transformations::position_world_to_clip;
 import super::super::grass::hash::{pcg3d, unit};
 import super::super::wind::field::{gust_noise, gust_speed};
 import super::rain_frame::{rain, gusts, gust_sampler, cover_height};
-import super::rain_light::drop_radiance;
+import super::rain_light::{steady_radiance, flash_radiance};
 
 // Narrowest a streak is drawn, pixels.
 const MIN_PIXELS: f32 = 1.0;
@@ -44,6 +44,15 @@ const TRACE_WIDTH: f32 = 1.3;
 const NEAR_FADE: vec2<f32> = vec2<f32>(0.25, 1.0);
 // Opacity of the closest streaks against that of far ones.
 const NEAR_OPACITY: f32 = 0.45;
+// Lightning freezes the rain. A streak is the path of a drop over the
+// eye's integration time; a stroke's light lasts a small part of that, so
+// it shows the drop where it was, not the path: this share of the streak's
+// length (the strokes of a flash and their continuing light spread it a
+// little). All the light the drop returned is in that piece, which would
+// make it brighter by the inverse of the share; it is shown brighter by
+// this much, the rest being highlight the display has no room for.
+const FROZEN_SHARE: f32 = 0.05;
+const FROZEN_GAIN: f32 = 2.0;
 
 struct StreakOutput {
     @builtin(position) position: vec4<f32>,
@@ -53,6 +62,8 @@ struct StreakOutput {
     @location(2) to_eye: vec3<f32>,
     // Half the quad's width and half the streak's, in pixels.
     @location(3) @interpolate(flat) half_widths: vec2<f32>,
+    // Where along the streak the drop was when the lightning lit it.
+    @location(4) @interpolate(flat) frozen_at: f32,
 }
 
 fn corner(vertex: u32) -> vec2<f32> {
@@ -152,6 +163,7 @@ fn vertex(
     out.alpha = alpha;
     out.to_eye = to_eye;
     out.half_widths = 0.5 * vec2<f32>(quad_width, width) / pixel;
+    out.frozen_at = mix(0.25, 0.75, unit(h2.z));
     return out;
 }
 
@@ -162,6 +174,11 @@ fn fragment(in: StreakOutput) -> @location(0) vec4<f32> {
     let across = saturate(in.half_widths.y - abs(in.uv.x) * in.half_widths.x + 0.5);
     let along = smoothstep(0.0, 0.25, in.uv.y) * (1.0 - smoothstep(0.75, 1.0, in.uv.y));
     let alpha = in.alpha * across * along;
+    var radiance = steady_radiance(in.to_eye);
+    let frozen = abs(in.uv.y - in.frozen_at) / (0.5 * FROZEN_SHARE);
+    if (frozen < 1.0) {
+        radiance += flash_radiance(in.to_eye) * (FROZEN_GAIN * (1.0 - frozen * frozen));
+    }
     // Premultiplied: the blend is streak + scene * (1 - alpha).
-    return vec4<f32>(drop_radiance(in.to_eye) * view.exposure * alpha, alpha);
+    return vec4<f32>(radiance * view.exposure * alpha, alpha);
 }
