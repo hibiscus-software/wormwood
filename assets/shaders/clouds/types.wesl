@@ -41,6 +41,19 @@ struct StormCloud {
     rain: vec4<f32>,
 }
 
+// A lightning flash as the clouds see it
+// (`sky::clouds::render::storm::FlashGlow`).
+struct FlashGlow {
+    // Where (world) and its size, metres.
+    at: vec4<f32>,
+    // The luminance it gives at its middle, cd/m²: x to cloud, y to the
+    // rain under the clouds.
+    light: vec4<f32>,
+}
+
+// Most flashes lit at once (`weather::storm::lightning::light::MAX_GLOWS`).
+const MAX_FLASHES: u32 = 4u;
+
 // Most storm cells drawn (`weather::storm::cells::MAX_CELLS`).
 const MAX_STORMS: u32 = 6u;
 
@@ -79,6 +92,9 @@ struct CloudFrame {
     storm_top: f32,
     storm_count: u32,
     storms: array<StormCloud, MAX_STORMS>,
+    // Lightning: the flashes lit this frame and how many.
+    flashes: array<FlashGlow, MAX_FLASHES>,
+    flash_count: u32,
 }
 
 struct CloudView {

@@ -148,6 +148,12 @@ pub fn ev100(illuminance: f32) -> f32 {
     (metered + COMPENSATION_STRENGTH * darker).max(MIN_EV100)
 }
 
+/// The illuminance an exposure is set for, lux: what a scene must get to
+/// be shown at its normal brightness at this EV100.
+pub fn metered_illuminance(ev100: f32) -> f32 {
+    ev100.exp2() * METER_CALIBRATION / 100.0
+}
+
 /// 0 in daylight, 1 at full mesopic vision.
 pub fn mesopic(illuminance: f32) -> f32 {
     let (start, end) = MESOPIC_RANGE;

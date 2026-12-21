@@ -24,8 +24,8 @@ use bevy::{prelude::*, render::extract_resource::ExtractResource};
 
 pub use channel::Channel;
 
-use super::{Flash, FlashKind, Lightning};
-use crate::{render::MainCamera, sky::FogState};
+use super::{Flash, FlashKind, Lightning, light::Comfort};
+use crate::{core::Settings, render::MainCamera, sky::FogState};
 
 /// The channel fades into the cloud over this height below where it
 /// leaves it, metres.
@@ -67,20 +67,21 @@ fn add_view(add: On<Add<MainCamera>>, mut commands: Commands) {
 }
 
 /// The pieces of a flash's channel with their light for a frame of
-/// `seconds`, seen from `eye` through air of extinction `air` (1/m).
+/// `seconds`, seen from `eye` through air of extinction `air` (1/m);
+/// `scale` is the photosensitivity setting's factor on the light.
 pub fn lit_pieces(
     flash: &Flash,
     channel: &Channel,
-    seconds: f32,
+    (seconds, scale): (f32, f32),
     eye: Vec3,
     air: f32,
     pieces: &mut Vec<BoltPiece>,
 ) {
-    let all = flash.candela_at(flash.age, seconds);
+    let all = flash.candela_at(flash.age, seconds) * scale;
     if all <= 0.0 {
         return;
     }
-    let first = flash.first_candela_at(flash.age, seconds);
+    let first = flash.first_candela_at(flash.age, seconds) * scale;
     let middle = 0.5 * (flash.source + flash.ground);
     let through = (-air.max(0.0) * middle.distance(eye)).exp();
     let per_metre = through / channel.length.max(1.0);
@@ -99,6 +100,7 @@ pub fn lit_pieces(
 fn update_frame(
     time: Res<Time>,
     lightning: Res<Lightning>,
+    settings: Res<Settings>,
     fog: Option<Res<FogState>>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut channels: Local<HashMap<u32, Channel>>,
@@ -124,6 +126,9 @@ fn update_frame(
     } else {
         time.delta_secs().max(1e-3)
     };
+    // The photosensitivity setting: dimmer, and without the flicker.
+    let comfort = Comfort::of(settings.graphics.lightning_flashes);
+    let shown = (seconds.max(comfort.window), comfort.scale);
     channels.retain(|seed, _| lightning.flashes.iter().any(|flash| flash.seed == *seed));
     frame.pieces.clear();
     for flash in &lightning.flashes {
@@ -133,7 +138,7 @@ fn update_frame(
         let channel = channels
             .entry(flash.seed)
             .or_insert_with(|| Channel::grow(flash.source, flash.ground, flash.seed));
-        lit_pieces(flash, channel, seconds, eye, air, &mut frame.pieces);
+        lit_pieces(flash, channel, shown, eye, air, &mut frame.pieces);
     }
 }
 
@@ -169,19 +174,19 @@ mod tests {
         // The frame of the first stroke.
         flash.age = dt;
         let mut first = Vec::new();
-        lit_pieces(&flash, &channel, dt, eye, 0.0, &mut first);
+        lit_pieces(&flash, &channel, (dt, 1.0), eye, 0.0, &mut first);
         assert!(light(&first, &channel, true) > 0.0);
         // The frame of the second: the branches have only their afterglow.
         flash.age = flash.strokes[1].at + dt;
         let mut second = Vec::new();
-        lit_pieces(&flash, &channel, dt, eye, 0.0, &mut second);
+        lit_pieces(&flash, &channel, (dt, 1.0), eye, 0.0, &mut second);
         let ratio =
             |pieces: &[BoltPiece]| light(pieces, &channel, true) / light(pieces, &channel, false);
         assert!(ratio(&second) < 0.3 * ratio(&first));
         // Between strokes the channel is far dimmer than in one.
         flash.age = flash.strokes[1].at - 0.004;
         let mut between = Vec::new();
-        lit_pieces(&flash, &channel, 0.004, eye, 0.0, &mut between);
+        lit_pieces(&flash, &channel, (0.004, 1.0), eye, 0.0, &mut between);
         assert!(light(&between, &channel, false) < 0.2 * light(&first, &channel, false));
     }
 
@@ -191,7 +196,7 @@ mod tests {
         let dt = 1.0 / 60.0;
         flash.age = dt;
         let mut pieces = Vec::new();
-        lit_pieces(&flash, &channel, dt, Vec3::ZERO, 0.0, &mut pieces);
+        lit_pieces(&flash, &channel, (dt, 1.0), Vec3::ZERO, 0.0, &mut pieces);
         // The main channel's pieces add up to the flash's intensity, less
         // what the cloud hides at the top.
         let main = light(&pieces, &channel, false);
@@ -202,7 +207,7 @@ mod tests {
         lit_pieces(
             &flash,
             &channel,
-            dt,
+            (dt, 1.0),
             Vec3::new(0.0, 0.0, 2000.0),
             1e-3,
             &mut dimmed,

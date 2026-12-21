@@ -27,6 +27,8 @@ const SKY_SHARE: f32 = 0.8;
 // so a streak across the sun's disc does not flare.
 const DROP_ANISOTROPY: f32 = 0.8;
 const PHASE_CAP: f32 = 1.5;
+// Colour of lightning on what it lights (luminance 1).
+const FLASH_COLOR: vec3<f32> = vec3<f32>(0.92, 0.96, 1.12);
 
 fn henyey_greenstein(cos_theta: f32, g: f32) -> f32 {
     let denom = 1.0 + g * g - 2.0 * g * cos_theta;
@@ -52,6 +54,14 @@ fn drop_radiance(to_eye: vec3<f32>) -> vec3<f32> {
         let through = select(cloud_shadow.y, cloud_shadow.x, dot(to_light, rain.sun.xyz) > 0.9999);
         let phase = min(henyey_greenstein(dot(-to_light, towards_eye), DROP_ANISOTROPY), PHASE_CAP);
         radiance += arriving * (through * phase);
+    }
+    // Lightning: a flash in the clouds lights the whole sky the drop
+    // shows; a ground flash is a light the drop throws forwards.
+    radiance += FLASH_COLOR * (DROP_TRANSMISSION * rain.light.w);
+    if (rain.flash.w > 0.0) {
+        let phase = min(henyey_greenstein(dot(-rain.flash.xyz, towards_eye), DROP_ANISOTROPY), PHASE_CAP);
+        // Besides the glint, a drop scatters a little of it every way.
+        radiance += FLASH_COLOR * rain.flash.w * (phase + FRAC_1_4PI);
     }
     return radiance;
 }

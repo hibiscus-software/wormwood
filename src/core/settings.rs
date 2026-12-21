@@ -72,6 +72,29 @@ impl Default for VideoSettings {
     }
 }
 
+/// How lightning flashes are shown. `Reduced` and `Minimal` are for
+/// photosensitive players: dimmer flashes, without the flicker of the
+/// return strokes (`weather::storm::lightning::light`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FlashLevel {
+    #[default]
+    Full,
+    Reduced,
+    Minimal,
+}
+
+impl FlashLevel {
+    pub const ALL: [Self; 3] = [Self::Full, Self::Reduced, Self::Minimal];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "Full",
+            Self::Reduced => "Reduced",
+            Self::Minimal => "Minimal",
+        }
+    }
+}
+
 /// Rendering quality and image effects (the menu's Graphics tab).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -84,6 +107,8 @@ pub struct GraphicsSettings {
     pub bloom: bool,
     pub film_grain: bool,
     pub vignette: bool,
+    /// How bright and how flickering lightning is shown.
+    pub lightning_flashes: FlashLevel,
     /// Share of the window's pixels the 3D view renders at (0.5 to 1.0),
     /// scaled up to the window.
     pub render_scale: f32,
@@ -99,6 +124,7 @@ impl Default for GraphicsSettings {
             bloom: true,
             film_grain: true,
             vignette: true,
+            lightning_flashes: FlashLevel::Full,
             render_scale: 1.0,
             brightness: 0.0,
         }

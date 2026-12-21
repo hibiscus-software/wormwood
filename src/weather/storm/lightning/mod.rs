@@ -16,10 +16,12 @@
 //! under the rain.
 //!
 //! [`Lightning`] holds the flashes whose light is still there; [`bolt`]
-//! draws the channels of those that reach the ground.
+//! draws the channels of those that reach the ground and [`light`] works
+//! out what they light.
 
 pub mod bolt;
 pub mod flash;
+pub mod light;
 
 use std::collections::HashMap;
 
@@ -29,6 +31,7 @@ pub use flash::{Flash, FlashKind, Rolls};
 
 use super::cells::{StormCell, StormCells};
 use crate::{
+    core::Settings,
     input::Actions,
     render::MainCamera,
     weather::{WeatherState, WeatherSystems},
@@ -227,6 +230,7 @@ pub(super) fn build(app: &mut App) {
             .in_set(WeatherSystems::Storm),
     );
     bolt::build(app);
+    light::build(app);
 }
 
 fn eye(camera: &Query<&GlobalTransform, With<MainCamera>>) -> Vec3 {
@@ -236,7 +240,7 @@ fn eye(camera: &Query<&GlobalTransform, With<MainCamera>>) -> Vec3 {
 }
 
 /// Ages the flashes and drops those whose light is gone.
-fn age(time: Res<Time>, mut lightning: ResMut<Lightning>) {
+fn age(time: Res<Time>, settings: Res<Settings>, mut lightning: ResMut<Lightning>) {
     let dt = time.delta_secs();
     if let Some(last) = &mut lightning.bypass_change_detection().last {
         last.seconds_ago += dt;
@@ -254,7 +258,9 @@ fn age(time: Res<Time>, mut lightning: ResMut<Lightning>) {
             for flash in &mut lightning.flashes {
                 flash.age += dt;
             }
-            lightning.flashes.retain(|flash| !flash.over());
+            // A softened flash is shown for longer.
+            let window = light::Comfort::of(settings.graphics.lightning_flashes).window;
+            lightning.flashes.retain(|flash| !flash.over(window));
         }
     }
 }

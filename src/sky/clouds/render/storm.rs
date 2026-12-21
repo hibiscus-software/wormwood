@@ -12,7 +12,10 @@ use bevy::{prelude::*, render::render_resource::ShaderType};
 use crate::weather::{
     WeatherState,
     precipitation::RainModel,
-    storm::cells::{MAX_CELLS, StormCell},
+    storm::{
+        cells::{MAX_CELLS, StormCell},
+        lightning::light::{FlashLighting, MAX_GLOWS},
+    },
     wind::wind_aloft,
 };
 
@@ -63,6 +66,29 @@ impl StormCloud {
                 .extend(((top - weather.cloud_base) * ANVIL_DEPTH).max(MIN_ANVIL_DEPTH)),
         }
     }
+}
+
+/// A lightning flash as the clouds see it. Field order matters
+/// (`FlashGlow` in `shaders/clouds/types.wesl`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
+pub struct FlashGlow {
+    /// Where (world) and its size, metres.
+    pub at: Vec4,
+    /// The luminance it gives at its middle, cd/m²: x to cloud, y to the
+    /// rain under the clouds.
+    pub light: Vec4,
+}
+
+/// The flashes lit this frame for the cloud shaders, and how many.
+pub fn flash_glows(lighting: &FlashLighting) -> ([FlashGlow; MAX_GLOWS], u32) {
+    let mut glows = [FlashGlow::default(); MAX_GLOWS];
+    for (slot, glow) in glows.iter_mut().zip(&lighting.glows) {
+        *slot = FlashGlow {
+            at: glow.position.extend(glow.radius),
+            light: Vec4::new(glow.cloud, glow.rain, 0.0, 0.0),
+        };
+    }
+    (glows, lighting.glows.len().min(MAX_GLOWS) as u32)
 }
 
 /// The storm cells for the cloud shaders: each one's cloud, how many, and

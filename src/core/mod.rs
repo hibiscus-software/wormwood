@@ -18,8 +18,8 @@ pub use quality::{
     TextureQuality, WeatherQuality,
 };
 pub use settings::{
-    AudioSettings, ControlSettings, DisplayMode, FogSettings, GradingSettings, GraphicsSettings,
-    KeySettings, Settings, VideoSettings, WindSettings,
+    AudioSettings, ControlSettings, DisplayMode, FlashLevel, FogSettings, GradingSettings,
+    GraphicsSettings, KeySettings, Settings, VideoSettings, WindSettings,
 };
 
 /// Inserts [`Settings`] and the quality tier of each feature it selects;

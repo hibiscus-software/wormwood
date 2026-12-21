@@ -181,3 +181,56 @@ with the same noise as the layer:
   photometric, and it is on the display side.
 - **Captures.** `WORMWOOD_CAPTURE_LIGHTNING=ground,<metres>[,<age>[,<seed>]]`
   holds a strike at an instant of its life.
+
+## Flash lighting (`weather::storm::lightning::light`)
+
+One resource, `FlashLighting`, is worked out each frame from the flashes
+and read by everything they light.
+
+- **The ground.** The flash that gives the most light at the player is a
+  shadow-casting spot light where the flash is (40% of the way up a
+  ground flash's channel; in the cloud for an in-cloud flash, with a
+  quarter of its light), aimed at the player and wide enough for 320 m
+  round them, its shadow map starting just short of that. Terrain, grass
+  and props are lit by Bevy's own lighting, so wet ground and puddles
+  catch it with their own roughness. A third directional light was
+  ruled out: Bevy sorts directional lights by their shadow flag, and the
+  sky, cloud and rain shaders index the sun and the moon by position;
+  the atmosphere would also treat it as a sun. A point light would
+  render six shadow faces of the whole field. The light is kept on for
+  the first four frames of the game so its shadow pipeline is built
+  before the first flash.
+- **The clouds.** Each flash lit this frame (up to four) is a source in
+  the cloud march. Inside cloud its light diffuses instead of being
+  lost: the glow falls as 1/r from the flash's middle (the fluence of a
+  point source in a scattering medium is 1/(4πDr), D taken as 60 m) and
+  by e every 3 km for what leaks out. The same sources light the rain
+  shafts and the shower round the eye as lights in clear air (1/r²).
+  While a flash lights the clouds the temporal history is weighted 0.2
+  instead of 0.9, or the flash would show at a tenth of its light and
+  linger for ten frames.
+- **The rain.** The rain pass gets the direction and illuminance of the
+  flash light and adds the drops' forward-scattered glint and an even
+  share, as for the sun.
+- **Exposure.** The exposure is scripted from the sun, the moon and the
+  cover; it never meters the image, so a flash cannot move it (nothing to
+  switch off). What needs handling is the range: a strike a kilometre off
+  gives 180 lx, a thousand times what the night exposure is set for, and
+  shown as it is every night flash is a white frame. Light at the player
+  passes unchanged up to a quarter of the metered illuminance; above
+  that each stop counts for less, 3.5 stops at most. A night strike
+  lights the land to about a stop and a half over a normal exposure
+  (bright, hard, readable); by day the same strike adds a few percent.
+  The cloud glow is held the same way: if its middle would be over three
+  times white the whole glow is scaled to that, keeping its shape.
+- **Photosensitivity.** Graphics setting "Lightning flashes" (`Full`,
+  `Reduced`, `Minimal`; `lightning_flashes` in the settings file).
+  `Reduced` halves the light, lowers the ceiling to 2.2 stops and the
+  cloud limit to 1.2, and averages each flash's light over a quarter of
+  a second, which removes the flicker of the return strokes (the
+  frame-to-frame swing falls by more than half): a flash becomes one
+  soft swell. `Minimal`: a fifth of the light, 0.8 stops, 0.6 s. The
+  bolt's channel is drawn from the same windowed light at these
+  settings.
+- **Captures.** `WORMWOOD_CAPTURE_LIGHTNING=cloud,<metres>` holds a
+  flash inside the cloud.

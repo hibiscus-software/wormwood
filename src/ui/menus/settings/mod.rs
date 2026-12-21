@@ -283,6 +283,7 @@ fn fill_page(page: &mut ChildSpawnerCommands, ui: &UiAssets, which: SettingsTab)
                     Choice::Bloom,
                     Choice::FilmGrain,
                     Choice::Vignette,
+                    Choice::LightningFlashes,
                     Choice::RenderScale,
                     Choice::Brightness,
                 ],

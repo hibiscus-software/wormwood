@@ -80,10 +80,13 @@ use crate::{
     weather::{
         WeatherState,
         precipitation::{Rain, RainModel, shower_share, showers},
-        storm::{StormCells, StormLocal},
+        storm::{
+            StormCells, StormLocal,
+            lightning::light::{FlashLighting, MAX_GLOWS},
+        },
     },
 };
-use storm::{MAX_STORM_CLOUDS, StormCloud};
+use storm::{FlashGlow, MAX_STORM_CLOUDS, StormCloud};
 
 /// Format of the traced light and transmittance.
 const COLOR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
@@ -149,6 +152,9 @@ pub struct CloudFrame {
     pub storm_top: f32,
     pub storm_count: u32,
     pub storms: [StormCloud; MAX_STORM_CLOUDS],
+    /// Lightning: the flashes lit this frame and how many.
+    pub flashes: [FlashGlow; MAX_GLOWS],
+    pub flash_count: u32,
 }
 
 /// What the cloud passes need about the main camera, as the shaders read
@@ -276,6 +282,17 @@ fn add_view(add: On<Add<MainCamera>>, mut commands: Commands, mut cameras: Query
     }
 }
 
+/// Weight of the new frame in the clouds' history while a flash lights
+/// them, and the flash's strength (its light at the player relative to
+/// what the exposure is set for) over which it gets there.
+const FLASH_HISTORY: f32 = 0.8;
+const FLASH_BLEND: (f32, f32) = (0.01, 0.3);
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct RainShafts {
     trail: Vec2,
@@ -306,7 +323,7 @@ fn rain_shafts(w: &WeatherState, rain: &Rain, storm_rain: f32) -> RainShafts {
 fn update_frame(
     weather: Res<WeatherState>,
     rain: Res<Rain>,
-    (storms, storm): (Res<StormCells>, Res<StormLocal>),
+    (storms, storm, lightning): (Res<StormCells>, Res<StormLocal>, Res<FlashLighting>),
     drift: Res<CloudDrift>,
     quality: Res<CloudQuality>,
     debug_view: Res<CloudDebugView>,
@@ -316,6 +333,12 @@ fn update_frame(
     let budget = settings::budget(quality.0);
     let shafts = rain_shafts(w, &rain, storm.rain);
     let (storms, storm_count, storm_top) = storm::storm_clouds(&storms.cells, w);
+    let (flashes, flash_count) = storm::flash_glows(&lightning);
+    // A flash is over in a frame or two: while one lights the clouds the
+    // history counts for little, or the flash would show at a tenth of
+    // its light and linger for ten frames.
+    let flash = smoothstep(FLASH_BLEND.0, FLASH_BLEND.1, lightning.strength);
+    let history_blend = budget.history_blend + (FLASH_HISTORY - budget.history_blend) * flash;
     *frame = CloudFrame {
         planet_center: Vec3::new(0.0, -EARTH_RADIUS, 0.0),
         planet_radius: EARTH_RADIUS,
@@ -337,7 +360,7 @@ fn update_frame(
         ground_albedo: GROUND_ALBEDO.x,
         ambient_floor: NIGHT_FLOOR_LUX / std::f32::consts::PI,
         frame: frame.frame.wrapping_add(1),
-        history_blend: budget.history_blend,
+        history_blend,
         debug_view: debug_view.code(),
         high_axis: drift.high_axis,
         high_travel: drift.high_travel,
@@ -349,6 +372,8 @@ fn update_frame(
         storm_top,
         storm_count,
         storms,
+        flashes,
+        flash_count,
     };
 }
 

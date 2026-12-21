@@ -42,6 +42,7 @@ use crate::{
     core::{Settings, WeatherQuality},
     render::MainCamera,
     sky::{FogState, GROUND_ALBEDO, NIGHT_FLOOR_LUX, SkyState},
+    weather::storm::lightning::light::FlashLighting,
     world::{
         grass::generation::GrassField,
         terrain::Heightmap,
@@ -97,6 +98,9 @@ pub struct RainFrame {
     /// The terrain heights: xy the world XZ of the first sample, z the
     /// metres between samples, w the samples per side.
     pub ground: Vec4,
+    /// Lightning: xyz the direction to the strongest ground flash, w what
+    /// it gives at the eye, lux.
+    pub flash: Vec4,
     /// Streaks drawn in each box.
     pub count: u32,
     /// Splashes drawn.
@@ -194,7 +198,12 @@ fn splash_count(rain: &Rain, budget: u32) -> u32 {
 fn update_frame(
     time: Res<Time>,
     (rain, travel, wind): (Res<Rain>, Res<RainTravel>, Res<Wind>),
-    (sky, fog, cover): (Res<SkyState>, Res<FogState>, Res<CoverRegion>),
+    (sky, fog, cover, lightning): (
+        Res<SkyState>,
+        Res<FogState>,
+        Res<CoverRegion>,
+        Res<FlashLighting>,
+    ),
     (settings, quality, ground): (Res<Settings>, Res<WeatherQuality>, Option<Res<RainGround>>),
     camera: Query<(&GlobalTransform, &Camera, &Projection), With<MainCamera>>,
     mut last_position: Local<Option<Vec3>>,
@@ -243,7 +252,7 @@ fn update_frame(
             cover.range,
             GROUND_ALBEDO.x,
             NIGHT_FLOOR_LUX / std::f32::consts::PI,
-            0.0,
+            lightning.diffuse / std::f32::consts::PI,
         ),
         sun: sky.sun_direction.extend(0.0),
         ground: ground.as_ref().map_or(Vec4::ZERO, |ground| {
@@ -251,6 +260,11 @@ fn update_frame(
                 .origin
                 .extend(ground.spacing)
                 .extend(ground.side as f32)
+        }),
+        flash: lightning.ground.map_or(Vec4::ZERO, |light| {
+            (light.position - position)
+                .normalize_or(Vec3::Y)
+                .extend(light.lux)
         }),
         count: streak_count(&rain, quality.budget().rain_streaks),
         splash_count: ground.map_or(0, |_| splash_count(&rain, quality.budget().rain_splashes)),

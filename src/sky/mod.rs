@@ -24,7 +24,7 @@ pub use celestial::{SkyState, SkySystems};
 pub use clouds::CloudDebugView;
 pub use exposure::{
     ExposureBias, NIGHT_FLOOR_LUX, clear_sky_fraction, cloudy_global_fraction, ground_illuminance,
-    mesopic,
+    mesopic, metered_illuminance,
 };
 pub use fog::{FogState, FogSystems};
 

@@ -12,7 +12,7 @@ use bevy::{
 };
 
 use crate::{
-    core::{DisplayMode, GraphicsQuality, QualityLevels, Settings},
+    core::{DisplayMode, FlashLevel, GraphicsQuality, QualityLevels, Settings},
     render::scale::MIN_RENDER_SCALE,
 };
 
@@ -55,6 +55,7 @@ pub enum Choice {
     Bloom,
     FilmGrain,
     Vignette,
+    LightningFlashes,
     RenderScale,
     Brightness,
     MasterVolume,
@@ -115,6 +116,7 @@ impl Choice {
             Self::Bloom => "Bloom",
             Self::FilmGrain => "Film grain",
             Self::Vignette => "Vignette",
+            Self::LightningFlashes => "Lightning flashes",
             Self::RenderScale => "Render scale",
             Self::Brightness => "Brightness",
             Self::MasterVolume => "Master",
@@ -150,6 +152,7 @@ impl Choice {
             Self::Bloom => on_off(s.graphics.bloom),
             Self::FilmGrain => on_off(s.graphics.film_grain),
             Self::Vignette => on_off(s.graphics.vignette),
+            Self::LightningFlashes => s.graphics.lightning_flashes.label().into(),
             Self::RenderScale => format!("{:.0}%", s.graphics.render_scale * 100.0),
             // 0 to 100 with the default exposure at 50.
             Self::Brightness => format!("{:.0}", 50.0 + s.graphics.brightness * 50.0),
@@ -198,6 +201,15 @@ impl Choice {
             Self::Bloom => s.graphics.bloom = !s.graphics.bloom,
             Self::FilmGrain => s.graphics.film_grain = !s.graphics.film_grain,
             Self::Vignette => s.graphics.vignette = !s.graphics.vignette,
+            Self::LightningFlashes => {
+                let all = FlashLevel::ALL;
+                let at = all
+                    .iter()
+                    .position(|level| *level == s.graphics.lightning_flashes)
+                    .unwrap_or(0) as i32;
+                s.graphics.lightning_flashes =
+                    all[(at + delta).rem_euclid(all.len() as i32) as usize];
+            }
             Self::RenderScale => {
                 s.graphics.render_scale = step_number(s.graphics.render_scale, delta, RENDER_SCALE);
             }

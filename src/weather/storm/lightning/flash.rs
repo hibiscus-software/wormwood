@@ -207,9 +207,10 @@ impl Flash {
         self.strokes.last().map_or(0.0, |stroke| stroke.at)
     }
 
-    /// Whether its light is gone.
-    pub fn over(&self) -> bool {
-        self.age > self.duration() + AFTERGLOW
+    /// Whether its light is gone, when it is shown averaged over
+    /// `window` seconds.
+    pub fn over(&self, window: f32) -> bool {
+        self.age > self.duration() + AFTERGLOW + window.max(0.0)
     }
 
     /// Luminous energy given off between two ages, cd·s.
@@ -280,7 +281,7 @@ mod tests {
             let dt = 1.0 / hz;
             let mut sum = 0.0;
             flash.age = 0.0;
-            while !flash.over() {
+            while !flash.over(0.0) {
                 flash.age += dt;
                 sum += flash.candela_at(flash.age, dt) * dt;
             }

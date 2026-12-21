@@ -30,12 +30,16 @@ struct RainFrame {
     cover: vec4<f32>,
     // x: depth range of the cover camera, metres (0: no cover map).
     // y: albedo of the ground. z: radiance of the night floor, cd/m².
+    // w: radiance of the sky lit by lightning in the clouds, cd/m².
     light: vec4<f32>,
     // xyz: direction to the sun.
     sun: vec4<f32>,
     // The terrain heights: xy the world XZ of the first sample, z the
     // metres between samples, w the samples per side.
     ground: vec4<f32>,
+    // Lightning: xyz the direction to the strongest ground flash, w what
+    // it gives at the eye, lux.
+    flash: vec4<f32>,
     // Streaks drawn in each box, and splashes drawn.
     count: u32,
     splash_count: u32,

@@ -32,6 +32,9 @@
         bloom: true,
         film_grain: true,
         vignette: true,
+        // Lightning flashes: Full, Reduced or Minimal. Reduced and Minimal
+        // dim them and take out their flicker (photosensitivity).
+        lightning_flashes: Full,
         // Share of the window's resolution the 3D view renders at (0.5 to 1.0).
         render_scale: 1.0,
         // Exposure offset in stops (-1.0 to 1.0).

@@ -21,6 +21,11 @@
 // that passes through a cell's tower or anvil, in the order the two
 // stretches lie along it.
 //
+// Lightning (`weather::storm::lightning`) glows inside the cloud: each
+// flash lit this frame is a source the cloud diffuses, bright round it
+// and fading over kilometres. It lights the rain under the base as a
+// light in clear air.
+//
 // Below the base, showers are a thin grey medium lit by the light under
 // the clouds: the shower around the eye, which ends a little way off, and
 // further out the shafts under the cells, which veil what is behind them
@@ -93,11 +98,43 @@ const SHAFT_STORM_LIGHT: f32 = 0.1;
 const STORM_GROUND_LIGHT: f32 = 0.25;
 // A storm sample sees the sky through at most this much cloud, metres.
 const MAX_STORM_DEPTH: f32 = 6000.0;
+// Lightning inside a cloud: the light of a flash diffuses outwards (as
+// 1 / r from its middle, `weather::storm::lightning::light`) and leaks
+// out of the cloud on the way: FLASH_REACH is the distance the glow falls
+// by e over, metres.
+const FLASH_REACH: f32 = 3000.0;
+// Colour of the glow: white with a little blue (luminance 1).
+const FLASH_COLOR: vec3<f32> = vec3<f32>(0.92, 0.96, 1.12);
 // Optical depth shown as white by the depth debug views (log scale).
 const DEBUG_DEPTH_WHITE: f32 = 64.0;
 
 fn debug_depth(tau: f32) -> f32 {
     return log2(1.0 + tau) / log2(1.0 + DEBUG_DEPTH_WHITE);
+}
+
+// Source of the flashes' light at a point inside cloud, cd/m².
+fn flash_in_cloud(p: vec3<f32>) -> vec3<f32> {
+    var glow = 0.0;
+    for (var i = 0u; i < clouds.flash_count; i++) {
+        let flash = clouds.flashes[i];
+        let d = distance(p, flash.at.xyz);
+        let size = flash.at.w;
+        glow += flash.light.x * exp(-d / FLASH_REACH) * size / sqrt(d * d + size * size);
+    }
+    return FLASH_COLOR * glow;
+}
+
+// The same at a point in the rain under the clouds: the light that got
+// out of the cloud, in clear air (as 1 / r²), scattered evenly.
+fn flash_in_rain(p: vec3<f32>) -> vec3<f32> {
+    var glow = 0.0;
+    for (var i = 0u; i < clouds.flash_count; i++) {
+        let flash = clouds.flashes[i];
+        let offset = p - flash.at.xyz;
+        let size2 = flash.at.w * flash.at.w;
+        glow += flash.light.y * size2 / (dot(offset, offset) + size2);
+    }
+    return FLASH_COLOR * glow;
 }
 
 struct Light {
@@ -338,7 +375,11 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
             let path = local_shower_path(end);
             let local_transmittance = exp(-clouds.rain_local * path);
             let absorbed = 1.0 - local_transmittance;
-            light += SHAFT_ALBEDO * under_clouds * SHAFT_LOCAL_LIGHT * absorbed;
+            var lit = under_clouds * SHAFT_LOCAL_LIGHT;
+            if (clouds.flash_count > 0u && absorbed > 0.0) {
+                lit += flash_in_rain(eye + ray * (0.5 * min(end, SHAFT_NEAR.y)));
+            }
+            light += SHAFT_ALBEDO * lit * absorbed;
             weighted_distance += 0.5 * min(end, SHAFT_NEAR.y) * absorbed;
             weight_sum += absorbed;
             transmittance *= local_transmittance;
@@ -367,7 +408,11 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
                 let lit = (shower * mix(1.0, SHAFT_CORE_LIGHT, core) + storm * SHAFT_STORM_LIGHT) / sigma;
                 let step_transmittance = exp(-sigma * ds);
                 let absorbed = transmittance * (1.0 - step_transmittance);
-                light += SHAFT_ALBEDO * under_clouds * lit * absorbed;
+                var shaft_light = under_clouds * lit;
+                if (clouds.flash_count > 0u) {
+                    shaft_light += flash_in_rain(p);
+                }
+                light += SHAFT_ALBEDO * shaft_light * absorbed;
                 weighted_distance += ts * absorbed;
                 weight_sum += absorbed;
                 transmittance *= step_transmittance;
@@ -457,6 +502,9 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
         source += sky_above * diffusion(tau_above, tau_below);
         source += PI * ground_below * mix(1.0, STORM_GROUND_LIGHT, sample.storm)
             * diffusion(tau_below, tau_above);
+        if (clouds.flash_count > 0u) {
+            source += flash_in_cloud(p);
+        }
 
         let step_transmittance = exp(-sigma * ds);
         let absorbed = transmittance * (1.0 - step_transmittance);
