@@ -4,8 +4,9 @@
  * root directory of this project.
  */
 
-//! The world: terrain and wind (later: grass).
+//! The world: terrain, wind and grass.
 
+pub mod grass;
 mod props;
 pub mod terrain;
 pub mod wind;
@@ -16,6 +17,11 @@ pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((terrain::TerrainPlugin, wind::WindPlugin, props::PropsPlugin));
+        app.add_plugins((
+            terrain::TerrainPlugin,
+            wind::WindPlugin,
+            grass::GrassPlugin,
+            props::PropsPlugin,
+        ));
     }
 }

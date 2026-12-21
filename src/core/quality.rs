@@ -36,9 +36,13 @@ pub struct QualityBudget {
     pub shadow_distance: f32,
     /// Shadow map edge in pixels.
     pub shadow_map_size: u32,
-    /// Distance in metres at which terrain chunks get detail (grass, stage 03).
-    #[expect(dead_code, reason = "read by stage 03 grass")]
-    pub detail_distance: f32,
+    /// Grass: blades per square metre at full density, the radius (metres)
+    /// that keeps full density, the far limit (metres) and the range within
+    /// which blades cast shadows. See `world::grass::settings`.
+    pub grass_density: f32,
+    pub grass_near: f32,
+    pub grass_distance: f32,
+    pub grass_shadow_distance: f32,
     /// Fog ray-march segments inside the shadow distance (light shafts).
     pub fog_near_steps: u32,
     /// Fog segments beyond the shadow distance (unshadowed, smooth light).
@@ -53,7 +57,10 @@ impl GraphicsQuality {
                 shadow_cascades: 2,
                 shadow_distance: 60.0,
                 shadow_map_size: 1024,
-                detail_distance: 40.0,
+                grass_density: 300.0,
+                grass_near: 5.0,
+                grass_distance: 60.0,
+                grass_shadow_distance: 8.0,
                 fog_near_steps: 10,
                 fog_far_steps: 4,
             },
@@ -62,7 +69,10 @@ impl GraphicsQuality {
                 shadow_cascades: 3,
                 shadow_distance: 100.0,
                 shadow_map_size: 2048,
-                detail_distance: 80.0,
+                grass_density: 500.0,
+                grass_near: 7.0,
+                grass_distance: 90.0,
+                grass_shadow_distance: 12.0,
                 fog_near_steps: 16,
                 fog_far_steps: 6,
             },
@@ -71,7 +81,10 @@ impl GraphicsQuality {
                 shadow_cascades: 4,
                 shadow_distance: 150.0,
                 shadow_map_size: 2048,
-                detail_distance: 120.0,
+                grass_density: 800.0,
+                grass_near: 9.0,
+                grass_distance: 120.0,
+                grass_shadow_distance: 16.0,
                 fog_near_steps: 24,
                 fog_far_steps: 8,
             },
@@ -80,7 +93,10 @@ impl GraphicsQuality {
                 shadow_cascades: 4,
                 shadow_distance: 250.0,
                 shadow_map_size: 4096,
-                detail_distance: 200.0,
+                grass_density: 1200.0,
+                grass_near: 12.0,
+                grass_distance: 160.0,
+                grass_shadow_distance: 24.0,
                 fog_near_steps: 40,
                 fog_far_steps: 12,
             },
