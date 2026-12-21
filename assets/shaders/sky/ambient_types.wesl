@@ -23,6 +23,8 @@ struct ShadowLight {
     axis_y: vec3<f32>,
     steps: u32,
     to_light: vec3<f32>,
+    // Width of the penumbra on the ground, metres.
+    penumbra: f32,
     uv_from_world: mat4x4<f32>,
 }
 
@@ -48,8 +50,11 @@ const TEXEL_LIGHT_AT_LAYER: u32 = 8u;
 const TEXEL_CLOUD_BASE: u32 = 12u;
 // x: cloud cover; y: the cloudy global fraction (Kasten & Czeplak).
 const TEXEL_COVER: u32 = 13u;
+// Mean transmittance of the clouds towards the sun (x) and the moon (y)
+// over the ground around the eye, from their shadow maps.
+const TEXEL_SHADOW_MEAN: u32 = 14u;
 // Width of the row.
-const TEXEL_COUNT: u32 = 14u;
+const TEXEL_COUNT: u32 = 15u;
 
 // Global horizontal irradiance under cover relative to a clear sky
 // (Kasten & Czeplak 1980): 1 - 0.75 C^3.4.

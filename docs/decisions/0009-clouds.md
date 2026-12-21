@@ -220,8 +220,11 @@ any terrain height, and no material changes.
   goes black.
 - The fog samples the same maps in its own bind group, so sun breaks also
   move through the haze.
-- Each texel's transmittance is 16 samples of the shape density (no
-  detail noise, finer than a texel) along its line from where it rises
+- (Superseded by 0014, step 10: the maps are now 4 km across, traced with
+  the full density and blurred to the penumbra; the fog uses the maps' mean
+  beyond them.) Each texel's transmittance is 16 samples of the shape
+  density (no detail noise, finer than a texel) along its line from where it
+  rises
   through the base to where it leaves the top, cut at 20 km for low suns.
   Below 0.02 sine of altitude a light casts no map. The light's rotation is
   now set alone in `celestial::lights` (`aim`), so the translation and scale

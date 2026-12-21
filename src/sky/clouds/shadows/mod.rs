@@ -16,8 +16,14 @@
 //! texel is the transmittance along one line parallel to the light, which is
 //! right at any height. The maps are rendered every frame before the
 //! cameras (`render::shadow`), so the shadows drift with the clouds; the
-//! height fog samples them too. Outside the map the texture tiles, so far
-//! terrain keeps (repeated) shadows instead of none.
+//! height fog samples them too.
+//!
+//! The maps are [`HALF_EXTENT`] × 2 across: enough for all the terrain Bevy
+//! lights (the world is under a kilometre across), at texels of a few
+//! metres. Bevy's lookup can only wrap or return black outside a light
+//! texture, so the maps stay tiled there; the fog, which reaches 20 km,
+//! falls back to the maps' mean transmittance beyond them
+//! (`shaders/sky/fog_direct.wesl`).
 //!
 //! The diffuse light under the clouds is `sky::ambient`'s sky under the
 //! clouds, which the environment map is filtered from.
@@ -40,9 +46,12 @@ use crate::{
     sky::{moon::Moon, sun::Sun},
 };
 
-/// Half the edge of each shadow map, metres: the maps cover 24 km around the
-/// camera, past which the haze hides any detail.
-pub const HALF_EXTENT: f32 = 12_000.0;
+/// Half the edge of each shadow map, metres: the maps cover 4 km around the
+/// camera (7.8 m texels at 512, 3.9 m at 1024).
+pub const HALF_EXTENT: f32 = 2_000.0;
+/// Angular diameter of the sun and of the moon, radians: a cloud edge's
+/// shadow is this wide per unit of distance along the light.
+pub const LIGHT_ANGULAR_DIAMETER: f32 = 0.009_3;
 /// Transmittance samples along each texel's line through the layer.
 pub const SHADOW_STEPS: u32 = 16;
 /// Format of the maps (one channel, filterable, smooth gradients).
@@ -66,6 +75,9 @@ pub struct ShadowLight {
     pub axis_y: Vec3,
     pub steps: u32,
     pub to_light: Vec3,
+    /// Width of the penumbra on the ground, metres (set by the shadow pass
+    /// from the cloud base).
+    pub penumbra: f32,
     /// World position to the map's texture coordinates, as Bevy's lighting
     /// computes them (for the fog, which samples the maps itself).
     pub uv_from_world: Mat4,
@@ -204,6 +216,7 @@ fn place_maps(
             axis_y: rotation * Vec3::Y * HALF_EXTENT,
             steps: SHADOW_STEPS,
             to_light,
+            penumbra: 0.0,
             uv_from_world: uv_from_local * local_from_world,
         };
     }

@@ -55,7 +55,7 @@ use crate::{render::MainCamera, weather::WeatherState};
 
 const SHADER: &str = "shaders/sky/ambient.wesl";
 /// Texels in the row (`shaders/sky/ambient_types.wesl`, `TEXEL_COUNT`).
-const TEXEL_COUNT: u32 = 14;
+const TEXEL_COUNT: u32 = 15;
 /// Radiance and illuminance in physical units: sunlight overflows f16.
 const FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 

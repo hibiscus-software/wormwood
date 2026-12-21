@@ -8,14 +8,16 @@
 //
 // Each texel stands for a line parallel to the light (Bevy projects the map
 // along the light's axis). The output is the clouds' transmittance along
-// that line through the layer, exp(-tau), from the shape density (the
-// detail noise is finer than a texel). The line enters the layer where it
-// rises through the base and leaves through the top; the far side of the
-// planet's curvature is ignored, and very long grazing paths are cut short.
+// that line through the layer, exp(-tau), from the full density (texels are
+// a few metres, so the detail noise shows as ragged edges). The line enters
+// the layer where it rises through the base and leaves through the top; the
+// far side of the planet's curvature is ignored, and very long grazing
+// paths are cut short. `shadow_blur.wesl` then softens the map to the
+// light's penumbra.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import super::bindings::clouds;
-import super::medium::{below, coarse_density};
+import super::medium::{below, density_at};
 
 // Field order matches `sky::clouds::shadows::ShadowLight`.
 struct ShadowLight {
@@ -26,6 +28,7 @@ struct ShadowLight {
     axis_y: vec3<f32>,
     steps: u32,
     to_light: vec3<f32>,
+    penumbra: f32,
     uv_from_world: mat4x4<f32>,
 }
 
@@ -33,6 +36,8 @@ struct ShadowLight {
 
 // Longest stretch of the layer traced along a line, metres.
 const MAX_PATH: f32 = 20000.0;
+// Smallest footprint the density is read at, metres.
+const DETAIL_FOOTPRINT: f32 = 10.0;
 
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
@@ -57,11 +62,15 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     let steps = max(shadow.steps, 1u);
     let ds = (end - start) / f32(steps);
-    let footprint = max(ds, shadow.texel);
+    // The noise is read at the texel's size, not the step's: neighbouring
+    // texels sample neighbouring points, so the map stays smooth across
+    // texels while keeping the edges' detail. From DETAIL_FOOTPRINT up the
+    // medium skips its curl and near-octave lookups.
+    let footprint = max(shadow.texel, DETAIL_FOOTPRINT);
     var depth = 0.0;
     for (var i = 0u; i < steps; i++) {
         let p = origin + direction * (start + (f32(i) + 0.5) * ds);
-        depth += coarse_density(p, footprint).density;
+        depth += density_at(p, footprint).density;
     }
     let transmittance = exp(-depth * clouds.extinction * ds);
     return vec4(transmittance, 0.0, 0.0, 1.0);

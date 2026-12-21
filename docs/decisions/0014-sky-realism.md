@@ -443,3 +443,41 @@ rims; scattered cumulus has lit lobes and shaded bases; at 17:00 flanks
 towards the sun are bright and the top is modelled from above. High,
 2560 × 1440, 13:00, 10° up, four cloud passes: broken 2.03 ms (march 1.86),
 overcast 1.84 ms. Broken is 0.03 ms over the target; step 13 settles it.
+
+**10. Cloud shadows.** Built as planned.
+
+- *Size.* The maps cover 4 km around the camera instead of 24 km: 7.8 m
+  texels at 512 (Medium, High), 3.9 m at 1024 (Ultra), 15.6 m at 256 (Low),
+  against 47 m on High before.
+- *March.* 16 samples of the full density (shape and detail) per texel. The
+  noise is read at the texel's footprint, not the step's, so the edges keep
+  their detail and neighbouring texels stay coherent; at 10 m the medium
+  skips its curl and near-octave lookups.
+- *Penumbra.* Two blur passes (13 taps each, through two scratch textures)
+  apply a Gaussian with the standard deviation of a disc
+  0.0093 × base / sin(elevation) across: 15 m under an 800 m base at 30°,
+  wider at low sun, capped at four texels of standard deviation. The map
+  lies across the light, so the disc is round in it.
+- *Beyond the map.* Bevy's light-texture lookup either wraps or returns
+  black outside the texture, and cannot be given a fallback without a fork,
+  so the maps stay tiled for the lighting; all terrain lies inside them. The
+  fog's own lookup reaches 20 km: over the outer sixth of the map it blends
+  to the maps' mean transmittance around the eye (a new texel of the sky
+  constants, 64 points within 1 km), which is the mean for the cover as
+  drawn, so far haze is evenly dimmed instead of repeating a 4 km tile.
+
+Scattered cloud, 12:00 and 14:00, from 250 m above the terrain: the shadow
+edge was a smooth ramp about 100 m wide and is now a lobed outline a few
+metres soft. High at 1920 × 1080: `cloud_shadows` 0.05 → 0.09 ms,
+`sky_ambient` 0.04 → 0.06 ms, `fog_direct` unchanged within noise (0.39 →
+0.41 ms). Ultra's 1024² map costs 0.25 ms.
+
+*What an 8 km map will need.* Twice the edge at the same texel means four
+times the texels: 1024² on High for 7.8 m (about 0.35 ms at today's cost per
+texel), 2048² on Ultra. That is too much to redraw whole every frame; the
+cheaper routes are to redraw a quarter of the map per frame (the clouds move
+under 15 m/s, a texel or two a frame) or to nest a coarse 8 km map around
+the fine 4 km one and choose per lookup, which Bevy's single light texture
+cannot do: the terrain shader would have to sample the maps itself, as the
+fog does. Whichever is chosen, all terrain Bevy lights must lie inside the
+map, because its lookup has no fallback.

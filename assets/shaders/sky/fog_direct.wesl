@@ -31,7 +31,7 @@ import bevy_pbr::render::view_transformations::{position_world_to_view, uv_to_nd
 import super::fog_medium::{
     fog, optical_depth, column_above, henyey_greenstein, fog_ray, segment_end,
 };
-import super::ambient_types::{CloudShadows, MAX_LIGHTS, TEXEL_LIGHT_AT_EYE};
+import super::ambient_types::{CloudShadows, MAX_LIGHTS, TEXEL_LIGHT_AT_EYE, TEXEL_SHADOW_MEAN};
 
 @if(MULTISAMPLED)
 @group(1) @binding(1) var depth_texture: texture_depth_multisampled_2d;
@@ -55,19 +55,37 @@ const OCTAVE_A: f32 = 0.5;
 const OCTAVE_B: f32 = 0.5;
 const OCTAVE_C: f32 = 0.5;
 
+// How much of a shadow-map lookup at `uv` comes from the map: 1 inside it,
+// falling to 0 over the outer sixth, where the mean takes over.
+fn inside_map(uv: vec2<f32>) -> f32 {
+    let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    return 1.0 - smoothstep(0.42, 0.5, edge);
+}
+
 // Transmittance of the clouds towards a directional light at a world
 // position, from the clouds' shadow map of that light (1 for any other
-// light). The maps tile, as Bevy's lighting reads them.
+// light). The maps cover a few kilometres around the eye; beyond them the
+// fog gets the maps' mean transmittance around the eye, which is the mean
+// for the cover, instead of tiled repeats.
 fn cloud_shadow(to_light: vec3<f32>, position: vec3<f32>) -> f32 {
+    let mean = textureLoad(sky_constants, vec2(TEXEL_SHADOW_MEAN, 0u), 0).rg;
     let sun = cloud_shadows.lights[0];
     if (sun.enabled == 1u && dot(sun.to_light, to_light) > 0.9999) {
         let uv = (sun.uv_from_world * vec4(position, 1.0)).xy;
-        return textureSampleLevel(sun_cloud_shadow, cloud_shadow_sampler, uv, 0.0).r;
+        let inside = inside_map(uv);
+        if (inside <= 0.0) {
+            return mean.x;
+        }
+        return mix(mean.x, textureSampleLevel(sun_cloud_shadow, cloud_shadow_sampler, uv, 0.0).r, inside);
     }
     let moon = cloud_shadows.lights[1];
     if (moon.enabled == 1u && dot(moon.to_light, to_light) > 0.9999) {
         let uv = (moon.uv_from_world * vec4(position, 1.0)).xy;
-        return textureSampleLevel(moon_cloud_shadow, cloud_shadow_sampler, uv, 0.0).r;
+        let inside = inside_map(uv);
+        if (inside <= 0.0) {
+            return mean.y;
+        }
+        return mix(mean.y, textureSampleLevel(moon_cloud_shadow, cloud_shadow_sampler, uv, 0.0).r, inside);
     }
     return 1.0;
 }

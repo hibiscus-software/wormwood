@@ -43,7 +43,7 @@ import bevy_pbr::render::mesh_view_bindings::{
 import super::ambient_types::{
     SkyAmbient, CloudShadows, MAX_LIGHTS, TEXEL_SKY_MEAN, TEXEL_SKY_IRRADIANCE,
     TEXEL_GROUND_IRRADIANCE, TEXEL_LIGHT_AT_EYE, TEXEL_LIGHT_AT_LAYER, TEXEL_CLOUD_BASE,
-    TEXEL_COVER, cloudy_global_fraction, seen_cover,
+    TEXEL_COVER, TEXEL_SHADOW_MEAN, cloudy_global_fraction, seen_cover,
 };
 
 @group(1) @binding(0) var<uniform> ambient: SkyAmbient;
@@ -288,6 +288,12 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         value = cloud_base_radiance();
     } else if (texel == TEXEL_COVER) {
         value = vec3(ambient.cover, cloudy_global_fraction(ambient.cover), 0.0);
+    } else if (texel == TEXEL_SHADOW_MEAN) {
+        value = vec3(
+            mean_cloud_shadow(cloud_shadows.lights[0].to_light),
+            mean_cloud_shadow(cloud_shadows.lights[1].to_light),
+            0.0,
+        );
     }
     return vec4(value, 1.0);
 }
