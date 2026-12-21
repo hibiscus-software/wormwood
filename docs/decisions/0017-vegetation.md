@@ -305,6 +305,55 @@ Measured on the 12-plant sample row at Ultra, 1600x900: all meshes at
 (7.2 ms, GPU 6.7 ms). Most of the difference is grass in view, so real
 numbers wait for placement and step 9.
 
+## Placement (`world::vegetation::placement`)
+
+Everything follows from one seed (`VEGETATION_SEED`), the heightmap and
+the ground map; the same seed gives the same plants (tested). The picture
+is Polesia after the farms were left:
+
+- **Forest** closes the north and west of the map, its edge wandering by
+  tens of metres. Stands about 70 m across lean to pine or to birch, aspen
+  comes in groups, oak is scattered, alder takes over where the ground is
+  damp. About 350 trees a hectare, a third to a half of them young.
+- **The edge walks out** over the old field: birch and pine saplings and
+  young trees for 30 m, thinning with distance.
+- **Shelterbelts** (two): straight double rows 3.6 m apart, planted in
+  42 m blocks of birch, oak or aspen, with one tree in six missing.
+- **Copses** (five with this seed): birch with aspen, old oaks over hazel,
+  or a pine clump; mature in the middle, young at the rim.
+- **Wet ground**: alder where a carr has grown, willow at the fringes,
+  reed beds in the wettest spots. The ground map's wetness rarely passes
+  0.5, so "damp" starts at 0.26 and reed at 0.36.
+- **Lone trees** in the open, none within 24 m of another tree.
+- **Understory and weeds**: hazel and saplings under broadleaves, tall
+  dead weeds in patches of the field, along the belts and at the forest's
+  edge.
+
+With this seed: 6,403 plants, 2,500 of them trees (pine 1,056, birch
+1,330, oak 309, aspen 278, alder 107, willow 30), 414 hazel, 96 reed,
+2,783 weeds.
+
+Each stand is scattered over a jittered grid (one hashed candidate per
+cell, kept with the density's chance), big plants first; a plant is
+dropped if it would stand in another's space (0.42 of the crown radius
+each), on a path, within 15 m of the spawn point or off the map.
+
+**Grass under the crowns.** After planning, `GroundMap::shade` lowers the
+coverage channel under every crown wider than 0.9 m (pine takes 55 % of
+the cover, birch and aspen 70 %, others 85 %), and the map texture is
+replaced. The ground and the grass both read that map, so the grass thins
+and soil shows with no new code in either. A leaf-litter ground set would
+look better than bare soil under broadleaves; that is an open item (it
+needs a texture download).
+
+**Trunks.** Trees with a trunk of 5 cm or more get `RigidBody::Static`
+and a child cylinder collider 4 m tall on the terrain layer (tested with a
+ray). Saplings, shrubs and weeds do not stop the player.
+
+Cost so far (Ultra, 1600x900, looking at the forest from the spawn point):
+39 FPS, 25.9 ms a frame with the GPU at 12.8 ms, so the frame is bound by
+the CPU: 6,403 plants are about 33,000 entities. Step 9 deals with that.
+
 ## Cody's answers (2026-12-21)
 
 "If there's any CC0 scans or anything else we can use and recolor or

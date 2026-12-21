@@ -166,6 +166,36 @@ impl GroundMap {
         }
     }
 
+    /// Thins the grass under crowns: each is a centre, a radius in metres
+    /// and the share of the cover it takes at its middle. Where crowns
+    /// overlap the darkest one counts.
+    pub fn shade(&mut self, crowns: impl Iterator<Item = (Vec2, f32, f32)>) {
+        let mut shade = vec![0.0f32; self.texels.len()];
+        let last = self.side as f32 - 1.0;
+        for (centre, radius, strength) in crowns {
+            let texel = |v: f32, origin: f32| ((v - origin) / self.texel).clamp(0.0, last) as usize;
+            let (c0, c1) = (
+                texel(centre.x - radius, self.origin.x),
+                texel(centre.x + radius, self.origin.x),
+            );
+            let (r0, r1) = (
+                texel(centre.y - radius, self.origin.y),
+                texel(centre.y + radius, self.origin.y),
+            );
+            for row in r0..=r1 {
+                for col in c0..=c1 {
+                    let at = self.origin + (Vec2::new(col as f32, row as f32) + 0.5) * self.texel;
+                    let under = 1.0 - smoothstep(0.45 * radius, radius, at.distance(centre));
+                    let cell = &mut shade[row * self.side + col];
+                    *cell = cell.max(strength * under);
+                }
+            }
+        }
+        for (texel, shade) in self.texels.iter_mut().zip(shade) {
+            texel[0] = unorm8(f32::from(texel[0]) / 255.0 * (1.0 - shade));
+        }
+    }
+
     /// All cells, row by row.
     #[cfg_attr(
         not(test),

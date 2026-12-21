@@ -30,13 +30,31 @@ pub struct Species {
     pub bark: String,
     pub leaf: String,
     pub ages: Vec<Age>,
+    /// Its branch levels, the limbs first.
+    #[serde(default)]
+    pub levels: Vec<Level>,
 }
+
+/// What the game needs of a branch level.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Level {
+    /// Length of a branch of this level as a share of its parent's.
+    pub length: f32,
+}
+
+/// A crown reaches about this share of its longest limbs' length from the
+/// trunk: they rise as well as spread.
+const CROWN_REACH: f32 = 0.75;
+/// The crown of a plant without limbs, as a share of its height.
+const BARE_CROWN: f32 = 0.12;
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Age {
     pub name: String,
     /// Height of a typical plant of this age, metres.
     pub height: f32,
+    /// Radius of its trunk at the ground, metres.
+    pub radius: f32,
     /// How many different plants of this age were grown.
     pub variants: u32,
 }
@@ -45,6 +63,21 @@ impl Species {
     /// Height of a typical plant of an age, metres.
     pub fn height(&self, age: &str) -> Option<f32> {
         self.ages.iter().find(|a| a.name == age).map(|a| a.height)
+    }
+
+    /// Radius of the trunk at the ground at an age, metres.
+    pub fn trunk_radius(&self, age: &str) -> Option<f32> {
+        self.ages.iter().find(|a| a.name == age).map(|a| a.radius)
+    }
+
+    /// Radius of the crown at an age, metres: an estimate from the limbs'
+    /// length, good to a metre or so.
+    pub fn crown_radius(&self, age: &str) -> Option<f32> {
+        let share = self
+            .levels
+            .first()
+            .map_or(BARE_CROWN, |limbs| limbs.length * CROWN_REACH);
+        self.height(age).map(|height| height * share)
     }
 
     /// Asset path of one grown plant: the `pick`th of that age, wrapping

@@ -8,11 +8,11 @@
 //!
 //! The plants are grown offline by `tools/gen_trees` into
 //! `assets/models/vegetation/` (see `docs/decisions/0017-vegetation.md`).
-//! So far the game loads them, dresses them in their bark and leaf scans
-//! and stands a sample row near the spawn point; levels of detail,
-//! placement and wind follow.
+//! The game dresses them in their bark and leaf scans (`render`), draws
+//! them at three levels of detail and stands them over the land from a
+//! seed (`placement`).
 
-mod placement;
+pub mod placement;
 pub mod render;
 pub mod species;
 
@@ -25,7 +25,7 @@ impl Plugin for VegetationPlugin {
         app.insert_resource(species::load())
             .insert_resource(species::load_surfaces());
         render::build(app);
-        app.add_plugins(placement::SampleStandPlugin);
+        app.add_plugins(placement::PlacementPlugin);
     }
 }
 

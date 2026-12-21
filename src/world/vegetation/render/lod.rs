@@ -49,6 +49,8 @@ pub struct ImpostorCache {
     card: Option<Handle<Mesh>>,
     /// By plant file stem; none where the textures are missing.
     materials: HashMap<String, Option<Handle<ImpostorMaterial>>>,
+    /// Whether a model file is there, by asset path.
+    models: HashMap<String, bool>,
     warned: bool,
 }
 
@@ -103,7 +105,15 @@ impl PlantSpawner<'_> {
     ) -> Option<Entity> {
         let kind = self.species.get(species)?;
         let path = kind.model(age, pick)?;
-        if !on_disk(&path).is_file() {
+        let present = match self.cache.models.get(&path) {
+            Some(present) => *present,
+            None => {
+                let present = on_disk(&path).is_file();
+                self.cache.models.insert(path.clone(), present);
+                present
+            }
+        };
+        if !present {
             return None;
         }
         let stem = path
