@@ -5,6 +5,7 @@
     name: "dead_weed",
     bark: "weed_stalk",
     leaf: "weed_dry",
+    bark_size: (0.1, 0.1),
     stems: 4,
     stem_spread: 10.0,
     ages: [
@@ -28,6 +29,6 @@
     leaves: (
         per_metre: 30.0, on_levels: 1, length: 0.03, length_spread: 0.3, stalk: 0.0,
         profile: [(0.0, 0.05), (0.5, 0.18), (1.0, 0.03)],
-        angle: 40.0, turn: 137.5, hang: 0.5, fold: 20.0, atlas: (4, 1), flutter: 0.8,
+        angle: 40.0, turn: 137.5, hang: 0.5, fold: 20.0, atlas: (4, 1), span: 0.5, flutter: 0.8,
     ),
 )

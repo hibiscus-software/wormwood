@@ -40,7 +40,9 @@ pub struct NormalMap {
 /// average is shorter than unit length where the normals disagree, so every
 /// level is renormalised before X and Y are kept. A degenerate texel (zero
 /// vector) points straight up.
-pub fn from_rgb(image: &LinearImage) -> LinearImage {
+///
+/// `flip_green` reads a DirectX-convention map (green pointing down).
+pub fn from_rgb(image: &LinearImage, flip_green: bool) -> LinearImage {
     assert_eq!(image.channels, 3);
     let mut data = vec![0.0f32; image.width * image.height * 2];
     data.par_chunks_mut(2)
@@ -48,7 +50,11 @@ pub fn from_rgb(image: &LinearImage) -> LinearImage {
         .for_each(|(out, rgb)| {
             let n = [
                 2.0 * rgb[0] - 1.0,
-                2.0 * rgb[1] - 1.0,
+                if flip_green {
+                    1.0 - 2.0 * rgb[1]
+                } else {
+                    2.0 * rgb[1] - 1.0
+                },
                 (2.0 * rgb[2] - 1.0).max(0.0),
             ];
             let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
@@ -161,7 +167,7 @@ mod tests {
             channels: 3,
             data: vec![0.5, 0.5, 0.9, 0.5 + 0.5 * 0.6, 0.5, 0.9],
         };
-        let out = from_rgb(&image);
+        let out = from_rgb(&image, false);
         assert!((out.data[0] - 0.5).abs() < 1e-6 && (out.data[1] - 0.5).abs() < 1e-6);
         // (0.6, 0, 0.8) is unit length and keeps its X.
         assert!((out.data[2] - 0.8).abs() < 1e-5, "{}", out.data[2]);

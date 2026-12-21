@@ -19,6 +19,8 @@ pub struct Species {
     /// Bark and leaf texture sets (names resolved by the game's materials).
     pub bark: String,
     pub leaf: String,
+    /// Real width and height of one repeat of the bark scan, metres.
+    pub bark_size: (f32, f32),
     pub ages: Vec<Age>,
     /// Stems rising from one root (1 for a tree, several for hazel).
     #[serde(default = "one")]
@@ -130,6 +132,10 @@ pub struct Level {
     pub stiffness: f32,
 }
 
+fn square() -> f32 {
+    1.0
+}
+
 fn round() -> Crown {
     Crown::Round
 }
@@ -158,11 +164,44 @@ pub struct Leaves {
     pub fold: f32,
     /// Cells of the leaf atlas (columns, rows); a leaf takes one at random.
     pub atlas: (u32, u32),
+    /// Width of an atlas cell over the blade length it holds: 1 for a round
+    /// leaf, 0.25 for a willow's. `tools/compress_textures` builds the atlas
+    /// from the same number (its `leaves` jobs read this file).
+    #[serde(default = "square")]
+    pub span: f32,
     /// Response to wind, 1 for birch.
     pub flutter: f32,
+    /// With a spray, a card is not one leaf but a twig of them, `length`
+    /// long: `tools/compress_textures` composes it in the atlas cell from
+    /// the scan's leaves (its `leaves::Spray`; the fields are documented
+    /// there), and `profile` is then the outline of one of those leaves.
+    #[serde(default)]
+    pub spray: Option<Spray>,
+}
+
+/// See `tools/compress_textures/src/leaves.rs`; only its presence matters
+/// to the generator.
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[allow(dead_code)]
+pub struct Spray {
+    pub count: usize,
+    pub leaf: f32,
+    pub angle: f32,
+    pub stem: f32,
+    pub stalk: f32,
 }
 
 impl Leaves {
+    /// Half width over length of the card at `t` along it: the leaf's
+    /// outline, or for a spray the cell, narrowed to the stem at its base.
+    pub fn card_half_width(&self, t: f32) -> f32 {
+        if self.spray.is_none() {
+            return self.half_width(t);
+        }
+        let full = self.span * 0.5 / crate::mesh::LEAF_MARGIN;
+        full * (0.3 + 0.7 * (t / 0.25).min(1.0))
+    }
+
     /// Half width over length at `t` along the blade.
     pub fn half_width(&self, t: f32) -> f32 {
         let p = &self.profile;
@@ -198,6 +237,9 @@ impl Species {
         if self.stems == 0 {
             return fail("stems must be at least 1");
         }
+        if !(self.bark_size.0 > 0.0 && self.bark_size.1 > 0.0) {
+            return fail("bark_size must be positive");
+        }
         for age in &self.ages {
             if age.depth > self.levels.len() {
                 return fail("an age's depth exceeds the number of levels");
@@ -216,6 +258,11 @@ impl Species {
         }
         if self.leaves.atlas.0 == 0 || self.leaves.atlas.1 == 0 {
             return fail("leaf atlas needs at least one cell");
+        }
+        let widest = self.leaves.profile.iter().map(|p| p.1).fold(0.0, f32::max);
+        if self.leaves.spray.is_none() && widest * crate::mesh::LEAF_MARGIN > self.leaves.span * 0.5
+        {
+            return fail("leaf profile is wider than its atlas cell (`span`)");
         }
         if self.leaves.profile.windows(2).any(|p| p[1].0 <= p[0].0) {
             return fail("leaf profile stations must increase");

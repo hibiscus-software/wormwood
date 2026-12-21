@@ -8,11 +8,13 @@
 //!
 //! The plants are grown offline by `tools/gen_trees` into
 //! `assets/models/vegetation/` (see `docs/decisions/0017-vegetation.md`).
-//! So far the game loads them and stands a sample row near the spawn point;
-//! materials, levels of detail, placement and wind follow.
+//! So far the game loads them, dresses them in their bark and leaf scans
+//! and stands a sample row near the spawn point; levels of detail,
+//! placement and wind follow.
 
 mod placement;
 pub mod render;
+pub mod species;
 
 use bevy::{gltf::GltfPlugin, prelude::*};
 
@@ -20,6 +22,8 @@ pub struct VegetationPlugin;
 
 impl Plugin for VegetationPlugin {
     fn build(&self, app: &mut App) {
+        app.insert_resource(species::load());
+        render::build(app);
         app.add_plugins(placement::SampleStandPlugin);
     }
 }

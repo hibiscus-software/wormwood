@@ -5,6 +5,7 @@
     name: "black_alder",
     bark: "alder",
     leaf: "alder",
+    bark_size: (1.0, 2.0),
     ages: [
         (name: "sapling", height: 3.0, radius: 0.02, bare: 0.15, depth: 2, density: 2.4, variants: 3),
         (name: "young", height: 10.0, radius: 0.08, bare: 0.2, depth: 3, density: 1.2, variants: 3),
@@ -32,8 +33,9 @@
         ),
     ],
     leaves: (
-        per_metre: 30.0, on_levels: 1, length: 0.08, length_spread: 0.2, stalk: 0.25,
-        profile: [(0.0, 0.1), (0.35, 0.4), (0.7, 0.42), (0.95, 0.3), (1.0, 0.2)],
-        angle: 55.0, turn: 137.5, hang: 0.2, fold: 6.0, atlas: (3, 2), flutter: 0.6,
+        per_metre: 24.0, on_levels: 1, length: 0.34, length_spread: 0.2, stalk: 0.03,
+        profile: [(0.0, 0.1), (0.3, 0.38), (0.6, 0.43), (0.85, 0.36), (0.97, 0.2), (1.0, 0.08)],
+        angle: 55.0, turn: 137.5, hang: 0.2, fold: 12.0, atlas: (3, 2), span: 0.62, flutter: 0.6,
+        spray: Some((count: 8, leaf: 0.24, angle: 55.0, stem: 0.007, stalk: 0.2)),
     ),
 )

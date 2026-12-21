@@ -4,6 +4,7 @@
     name: "white_willow",
     bark: "willow",
     leaf: "willow",
+    bark_size: (2.15, 2.15),
     ages: [
         (name: "sapling", height: 3.0, radius: 0.02, bare: 0.12, depth: 2, density: 2.4, variants: 3),
         (name: "young", height: 9.0, radius: 0.12, bare: 0.15, depth: 3, density: 1.2, variants: 3),
@@ -31,8 +32,9 @@
         ),
     ],
     leaves: (
-        per_metre: 18.0, on_levels: 1, length: 0.09, length_spread: 0.2, stalk: 0.08,
+        per_metre: 14.0, on_levels: 1, length: 0.4, length_spread: 0.2, stalk: 0.03,
         profile: [(0.0, 0.03), (0.4, 0.085), (0.8, 0.05), (1.0, 0.01)],
-        angle: 40.0, turn: 137.5, hang: 0.3, fold: 10.0, atlas: (4, 2), flutter: 1.0,
+        angle: 40.0, turn: 137.5, hang: 0.3, fold: 12.0, atlas: (3, 2), span: 0.42, flutter: 1.0,
+        spray: Some((count: 14, leaf: 0.25, angle: 35.0, stem: 0.005, stalk: 0.08)),
     ),
 )

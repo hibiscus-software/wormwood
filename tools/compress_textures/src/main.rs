@@ -23,6 +23,7 @@
 //! cargo run -p compress_textures --release                 # all jobs
 //! cargo run -p compress_textures --release -- --job moon   # one job
 //! cargo run -p compress_textures --release -- --force      # overwrite outputs
+//! cargo run -p compress_textures --release -- --preview d  # also write leaf atlases to d as PNG
 //! ```
 
 mod color;
@@ -31,6 +32,7 @@ mod filter;
 mod format;
 mod job;
 mod ktx_file;
+mod leaves;
 mod normal;
 mod pack;
 mod source;
@@ -53,12 +55,15 @@ const JOB_FILE: &str = "assets/textures/compress.ron";
 struct Options {
     jobs: Vec<String>,
     force: bool,
+    /// Where to write assembled leaf atlases as PNG, for checking them.
+    preview: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Options, String> {
     let mut options = Options {
         jobs: Vec::new(),
         force: false,
+        preview: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -67,8 +72,13 @@ fn parse_args() -> Result<Options, String> {
             "--job" => options
                 .jobs
                 .push(args.next().ok_or("--job needs a job name")?),
+            "--preview" => {
+                options.preview = Some(PathBuf::from(
+                    args.next().ok_or("--preview needs a directory")?,
+                ));
+            }
             "--help" | "-h" => {
-                println!("usage: compress_textures [--job <name>]... [--force]");
+                println!("usage: compress_textures [--job <name>]... [--force] [--preview <dir>]");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other} (try --help)")),
@@ -104,7 +114,7 @@ fn run(options: &Options) -> Result<(), String> {
         }
         job.validate()?;
         let started = Instant::now();
-        run_job(job, options.force)?;
+        run_job(job, options.force, options.preview.as_deref())?;
         println!(
             "{}: done in {:.1} s",
             job.name,
@@ -126,10 +136,13 @@ fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
     value
 }
 
-fn run_job(job: &Job, force: bool) -> Result<(), String> {
+fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String> {
     println!("{} [{:?}] {}", job.name, job.format, job.source.display());
     let missing = if job.source.exists() {
-        job.pack.as_ref().and_then(pack::Pack::missing)
+        job.pack
+            .as_ref()
+            .and_then(pack::Pack::missing)
+            .or_else(|| job.leaves.as_ref().and_then(leaves::Leaves::missing))
     } else {
         Some(job.source.as_path())
     };
@@ -185,6 +198,20 @@ fn run_job(job: &Job, force: bool) -> Result<(), String> {
         }
         None => source_size,
     };
+    let leaf_layout = job
+        .leaves
+        .as_ref()
+        .map(|leaves| leaves.layout())
+        .transpose()
+        .map_err(|e| format!("job {}: {e}", job.name))?;
+    let (src_w, src_h) = match &leaf_layout {
+        Some(layout) => {
+            let size = layout.size();
+            println!("  leaf atlas {}x{}", size.0, size.1);
+            size
+        }
+        None => (src_w, src_h),
+    };
     let sizes: Vec<(usize, usize)> = pending
         .iter()
         .map(|t| (t.width, job::tier_height(t.width, src_w, src_h)))
@@ -217,6 +244,25 @@ fn run_job(job: &Job, force: bool) -> Result<(), String> {
         })?;
         let atlas = timed("cut strips", || strips.assemble(&full));
         drop(full);
+        if (atlas.width, atlas.height) == (base_w, base_h) {
+            atlas
+        } else {
+            filter::resample(&atlas, base_w, base_h)
+        }
+    } else if let (Some(leaves), Some(layout)) = (&job.leaves, &leaf_layout) {
+        let (full_w, full_h) = source_size;
+        let full = timed(&format!("decode {full_w}x{full_h}"), || {
+            load(full_w, full_h)
+        })?;
+        let opacity = source::load_channel(&leaves.opacity, full_w, full_h)?;
+        let atlas = timed("build leaf atlas", || {
+            leaves.assemble(layout, &full, &opacity, job.rgb_normal)
+        })
+        .map_err(|e| format!("job {}: {e}", job.name))?;
+        drop(full);
+        if let Some(dir) = preview {
+            write_preview(dir, job, &atlas)?;
+        }
         if (atlas.width, atlas.height) == (base_w, base_h) {
             atlas
         } else {
@@ -306,9 +352,42 @@ fn encode_level(image: &LinearImage, job: &Job, level: usize) -> Vec<u8> {
     );
     timed(&label, || match job.normal_map {
         Some(params) => encode::encode(&normal::from_height(image, params), job.format),
-        None if job.rgb_normal => encode::encode(&normal::from_rgb(image), job.format),
+        None if job.rgb_normal => {
+            encode::encode(&normal::from_rgb(image, job.flip_green), job.format)
+        }
         None => encode::encode(image, job.format),
     })
+}
+
+/// Saves a leaf atlas as an 8-bit PNG, at most 2048 px wide, to look at.
+fn write_preview(dir: &Path, job: &Job, atlas: &LinearImage) -> Result<(), String> {
+    let width = atlas.width.min(2048);
+    let height = job::tier_height(width, atlas.width, atlas.height);
+    let small = filter::resample(atlas, width, height);
+    let srgb = job.transfer == color::Transfer::Srgb;
+    let bytes: Vec<u8> = small
+        .data
+        .iter()
+        .map(|&v| {
+            if srgb {
+                color::linear_to_srgb_u8(v)
+            } else {
+                (v.clamp(0.0, 1.0) * 255.0).round() as u8
+            }
+        })
+        .collect();
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(format!("{}.png", job.name));
+    image::save_buffer(
+        &path,
+        &bytes,
+        width as u32,
+        height as u32,
+        image::ExtendedColorType::Rgb8,
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("  preview {}", path.display());
+    Ok(())
 }
 
 /// Writes through a `.part` file and renames it into place, so an

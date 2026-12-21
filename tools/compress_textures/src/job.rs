@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use crate::{
-    color::Transfer, format::Format, normal::NormalMap, pack::Pack, starfield::StarBake,
-    strips::Strips,
+    color::Transfer, format::Format, leaves::Leaves, normal::NormalMap, pack::Pack,
+    starfield::StarBake, strips::Strips,
 };
 
 #[derive(Deserialize)]
@@ -39,6 +39,10 @@ pub struct Job {
     /// (`Bc5Unorm`), renormalised at every tier and mip.
     #[serde(default)]
     pub rgb_normal: bool,
+    /// The RGB normal map is in the DirectX convention (green points down):
+    /// green is flipped on the way in.
+    #[serde(default)]
+    pub flip_green: bool,
     /// Packs channel 0 of three greyscale maps: `source` in R and these in G
     /// and B (`Bc7Unorm`, `transfer: Linear`).
     #[serde(default)]
@@ -47,6 +51,10 @@ pub struct Job {
     /// widths then refer to the strip atlas, not the source.
     #[serde(default)]
     pub strips: Option<Strips>,
+    /// Builds a leaf atlas from a leaf scan before the tiers are built (see
+    /// `leaves`). Tier widths then refer to the atlas, not the source.
+    #[serde(default)]
+    pub leaves: Option<Leaves>,
     /// When set, the source is the faint (Milky Way) layer of a calibrated
     /// star map: it is scaled to physical radiance, catalogue stars are
     /// splatted into the base level, and the calibration file is written.
@@ -100,6 +108,20 @@ impl Job {
         if self.pack.is_some() && normal {
             return Err(format!(
                 "job {}: a packed map is not a normal map",
+                self.name
+            ));
+        }
+        if self.flip_green && !self.rgb_normal {
+            return Err(format!(
+                "job {}: `flip_green` is for `rgb_normal`",
+                self.name
+            ));
+        }
+        if self.leaves.is_some()
+            && (self.strips.is_some() || self.normal_map.is_some() || self.star_bake.is_some())
+        {
+            return Err(format!(
+                "job {}: leaves work on raster colour, normal and packed maps",
                 self.name
             ));
         }

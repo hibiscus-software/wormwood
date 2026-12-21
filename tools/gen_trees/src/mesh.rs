@@ -16,9 +16,22 @@
 use glam::{Vec2, Vec3};
 
 use crate::{
+    canopy::Canopy,
     growth::{Branch, Skeleton, perpendicular},
     species::Species,
 };
+
+/// The blade's straight edges stand this far outside the outline profile,
+/// to cover the curve and the teeth in the alpha.
+pub const LEAF_MARGIN: f32 = 1.15;
+/// A leaf fills its atlas cell less this border on every side, so mips do
+/// not bleed between cells. `tools/compress_textures` (`leaves`) uses the
+/// same number.
+pub const CELL_INSET: f32 = 0.04;
+
+fn to_byte(x: f32) -> u8 {
+    (x.clamp(0.0, 1.0) * 255.0).round() as u8
+}
 
 #[derive(Default)]
 pub struct MeshData {
@@ -29,6 +42,10 @@ pub struct MeshData {
     pub wind: Vec<[f32; 4]>,
     pub pivot: Vec<[f32; 4]>,
     pub leaf: Vec<[f32; 4]>,
+    /// R: the share of the sky's light that gets here through the crown
+    /// (see `canopy`). G: a random number per leaf card (0.5 on wood), for
+    /// telling the cards apart in colour. B, A: unused, 255.
+    pub colors: Vec<[u8; 4]>,
     pub indices: Vec<u32>,
 }
 
@@ -47,6 +64,7 @@ impl MeshData {
         wind: [f32; 4],
         pivot: [f32; 4],
         leaf: [f32; 4],
+        color: [u8; 4],
     ) -> u32 {
         self.positions.push(position);
         self.normals.push(normal);
@@ -55,6 +73,7 @@ impl MeshData {
         self.wind.push(wind);
         self.pivot.push(pivot);
         self.leaf.push(leaf);
+        self.colors.push(color);
         (self.positions.len() - 1) as u32
     }
 }
@@ -135,8 +154,9 @@ fn wind_of(
     )
 }
 
-/// Bark tubes. `tile` is the real width of the bark texture in metres.
-pub fn build_wood(skeleton: &Skeleton, tile: f32, lod: &Lod) -> MeshData {
+/// Bark tubes. `tile` is the real width and height of one repeat of the
+/// bark texture, metres.
+pub fn build_wood(skeleton: &Skeleton, canopy: &Canopy, tile: (f32, f32), lod: &Lod) -> MeshData {
     let mut mesh = MeshData::default();
     for (index, branch) in skeleton.branches.iter().enumerate() {
         let sides = lod.sides[branch.order.min(3)];
@@ -145,6 +165,7 @@ pub fn build_wood(skeleton: &Skeleton, tile: f32, lod: &Lod) -> MeshData {
                 skeleton,
                 index,
                 branch,
+                canopy,
                 sides,
                 tile,
                 lod.ring_stride,
@@ -155,12 +176,14 @@ pub fn build_wood(skeleton: &Skeleton, tile: f32, lod: &Lod) -> MeshData {
     mesh
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tube(
     skeleton: &Skeleton,
     index: usize,
     branch: &Branch,
+    canopy: &Canopy,
     sides: u32,
-    tile: f32,
+    tile: (f32, f32),
     stride: usize,
     mesh: &mut MeshData,
 ) {
@@ -171,8 +194,8 @@ fn tube(
     // Whole repeats around the base, so the seam matches; the same scale
     // along the branch keeps the bark's proportions.
     let girth = std::f32::consts::TAU * branch.radii[0];
-    let repeats = (girth / tile).round().max(1.0);
-    let v_scale = repeats / girth;
+    let repeats = (girth / tile.0).round().max(1.0);
+    let v_scale = repeats / girth * tile.0 / tile.1;
 
     let step = branch.length / last as f32;
     let mut side = perpendicular(branch.tangent_at(0.0));
@@ -189,6 +212,7 @@ fn tube(
         side = (side - tangent * side.dot(tangent)).normalize_or(perpendicular(tangent));
         let other = tangent.cross(side);
         let radius = branch.radii[ring];
+        let sky = to_byte(canopy.sky(centre));
         let flutter = match branch.order {
             0 | 1 => 0.0,
             2 => 0.15 * s,
@@ -212,6 +236,7 @@ fn tube(
                 wind,
                 pivot,
                 [position.x, position.y, position.z, -1.0],
+                [sky, 128, 255, 255],
             );
         }
     }
@@ -229,7 +254,12 @@ fn tube(
 
 /// Leaf blades. UVs address the leaf atlas: across the blade in u, base at
 /// the bottom of the cell (v = 1) and tip at the top.
-pub fn build_leaves(skeleton: &Skeleton, species: &Species, lod: &Lod) -> MeshData {
+pub fn build_leaves(
+    skeleton: &Skeleton,
+    canopy: &Canopy,
+    species: &Species,
+    lod: &Lod,
+) -> MeshData {
     let l = &species.leaves;
     let mut mesh = MeshData::default();
     let (columns, rows) = (l.atlas.0 as f32, l.atlas.1 as f32);
@@ -238,9 +268,10 @@ pub fn build_leaves(skeleton: &Skeleton, species: &Species, lod: &Lod) -> MeshDa
     // the curved outline in the alpha.
     let (widest_t, widest) = (1..20)
         .map(|i| i as f32 / 20.0)
-        .map(|t| (t, l.half_width(t)))
+        .map(|t| (t, l.card_half_width(t)))
         .fold((0.5, 0.0f32), |best, x| if x.1 > best.1 { x } else { best });
-    let margin = 1.15;
+    let margin = LEAF_MARGIN;
+    let inner = 1.0 - 2.0 * CELL_INSET;
     let fold = l.fold.to_radians();
 
     for leaf in &skeleton.leaves {
@@ -255,13 +286,32 @@ pub fn build_leaves(skeleton: &Skeleton, species: &Species, lod: &Lod) -> MeshDa
             (leaf.cell % l.atlas.0) as f32,
             (leaf.cell / l.atlas.0) as f32,
         );
-        let uv =
-            |x: f32, t: f32| Vec2::new((cell.x + 0.5 + x) / columns, (cell.y + 1.0 - t) / rows);
+        let uv = |x: f32, t: f32| {
+            Vec2::new(
+                (cell.x + 0.5 + inner * x / l.span) / columns,
+                (cell.y + 1.0 - CELL_INSET - inner * t) / rows,
+            )
+        };
         let leaf_attribute = [leaf.base.x, leaf.base.y, leaf.base.z, leaf.rank];
+        let color = [
+            to_byte(canopy.sky(leaf.base + along * (0.5 * length))),
+            to_byte((leaf.rank * 251.0).fract()),
+            255,
+            255,
+        ];
         let vertex = |mesh: &mut MeshData, position: Vec3, n: Vec3, x: f32, t: f32| {
             let flutter = l.flutter * (0.5 + 0.5 * t);
             let (wind, pivot) = wind_of(skeleton, leaf.branch, position, flutter);
-            mesh.push(position, n, side, uv(x, t), wind, pivot, leaf_attribute)
+            mesh.push(
+                position,
+                n,
+                side,
+                uv(x, t),
+                wind,
+                pivot,
+                leaf_attribute,
+                color,
+            )
         };
 
         match lod.leaf_detail {
@@ -277,9 +327,9 @@ pub fn build_leaves(skeleton: &Skeleton, species: &Species, lod: &Lod) -> MeshDa
             }
             LeafDetail::Folded => {
                 let stations = [
-                    (0.0, l.half_width(0.0).max(0.02)),
+                    (0.0, l.card_half_width(0.0).max(0.02)),
                     (widest_t, widest),
-                    (1.0, l.half_width(1.0).max(0.02)),
+                    (1.0, l.card_half_width(1.0).max(0.02)),
                 ];
                 let left_normal = (normal * fold.cos() + side * fold.sin()).normalize();
                 let right_normal = (normal * fold.cos() - side * fold.sin()).normalize();

@@ -7,7 +7,8 @@
 //! Writes binary glTF 2.0: one node per level of detail, each a mesh with a
 //! bark and a leaf primitive, plus the plant's measurements in the scene
 //! `extras`. The wind attributes are the custom attributes `_WIND`,
-//! `_PIVOT` and `_LEAF` (see `mesh`).
+//! `_PIVOT` and `_LEAF`; the vertex colour holds the crown's shade (see
+//! `mesh`).
 
 use glam::Vec3;
 use serde_json::{Value, json};
@@ -28,6 +29,7 @@ struct Builder {
 
 const FLOAT: u32 = 5126;
 const UNSIGNED_INT: u32 = 5125;
+const UNSIGNED_BYTE: u32 = 5121;
 const ARRAY_BUFFER: u32 = 34962;
 const ELEMENT_ARRAY_BUFFER: u32 = 34963;
 
@@ -63,6 +65,17 @@ impl Builder {
         self.accessors.len() - 1
     }
 
+    /// Colours, as normalised bytes.
+    fn colors(&mut self, data: &[[u8; 4]]) -> usize {
+        let bytes: Vec<u8> = data.iter().flatten().copied().collect();
+        let view = self.view(&bytes, ARRAY_BUFFER);
+        self.accessors.push(json!({
+            "bufferView": view, "componentType": UNSIGNED_BYTE, "normalized": true,
+            "count": data.len(), "type": "VEC4",
+        }));
+        self.accessors.len() - 1
+    }
+
     fn indices(&mut self, data: &[u32]) -> usize {
         let bytes: Vec<u8> = data.iter().flat_map(|i| i.to_le_bytes()).collect();
         let view = self.view(&bytes, ELEMENT_ARRAY_BUFFER);
@@ -86,6 +99,7 @@ impl Builder {
                 "NORMAL": self.floats(&flat3(&mesh.normals), "VEC3", None),
                 "TANGENT": self.floats(&flat4(&mesh.tangents), "VEC4", None),
                 "TEXCOORD_0": self.floats(&uvs, "VEC2", None),
+                "COLOR_0": self.colors(&mesh.colors),
                 "_WIND": self.floats(&flat4(&mesh.wind), "VEC4", None),
                 "_PIVOT": self.floats(&flat4(&mesh.pivot), "VEC4", None),
                 "_LEAF": self.floats(&flat4(&mesh.leaf), "VEC4", None),

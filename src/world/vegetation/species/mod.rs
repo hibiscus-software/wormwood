@@ -1,0 +1,108 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The plants the game knows: read from the same species files the tree
+//! generator grows them from (`assets/models/vegetation/species/*.ron`), so
+//! the two cannot disagree, plus the surfaces their bark and leaves take
+//! (`sets`).
+
+mod sets;
+
+use std::fs;
+
+use bevy::prelude::*;
+use serde::Deserialize;
+
+pub use sets::{bark_set, leaf_set};
+
+use crate::core::tiered_textures::on_disk;
+
+const SPECIES_DIR: &str = "models/vegetation/species";
+
+/// What the game needs of a species file; the generator reads the rest.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Species {
+    pub name: String,
+    /// Names of its bark and leaf surfaces, see [`bark_set`], [`leaf_set`].
+    pub bark: String,
+    pub leaf: String,
+    pub ages: Vec<Age>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Age {
+    pub name: String,
+    /// How many different plants of this age were grown.
+    pub variants: u32,
+}
+
+impl Species {
+    /// Asset path of one grown plant: the `pick`th of that age, wrapping
+    /// round its variants. None if the species has no such age.
+    pub fn model(&self, age: &str, pick: u32) -> Option<String> {
+        let age = self.ages.iter().find(|a| a.name == age)?;
+        let variant = pick % age.variants.max(1);
+        Some(format!(
+            "models/vegetation/{0}/{0}_{1}_{variant:02}.glb",
+            self.name, age.name
+        ))
+    }
+}
+
+/// Every species, by file name order.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct SpeciesTable(pub Vec<Species>);
+
+impl SpeciesTable {
+    pub fn get(&self, name: &str) -> Option<&Species> {
+        self.0.iter().find(|s| s.name == name)
+    }
+}
+
+/// Reads the species files. A file that cannot be read is reported and
+/// left out: its plants do not appear.
+pub fn load() -> SpeciesTable {
+    let dir = on_disk(SPECIES_DIR);
+    let mut paths: Vec<_> = match fs::read_dir(&dir) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "ron"))
+            .collect(),
+        Err(err) => {
+            warn!("no plant species: cannot read {}: {err}", dir.display());
+            return SpeciesTable::default();
+        }
+    };
+    paths.sort();
+    let mut species = Vec::new();
+    for path in paths {
+        let parsed = fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| ron::from_str::<Species>(&text).map_err(|e| e.to_string()));
+        match parsed {
+            Ok(s) => species.push(s),
+            Err(err) => warn!("plant species {}: {err}", path.display()),
+        }
+    }
+    SpeciesTable(species)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repo_species_parse_and_have_surfaces() {
+        let table = load();
+        assert!(table.0.len() >= 9, "species files missing");
+        for s in &table.0 {
+            assert!(!s.ages.is_empty(), "{}", s.name);
+            assert!(bark_set(&s.bark).is_some(), "{}: bark {}", s.name, s.bark);
+            assert!(leaf_set(&s.leaf).is_some(), "{}: leaf {}", s.name, s.leaf);
+        }
+        assert!(table.get("silver_birch").is_some());
+    }
+}

@@ -164,26 +164,76 @@ instead, for judging habit without starting the game.
 - **Leaf rank** is a random order from 0 to 1. Dropping the ranks above a
   share thins the crown evenly, which is what the mid mesh does (35 %, with
   larger blades) and what leaf fall will use in step 8.
-- **Leaves** are real blades: eight triangles folded along the midrib near,
-  one quad at mid range. The blade follows the species' outline profile and
-  the teeth are left to the texture's alpha.
-- **Size**, mature trees, near mesh: 150 to 310 thousand triangles and 12
-  to 29 thousand leaves; mid mesh about a tenth of that.
+- **Leaves** are cards: eight triangles folded along the midrib near, one
+  quad at mid range. For the broadleaf trees a card is not one leaf but a
+  twig spray of 8 to 14 (`leaves.spray`), 28 to 40 cm long; see "Leaf
+  atlases" below. Single leaves, tried first, left the crowns bare: a
+  mature birch carries some 200 thousand leaves and the mesh could afford
+  26 thousand.
+- **Bark** UVs use the scan's real size (`bark_size`, metres): whole
+  repeats round the trunk, the same scale along it. The sizes of the
+  ambientCG and cgbookcase scans are not published and are estimates.
+- **Crown shade:** the generator bins the leaf area into a 0.5 m grid and
+  marches rays to the upper sky through it (`canopy.rs`). The share of sky
+  light that gets through is stored in the vertex colour (red), with a
+  random number per card (green). The game dims ambient light by it, so
+  the inside and underside of a crown are darker than its top.
+- **Size**, mature trees, near mesh: 150 to 330 thousand triangles and 12
+  to 29 thousand cards; mid mesh about a tenth of that.
 - **Deterministic:** the seed is a hash of species, age and variant, and
   the generator has its own random source, so the same files give the same
   bytes everywhere. Tested.
 
-In the game (`world::vegetation`): the models load through Bevy's glTF
-loader and a temporary sample row of one plant of each kind stands north of
-the spawn point, with flat placeholder materials. The custom attributes
-have to be registered as `WIND`, `PIVOT` and `LEAF`: Bevy 0.20's docs ask
-for the underscore, but gltf-json 1.4.1 strips it before the lookup.
+## Leaf atlases (`tools/compress_textures`, `leaves` jobs)
 
-Not built yet: the leaf atlas builder (re-outlining, below), the reed's
-plume, the real materials, levels of detail, placement and wind. In the
-first capture the trees read as the right species by habit but are far
-too thin to pass as real: the crowns need several times the leaf cover,
-and the oak's trunk should break up into its limbs.
+The leaf scans hold five to nine leaves lying any way up. A `leaves` job
+finds each leaf as an island of the scan's opacity map, stands it upright
+on its midrib and, with `reoutline`, stretches every row across the blade
+so that the scan's smoothed edge lands on the species' outline
+(`leaves.profile` in the species file). Veins, surface and the teeth of
+the margin stay the scan's; the outline becomes the species'. This is the
+re-outlining promised below, and it lives in the texture tool, not in
+`gen_trees`, because it works on the full-size scans.
+
+With a `spray` in the species file, each atlas cell is then composed as a
+twig: a stem, the leaves set alternately along it on their stalks (turned,
+scaled, shaded and tilted a little apart, normals turned with them), one
+at the tip. Albedo, normal and pack are built by the same code from the
+same random twig, so they line up. The encoder has no alpha, so opacity is
+the pack's blue channel.
+
+| Species | Scan | Reshaped | Card |
+| --- | --- | --- | --- |
+| Silver birch | LeafSet007 (yellow; LeafSet014 green is built too) | yes | 28 cm, 11 leaves |
+| Pedunculate oak | LeafSet016 (LeafSet012 brown is built too) | no | 36 cm, 8 leaves |
+| Aspen | LeafSet009 | yes | 30 cm, 9 leaves |
+| Black alder, hazel | LeafSet024 | yes | 34 and 38 cm, 8 leaves |
+| White willow | LeafSet022 | yes | 40 cm, 14 leaves |
+| Scots pine | `pine_tree_01` twig atlas, two sprays as scanned | no | 20 cm |
+
+Reed and dead weed have no scan yet and are drawn in flat straw and brown.
+
+## In the game so far (`world::vegetation`)
+
+- The models load through Bevy's glTF loader. The custom attributes have
+  to be registered as `WIND`, `PIVOT` and `LEAF`: Bevy 0.20's docs ask for
+  the underscore, but gltf-json 1.4.1 strips it before the lookup.
+- `species/` reads the same species files as the generator and maps the
+  bark and leaf names to texture sets, with a colour multiplier each
+  (`sets.rs`). For mid-October birch wears the yellow set; per-leaf
+  seasonal mixing is step 8.
+- `render/` has one `PlantMaterial` for bark and leaves
+  (`assets/shaders/vegetation/plant.wesl`), lit by Bevy's PBR functions.
+  Leaves are cut by the pack's opacity (raised with the mip level so far
+  crowns keep their cover), shaded per side, and pass a share of the light
+  on their far side through (Bevy's diffuse transmission). The tangent
+  frame comes from screen-space derivatives, so the vertex tangents are
+  not relied on.
+- A temporary sample row north of the spawn point stands in for placement.
+
+Open after step 2: the oak's trunk still runs to the top where it should
+break up into limbs; the reed has no plume; reed and weed have no scans;
+the bark sizes are estimates.
 
 ## Cody's answers (2026-12-21)
 

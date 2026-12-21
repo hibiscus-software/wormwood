@@ -27,7 +27,7 @@ the tools (see `docs/decisions/0006-textures-local.md`).
 | Bark 005 (`Bark005`), ambientCG. Aspen upper trunk | https://ambientcg.com/a/Bark005 | CC0 | 8K-PNG (largest offered) |
 | Leaf Set 016 (`LeafSet016`), ambientCG. Oak leaves, green | https://ambientcg.com/a/LeafSet016 | CC0 | 8K-PNG (largest offered) |
 | Leaf Set 012 (`LeafSet012`), ambientCG. Oak leaves, brown | https://ambientcg.com/a/LeafSet012 | CC0 | 16K-PNG (largest offered) |
-| Leaf Set 014 (`LeafSet014`), ambientCG. Leaf surface for birch, green; re-outlined by `gen_trees` | https://ambientcg.com/a/LeafSet014 | CC0 | 8K-PNG (largest offered) |
+| Leaf Set 014 (`LeafSet014`), ambientCG. Leaf surface for birch, green; re-outlined by `compress_textures` | https://ambientcg.com/a/LeafSet014 | CC0 | 8K-PNG (largest offered) |
 | Leaf Set 007 (`LeafSet007`), ambientCG. Leaf surface for birch, yellow; re-outlined | https://ambientcg.com/a/LeafSet007 | CC0 | 8K-PNG (largest offered) |
 | Leaf Set 009 (`LeafSet009`), ambientCG. Leaf surface for aspen; re-outlined | https://ambientcg.com/a/LeafSet009 | CC0 | 8K-PNG (largest offered) |
 | Leaf Set 024 (`LeafSet024`), ambientCG. Leaf surface for alder and hazel; re-outlined | https://ambientcg.com/a/LeafSet024 | CC0 | 8K-PNG (largest offered) |
@@ -67,4 +67,8 @@ quality tier (`low`, `medium`, `high`, `ultra`):
 | `assets/textures/ground/ground_turf_{albedo,normal,pack}.<tier>.ktx2` | `grass_ground` | BC7 sRGB albedo; BC5 normal (renormalised per mip); BC7 UNORM pack (R roughness, G AO, B height) | 1024, 2048, 4096, 16384 |
 | `assets/textures/ground/ground_soil_{albedo,normal,pack}.<tier>.ktx2` | `brown_mud_02` | as above | 1024, 2048, 4096, 8192 |
 | `assets/textures/ground/ground_mud_{albedo,normal,pack}.<tier>.ktx2` | `brown_mud_03` | as above | 1024, 2048, 4096, 8192 |
+| `assets/textures/vegetation/bark_{pine,oak,alder,aspen,aspen_old,willow}_{albedo,normal,pack}.<tier>.ktx2` | `pine_bark`, `Bark012`, `jolcham_oak_bark_01`, `Bark005`, `tree_bark_03`, `bark_willow_02` | BC7 sRGB albedo; BC5 normal (OpenGL); BC7 UNORM pack (R ambient occlusion, G roughness, B height) | 1024, 2048, 4096, 8192 |
+| `assets/textures/vegetation/bark_birch_{albedo,normal,pack}.<tier>.ktx2` | `BirchBark01` (normal map converted from DirectX) | as above | 768, 1536, 3072, 3072 |
+| `assets/textures/vegetation/leaf_{birch,birch_yellow,oak,oak_brown,aspen,alder,willow}_{albedo,normal,pack}.<tier>.ktx2` | `LeafSet014`, `LeafSet007`, `LeafSet016`, `LeafSet012`, `LeafSet009`, `LeafSet024`, `LeafSet022`: leaf atlases built by `compress_textures` (`leaves` jobs). The scan's leaves are cut out, stood upright, reshaped to the species' outline (all but the oaks) and composed into twig sprays, six to an atlas | BC7 sRGB albedo; BC5 normal; BC7 UNORM pack (R roughness, G height, B opacity) | an eighth, a quarter, half and all of the atlas (2580 to 4428 wide, 4096 high) |
+| `assets/textures/vegetation/leaf_pine_{albedo,normal,pack}.<tier>.ktx2` | `pine_tree_01` twig atlas: its two needle sprays, cut out and stood upright | as above, pack G ambient occlusion | 356, 716, 1432, 2864 |
 | `assets/textures/grass/blade_{albedo,dry,normal,pack}.<tier>.ktx2` | `grass_medium_01` atlas: two straight runs of single blades (x 6444 and 6651, 13 px wide, rows 1700 to 4772), cut into six 1024-row strips | BC7 sRGB albedo (living and dry); BC5 normal; BC7 UNORM pack (R roughness, G AO, B alpha) | 96 × 1024 on every tier |

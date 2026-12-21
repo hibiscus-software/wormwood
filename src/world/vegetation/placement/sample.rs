@@ -4,27 +4,40 @@
  * root directory of this project.
  */
 
-//! A row of one plant of each kind in front of the spawn point, with plain
-//! placeholder materials. Temporary: it shows that the generated models
-//! load and lets their habit be judged in the game's light.
+//! A row of one plant of each kind in front of the spawn point. Temporary:
+//! it lets the models and their surfaces be judged in the game's light
+//! until the real placement stands.
 
 use std::path::Path;
 
-use bevy::{gltf::GltfAssetLabel, prelude::*, render::render_resource::Face};
+use bevy::{gltf::GltfAssetLabel, prelude::*};
 
-use crate::{app::AppState, world::terrain::Heightmap};
+use crate::{
+    app::AppState,
+    core::TextureQuality,
+    world::{
+        terrain::Heightmap,
+        vegetation::{
+            render::{PlantMaterial, PlantSurfaces, SurfaceAssets},
+            species::SpeciesTable,
+        },
+    },
+};
 
-/// Model (under `assets/`), then where it stands: x, z.
-const STAND: [(&str, f32, f32); 9] = [
-    ("scots_pine/scots_pine_mature_00", -56.0, -60.0),
-    ("silver_birch/silver_birch_mature_00", -40.0, -55.0),
-    ("pedunculate_oak/pedunculate_oak_mature_00", -20.0, -62.0),
-    ("black_alder/black_alder_mature_00", 2.0, -55.0),
-    ("aspen/aspen_mature_00", 18.0, -60.0),
-    ("white_willow/white_willow_mature_00", 38.0, -58.0),
-    ("hazel/hazel_mature_00", -8.0, -32.0),
-    ("common_reed/common_reed_mature_00", 6.0, -24.0),
-    ("dead_weed/dead_weed_mature_00", 3.0, -20.0),
+/// Species, age, then where it stands: x, z.
+const STAND: [(&str, &str, f32, f32); 12] = [
+    ("scots_pine", "mature", -56.0, -60.0),
+    ("silver_birch", "mature", -40.0, -55.0),
+    ("pedunculate_oak", "mature", -20.0, -62.0),
+    ("black_alder", "mature", 2.0, -55.0),
+    ("aspen", "mature", 18.0, -60.0),
+    ("white_willow", "mature", 38.0, -58.0),
+    ("hazel", "mature", -8.0, -32.0),
+    ("common_reed", "mature", 6.0, -24.0),
+    ("dead_weed", "mature", 3.0, -20.0),
+    ("silver_birch", "young", -3.0, -16.0),
+    ("silver_birch", "sapling", 1.5, -9.0),
+    ("pedunculate_oak", "young", 12.0, -30.0),
 ];
 
 pub struct SampleStandPlugin;
@@ -35,29 +48,33 @@ impl Plugin for SampleStandPlugin {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_stand(
     mut commands: Commands,
     heightmap: Res<Heightmap>,
+    species: Res<SpeciesTable>,
+    quality: Res<TextureQuality>,
     asset_server: Res<AssetServer>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut surfaces: ResMut<PlantSurfaces>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<PlantMaterial>>,
 ) {
-    // Placeholders in the art direction's palette until the scans are in.
-    let bark = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.23, 0.2, 0.17),
-        perceptual_roughness: 0.9,
-        ..default()
-    });
-    let leaves = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.33, 0.33, 0.14),
-        perceptual_roughness: 0.6,
-        double_sided: true,
-        cull_mode: None::<Face>,
-        ..default()
-    });
-
+    let mut assets = SurfaceAssets {
+        quality: quality.0,
+        asset_server: &asset_server,
+        images: &mut images,
+        materials: &mut materials,
+    };
     let mut missing = 0;
-    for (model, x, z) in STAND {
-        let path = format!("models/vegetation/{model}.glb");
+    for (name, age, x, z) in STAND {
+        let Some(kind) = species.get(name) else {
+            missing += 1;
+            continue;
+        };
+        let Some(path) = kind.model(age, 0) else {
+            missing += 1;
+            continue;
+        };
         if !Path::new("assets").join(&path).exists() {
             missing += 1;
             continue;
@@ -67,15 +84,17 @@ fn spawn_stand(
             asset_server
                 .load(GltfAssetLabel::Primitive { mesh: 0, primitive }.from_asset(path.clone()))
         };
+        let bark = surfaces.bark(&kind.bark, &mut assets);
+        let leaves = surfaces.leaf(&kind.leaf, &mut assets);
         commands
             .spawn((
-                Name::new(model),
+                Name::new(format!("{name} {age}")),
                 Transform::from_xyz(x, heightmap.height_at(x, z), z),
                 Visibility::default(),
             ))
             .with_children(|plant| {
-                plant.spawn((Mesh3d(primitive(0)), MeshMaterial3d(bark.clone())));
-                plant.spawn((Mesh3d(primitive(1)), MeshMaterial3d(leaves.clone())));
+                plant.spawn((Mesh3d(primitive(0)), MeshMaterial3d(bark)));
+                plant.spawn((Mesh3d(primitive(1)), MeshMaterial3d(leaves)));
             });
     }
     if missing > 0 {

@@ -22,6 +22,7 @@
 //! cargo run -p gen_trees --release -- --preview <dir>   # side views as PNG, no models
 //! ```
 
+mod canopy;
 mod glb;
 mod growth;
 mod mesh;
@@ -43,8 +44,6 @@ use crate::{
 
 const SPECIES_DIR: &str = "assets/models/vegetation/species";
 const OUTPUT_DIR: &str = "assets/models/vegetation";
-/// Real width of one repeat of the bark textures, metres.
-const BARK_TILE: f32 = 1.0;
 
 fn main() -> ExitCode {
     match run() {
@@ -113,12 +112,13 @@ fn crown_bounds(skeleton: &Skeleton) -> (Vec3, Vec3) {
 
 fn build(species: &Species, age: &Age, variant: u32) -> (Skeleton, Vec<u8>, [usize; 2]) {
     let skeleton = growth::grow(species, age, seed_of(&species.name, &age.name, variant));
+    let canopy = canopy::Canopy::new(&skeleton, species);
     let lods: Vec<LodMeshes> = [("near", Lod::NEAR), ("mid", Lod::MID)]
         .into_iter()
         .map(|(name, lod)| LodMeshes {
             name,
-            wood: mesh::build_wood(&skeleton, BARK_TILE, &lod),
-            leaves: mesh::build_leaves(&skeleton, species, &lod),
+            wood: mesh::build_wood(&skeleton, &canopy, species.bark_size, &lod),
+            leaves: mesh::build_leaves(&skeleton, &canopy, species, &lod),
         })
         .collect();
     let triangles = [0, 1].map(|i| lods[i].wood.triangles() + lods[i].leaves.triangles());
@@ -324,11 +324,12 @@ mod tests {
             for age in &species.ages {
                 let skeleton = growth::grow(&species, age, seed_of(&species.name, &age.name, 0));
                 let label = format!("{} {}", species.name, age.name);
+                let canopy = canopy::Canopy::new(&skeleton, &species);
                 let mut totals = [0usize; 2];
                 for (slot, lod) in [Lod::NEAR, Lod::MID].iter().enumerate() {
                     for m in [
-                        mesh::build_wood(&skeleton, BARK_TILE, lod),
-                        mesh::build_leaves(&skeleton, &species, lod),
+                        mesh::build_wood(&skeleton, &canopy, species.bark_size, lod),
+                        mesh::build_leaves(&skeleton, &canopy, &species, lod),
                     ] {
                         let n = m.positions.len();
                         assert!(
