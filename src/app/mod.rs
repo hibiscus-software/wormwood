@@ -36,20 +36,24 @@ impl Plugin for AppPlugin {
     fn build(&self, app: &mut App) {
         let settings = Settings::load();
 
-        app.add_plugins(DefaultPlugins.set(window::window_plugin(&settings)))
-            .add_plugins((
-                CorePlugin { settings },
-                ActionInputPlugin,
-                PhysicsSetupPlugin,
-                WorldPlugin,
-                WeatherPlugin,
-                AudioPlugin,
-                PlayerPlugin,
-                SkyPlugin,
-                RenderSetupPlugin,
-                DebugToolsPlugin,
-                GameUiPlugin,
-            ));
+        app.add_plugins(
+            DefaultPlugins
+                .set(window::window_plugin(&settings))
+                .set(crate::world::vegetation::gltf_plugin()),
+        )
+        .add_plugins((
+            CorePlugin { settings },
+            ActionInputPlugin,
+            PhysicsSetupPlugin,
+            WorldPlugin,
+            WeatherPlugin,
+            AudioPlugin,
+            PlayerPlugin,
+            SkyPlugin,
+            RenderSetupPlugin,
+            DebugToolsPlugin,
+            GameUiPlugin,
+        ));
         states::build(app);
         window::build(app);
     }

@@ -1,0 +1,40 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Trees, shrubs and tall weeds (stage 08).
+//!
+//! The plants are grown offline by `tools/gen_trees` into
+//! `assets/models/vegetation/` (see `docs/decisions/0017-vegetation.md`).
+//! So far the game loads them and stands a sample row near the spawn point;
+//! materials, levels of detail, placement and wind follow.
+
+mod placement;
+pub mod render;
+
+use bevy::{gltf::GltfPlugin, prelude::*};
+
+pub struct VegetationPlugin;
+
+impl Plugin for VegetationPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(placement::SampleStandPlugin);
+    }
+}
+
+/// Bevy's glTF plugin, told about the wind attributes of the plant models.
+/// Replaces the default one (`DefaultPlugins.set(..)`).
+///
+/// The files name them `_WIND`, `_PIVOT` and `_LEAF`. Bevy 0.20's docs ask
+/// for the name with its underscore, but the glTF parser (gltf-json 1.4.1)
+/// strips it before the loader looks the name up, so they are registered
+/// without it; with it the loader warns "Unknown vertex attribute" and drops
+/// the data.
+pub fn gltf_plugin() -> GltfPlugin {
+    GltfPlugin::default()
+        .add_custom_vertex_attribute("WIND", render::ATTRIBUTE_WIND)
+        .add_custom_vertex_attribute("PIVOT", render::ATTRIBUTE_PIVOT)
+        .add_custom_vertex_attribute("LEAF", render::ATTRIBUTE_LEAF)
+}

@@ -173,9 +173,17 @@ instead, for judging habit without starting the game.
   the generator has its own random source, so the same files give the same
   bytes everywhere. Tested.
 
+In the game (`world::vegetation`): the models load through Bevy's glTF
+loader and a temporary sample row of one plant of each kind stands north of
+the spawn point, with flat placeholder materials. The custom attributes
+have to be registered as `WIND`, `PIVOT` and `LEAF`: Bevy 0.20's docs ask
+for the underscore, but gltf-json 1.4.1 strips it before the lookup.
+
 Not built yet: the leaf atlas builder (re-outlining, below), the reed's
-plume, the materials and the loader in the game. The habits have only been
-checked in the side-view previews, not lit and textured.
+plume, the real materials, levels of detail, placement and wind. In the
+first capture the trees read as the right species by habit but are far
+too thin to pass as real: the crowns need several times the leaf cover,
+and the oak's trunk should break up into its limbs.
 
 ## Cody's answers (2026-12-21)
 

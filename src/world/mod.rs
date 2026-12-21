@@ -4,11 +4,12 @@
  * root directory of this project.
  */
 
-//! The world: terrain, wind and grass.
+//! The world: terrain, wind, grass and vegetation.
 
 pub mod grass;
 mod props;
 pub mod terrain;
+pub mod vegetation;
 pub mod wind;
 
 use bevy::prelude::*;
@@ -22,6 +23,7 @@ impl Plugin for WorldPlugin {
             wind::WindPlugin,
             grass::GrassPlugin,
             props::PropsPlugin,
+            vegetation::VegetationPlugin,
         ));
     }
 }
