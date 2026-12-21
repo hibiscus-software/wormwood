@@ -24,6 +24,7 @@ use crate::{
     render::RenderSetupPlugin,
     sky::SkyPlugin,
     ui::GameUiPlugin,
+    weather::WeatherPlugin,
     world::WorldPlugin,
 };
 
@@ -40,6 +41,7 @@ impl Plugin for AppPlugin {
                 ActionInputPlugin,
                 PhysicsSetupPlugin,
                 WorldPlugin,
+                WeatherPlugin,
                 PlayerPlugin,
                 SkyPlugin,
                 RenderSetupPlugin,

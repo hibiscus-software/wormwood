@@ -13,6 +13,7 @@ mod player;
 mod render;
 mod sky;
 mod ui;
+mod weather;
 mod world;
 
 use bevy::prelude::*;

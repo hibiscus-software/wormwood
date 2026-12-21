@@ -8,13 +8,14 @@
 //! sky, with shadowed light shafts near the camera.
 //!
 //! [`FogState`] holds the medium. Each frame the time of day writes it
-//! (`FogSystems::Drive`); weather can then override it before
-//! `FogSystems::Apply` hands it to the renderer. The pass itself is in
+//! (`FogSystems::Drive`) and the weather state scales it ([`weather`])
+//! before `FogSystems::Apply` hands it to the renderer. The pass itself is in
 //! [`render`]; why it is a custom pass and not Bevy's distance or
 //! volumetric fog is in docs/decisions/0002b-fog.md.
 
 pub mod drive;
 mod render;
+mod weather;
 
 use bevy::prelude::*;
 
@@ -22,6 +23,7 @@ use super::{atmosphere::GROUND_ALBEDO, celestial::SkySystems, exposure::NIGHT_FL
 use crate::{
     core::{FogQuality, Settings, ShadowQuality, time::WorldClock},
     render::MainCamera,
+    weather::WeatherSystems,
 };
 pub(in crate::sky) use render::FogPass;
 pub use render::HeightFog;
@@ -35,8 +37,9 @@ pub struct FogLayer {
     pub scale_height: f32,
 }
 
-/// The fog medium. Written by the time of day, readable and writable by
-/// weather between [`FogSystems::Drive`] and [`FogSystems::Apply`].
+/// The fog medium. Written by the time of day and the weather in
+/// [`FogSystems::Drive`]; cloud light may adjust it before
+/// [`FogSystems::Apply`].
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct FogState {
     pub enabled: bool,
@@ -88,8 +91,8 @@ impl FogState {
     }
 }
 
-/// Fog ordering: the time of day drives, then (stage 04) weather may
-/// override, then the state is applied to the camera.
+/// Fog ordering: the time of day and the weather drive, then the state is
+/// applied to the camera.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FogSystems {
     Drive,
@@ -104,7 +107,13 @@ pub(super) fn build(app: &mut App) {
                 .chain()
                 .after(SkySystems::State),
         )
-        .add_systems(Update, drive_from_time_of_day.in_set(FogSystems::Drive))
+        .add_systems(
+            Update,
+            (drive_from_time_of_day, weather::apply_weather)
+                .chain()
+                .in_set(FogSystems::Drive)
+                .after(WeatherSystems::Simulate),
+        )
         .add_systems(Update, apply_to_camera.in_set(FogSystems::Apply));
     render::build(app);
 }

@@ -59,11 +59,11 @@ use crate::{
     input::{Actions, InputActionSystems},
     player::{CameraMode, PlayerCamera, PlayerLook},
     render::MainCamera,
-    sky::{WeatherPreset, WeatherState},
     ui::{
         PauseScreen,
         menus::settings::{ActiveSettingsTab, SettingsTab},
     },
+    weather::{WeatherPreset, WeatherState, simulation::WeatherBlend},
     world::grass::render::stats::GrassReport,
     world::terrain::Heightmap,
 };
@@ -299,7 +299,11 @@ fn run_capture(
     mut run: ResMut<CaptureRun>,
     mut exit: MessageWriter<AppExit>,
     mut overlay: Query<&mut Visibility, With<DebugOverlay>>,
-    (mut clock, mut weather): (ResMut<WorldClock>, ResMut<WeatherState>),
+    (mut clock, mut weather, mut blend): (
+        ResMut<WorldClock>,
+        ResMut<WeatherState>,
+        ResMut<WeatherBlend>,
+    ),
     diagnostics: Res<DiagnosticsStore>,
 ) {
     run.frame += 1;
@@ -313,7 +317,7 @@ fn run_capture(
             clock.paused = true;
         }
         if let Some(preset) = run.weather {
-            weather.hold(preset);
+            blend.hold(&mut weather, preset);
         }
     }
     if frame > WARMUP_FRAMES && frame <= WARMUP_FRAMES + MEASURED_FRAMES {

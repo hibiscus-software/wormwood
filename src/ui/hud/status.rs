@@ -22,7 +22,6 @@ const MONTHS: [&str; 12] = [
 ];
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-#[expect(dead_code, reason = "precipitation has no source yet")]
 pub enum Weather {
     #[default]
     Clear,

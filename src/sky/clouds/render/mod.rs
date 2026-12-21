@@ -62,14 +62,15 @@ use super::{
     },
     settings,
     weather::{
-        CloudDrift, DETAIL_TILE_METRES, SHAPE_TILE_METRES, WeatherMap, WeatherState,
-        WeatherSystems, map::MAP_TILE_METRES,
+        CloudDrift, CloudDriftSystems, DETAIL_TILE_METRES, SHAPE_TILE_METRES, WeatherMap,
+        map::MAP_TILE_METRES,
     },
 };
 use crate::{
     core::CloudQuality,
     render::MainCamera,
     sky::{atmosphere::EARTH_RADIUS, atmosphere::GROUND_ALBEDO, exposure::NIGHT_FLOOR_LUX},
+    weather::WeatherState,
 };
 
 /// Format of the traced light and transmittance.
@@ -186,7 +187,7 @@ pub(in crate::sky::clouds) fn build(app: &mut App) {
             Update,
             (follow_weather_map, update_frame)
                 .chain()
-                .after(WeatherSystems),
+                .after(CloudDriftSystems),
         )
         .add_systems(
             PostUpdate,
@@ -249,17 +250,17 @@ fn update_frame(
     quality: Res<CloudQuality>,
     mut frame: ResMut<CloudFrame>,
 ) {
-    let w = &weather.current;
+    let w = &*weather;
     let budget = settings::budget(quality.0);
     *frame = CloudFrame {
         planet_center: Vec3::new(0.0, -EARTH_RADIUS, 0.0),
         planet_radius: EARTH_RADIUS,
-        base: w.base,
-        top: w.top.max(w.base + 1.0),
-        extinction: w.extinction,
-        cover: w.cover.clamp(0.0, 1.0),
-        kind: w.kind.clamp(0.0, 1.0),
-        fill: w.fill.clamp(0.0, 1.0),
+        base: w.cloud_base,
+        top: w.cloud_top.max(w.cloud_base + 1.0),
+        extinction: w.cloud_extinction,
+        cover: w.cloud_cover.clamp(0.0, 1.0),
+        kind: w.cloud_type.clamp(0.0, 1.0),
+        fill: w.cloud_fill.clamp(0.0, 1.0),
         weather_tile: MAP_TILE_METRES,
         shape_tile: SHAPE_TILE_METRES,
         weather_offset: drift.weather,

@@ -35,8 +35,9 @@ stage and take precedence over any tool default.
 - Same rule for `assets/` (shaders, textures, models each split by feature).
 - Category modules: `app` (wiring, states, window), `core` (settings, quality
   tiers), `input` (action mapping), `physics`, `player`, `world`, `sky`,
-  `render` (all camera render config), `ui` (menus and widgets, style in
-  `docs/ui/UI_STYLE.md`), `debug`.
+  `weather` (the state of the air and its simulation), `render` (all camera
+  render config), `ui` (menus and widgets, style in `docs/ui/UI_STYLE.md`),
+  `debug`.
 
 ## Textures
 

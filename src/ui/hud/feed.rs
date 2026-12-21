@@ -14,10 +14,16 @@ use super::{
     compass::{CompassHeading, heading_from_forward},
     status::{HudStatus, Season, Weather},
 };
-use crate::{core::time::WorldClock, render::MainCamera, sky::WeatherState};
+use crate::{core::time::WorldClock, render::MainCamera, weather::WeatherState};
 
 /// Cover from which the sky reads as overcast rather than clear.
 const OVERCAST_COVER: f32 = 0.5;
+/// Rate from which it is raining or snowing, mm/h.
+const PRECIPITATION_RATE: f32 = 0.2;
+/// Standing fog from which the HUD shows fog (about 1.5 km visibility).
+const FOG_DENSITY: f32 = 2.0e-3;
+/// Convective energy of a thunderstorm.
+const STORM_ENERGY: f32 = 0.6;
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(
@@ -46,10 +52,18 @@ fn heading(
 fn status(clock: Res<WorldClock>, weather: Option<Res<WeatherState>>, mut hud: ResMut<HudStatus>) {
     let local = clock.local();
     let weather = weather.map_or(Weather::Clear, |state| {
-        let now = &state.current;
-        if now.standing_mist > 0.0 {
+        let now = &*state;
+        if now.storm_energy >= STORM_ENERGY && now.precipitation >= PRECIPITATION_RATE {
+            Weather::Storm
+        } else if now.precipitation >= PRECIPITATION_RATE {
+            if now.snow_fraction > 0.5 {
+                Weather::Snow
+            } else {
+                Weather::Rain
+            }
+        } else if now.fog_density >= FOG_DENSITY {
             Weather::Fog
-        } else if now.cover >= OVERCAST_COVER {
+        } else if now.cloud_cover >= OVERCAST_COVER {
             Weather::Overcast
         } else {
             Weather::Clear

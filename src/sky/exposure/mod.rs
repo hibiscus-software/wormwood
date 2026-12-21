@@ -16,11 +16,8 @@
 
 use bevy::{camera::Exposure, prelude::*};
 
-use super::{
-    celestial::{SkyState, SkySystems},
-    clouds::weather::WeatherState,
-};
-use crate::render::MainCamera;
+use super::celestial::{SkyState, SkySystems};
+use crate::{render::MainCamera, weather::WeatherState};
 
 /// Horizontal illuminance on the ground under a clear sky (direct + sky),
 /// log10 lux, by sun altitude in degrees. After the U.S. Naval Observatory /
@@ -135,7 +132,7 @@ fn apply_exposure(
 ) {
     // The meter reads the light under the clouds; the night floor (airglow,
     // starlight) is above them and dims the same way.
-    let cover = weather.map_or(0.0, |weather| weather.current.cover);
+    let cover = weather.map_or(0.0, |weather| weather.cloud_cover);
     let illuminance = ground_illuminance(&state) * cloudy_global_fraction(cover);
     for mut exposure in &mut cameras {
         exposure.ev100 = ev100(illuminance);

@@ -37,7 +37,7 @@ use bevy::{
     transform::TransformSystems,
 };
 
-use super::{settings, weather::WeatherState};
+use super::settings;
 use crate::{
     core::CloudQuality,
     render::MainCamera,
@@ -48,6 +48,7 @@ use crate::{
         moon::Moon,
         sun::Sun,
     },
+    weather::WeatherState,
 };
 
 /// Half the edge of each shadow map, metres: the maps cover 24 km around the
@@ -109,7 +110,7 @@ pub(in crate::sky::clouds) fn build(app: &mut App) {
         .add_systems(
             Update,
             light_under_clouds
-                .after(super::weather::WeatherSystems)
+                .after(crate::sky::FogSystems::Drive)
                 .before(crate::sky::FogSystems::Apply),
         )
         .add_systems(PostUpdate, place_maps.before(TransformSystems::Propagate));
@@ -239,7 +240,7 @@ fn light_under_clouds(
     mut fog: ResMut<FogState>,
     mut cameras: Query<&mut GeneratedEnvironmentMapLight, With<MainCamera>>,
 ) {
-    let scale = sky_light_scale(weather.current.cover, sky.sun_altitude);
+    let scale = sky_light_scale(weather.cloud_cover, sky.sun_altitude);
     for mut light in &mut cameras {
         if light.intensity != scale {
             light.intensity = scale;
