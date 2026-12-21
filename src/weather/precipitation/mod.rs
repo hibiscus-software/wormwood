@@ -16,8 +16,9 @@
 //!
 //! [`Rain`] holds the rain falling now at the player. It is derived from
 //! [`WeatherState`] every frame (the liquid share of its precipitation,
-//! and for showers the core overhead) and read by everything that shows
-//! or sounds rain.
+//! and for showers the core overhead), with the rain of any storm cell
+//! overhead (`weather::storm`), and read by everything that shows or
+//! sounds rain.
 
 pub mod intensity;
 pub mod occlusion;
@@ -29,6 +30,7 @@ use bevy::prelude::*;
 use super::{
     WeatherState, WeatherSystems,
     simulation::{Field, WeatherControl},
+    storm::StormLocal,
 };
 pub use intensity::RainModel;
 pub use showers::{ShowerOverhead, shower_share};
@@ -50,11 +52,12 @@ impl Rain {
     }
 
     /// The rain of a weather state at the player, with that much of a
-    /// shower's core overhead (0 to 1).
-    pub fn at_player(weather: &WeatherState, overhead: f32) -> Self {
-        Self(RainModel::for_rate(showers::rate_at_player(
-            weather, overhead,
-        )))
+    /// shower's core overhead (0 to 1) and a storm cell's rain, mm/h.
+    pub fn at_player(weather: &WeatherState, overhead: f32, storm: f32) -> Self {
+        let liquid = 1.0 - weather.snow_fraction.clamp(0.0, 1.0);
+        Self(RainModel::for_rate(
+            showers::rate_at_player(weather, overhead) + storm.max(0.0) * liquid,
+        ))
     }
 }
 
@@ -70,6 +73,7 @@ fn derive_rain(
     weather: Res<WeatherState>,
     control: Res<WeatherControl>,
     overhead: Res<ShowerOverhead>,
+    storm: Res<StormLocal>,
     mut rain: ResMut<Rain>,
 ) {
     // A rate set by hand is the rate at the player, wherever the showers
@@ -77,7 +81,7 @@ fn derive_rain(
     let next = if control.overrides.get(Field::Precipitation).is_some() {
         Rain::of(&weather)
     } else {
-        Rain::at_player(&weather, overhead.0)
+        Rain::at_player(&weather, overhead.0, storm.rain)
     };
     rain.set_if_neq(next);
 }
@@ -97,5 +101,9 @@ mod tests {
         weather.snow_fraction = 1.0;
         assert_eq!(Rain::of(&weather).class(), RainClass::None);
         assert_eq!(Rain::of(&WeatherPreset::Clear.state()).density, 0.0);
+        // A storm cell overhead rains whatever the country's rate is.
+        let dry = WeatherPreset::Scattered.state();
+        assert_eq!(Rain::at_player(&dry, 0.0, 0.0).rate, 0.0);
+        assert_eq!(Rain::at_player(&dry, 0.0, 40.0).rate, 40.0);
     }
 }

@@ -17,7 +17,10 @@
 use bevy::{camera::Exposure, prelude::*};
 
 use super::celestial::{SkyState, SkySystems};
-use crate::{render::MainCamera, weather::WeatherState};
+use crate::{
+    render::MainCamera,
+    weather::{WeatherState, storm::StormLocal},
+};
 
 /// Horizontal illuminance on the ground under a clear sky (direct + sky),
 /// log10 lux, by sun altitude in degrees. After the U.S. Naval Observatory /
@@ -60,6 +63,12 @@ const COMPENSATION_START_LUX: f32 = 100.0;
 const COMPENSATION_STRENGTH: f32 = 0.4;
 /// Never expose brighter than this.
 const MIN_EV100: f32 = -4.5;
+
+/// Share of the darkening under a storm cell (in stops) the exposure
+/// follows. A cell cuts the light by two stops within minutes; an eye or
+/// a camera opens up for part of that, and the rest is seen as the day
+/// going dark.
+const STORM_ADAPTATION: f32 = 0.5;
 
 /// Mesopic range (log10 lux): photopic above, fully mesopic below.
 const MESOPIC_RANGE: (f32, f32) = (1.0, -1.5);
@@ -108,6 +117,18 @@ pub fn cloudy_global_fraction(cover: f32) -> f32 {
     1.0 - 0.75 * cover.clamp(0.0, 1.0).powf(3.4)
 }
 
+/// The light the exposure meters under cloud cover `cover` with a storm
+/// cell overhead, relative to a clear sky: the cover's fraction, and
+/// [`STORM_ADAPTATION`] of the further darkening under the cell.
+fn under_storm(cover: f32, storm: Option<&StormLocal>) -> f32 {
+    let open = cloudy_global_fraction(cover);
+    let Some(storm) = storm else {
+        return open;
+    };
+    let under = cloudy_global_fraction(storm.cover_over(cover)) * storm.gloom;
+    open * (under / open).powf(STORM_ADAPTATION)
+}
+
 /// Share of the clear-sky global illuminance that is diffuse (sky light) at
 /// a sun altitude (radians): about 13% with a high sun, all of it once the
 /// sun is down. A fit to clear-sky measurements (Perez-like).
@@ -138,12 +159,13 @@ fn apply_exposure(
     state: Res<SkyState>,
     bias: Res<ExposureBias>,
     weather: Option<Res<WeatherState>>,
+    storm: Option<Res<StormLocal>>,
     mut cameras: Query<&mut Exposure, With<MainCamera>>,
 ) {
     // The meter reads the light under the clouds; the night floor (airglow,
     // starlight) is above them and dims the same way.
     let cover = weather.map_or(0.0, |weather| weather.cloud_cover);
-    let illuminance = ground_illuminance(&state) * cloudy_global_fraction(cover);
+    let illuminance = ground_illuminance(&state) * under_storm(cover, storm.as_deref());
     for mut exposure in &mut cameras {
         // A higher EV100 is a darker image.
         exposure.ev100 = ev100(illuminance) - bias.stops;
@@ -190,6 +212,24 @@ mod tests {
             previous = ev;
             degrees += 0.05;
         }
+    }
+
+    #[test]
+    fn a_storm_darkens_more_than_the_exposure_follows() {
+        use crate::weather::storm::cells::Passage;
+        let none = StormLocal::default();
+        assert_eq!(under_storm(0.8, Some(&none)), cloudy_global_fraction(0.8));
+        let core = StormLocal(Passage {
+            cover: 1.0,
+            gloom: 0.18,
+            ..default()
+        });
+        let metered = under_storm(0.8, Some(&core));
+        let real = cloudy_global_fraction(1.0) * 0.18;
+        assert!(metered < cloudy_global_fraction(0.8) && metered > real);
+        // About two stops go unmetered: the scene is that much darker.
+        let stops = (metered / real).log2();
+        assert!((1.5..2.5).contains(&stops), "{stops}");
     }
 
     #[test]

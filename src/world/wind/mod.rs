@@ -212,6 +212,12 @@ pub fn direction_from(from_degrees: f32) -> Vec2 {
     Vec2::new(towards.sin(), -towards.cos())
 }
 
+/// The meteorological direction (degrees clockwise from north) of a wind
+/// that blows towards `towards` (XZ): the inverse of [`direction_from`].
+pub fn from_of(towards: Vec2) -> f32 {
+    (towards.x.atan2(-towards.y).to_degrees() + 180.0).rem_euclid(360.0)
+}
+
 /// Slow, smooth wander in [-1, 1] over tens of seconds (two incommensurate
 /// sines).
 fn wander(time: f32) -> f32 {
@@ -393,6 +399,10 @@ mod tests {
         let d = direction_from(0.0);
         // A northerly blows south (+Z).
         assert!((d - Vec2::Y).length() < 1e-6, "{d}");
+        for from in [0.0, 45.0, 135.0, 270.0, 359.0] {
+            let back = from_of(direction_from(from) * 3.0);
+            assert!((back - from).abs() < 1e-3, "{from}: {back}");
+        }
     }
 
     #[test]

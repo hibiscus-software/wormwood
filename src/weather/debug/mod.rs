@@ -12,7 +12,7 @@
 //! with `*`. Delete hands the row back to the simulation, Backspace hands
 //! back every value. The regime row blends to a regime over
 //! [`FORCE_BLEND_SECONDS`] or back to the simulation. Number keys `1` to `5`
-//! and `0` still work too.
+//! and `0` still work too. `F6` brings a storm cell in from upwind.
 
 use std::fmt::Write;
 
@@ -23,6 +23,7 @@ use super::{
     climate::ClimateNow,
     precipitation::{Rain, ShowerOverhead, shower_share, showers},
     simulation::{FORCE_BLEND_SECONDS, Field, WeatherControl, WeatherReport, WeatherSimulation},
+    storm::{StormCells, StormLocal},
     wetness::SurfaceWetness,
     wind::{beaufort, beaufort_name, speed_at_10m, wind_aloft},
 };
@@ -33,7 +34,7 @@ use crate::{
     render::MainCamera,
     world::{
         terrain::ground::PuddleMap,
-        wind::{GustField, Wind},
+        wind::{GustField, Wind, from_of},
     },
 };
 
@@ -310,6 +311,8 @@ struct Water<'w> {
     ear: Option<Res<'w, RainEar>>,
     shelter: Res<'w, Shelter>,
     overhead: Res<'w, ShowerOverhead>,
+    storms: Res<'w, StormCells>,
+    storm: Res<'w, StormLocal>,
 }
 
 fn show_panel(
@@ -333,6 +336,8 @@ fn show_panel(
         ear,
         shelter,
         overhead,
+        storms,
+        storm,
     } = water;
     let (visibility, children) = panel.into_inner();
     if *visibility == Visibility::Hidden {
@@ -406,6 +411,30 @@ fn show_panel(
             shower_share(&state) * 100.0,
             showers::core_rate(&state),
             overhead.0 * 100.0
+        );
+    }
+    let at = camera
+        .single()
+        .map_or(Vec2::ZERO, |camera| camera.translation().xz());
+    if let Some((cell, distance)) = storms.nearest(at) {
+        let _ = writeln!(
+            out,
+            "storm      {} cells  nearest {:.1} km at {:.0} deg  {} {:.0}%  top {:.1} km",
+            storms.cells.len(),
+            distance / 1000.0,
+            from_of(at - cell.position),
+            cell.stage(),
+            cell.phase() * 100.0,
+            cell.top_now(state.cloud_top) / 1000.0
+        );
+        let _ = writeln!(
+            out,
+            "           here: rain {:.1} mm/h  outflow {:.1} m/s  {:+.1} C  sky {:.0}%  light x{:.2}",
+            storm.rain,
+            storm.outflow.length(),
+            storm.cooling,
+            storm.cover * 100.0,
+            storm.gloom
         );
     }
     if let Some(ear) = ear {

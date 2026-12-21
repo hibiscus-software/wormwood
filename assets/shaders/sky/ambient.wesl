@@ -98,6 +98,13 @@ fn sky_irradiance() -> vec3<f32> {
     return irradiance;
 }
 
+// Global horizontal irradiance under the clouds relative to a clear sky:
+// the cover's (Kasten & Czeplak), and under a storm cell what its depth
+// leaves of that.
+fn global_fraction() -> f32 {
+    return cloudy_global_fraction(ambient.cover) * ambient.gloom;
+}
+
 fn luminance(rgb: vec3<f32>) -> f32 {
     return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
 }
@@ -140,7 +147,7 @@ fn cloud_base_radiance() -> vec3<f32> {
     // Diffuse light the base must give: the cloudy global minus the beam
     // through the gaps (as the cloud shadow maps pass it, on average) and
     // the clear sky seen through them.
-    let global = cloudy_global_fraction(cover) * luminance(clear + beam_at(eye));
+    let global = global_fraction() * luminance(clear + beam_at(eye));
     let diffuse = max(global - luminance(beam_through_gaps()) - luminance(through_gaps), 0.0);
     // Colour: the light on top of the deck, towards the measured overcast
     // white as the deck closes (see the header).
@@ -156,7 +163,7 @@ fn under_clouds(direction: vec3<f32>, clear: vec3<f32>, base: vec3<f32>) -> vec3
     if (direction.y > 0.0) {
         return mix(clear, base, seen_cover(ambient.cover, direction.y));
     }
-    return clear * cloudy_global_fraction(ambient.cover);
+    return clear * global_fraction();
 }
 
 fn sky_mean_under_clouds() -> vec3<f32> {
@@ -288,7 +295,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     } else if (texel == TEXEL_CLOUD_BASE) {
         value = cloud_base_radiance();
     } else if (texel == TEXEL_COVER) {
-        value = vec3(ambient.cover, cloudy_global_fraction(ambient.cover), 0.0);
+        value = vec3(ambient.cover, global_fraction(), 0.0);
     } else if (texel >= TEXEL_LIGHT_AT_HIGH && texel < TEXEL_LIGHT_AT_HIGH + MAX_LIGHTS) {
         let high = vec3(eye.x, max(HIGH_CLOUD_HEIGHT, eye.y), eye.z);
         value = light_at(texel - TEXEL_LIGHT_AT_HIGH, high);

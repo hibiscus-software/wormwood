@@ -51,7 +51,10 @@ use super::{
     FogSystems,
     clouds::{CloudShadowGpu, CloudShadowLights},
 };
-use crate::{render::MainCamera, weather::WeatherState};
+use crate::{
+    render::MainCamera,
+    weather::{WeatherState, storm::StormLocal},
+};
 
 const SHADER: &str = "shaders/sky/ambient.wesl";
 /// Texels in the row (`shaders/sky/ambient_types.wesl`, `TEXEL_COUNT`).
@@ -67,11 +70,14 @@ pub struct AmbientPass;
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, ShaderType, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct SkyAmbient {
-    /// Diffuse sky light under the clouds relative to the clear sky.
-    /// Cloud cover, 0 to 1.
+    /// Cloud cover over the eye, 0 to 1: the weather's, closed further by
+    /// a storm cell overhead.
     pub cover: f32,
     /// Cloud base above the ground, metres.
     pub cloud_base: f32,
+    /// Factor on the light under the clouds from the depth of a storm
+    /// cell overhead (`weather::storm`), 1 without one.
+    pub gloom: f32,
 }
 
 /// A view's constants row.
@@ -129,10 +135,11 @@ pub(super) fn build(app: &mut App) {
         );
 }
 
-fn update(weather: Res<WeatherState>, mut ambient: ResMut<SkyAmbient>) {
+fn update(weather: Res<WeatherState>, storm: Res<StormLocal>, mut ambient: ResMut<SkyAmbient>) {
     let next = SkyAmbient {
-        cover: weather.cloud_cover,
+        cover: storm.cover_over(weather.cloud_cover),
         cloud_base: weather.cloud_base,
+        gloom: storm.gloom,
     };
     ambient.set_if_neq(next);
 }

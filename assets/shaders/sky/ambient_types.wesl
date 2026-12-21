@@ -9,10 +9,12 @@
 // `sky::ambient::SkyAmbient` and `sky::clouds::shadows::ShadowLight`.
 
 struct SkyAmbient {
-    // Cloud cover, 0 to 1.
+    // Cloud cover over the eye, 0 to 1.
     cover: f32,
     // Cloud base above the ground, metres.
     cloud_base: f32,
+    // Factor on the light under the clouds from a storm cell overhead.
+    gloom: f32,
 }
 
 struct ShadowLight {
@@ -48,7 +50,8 @@ const TEXEL_LIGHT_AT_EYE: u32 = 4u;
 const TEXEL_LIGHT_AT_LAYER: u32 = 8u;
 // Radiance of the cloud base seen from below.
 const TEXEL_CLOUD_BASE: u32 = 12u;
-// x: cloud cover; y: the cloudy global fraction (Kasten & Czeplak).
+// x: cloud cover; y: the cloudy global fraction (Kasten & Czeplak, times
+// the gloom under a storm cell).
 const TEXEL_COVER: u32 = 13u;
 // Mean transmittance of the clouds towards the sun (x) and the moon (y)
 // over the ground around the eye, from their shadow maps.

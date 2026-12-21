@@ -37,6 +37,11 @@
 //! long after soaking rain has stopped, dried by the capture's weather and
 //! light (the wetness model run forward, not an override).
 //! `WORMWOOD_CAPTURE_WEATHER_PANEL=1` opens the weather panel (F4).
+//! `WORMWOOD_CAPTURE_STORM=<along>,<across>[,<phase>[,<intensity>]]` places
+//! one storm cell and stops the weather from making its own: `along`
+//! kilometres short of its nearest point to the camera (negative: past
+//! it), `across` kilometres to the right of its track, at a phase of its
+//! life (0 to 1, default 0.5) and an intensity (0 to 1, default 0.9).
 //!
 //! `WORMWOOD_CAPTURE_SIZE=<width>x<height>` renders the game into an
 //! offscreen image of that size and saves that instead of the window, so
@@ -109,6 +114,7 @@ use crate::{
     weather::{
         WeatherPreset, WeatherState,
         simulation::{Field, WeatherControl},
+        storm::StormCells,
         wetness::DriedFor,
     },
     world::grass::render::stats::GrassReport,
@@ -128,6 +134,7 @@ const PANEL_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER_PANEL";
 const RAIN_ENV_VAR: &str = "WORMWOOD_CAPTURE_RAIN";
 const WETNESS_ENV_VAR: &str = "WORMWOOD_CAPTURE_WETNESS";
 const DRYING_ENV_VAR: &str = "WORMWOOD_CAPTURE_DRYING";
+const STORM_ENV_VAR: &str = "WORMWOOD_CAPTURE_STORM";
 const SHOT_ENV_VAR: &str = "WORMWOOD_CAPTURE_SHOT";
 const EV_ENV_VAR: &str = "WORMWOOD_CAPTURE_EV";
 const QUALITY_ENV_VAR: &str = "WORMWOOD_CAPTURE_QUALITY";
@@ -279,6 +286,9 @@ struct CaptureRun {
     rain: Option<f32>,
     /// Forced wetness of the ground, 0 to 1.
     wetness: Option<f32>,
+    /// A storm cell to place: kilometres along and across its track, its
+    /// phase and its intensity.
+    storm: Option<[f32; 4]>,
     /// Open the weather panel.
     weather_panel: bool,
     /// Azimuth and pitch in degrees.
@@ -434,6 +444,21 @@ pub(super) fn build(app: &mut App) {
         app.insert_resource(menu)
             .add_systems(Update, open_menu.run_if(state_exists::<PauseState>));
     }
+    let storm = std::env::var(STORM_ENV_VAR).ok().map(|storm| {
+        let parsed: Vec<f32> = storm
+            .split(',')
+            .map(|part| part.trim().parse::<f32>())
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|_| panic!("{STORM_ENV_VAR}: numbers expected, got {storm:?}"));
+        match parsed[..] {
+            [along, across] => [along, across, 0.5, 0.9],
+            [along, across, phase] => [along, across, phase, 0.9],
+            [along, across, phase, intensity] => [along, across, phase, intensity],
+            _ => panic!(
+                "{STORM_ENV_VAR} must be <along>,<across>[,<phase>[,<intensity>]], got {storm:?}"
+            ),
+        }
+    });
     if let Some(hours) = env_number(DRYING_ENV_VAR) {
         app.insert_resource(DriedFor(hours));
     }
@@ -445,6 +470,7 @@ pub(super) fn build(app: &mut App) {
             wind,
             rain: env_number(RAIN_ENV_VAR),
             wetness: env_number(WETNESS_ENV_VAR),
+            storm,
             weather_panel: std::env::var_os(PANEL_ENV_VAR).is_some(),
             view,
             pan,
@@ -471,7 +497,7 @@ pub(super) fn build(app: &mut App) {
                 .before(TimeSystems::Advance),
         )
         .add_systems(Last, run_capture)
-        .add_systems(Update, (place_camera, offscreen_target));
+        .add_systems(Update, (place_camera, offscreen_target, place_storm));
 }
 
 /// Moves the camera to the requested free-fly position once the terrain
@@ -506,6 +532,40 @@ fn place_camera(
         *mode = CameraMode::FreeFly;
     }
     transform.translation = translation;
+}
+
+/// Frame on which the storm cell is placed: the held weather (its wind
+/// aloft steers the cell) and the camera are in place by then.
+const STORM_FRAME: usize = 3;
+
+/// Places the requested storm cell once and keeps the weather from making
+/// its own.
+fn place_storm(
+    run: Res<CaptureRun>,
+    weather: Res<WeatherState>,
+    camera: Single<&Transform, With<PlayerCamera>>,
+    mut storms: ResMut<StormCells>,
+) {
+    let Some([along, across, phase, intensity]) = run.storm else {
+        return;
+    };
+    if run.frame < STORM_FRAME {
+        if !storms.held {
+            storms.held = true;
+        }
+        return;
+    }
+    if run.frame == STORM_FRAME {
+        storms.cells.clear();
+        storms.place(
+            &weather,
+            camera.translation.xz(),
+            (along * 1000.0, across * 1000.0),
+            phase,
+            intensity,
+        );
+        info!("capture: storm cell {along} km along, {across} km across, phase {phase}");
+    }
 }
 
 /// Points the main camera at an offscreen image of the requested size.

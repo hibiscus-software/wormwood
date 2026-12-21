@@ -15,6 +15,8 @@
 //!   climate, the daily cycle, forced regimes and values.
 //! - [`wind`]: turns the state's wind into the moving wind field
 //!   (`world::wind`) and the wind aloft that carries the clouds.
+//! - [`storm`]: thunderstorm cells, which travel across the country and
+//!   bring their own wind, cold and rain where they pass.
 //! - [`precipitation`]: the rain that falls, from its rate.
 //! - [`debug`]: the weather panel (`F4`).
 
@@ -23,6 +25,7 @@ pub mod debug;
 pub mod precipitation;
 pub mod simulation;
 pub mod state;
+pub mod storm;
 pub mod wetness;
 pub mod wind;
 
@@ -30,12 +33,14 @@ use bevy::prelude::*;
 
 pub use state::{WeatherState, presets::WeatherPreset};
 
-/// Weather ordering in `Update`: the state is simulated, then the wind
-/// (before `world::wind` advances the gust field) and the precipitation
-/// are derived from it.
+/// Weather ordering in `Update`: the state is simulated, the storm cells
+/// add what they bring to the player's place, then the wind (before
+/// `world::wind` advances the gust field) and the precipitation are
+/// derived from it.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WeatherSystems {
     Simulate,
+    Storm,
     Wind,
     Precipitation,
 }
@@ -48,12 +53,14 @@ impl Plugin for WeatherPlugin {
             Update,
             (
                 WeatherSystems::Simulate,
+                WeatherSystems::Storm,
                 (WeatherSystems::Wind, WeatherSystems::Precipitation),
             )
                 .chain(),
         );
         climate::build(app);
         simulation::build(app);
+        storm::build(app);
         wind::build(app);
         precipitation::build(app);
         wetness::build(app);
