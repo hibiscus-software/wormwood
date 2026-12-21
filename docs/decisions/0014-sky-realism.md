@@ -184,3 +184,22 @@ tear (without). That is judder at a steady frame time, not a spike, and no
 code change smooths it. It shrinks with the cost cuts in steps 3–5 (fog
 alone saves 3 ms on Ultra at 1440p). If Cody can name what stutters (camera,
 clouds, shadows) and how often, the trace tooling is in place to follow it.
+
+**3. Fog.** Built as planned, in one pass rather than three measured
+sub-steps. 2560 × 1440, 13:00, broken, ground looking 10° up, 120 frames:
+
+| tier  | before (`height_fog`) | after (`sky_ambient` + `fog_direct` + `fog_resolve` + `height_fog`) |
+|-------|------|------|
+| High  | 2.58 ms | 0.82 ms (0.60 direct at half resolution, 0.20 full-res ambient, 0.02 resolve) |
+| Ultra | 4.30 ms | 1.25 ms (1.02 direct, 0.21 ambient, 0.02 resolve) |
+
+`sky_ambient` (the 12-texel constants row) stays under 0.01 ms. When the
+beam is weak against the diffuse light (overcast, dawn), the direct passes
+are skipped: at 07:00 clear the fog costs 0.07 ms against 0.51 ms. The
+image against the committed shaders at the 02b views (07:00, 13:00, 17:30,
+1600 × 900): mean absolute difference under 0.5 / 255 per channel. Frame to
+frame difference with the clock stopped is unchanged (1.47 → 1.50 / 255,
+most of it grass and TAA), so the jittered half-resolution term does not
+flicker. Moving-camera ghosting could not be checked unattended (the capture
+camera is fixed); the resolve rejects history on a 10 % change in ray
+length.

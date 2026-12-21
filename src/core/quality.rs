@@ -52,6 +52,8 @@ pub struct QualityBudget {
     pub fog_near_steps: u32,
     /// Fog segments beyond the shadow distance (unshadowed, smooth light).
     pub fog_far_steps: u32,
+    /// Fog segments for the ambient light (full resolution, no shadows).
+    pub fog_ambient_steps: u32,
 }
 
 impl GraphicsQuality {
@@ -70,6 +72,7 @@ impl GraphicsQuality {
                 grass_shadow_distance: 8.0,
                 fog_near_steps: 10,
                 fog_far_steps: 4,
+                fog_ambient_steps: 4,
             },
             Self::Medium => QualityBudget {
                 max_texture_size: 2048,
@@ -82,6 +85,7 @@ impl GraphicsQuality {
                 grass_shadow_distance: 12.0,
                 fog_near_steps: 16,
                 fog_far_steps: 6,
+                fog_ambient_steps: 6,
             },
             Self::High => QualityBudget {
                 max_texture_size: 4096,
@@ -94,6 +98,7 @@ impl GraphicsQuality {
                 grass_shadow_distance: 16.0,
                 fog_near_steps: 24,
                 fog_far_steps: 8,
+                fog_ambient_steps: 8,
             },
             Self::Ultra => QualityBudget {
                 max_texture_size: u32::MAX,
@@ -106,6 +111,7 @@ impl GraphicsQuality {
                 grass_shadow_distance: 24.0,
                 fog_near_steps: 40,
                 fog_far_steps: 12,
+                fog_ambient_steps: 8,
             },
         }
     }

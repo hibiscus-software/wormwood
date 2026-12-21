@@ -7,6 +7,7 @@
 //! Sky: atmosphere, sun, moon, stars, clouds, fog and exposure, all driven by the
 //! world clock.
 
+mod ambient;
 mod atmosphere;
 mod celestial;
 mod clouds;
@@ -43,6 +44,7 @@ impl Plugin for SkyPlugin {
         moon::build(app);
         stars::build(app);
         exposure::build(app);
+        ambient::build(app);
         fog::build(app);
         clouds::build(app);
     }

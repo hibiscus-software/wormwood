@@ -19,11 +19,16 @@ mod weather;
 
 use bevy::prelude::*;
 
-use super::{atmosphere::GROUND_ALBEDO, celestial::SkySystems, exposure::NIGHT_FLOOR_LUX};
+use super::{
+    SkyState,
+    atmosphere::GROUND_ALBEDO,
+    celestial::SkySystems,
+    exposure::{NIGHT_FLOOR_LUX, clear_diffuse_share, clear_sky_fraction, cloudy_global_fraction},
+};
 use crate::{
     core::{FogQuality, Settings, ShadowQuality, time::WorldClock},
     render::MainCamera,
-    weather::WeatherSystems,
+    weather::{WeatherState, WeatherSystems},
 };
 pub(in crate::sky) use render::FogPass;
 pub use render::HeightFog;
@@ -140,6 +145,7 @@ fn drive_from_time_of_day(
 fn apply_to_camera(
     mut commands: Commands,
     fog: Res<FogState>,
+    (sky, weather): (Res<SkyState>, Res<WeatherState>),
     (quality, shadows): (Res<FogQuality>, Res<ShadowQuality>),
     cameras: Query<(Entity, Option<&HeightFog>), With<MainCamera>>,
 ) {
@@ -164,6 +170,8 @@ fn apply_to_camera(
             shadow_distance: shadows.budget().shadow_distance,
             near_steps: budget.fog_near_steps,
             far_steps: budget.fog_far_steps,
+            ambient_steps: budget.fog_ambient_steps,
+            direct_weight: direct_weight(&sky, weather.cloud_cover),
         };
         if current != Some(&next) {
             commands.entity(camera).insert(next);
@@ -171,9 +179,64 @@ fn apply_to_camera(
     }
 }
 
+/// Beam-to-diffuse ratios over which light shafts fade in: below the first
+/// the shadow-casting light is too weak against the sky to show shafts.
+const SHAFT_FADE: (f32, f32) = (0.1, 0.25);
+
+/// How much of the fog's direct light to draw, 0 to 1, from the ratio of
+/// the beam of the shadow-casting light (the sun above −1°, else the moon)
+/// to the diffuse light on the ground. Both come from the clear-sky table
+/// under Kasten & Czeplak's cover model: the beam passes the gaps, `1 − C`.
+/// Under a closed deck, or with the moon low against the twilight, it is 0
+/// and the half-resolution passes are skipped.
+pub fn direct_weight(sky: &SkyState, cover: f32) -> f32 {
+    let (illuminance, altitude) =
+        if sky.sun_altitude > super::celestial::lights::SHADOW_HANDOVER_ALTITUDE {
+            (sky.sun_illuminance, sky.sun_altitude)
+        } else {
+            (sky.moon_illuminance, sky.moon_altitude)
+        };
+    if altitude <= 0.0 || illuminance <= 0.0 {
+        return 0.0;
+    }
+    let cover = cover.clamp(0.0, 1.0);
+    let beam = illuminance
+        * clear_sky_fraction(altitude)
+        * (1.0 - clear_diffuse_share(altitude))
+        * (1.0 - cover);
+    let global = super::exposure::ground_illuminance(sky) * cloudy_global_fraction(cover);
+    let diffuse = (global - beam).max(1e-6);
+    let (low, high) = SHAFT_FADE;
+    let t = ((beam / diffuse - low) / (high - low)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shafts_follow_the_beam() {
+        let sky = |degrees: f32| SkyState {
+            sun_altitude: degrees.to_radians(),
+            sun_illuminance: 128_000.0,
+            moon_altitude: -0.5,
+            ..default()
+        };
+        // Broken cloud at a 30° sun: shafts. A closed deck: none.
+        assert_eq!(direct_weight(&sky(30.0), 0.75), 1.0);
+        assert_eq!(direct_weight(&sky(30.0), 0.98), 0.0);
+        assert_eq!(direct_weight(&sky(30.0), 1.0), 0.0);
+        // The sun down and no moon: nothing casts.
+        assert_eq!(direct_weight(&sky(-10.0), 0.0), 0.0);
+        // It never jumps as the cover changes.
+        let mut previous = direct_weight(&sky(20.0), 0.0);
+        for step in 1..=1000 {
+            let next = direct_weight(&sky(20.0), step as f32 / 1000.0);
+            assert!((next - previous).abs() < 0.02, "jump at cover {step}");
+            previous = next;
+        }
+    }
 
     #[test]
     fn density_falls_with_height() {
