@@ -124,6 +124,22 @@ impl Heightmap {
         Vec3::new(-dx, 1.0, -dz).normalize()
     }
 
+    /// Smooth surface normal at a world XZ position: the sample normals
+    /// interpolated bilinearly (clamped to the map).
+    pub fn normal_at(&self, x: f32, z: f32) -> Vec3 {
+        let origin = self.origin();
+        let last = (self.side - 1) as f32;
+        let gx = ((x - origin.x) / self.spacing).clamp(0.0, last);
+        let gz = ((z - origin.y) / self.spacing).clamp(0.0, last);
+        let col = (gx.floor() as usize).min(self.side - 2);
+        let row = (gz.floor() as usize).min(self.side - 2);
+        let (fx, fz) = (gx - col as f32, gz - row as f32);
+        let n = |c, r| self.sample_normal(c, r);
+        (n(col, row).lerp(n(col + 1, row), fx))
+            .lerp(n(col, row + 1).lerp(n(col + 1, row + 1), fx), fz)
+            .normalize()
+    }
+
     /// Terrain height at a world XZ position, clamped to the map.
     ///
     /// Each cell is split along the diagonal from (x0, z1) to (x1, z0), the

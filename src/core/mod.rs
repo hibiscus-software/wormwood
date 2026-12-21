@@ -8,6 +8,7 @@
 
 mod quality;
 mod settings;
+pub mod tiered_textures;
 pub mod time;
 
 use bevy::prelude::*;

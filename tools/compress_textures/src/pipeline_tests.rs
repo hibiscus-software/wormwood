@@ -107,6 +107,28 @@ fn bc6h_ktx2_loads_in_bevy() {
 }
 
 #[test]
+fn bc7_unorm_ktx2_loads_as_linear_in_bevy() {
+    let (file, _) = build(Format::Bc7Unorm, test_image(16, 16, 1.0));
+    let reader = ktx2::Reader::new(file.as_slice()).unwrap();
+    assert_eq!(reader.header().format, Some(ktx2::Format::BC7_UNORM_BLOCK));
+    assert_eq!(
+        reader.transfer_function(),
+        Some(ktx2::TransferFunction::Linear)
+    );
+    // The game loads packed maps with `is_srgb: false`.
+    let image = Image::from_buffer(
+        &file,
+        ImageType::Extension("ktx2"),
+        CompressedImageFormats::BC,
+        false,
+        ImageSampler::Default,
+        RenderAssetUsages::default(),
+    )
+    .unwrap();
+    assert_eq!(image.texture_descriptor.format, TextureFormat::Bc7RgbaUnorm);
+}
+
+#[test]
 fn bevy_rejects_bc_when_gpu_lacks_it() {
     let (file, _) = build(Format::Bc7Srgb, test_image(8, 8, 1.0));
     let result = Image::from_buffer(

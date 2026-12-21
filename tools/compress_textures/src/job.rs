@@ -10,7 +10,10 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-use crate::{color::Transfer, format::Format, normal::NormalMap, starfield::StarBake};
+use crate::{
+    color::Transfer, format::Format, normal::NormalMap, pack::Pack, starfield::StarBake,
+    strips::Strips,
+};
 
 #[derive(Deserialize)]
 pub struct JobFile {
@@ -31,6 +34,19 @@ pub struct Job {
     /// from the area-filtered height at that resolution.
     #[serde(default)]
     pub normal_map: Option<NormalMap>,
+    /// The source is an RGB tangent-space normal map (OpenGL convention,
+    /// 0.5 + 0.5·n, `transfer: Linear`). The output keeps X and Y
+    /// (`Bc5Unorm`), renormalised at every tier and mip.
+    #[serde(default)]
+    pub rgb_normal: bool,
+    /// Packs channel 0 of three greyscale maps: `source` in R and these in G
+    /// and B (`Bc7Unorm`, `transfer: Linear`).
+    #[serde(default)]
+    pub pack: Option<Pack>,
+    /// Cuts blade strips out of an atlas before the tiers are built. Tier
+    /// widths then refer to the strip atlas, not the source.
+    #[serde(default)]
+    pub strips: Option<Strips>,
     /// When set, the source is the faint (Milky Way) layer of a calibrated
     /// star map: it is scaled to physical radiance, catalogue stars are
     /// splatted into the base level, and the calibration file is written.
@@ -56,14 +72,40 @@ impl Job {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        match (self.normal_map, self.format) {
-            (Some(_), Format::Bc5Unorm) | (None, Format::Bc7Srgb | Format::Bc6hUfloat) => {}
-            (Some(_), _) => return Err(format!("job {}: normal maps use Bc5Unorm", self.name)),
-            (None, _) => return Err(format!("job {}: Bc5Unorm needs `normal_map`", self.name)),
-        }
-        if self.normal_map.is_some() && self.transfer != Transfer::Linear {
+        let normal = self.normal_map.is_some() || self.rgb_normal;
+        if self.normal_map.is_some() && self.rgb_normal {
             return Err(format!(
-                "job {}: height maps are `transfer: Linear`",
+                "job {}: `normal_map` and `rgb_normal` exclude each other",
+                self.name
+            ));
+        }
+        match (normal, self.format) {
+            (true, Format::Bc5Unorm) | (false, Format::Bc7Srgb | Format::Bc6hUfloat) => {}
+            (false, Format::Bc7Unorm) if self.pack.is_some() => {}
+            (true, _) => return Err(format!("job {}: normal maps use Bc5Unorm", self.name)),
+            (false, Format::Bc5Unorm) => {
+                return Err(format!(
+                    "job {}: Bc5Unorm needs `normal_map` or `rgb_normal`",
+                    self.name
+                ));
+            }
+            (false, _) => return Err(format!("job {}: Bc7Unorm needs `pack`", self.name)),
+        }
+        if (normal || self.pack.is_some()) && self.transfer != Transfer::Linear {
+            return Err(format!(
+                "job {}: normal, height and packed maps are `transfer: Linear`",
+                self.name
+            ));
+        }
+        if self.pack.is_some() && normal {
+            return Err(format!(
+                "job {}: a packed map is not a normal map",
+                self.name
+            ));
+        }
+        if self.strips.is_some() && (self.normal_map.is_some() || self.star_bake.is_some()) {
+            return Err(format!(
+                "job {}: strips work on raster colour, normal and packed maps",
                 self.name
             ));
         }
@@ -111,6 +153,14 @@ mod tests {
         let file: JobFile = ron::from_str(&text).unwrap();
         assert!(file.jobs.iter().any(|j| j.name == "moon"));
         assert!(file.jobs.iter().any(|j| j.name == "stars"));
+        let ground = file
+            .jobs
+            .iter()
+            .find(|j| j.name == "ground_turf_normal")
+            .unwrap();
+        assert!(ground.rgb_normal);
+        let blade = file.jobs.iter().find(|j| j.name == "blade_albedo").unwrap();
+        assert!(blade.strips.is_some());
         let normal = file.jobs.iter().find(|j| j.name == "moon_normal").unwrap();
         assert_eq!(normal.normal_map.unwrap().height_scale, 1.0);
         let stars = file.jobs.iter().find(|j| j.name == "stars").unwrap();

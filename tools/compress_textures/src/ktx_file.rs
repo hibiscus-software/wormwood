@@ -170,6 +170,7 @@ mod tests {
     fn ktx2_format(format: Format) -> ktx2::Format {
         match format {
             Format::Bc7Srgb => ktx2::Format::BC7_SRGB_BLOCK,
+            Format::Bc7Unorm => ktx2::Format::BC7_UNORM_BLOCK,
             Format::Bc6hUfloat => ktx2::Format::BC6H_UFLOAT_BLOCK,
             Format::Bc5Unorm => ktx2::Format::BC5_UNORM_BLOCK,
         }
@@ -177,7 +178,12 @@ mod tests {
 
     #[test]
     fn dfd_matches_khronos_reference_generator() {
-        for format in [Format::Bc7Srgb, Format::Bc6hUfloat, Format::Bc5Unorm] {
+        for format in [
+            Format::Bc7Srgb,
+            Format::Bc7Unorm,
+            Format::Bc6hUfloat,
+            Format::Bc5Unorm,
+        ] {
             let (basic, type_size) = ktx2::dfd::Basic::from_format(ktx2_format(format)).unwrap();
             assert_eq!(type_size, 1);
             let block = ktx2::dfd::Block::Basic(basic).to_vec();

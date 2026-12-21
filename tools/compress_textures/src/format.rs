@@ -13,6 +13,9 @@ use serde::Deserialize;
 pub enum Format {
     /// BC7, sRGB-encoded colour (`VK_FORMAT_BC7_SRGB_BLOCK`). Opaque.
     Bc7Srgb,
+    /// BC7, linear data in R, G, B (`VK_FORMAT_BC7_UNORM_BLOCK`). Used for
+    /// packed material maps (roughness, occlusion, height). Opaque.
+    Bc7Unorm,
     /// BC6H, unsigned half-float HDR (`VK_FORMAT_BC6H_UFLOAT_BLOCK`).
     Bc6hUfloat,
     /// BC5, two linear UNORM channels (`VK_FORMAT_BC5_UNORM_BLOCK`). Used for
@@ -43,6 +46,7 @@ impl Format {
         match self {
             Format::Bc5Unorm => 141,
             Format::Bc6hUfloat => 143,
+            Format::Bc7Unorm => 145,
             Format::Bc7Srgb => 146,
         }
     }
@@ -61,13 +65,13 @@ impl Format {
         match self {
             Format::Bc5Unorm => khr_df::MODEL_BC5,
             Format::Bc6hUfloat => khr_df::MODEL_BC6H,
-            Format::Bc7Srgb => khr_df::MODEL_BC7,
+            Format::Bc7Srgb | Format::Bc7Unorm => khr_df::MODEL_BC7,
         }
     }
 
     pub fn transfer(self) -> u8 {
         match self {
-            Format::Bc5Unorm | Format::Bc6hUfloat => khr_df::TRANSFER_LINEAR,
+            Format::Bc5Unorm | Format::Bc6hUfloat | Format::Bc7Unorm => khr_df::TRANSFER_LINEAR,
             Format::Bc7Srgb => khr_df::TRANSFER_SRGB,
         }
     }
@@ -82,7 +86,7 @@ impl Format {
                 128,
                 khr_df::CHANNEL_BC_COLOR | khr_df::SAMPLE_DATATYPE_FLOAT,
             )],
-            Format::Bc7Srgb => &[(0, 128, khr_df::CHANNEL_BC_COLOR)],
+            Format::Bc7Srgb | Format::Bc7Unorm => &[(0, 128, khr_df::CHANNEL_BC_COLOR)],
             // Two 64-bit BC4-style halves: red, then green.
             Format::Bc5Unorm => &[
                 (0, 64, khr_df::CHANNEL_BC5_RED),
@@ -96,7 +100,7 @@ impl Format {
     pub fn sample_bounds(self) -> (u32, u32) {
         match self {
             Format::Bc6hUfloat => (0.0f32.to_bits(), 1.0f32.to_bits()),
-            Format::Bc5Unorm | Format::Bc7Srgb => (0, u32::MAX),
+            Format::Bc5Unorm | Format::Bc7Srgb | Format::Bc7Unorm => (0, u32::MAX),
         }
     }
 }

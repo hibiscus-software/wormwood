@@ -33,6 +33,41 @@ pub struct NormalMap {
     pub height_scale: f64,
 }
 
+/// Two-channel normals from an RGB tangent-space normal map (OpenGL
+/// convention, stored as 0.5 + 0.5·n), at one chain level.
+///
+/// The chain averages the stored colours, which averages the vectors; the
+/// average is shorter than unit length where the normals disagree, so every
+/// level is renormalised before X and Y are kept. A degenerate texel (zero
+/// vector) points straight up.
+pub fn from_rgb(image: &LinearImage) -> LinearImage {
+    assert_eq!(image.channels, 3);
+    let mut data = vec![0.0f32; image.width * image.height * 2];
+    data.par_chunks_mut(2)
+        .zip(image.data.par_chunks(3))
+        .for_each(|(out, rgb)| {
+            let n = [
+                2.0 * rgb[0] - 1.0,
+                2.0 * rgb[1] - 1.0,
+                (2.0 * rgb[2] - 1.0).max(0.0),
+            ];
+            let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            let (x, y) = if length > 1e-6 {
+                (n[0] / length, n[1] / length)
+            } else {
+                (0.0, 0.0)
+            };
+            out[0] = 0.5 + 0.5 * x;
+            out[1] = 0.5 + 0.5 * y;
+        });
+    LinearImage {
+        width: image.width,
+        height: image.height,
+        channels: 2,
+        data,
+    }
+}
+
 /// Normals for one level from the height at that level's resolution.
 /// Returns a two-channel image already encoded to [0, 1].
 pub fn from_height(height: &LinearImage, params: NormalMap) -> LinearImage {
@@ -114,6 +149,23 @@ mod tests {
         let e = 2.0 * f64::from(map.data[i]) - 1.0;
         let n = 2.0 * f64::from(map.data[i + 1]) - 1.0;
         [e, n, (1.0 - e * e - n * n).max(0.0).sqrt()]
+    }
+
+    #[test]
+    fn rgb_normals_are_renormalised() {
+        // Two opposite tilts averaged by the chain: (±0.6, 0, 0.8) gives
+        // (0, 0, 0.8), which must come back as straight up.
+        let image = LinearImage {
+            width: 2,
+            height: 1,
+            channels: 3,
+            data: vec![0.5, 0.5, 0.9, 0.5 + 0.5 * 0.6, 0.5, 0.9],
+        };
+        let out = from_rgb(&image);
+        assert!((out.data[0] - 0.5).abs() < 1e-6 && (out.data[1] - 0.5).abs() < 1e-6);
+        // (0.6, 0, 0.8) is unit length and keeps its X.
+        assert!((out.data[2] - 0.8).abs() < 1e-5, "{}", out.data[2]);
+        assert!((out.data[3] - 0.5).abs() < 1e-6);
     }
 
     #[test]

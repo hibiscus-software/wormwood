@@ -12,8 +12,26 @@
 //
 // Example entry:
 //   (source: PolyHaven, id: "aerial_grass_rock", category: "terrain"),
+// Poly Haven entries take Diffuse, nor_gl, Rough, AO and Displacement unless
+// `maps: Some([...])` names other map keys (a model's texture atlas).
 (
     textures: [
+        // Stage 03 ground (`world::terrain::ground`), blended through the
+        // coverage map. Polesia: olive dead turf, dark damp soil, wet mud.
+        // Dense, short dead-and-living turf with roots: under the grass.
+        (source: PolyHaven, id: "grass_ground", category: "ground"),
+        // Dark, damp compact soil with plant debris: thin cover, bare patches.
+        (source: PolyHaven, id: "brown_mud_02", category: "ground"),
+        // Wet mud with footprints and standing-water sheen: hollows.
+        (source: PolyHaven, id: "brown_mud_03", category: "ground"),
+        // Stage 03 grass blades (`world::grass::render`): the photographed
+        // blade atlas of the Grass Medium 01 model, living and dry colour.
+        (
+            source: PolyHaven,
+            id: "grass_medium_01",
+            category: "grass",
+            maps: Some(["Diffuse", "dry_diff", "nor_gl", "Rough", "AO", "Alpha"]),
+        ),
         // NASA SVS CGI Moon Kit (SVS 4720), LROC WAC colour mosaic.
         // 27360 x 13680, 16-bit sRGB RGB TIFF (LZW), 2.6 GB. Largest offered.
         (

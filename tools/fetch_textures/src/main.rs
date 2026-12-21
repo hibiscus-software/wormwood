@@ -62,6 +62,10 @@ struct Entry {
     /// Direct download URL (`Nasa` entries only).
     #[serde(default)]
     url: Option<String>,
+    /// Poly Haven map keys to take instead of the default PBR set, e.g. for
+    /// a model's texture atlas (`"Alpha"`, `"dry_diff"`).
+    #[serde(default)]
+    maps: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -167,8 +171,12 @@ fn polyhaven_downloads(entry: &Entry) -> Result<(String, Vec<Download>), String>
     let mut resolution_used = None;
     let mut downloads = Vec::new();
 
-    for map in POLYHAVEN_MAPS {
-        let Some(resolutions) = files.get(*map).and_then(|m| m.as_object()) else {
+    let maps: Vec<&str> = match &entry.maps {
+        Some(maps) => maps.iter().map(String::as_str).collect(),
+        None => POLYHAVEN_MAPS.to_vec(),
+    };
+    for map in maps {
+        let Some(resolutions) = files.get(map).and_then(|m| m.as_object()) else {
             eprintln!("  warning: {} has no {map} map", entry.id);
             continue;
         };

@@ -22,12 +22,13 @@ const F16_MAX: f32 = 65504.0;
 
 /// Compresses one level. Partial edge blocks are padded by clamping.
 ///
-/// `Bc7Srgb` and `Bc6hUfloat` take linear RGB; `Bc5Unorm` takes two channels
+/// `Bc7Srgb` and `Bc6hUfloat` take linear RGB; `Bc7Unorm` takes three data
+/// channels in [0, 1], stored as they are; `Bc5Unorm` takes two channels
 /// already in [0, 1].
 pub fn encode(image: &LinearImage, format: Format) -> Vec<u8> {
     let expected_channels = match format {
         Format::Bc5Unorm => 2,
-        Format::Bc6hUfloat | Format::Bc7Srgb => 3,
+        Format::Bc6hUfloat | Format::Bc7Srgb | Format::Bc7Unorm => 3,
     };
     assert_eq!(
         image.channels, expected_channels,
@@ -49,6 +50,16 @@ pub fn encode(image: &LinearImage, format: Format) -> Vec<u8> {
             match format {
                 Format::Bc7Srgb => {
                     let pixels = srgb8_strip(image, y0, width, height);
+                    let surface = RgbaSurface {
+                        data: &pixels,
+                        width: width as u32,
+                        height: height as u32,
+                        stride: (width * 4) as u32,
+                    };
+                    bc7::compress_blocks_into(&bc7::opaque_slow_settings(), &surface, blocks);
+                }
+                Format::Bc7Unorm => {
+                    let pixels = unorm8_rgba_strip(image, y0, width, height);
                     let surface = RgbaSurface {
                         data: &pixels,
                         width: width as u32,
@@ -94,6 +105,21 @@ fn srgb8_strip(image: &LinearImage, y0: usize, width: usize, height: usize) -> V
                 color::linear_to_srgb_u8(p[2]),
                 255,
             ]);
+        }
+    }
+    pixels
+}
+
+/// RGBA8 UNORM strip (alpha 255) from a three-channel data image in [0, 1].
+fn unorm8_rgba_strip(image: &LinearImage, y0: usize, width: usize, height: usize) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(width * height * 4);
+    for y in y0..y0 + height {
+        for x in 0..width {
+            for v in image.pixel_clamped(x, y) {
+                let v = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
+                pixels.push((v * 255.0 + 0.5) as u8);
+            }
+            pixels.push(255);
         }
     }
     pixels

@@ -19,6 +19,15 @@
 //! `WORMWOOD_CAPTURE_MENU=pause` (or `settings`) opens that menu once the
 //! game is running, for UI screenshots.
 //!
+//! `WORMWOOD_CAPTURE_POS=<x>,<z>,<height>` detaches the camera into free-fly
+//! at world X, Z (metres) and that height above the terrain, for fly-camera
+//! shots.
+//!
+//! `WORMWOOD_CAPTURE_SIZE=<width>x<height>` renders the game into an
+//! offscreen image of that size and saves that instead of the window, so
+//! budgets can be measured at resolutions larger than the monitor (the
+//! window then stays black and the F3 overlay is not drawn).
+//!
 //! The summary also gives GPU time per frame from render-pass timestamp
 //! queries, which unlike wall-clock frame time is immune to the compositor
 //! pacing an unfocused window, plus the most expensive passes.
@@ -26,10 +35,12 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use bevy::{
+    camera::RenderTarget,
     diagnostic::DiagnosticsStore,
     prelude::*,
     render::{
         diagnostic::RenderDiagnosticsPlugin,
+        render_resource::{TextureFormat, TextureUsages},
         view::screenshot::{Screenshot, save_to_disk},
     },
 };
@@ -39,14 +50,18 @@ use crate::{
     app::PauseState,
     core::time::{TimeSystems, WorldClock},
     input::{Actions, InputActionSystems},
-    player::PlayerLook,
+    player::{CameraMode, PlayerCamera, PlayerLook},
+    render::MainCamera,
     ui::PauseScreen,
+    world::terrain::Heightmap,
 };
 
 const ENV_VAR: &str = "WORMWOOD_CAPTURE";
 const TIME_ENV_VAR: &str = "WORMWOOD_CAPTURE_TIME";
 const VIEW_ENV_VAR: &str = "WORMWOOD_CAPTURE_VIEW";
 const MENU_ENV_VAR: &str = "WORMWOOD_CAPTURE_MENU";
+const POS_ENV_VAR: &str = "WORMWOOD_CAPTURE_POS";
+const SIZE_ENV_VAR: &str = "WORMWOOD_CAPTURE_SIZE";
 
 /// Which menu a capture opens.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +81,11 @@ struct CaptureRun {
     time_of_day: Option<f64>,
     /// Azimuth and pitch in degrees.
     view: Option<(f32, f32)>,
+    /// Free-fly camera at world X, Z and height above the terrain.
+    position: Option<Vec3>,
+    /// Offscreen render size, and the image once created.
+    size: Option<UVec2>,
+    target: Option<Handle<Image>>,
     frame: usize,
     samples_ms: Vec<f64>,
     /// GPU milliseconds per frame, summed over top-level render passes.
@@ -98,6 +118,28 @@ pub(super) fn build(app: &mut App) {
             _ => panic!("{VIEW_ENV_VAR} must be <azimuth>,<pitch>, got {view:?}"),
         }
     });
+    let position = std::env::var(POS_ENV_VAR).ok().map(|pos| {
+        let parsed: Vec<f32> = pos
+            .split(',')
+            .map(|part| part.trim().parse::<f32>())
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|_| panic!("{POS_ENV_VAR} must be <x>,<z>,<height>, got {pos:?}"));
+        match parsed[..] {
+            [x, z, height] => Vec3::new(x, height, z),
+            _ => panic!("{POS_ENV_VAR} must be <x>,<z>,<height>, got {pos:?}"),
+        }
+    });
+    let size = std::env::var(SIZE_ENV_VAR).ok().map(|size| {
+        let parsed: Vec<u32> = size
+            .split('x')
+            .map(|part| part.trim().parse::<u32>())
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|_| panic!("{SIZE_ENV_VAR} must be <width>x<height>, got {size:?}"));
+        match parsed[..] {
+            [width, height] if width > 0 && height > 0 => UVec2::new(width, height),
+            _ => panic!("{SIZE_ENV_VAR} must be <width>x<height>, got {size:?}"),
+        }
+    });
     let menu = std::env::var(MENU_ENV_VAR)
         .ok()
         .map(|menu| match menu.trim() {
@@ -114,6 +156,9 @@ pub(super) fn build(app: &mut App) {
             path: path.into(),
             time_of_day,
             view,
+            position,
+            size,
+            target: None,
             frame: 0,
             samples_ms: Vec::with_capacity(MEASURED_FRAMES),
             gpu_samples_ms: Vec::with_capacity(MEASURED_FRAMES),
@@ -125,7 +170,52 @@ pub(super) fn build(app: &mut App) {
                 .after(InputActionSystems)
                 .before(TimeSystems::Advance),
         )
-        .add_systems(Last, run_capture);
+        .add_systems(Last, run_capture)
+        .add_systems(Update, (place_camera, offscreen_target));
+}
+
+/// Moves the camera to the requested free-fly position once the terrain
+/// exists (and keeps it there).
+fn place_camera(
+    mut commands: Commands,
+    run: Res<CaptureRun>,
+    heightmap: Option<Res<Heightmap>>,
+    mut mode: ResMut<CameraMode>,
+    camera: Single<(Entity, &mut Transform), With<PlayerCamera>>,
+) {
+    let (Some(position), Some(heightmap)) = (run.position, heightmap) else {
+        return;
+    };
+    let (entity, mut transform) = camera.into_inner();
+    if *mode != CameraMode::FreeFly {
+        commands.entity(entity).remove::<ChildOf>();
+        *mode = CameraMode::FreeFly;
+    }
+    let ground = heightmap.height_at(position.x, position.z);
+    transform.translation = Vec3::new(position.x, ground + position.y, position.z);
+}
+
+/// Points the main camera at an offscreen image of the requested size.
+fn offscreen_target(
+    mut commands: Commands,
+    mut run: ResMut<CaptureRun>,
+    mut images: ResMut<Assets<Image>>,
+    camera: Single<Entity, With<MainCamera>>,
+) {
+    let Some(size) = run.size else {
+        return;
+    };
+    if run.target.is_some() {
+        return;
+    }
+    let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    let handle = images.add(image);
+    commands
+        .entity(*camera)
+        .insert(RenderTarget::Image(handle.clone().into()));
+    info!("capture: rendering offscreen at {}x{}", size.x, size.y);
+    run.target = Some(handle);
 }
 
 /// Opens the requested menu and keeps it open.
@@ -219,8 +309,12 @@ fn run_capture(
             .map(|(pass, ms)| format!("{pass} {ms:.3}"))
             .collect();
         info!("capture gpu: mean {gpu_mean:.3} ms; {}", listed.join(", "));
+        let screenshot = match &run.target {
+            Some(image) => Screenshot::image(image.clone()),
+            None => Screenshot::primary_window(),
+        };
         commands
-            .spawn(Screenshot::primary_window())
+            .spawn(screenshot)
             .observe(save_to_disk(run.path.clone()));
     }
     if frame == WARMUP_FRAMES + MEASURED_FRAMES + EXIT_DELAY_FRAMES {

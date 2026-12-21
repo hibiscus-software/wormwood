@@ -7,6 +7,7 @@
 // samples are encoded (EXR is always `Linear`).
 //
 // Formats: `Bc7Srgb` (VK_FORMAT_BC7_SRGB_BLOCK, colour),
+//          `Bc7Unorm` (VK_FORMAT_BC7_UNORM_BLOCK, packed linear data),
 //          `Bc6hUfloat` (VK_FORMAT_BC6H_UFLOAT_BLOCK, HDR),
 //          `Bc5Unorm` (VK_FORMAT_BC5_UNORM_BLOCK, normal maps).
 //
@@ -16,6 +17,21 @@
 // from the height area-filtered to that resolution, with spherical texel
 // spacing (`radius` in the height map's unit). `height_scale` exaggerates
 // relief; 1.0 is true.
+//
+// `rgb_normal` jobs read an RGB tangent-space normal map (OpenGL, +Y up,
+// stored 0.5 + 0.5·n) and keep X, Y as BC5, renormalised at every tier and
+// mip (Z is reconstructed in the shader).
+//
+// `pack` jobs put channel 0 of three greyscale maps in R (`source`), G and B
+// of one linear BC7 texture. The ground uses R = roughness, G = ambient
+// occlusion, B = height (displacement); the grass blades R = roughness,
+// G = ambient occlusion, B = alpha.
+//
+// `strips` cuts blade strips out of a model's texture atlas: each rectangle
+// `(x, y, width, height)` (source pixels, root at the top) is one nearly
+// straight run of a single blade; it is cut into `segments` pieces along its
+// length, each piece resampled to `strip_width` and laid side by side. Tier
+// widths then refer to the strip atlas.
 //
 // `star_bake` (HDR jobs) builds a physically calibrated star map. The source
 // is the faint layer (NASA SVS 4851 Milky Way map without Hipparcos/Tycho
@@ -39,6 +55,236 @@
 // calibration are always rebuilt together.
 (
     jobs: [
+        // Dead and living turf under the grass (Poly Haven grass_ground).
+        (
+            name: "ground_turf_albedo",
+            source: "assets/source/ground/grass_ground/grass_ground_diff_16k.png",
+            transfer: Srgb,
+            output: "assets/textures/ground/ground_turf_albedo",
+            format: Bc7Srgb,
+            tiers: [
+                (name: "low", width: 1024),
+                (name: "medium", width: 2048),
+                (name: "high", width: 4096),
+                (name: "ultra", width: 16384),
+            ],
+        ),
+        (
+            name: "ground_turf_normal",
+            source: "assets/source/ground/grass_ground/grass_ground_nor_gl_16k.png",
+            transfer: Linear,
+            rgb_normal: true,
+            output: "assets/textures/ground/ground_turf_normal",
+            format: Bc5Unorm,
+            tiers: [
+                (name: "low", width: 1024),
+                (name: "medium", width: 2048),
+                (name: "high", width: 4096),
+                (name: "ultra", width: 16384),
+            ],
+        ),
+        (
+            name: "ground_turf_pack",
+            // R roughness, G ambient occlusion, B height.
+            source: "assets/source/ground/grass_ground/grass_ground_rough_16k.png",
+            transfer: Linear,
+            pack: Some((
+                green: "assets/source/ground/grass_ground/grass_ground_ao_16k.png",
+                blue: "assets/source/ground/grass_ground/grass_ground_disp_16k.png",
+            )),
+            output: "assets/textures/ground/ground_turf_pack",
+            format: Bc7Unorm,
+            tiers: [
+                (name: "low", width: 1024),
+                (name: "medium", width: 2048),
+                (name: "high", width: 4096),
+                (name: "ultra", width: 16384),
+            ],
+        ),
+        // Dark damp soil, thin cover and bare ground (Poly Haven brown_mud_02).
+        (
+            name: "ground_soil_albedo",
+            source: "assets/source/ground/brown_mud_02/brown_mud_02_diff_8k.png",
+            transfer: Srgb,
+            output: "assets/textures/ground/ground_soil_albedo",
+            format: Bc7Srgb,
+            tiers: [
+                (name: "low", width: 1024),
+                (name: "medium", width: 2048),
+                (name: "high", width: 4096),
+                (name: "ultra", width: 8192),
+            ],
+        ),
+        (
+            name: "ground_soil_normal",
+            source: "assets/source/ground/brown_mud_02/brown_mud_02_nor_gl_8k.png",
+            transfer: Linear,
+            rgb_normal: true,
+            output: "assets/textures/ground/ground_soil_normal",
+            format: Bc5Unorm,
+            tiers: [
+                (name: "low", width: 1024),
+                (name: "medium", width: 2048),
+                (name: "high", width: 4096),
+                (name: "ultra", width: 8192),
+            ],
+        ),
+        (
+            name: "ground_soil_pack",
+            // R roughness, G ambient occlusion, B height.
+            source: "assets/source/ground/brown_mud_02/brown_mud_02_rough_8k.png",
+            transfer: Linear,
+            pack: Some((
+                green: "assets/source/ground/brown_mud_02/brown_mud_02_ao_8k.png",
+                blue: "assets/source/ground/brown_mud_02/brown_mud_02_disp_8k.png",
+            )),
+            output: "assets/textures/ground/ground_soil_pack",
+            format: Bc7Unorm,
+            tiers: [
+                (name: "low", width: 1024),
+                (name: "medium", width: 2048),
+                (name: "high", width: 4096),
+                (name: "ultra", width: 8192),
+            ],
+        ),
+        // Wet mud in hollows (Poly Haven brown_mud_03).
+        (
+            name: "ground_mud_albedo",
+            source: "assets/source/ground/brown_mud_03/brown_mud_03_diff_8k.png",
+            transfer: Srgb,
+            output: "assets/textures/ground/ground_mud_albedo",
+            format: Bc7Srgb,
+            tiers: [
+                (name: "low", width: 1024),
+                (name: "medium", width: 2048),
+                (name: "high", width: 4096),
+                (name: "ultra", width: 8192),
+            ],
+        ),
+        (
+            name: "ground_mud_normal",
+            source: "assets/source/ground/brown_mud_03/brown_mud_03_nor_gl_8k.png",
+            transfer: Linear,
+            rgb_normal: true,
+            output: "assets/textures/ground/ground_mud_normal",
+            format: Bc5Unorm,
+            tiers: [
+                (name: "low", width: 1024),
+                (name: "medium", width: 2048),
+                (name: "high", width: 4096),
+                (name: "ultra", width: 8192),
+            ],
+        ),
+        (
+            name: "ground_mud_pack",
+            // R roughness, G ambient occlusion, B height.
+            source: "assets/source/ground/brown_mud_03/brown_mud_03_rough_8k.png",
+            transfer: Linear,
+            pack: Some((
+                green: "assets/source/ground/brown_mud_03/brown_mud_03_ao_8k.png",
+                blue: "assets/source/ground/brown_mud_03/brown_mud_03_disp_8k.png",
+            )),
+            output: "assets/textures/ground/ground_mud_pack",
+            format: Bc7Unorm,
+            tiers: [
+                (name: "low", width: 1024),
+                (name: "medium", width: 2048),
+                (name: "high", width: 4096),
+                (name: "ultra", width: 8192),
+            ],
+        ),
+        // Grass blade surface from the Grass Medium 01 atlas (Poly Haven):
+        // six strips of photographed blade, living and dry colour.
+        (
+            name: "blade_albedo",
+            source: "assets/source/grass/grass_medium_01/grass_medium_01_diff_8k.png",
+            transfer: Srgb,
+            // Two straight 13 px runs of single blades (opaque in the alpha
+            // map over rows 1700 to 4900), three 1024-row pieces each.
+            strips: Some((
+                rects: [(6444, 1700, 13, 3072), (6651, 1700, 13, 3072)],
+                segments: 3,
+                strip_width: 16,
+            )),
+            output: "assets/textures/grass/blade_albedo",
+            format: Bc7Srgb,
+            // A 96 x 1024 strip atlas: the same size on every tier.
+            tiers: [
+                (name: "low", width: 96),
+                (name: "medium", width: 96),
+                (name: "high", width: 96),
+                (name: "ultra", width: 96),
+            ],
+        ),
+        (
+            name: "blade_dry",
+            source: "assets/source/grass/grass_medium_01/grass_medium_01_dry_diff_8k.png",
+            transfer: Srgb,
+            // Two straight 13 px runs of single blades (opaque in the alpha
+            // map over rows 1700 to 4900), three 1024-row pieces each.
+            strips: Some((
+                rects: [(6444, 1700, 13, 3072), (6651, 1700, 13, 3072)],
+                segments: 3,
+                strip_width: 16,
+            )),
+            output: "assets/textures/grass/blade_dry",
+            format: Bc7Srgb,
+            // A 96 x 1024 strip atlas: the same size on every tier.
+            tiers: [
+                (name: "low", width: 96),
+                (name: "medium", width: 96),
+                (name: "high", width: 96),
+                (name: "ultra", width: 96),
+            ],
+        ),
+        (
+            name: "blade_normal",
+            source: "assets/source/grass/grass_medium_01/grass_medium_01_nor_gl_8k.png",
+            transfer: Linear,
+            rgb_normal: true,
+            // Two straight 13 px runs of single blades (opaque in the alpha
+            // map over rows 1700 to 4900), three 1024-row pieces each.
+            strips: Some((
+                rects: [(6444, 1700, 13, 3072), (6651, 1700, 13, 3072)],
+                segments: 3,
+                strip_width: 16,
+            )),
+            output: "assets/textures/grass/blade_normal",
+            format: Bc5Unorm,
+            // A 96 x 1024 strip atlas: the same size on every tier.
+            tiers: [
+                (name: "low", width: 96),
+                (name: "medium", width: 96),
+                (name: "high", width: 96),
+                (name: "ultra", width: 96),
+            ],
+        ),
+        (
+            name: "blade_pack",
+            // R roughness, G ambient occlusion, B alpha.
+            source: "assets/source/grass/grass_medium_01/grass_medium_01_rough_8k.png",
+            transfer: Linear,
+            pack: Some((
+                green: "assets/source/grass/grass_medium_01/grass_medium_01_ao_8k.png",
+                blue: "assets/source/grass/grass_medium_01/grass_medium_01_alpha_8k.png",
+            )),
+            // Two straight 13 px runs of single blades (opaque in the alpha
+            // map over rows 1700 to 4900), three 1024-row pieces each.
+            strips: Some((
+                rects: [(6444, 1700, 13, 3072), (6651, 1700, 13, 3072)],
+                segments: 3,
+                strip_width: 16,
+            )),
+            output: "assets/textures/grass/blade_pack",
+            format: Bc7Unorm,
+            // A 96 x 1024 strip atlas: the same size on every tier.
+            tiers: [
+                (name: "low", width: 96),
+                (name: "medium", width: 96),
+                (name: "high", width: 96),
+                (name: "ultra", width: 96),
+            ],
+        ),
         (
             name: "moon",
             source: "assets/source/sky/lroc_color_16bit_srgb.tif",

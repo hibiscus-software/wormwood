@@ -49,6 +49,18 @@ pub fn load(
     }
 }
 
+/// Decodes channel 0 of a raster source as linear data and resamples it to
+/// `width × height` (one channel).
+pub fn load_channel(path: &Path, width: usize, height: usize) -> Result<LinearImage, String> {
+    if is_exr(path) {
+        return Err(format!(
+            "{}: single-channel maps are read from PNG, JPEG or TIFF",
+            path.display()
+        ));
+    }
+    raster::load_channel(path, width, height)
+}
+
 /// Number of log2-luminance histogram bins in [`HdrStats`], covering
 /// 2^-40 .. 2^24.
 pub const HISTOGRAM_BINS: usize = 64;

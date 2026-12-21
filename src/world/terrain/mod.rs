@@ -5,8 +5,9 @@
  */
 
 //! 512 m x 512 m rolling-hill terrain: chunked render meshes over a single
-//! heightfield collider.
+//! heightfield collider, covered by the blended PBR ground.
 
+pub mod ground;
 mod heightmap;
 mod mesh;
 
@@ -24,7 +25,7 @@ pub const SAMPLE_SPACING: f32 = 1.0;
 /// Cells per chunk side. 64 m chunks give an 8 x 8 grid.
 pub const CHUNK_CELLS: usize = 64;
 
-const CELLS: usize = (TERRAIN_SIZE / SAMPLE_SPACING) as usize;
+pub(crate) const CELLS: usize = (TERRAIN_SIZE / SAMPLE_SPACING) as usize;
 const CHUNKS_PER_SIDE: usize = CELLS / CHUNK_CELLS;
 
 /// One render chunk of the terrain. Stage 03 attaches grass per chunk.
@@ -49,6 +50,7 @@ pub(super) struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
+        ground::build(app);
         app.add_systems(Startup, spawn_terrain);
     }
 }
@@ -69,17 +71,11 @@ pub fn heightfield_collider(heightmap: &Heightmap) -> Collider {
 fn spawn_terrain(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<ground::GroundMaterial>>,
 ) {
     let heightmap = Heightmap::generate(CELLS, SAMPLE_SPACING, HillParams::default());
-
-    // Neutral placeholder material until terrain textures arrive.
-    let material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.46, 0.46, 0.44),
-        perceptual_roughness: 0.92,
-        reflectance: 0.35,
-        ..default()
-    });
+    let material = ground::create(&heightmap, &mut commands, &mut images, &mut materials);
 
     let spacing = heightmap.spacing();
     commands

@@ -32,8 +32,10 @@ mod format;
 mod job;
 mod ktx_file;
 mod normal;
+mod pack;
 mod source;
 mod starfield;
+mod strips;
 
 use std::{
     fs,
@@ -126,8 +128,16 @@ fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
 
 fn run_job(job: &Job, force: bool) -> Result<(), String> {
     println!("{} [{:?}] {}", job.name, job.format, job.source.display());
-    if !job.source.exists() {
-        println!("  source missing, skipping (run `cargo run -p fetch_textures --release` first)");
+    let missing = if job.source.exists() {
+        job.pack.as_ref().and_then(pack::Pack::missing)
+    } else {
+        Some(job.source.as_path())
+    };
+    if let Some(path) = missing {
+        println!(
+            "  {} missing, skipping (run `cargo run -p fetch_textures --release` first)",
+            path.display()
+        );
         return Ok(());
     }
 
@@ -157,12 +167,24 @@ fn run_job(job: &Job, force: bool) -> Result<(), String> {
         return Ok(());
     }
 
-    let (src_w, src_h) = if job.normal_map.is_some() {
+    let source_size = if job.normal_map.is_some() {
         source::height_dimensions(&job.source)?
     } else {
         source::dimensions(&job.source)?
     };
-    println!("  source {src_w}x{src_h}");
+    println!("  source {}x{}", source_size.0, source_size.1);
+    // Strip jobs build their tiers from the strip atlas.
+    let (src_w, src_h) = match &job.strips {
+        Some(strips) => {
+            strips
+                .validate(source_size)
+                .map_err(|e| format!("job {}: {e}", job.name))?;
+            let size = strips.output_size();
+            println!("  strip atlas {}x{}", size.0, size.1);
+            size
+        }
+        None => source_size,
+    };
     let sizes: Vec<(usize, usize)> = pending
         .iter()
         .map(|t| (t.width, job::tier_height(t.width, src_w, src_h)))
@@ -177,15 +199,32 @@ fn run_job(job: &Job, force: bool) -> Result<(), String> {
     }
     let (base_w, base_h) = sizes.iter().copied().max().expect("a tier is pending");
 
+    let load = |width: usize, height: usize| {
+        if job.normal_map.is_some() {
+            source::load_height(&job.source, width, height)
+        } else if let Some(pack) = &job.pack {
+            pack::load(&job.source, pack, width, height)
+        } else {
+            source::load(&job.source, job.transfer, width, height)
+        }
+    };
     let base = if let Some(bake) = &job.star_bake {
         star_bake(job, bake, (src_w, src_h), (base_w, base_h))?
+    } else if let Some(strips) = &job.strips {
+        let (full_w, full_h) = source_size;
+        let full = timed(&format!("decode {full_w}x{full_h}"), || {
+            load(full_w, full_h)
+        })?;
+        let atlas = timed("cut strips", || strips.assemble(&full));
+        drop(full);
+        if (atlas.width, atlas.height) == (base_w, base_h) {
+            atlas
+        } else {
+            filter::resample(&atlas, base_w, base_h)
+        }
     } else {
         timed(&format!("decode + resample to {base_w}x{base_h}"), || {
-            if job.normal_map.is_some() {
-                source::load_height(&job.source, base_w, base_h)
-            } else {
-                source::load(&job.source, job.transfer, base_w, base_h)
-            }
+            load(base_w, base_h)
         })?
     };
     let chain = timed("mip chain", || filter::mip_chain(base));
@@ -257,8 +296,9 @@ fn star_bake(
     Ok(base)
 }
 
-/// Encodes one chain level. For normal-map jobs `image` is the height at
-/// this level and the normals are derived from it first.
+/// Encodes one chain level. For height-derived normal maps `image` is the
+/// height at this level and the normals are derived from it first; RGB
+/// normal maps are renormalised first.
 fn encode_level(image: &LinearImage, job: &Job, level: usize) -> Vec<u8> {
     let label = format!(
         "encode level {level} {}x{} {:?}",
@@ -266,6 +306,7 @@ fn encode_level(image: &LinearImage, job: &Job, level: usize) -> Vec<u8> {
     );
     timed(&label, || match job.normal_map {
         Some(params) => encode::encode(&normal::from_height(image, params), job.format),
+        None if job.rgb_normal => encode::encode(&normal::from_rgb(image), job.format),
         None => encode::encode(image, job.format),
     })
 }
