@@ -37,6 +37,8 @@ pub struct KeyBindings {
     pub day_forward: KeyCode,
     /// Weather presets: clear, scattered, broken, overcast, low overcast.
     pub weather_presets: [KeyCode; 5],
+    /// Hands the weather back to the simulation.
+    pub weather_release: KeyCode,
 }
 
 impl Default for KeyBindings {
@@ -66,6 +68,7 @@ impl Default for KeyBindings {
                 KeyCode::Digit4,
                 KeyCode::Digit5,
             ],
+            weather_release: KeyCode::Digit0,
         }
     }
 }
@@ -97,6 +100,8 @@ pub struct Actions {
     pub day_step: i32,
     /// Weather preset key pressed this frame (index into the presets).
     pub weather_preset: Option<usize>,
+    /// The weather release key was pressed this frame.
+    pub weather_release: bool,
 }
 
 impl KeyBindings {
@@ -115,6 +120,7 @@ impl KeyBindings {
             self.time_faster,
             self.day_back,
             self.day_forward,
+            self.weather_release,
         ]
         .contains(&key)
             || self.weather_presets.contains(&key)
@@ -192,4 +198,5 @@ pub(super) fn collect_actions(
         .weather_presets
         .iter()
         .position(|&key| keys.just_pressed(key));
+    actions.weather_release = keys.just_pressed(bindings.weather_release);
 }

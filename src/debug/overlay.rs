@@ -18,7 +18,7 @@ use crate::{
     input::Actions,
     render::MainCamera,
     sky::{FogState, SkyState},
-    weather::{WeatherState, simulation::WeatherBlend},
+    weather::{WeatherState, simulation::WeatherReport},
 };
 
 #[derive(Component, Debug)]
@@ -65,11 +65,11 @@ fn update_overlay(
     diagnostics: Res<DiagnosticsStore>,
     settings: Res<Settings>,
     clock: Res<WorldClock>,
-    (sky, fog, weather, blend): (
+    (sky, fog, weather, report): (
         Res<SkyState>,
         Res<FogState>,
         Res<WeatherState>,
-        Res<WeatherBlend>,
+        Res<WeatherReport>,
     ),
     overlay: Single<(&Visibility, &Children), With<DebugOverlay>>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
@@ -123,19 +123,38 @@ fn update_overlay(
         sky.moon_altitude.to_degrees(),
         sky.moon_illuminated_fraction * 100.0
     );
-    let (target, progress) = blend.target();
     let w = &*weather;
+    let regime = match report.forced {
+        Some((forced, progress)) if progress < 1.0 => {
+            format!("{forced} (forced, {:.0}%)", progress * 100.0)
+        }
+        Some((forced, _)) => format!("{forced} (forced)"),
+        None if report.from == report.to => format!("{}", report.to),
+        None => format!(
+            "{} > {} ({:.0}%)",
+            report.from,
+            report.to,
+            report.progress * 100.0
+        ),
+    };
     let _ = writeln!(
         out,
-        "Weather    {target}{}  cover {:.2}  base {:.0} m  top {:.0} m",
-        if progress < 1.0 {
-            format!(" ({:.0}%)", progress * 100.0)
-        } else {
-            String::new()
-        },
-        w.cloud_cover,
-        w.cloud_base,
-        w.cloud_top
+        "Weather    {regime}  next {}  seed {}",
+        report.next, report.seed
+    );
+    let _ = writeln!(
+        out,
+        "Air        {:+.1} C  rh {:.0}%  wind {:.1} m/s from {:.0}  wet {:.2}",
+        w.temperature,
+        w.humidity * 100.0,
+        w.wind_speed,
+        w.wind_from,
+        w.wetness
+    );
+    let _ = writeln!(
+        out,
+        "Clouds     cover {:.2}  base {:.0} m  top {:.0} m  rain {:.1} mm/h",
+        w.cloud_cover, w.cloud_base, w.cloud_top, w.precipitation
     );
     if fog.enabled {
         let height = eye.map_or(fog.base_height, |p| p.y);

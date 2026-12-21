@@ -32,6 +32,7 @@ pub struct Settings {
     pub fog: FogSettings,
     pub grading: GradingSettings,
     pub wind: WindSettings,
+    pub weather: WeatherSettings,
 }
 
 /// How the game window covers the screen.
@@ -303,6 +304,20 @@ impl Default for WindSettings {
             speed: 3.0,
             gustiness: 0.5,
         }
+    }
+}
+
+/// The weather simulation (see `weather::simulation`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeatherSettings {
+    /// Seed of the weather: the same seed and date give the same weather.
+    pub seed: u64,
+}
+
+impl Default for WeatherSettings {
+    fn default() -> Self {
+        Self { seed: 1986 }
     }
 }
 
