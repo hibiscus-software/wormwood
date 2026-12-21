@@ -73,6 +73,12 @@ is stored on the CPU or the GPU.
   jumps when a swaying blade passes edge-on, which showed as dark flicker.
   Edge-on blades shade with the terrain normal (both sides agree there) and
   the normal is kept on the viewer's side.
+- **Depth in the main pass.** The main pass only draws where its depth is
+  at least the prepass depth. The two passes build the blade in separate
+  shader modules, and when rounding put the main pass a hair farther the
+  blade was rejected and the pixel stayed black: black flicker on swaying
+  blades. The grass's main-pass pipeline gets a small depth bias towards
+  the camera; near-black pixels in a test view fell from 379 to 5.
 - **Shadow offset.** Shadow lookups offset along the terrain normal; along
   the blade's own face a swaying blade shadowed itself on and off.
 - **Specular.** Roughness has a floor that rises with distance, so the
@@ -112,6 +118,46 @@ is stored on the CPU or the GPU.
   frame. They cannot go in the material uniform: changing a material asset
   makes Bevy re-extract every mesh that uses it (`mark_meshes_as_changed_if_
   their_materials_changed`), about 16k patches a frame.
+
+## Budgets
+
+Per tier in `GraphicsQuality` (`core::quality`): blades per square metre at
+full density, the radius that keeps full density, the far limit and the
+shadow range. LOD switches follow from them (15 vertices to 1.2 × the
+full-density radius, 7 to 4 ×, then 3).
+
+Measured offscreen at 2560 × 1440 (`WORMWOOD_CAPTURE_SIZE`), RTX 5070,
+13:00, eye level at (30, 40) looking 60° / -8°, vsync off, mean over 1200
+frames. Blades are those the main camera's frustum holds, counted with the
+CPU mirror of the recipe and thinning (`grass::render::stats`). GPU frame
+is the whole frame from render-pass timestamps; the main opaque pass also
+holds the terrain (about 2.3 ms of it at this size). GPU memory is the rise
+in the card's used memory over the run, for the whole game; it is mostly
+the ground textures of the tier, the grass's own meshes are the last column.
+
+| Tier   | Density | Full to | Range | Shadows | Blades in view | Vertices | GPU frame | Opaque / prepass | GPU memory | Grass meshes |
+|--------|---------|---------|-------|---------|----------------|----------|-----------|------------------|------------|--------------|
+| Low    | 400/m²  | 5 m     | 60 m  | 8 m     | 0.16 M         | 2.2 M    | 5.9 ms    | 3.3 / 0.2 ms     | +2.7 GB    | 4.8 MiB      |
+| Medium | 900/m²  | 7 m     | 90 m  | 12 m    | 0.71 M         | 8.7 M    | 7.9 ms    | 3.9 / 0.7 ms     | +4.0 GB    | 10.9 MiB     |
+| High   | 1600/m² | 9 m     | 120 m | 16 m    | 2.04 M         | 23.9 M   | 11.6 ms   | 5.3 / 1.9 ms     | +4.8 GB    | 19.3 MiB     |
+| Ultra  | 1800/m² | 10 m    | 150 m | 24 m    | 3.17 M         | 34.1 M   | 17.8 ms   | 6.4 / 2.7 ms     | +6.9 GB    | 21.7 MiB     |
+
+High meets the target: about 2 M blades in view at 60 fps at 1440p with
+5 ms to spare. Ultra is for faster cards than the RTX 5070, where it runs
+at about 56 fps. A first Ultra of 2000/m² out to 160 m (4.5 M blades,
+49 M vertices, 20.8 ms) stalled the frame for 100 to 300 ms every few
+seconds; the budget above has none. Wall-clock frame times are not listed:
+the compositor paces the unfocused capture window to 60 Hz. Polling
+`nvidia-smi` during a run also caused stalls, so frame times come from runs
+without it and memory from separate runs.
+
+The vertex shader dominates: a flat-colour fragment took the main pass on
+High at 1600 × 900 from 3.8 to 2.4 ms. Shadows cost little because only
+blades within the shadow range cast.
+
+Screenshots (High, 1600 × 900): `docs/screenshots/03/`, at eye level
+(07:00 morning mist, 13:00, 17:30 into the sun, 23:00 under the full moon
+of 26 October) and from the fly camera 25 m up (07:00, 13:00, 17:30).
 
 ## Ground
 

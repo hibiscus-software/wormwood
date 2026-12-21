@@ -22,10 +22,6 @@ use crate::core::GraphicsQuality;
 
 /// A blade grows from nothing at fraction = rank to full size at fraction =
 /// rank * (1 + FADE_BAND).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "CPU mirror of lod.wesl for tests")
-)]
 pub const FADE_BAND: f32 = 0.3;
 /// Share of the range over which the far edge fades out.
 pub const FAR_FADE: f32 = 0.3;
@@ -78,10 +74,6 @@ impl GrassSettings {
     }
 
     /// Size factor of a blade of `rank` at `fraction`: 0 hidden, 1 full.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "CPU mirror of lod.wesl for tests")
-    )]
     pub fn presence(rank: f32, fraction: f32) -> f32 {
         smoothstep(rank, rank * (1.0 + FADE_BAND) + 1e-4, fraction)
     }

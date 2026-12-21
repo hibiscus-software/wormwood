@@ -77,12 +77,9 @@ pub struct Root {
 }
 
 /// A finished blade.
-#[cfg_attr(
-    test,
-    expect(
-        dead_code,
-        reason = "mirrors the GPU blade; the tests check some fields"
-    )
+#[expect(
+    dead_code,
+    reason = "mirrors the GPU blade; the tests and the blade counter read some fields"
 )]
 #[derive(Clone, Copy, Debug)]
 pub struct Blade {

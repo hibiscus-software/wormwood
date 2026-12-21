@@ -14,22 +14,8 @@
 //! generation step, there is nothing to wait for or hitch on when patches
 //! come into range.
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the CPU mirror of the GPU recipe is run by the tests"
-    )
-)]
 pub mod hash;
 pub mod layout;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the CPU mirror of the GPU recipe is run by the tests"
-    )
-)]
 pub mod recipe;
 pub mod slots;
 
@@ -58,15 +44,27 @@ pub struct GrassField {
 /// Every one is a prefix of the densest, so they share slot positions.
 #[derive(Resource, Default, Debug)]
 pub struct PatchMeshes {
-    meshes: HashMap<(u32, u32), Handle<Mesh>>,
+    meshes: HashMap<(u32, u32), (Handle<Mesh>, u64)>,
 }
 
 impl PatchMeshes {
     pub fn get(&mut self, slots: u32, vertices: u32, assets: &mut Assets<Mesh>) -> Handle<Mesh> {
         self.meshes
             .entry((slots, vertices))
-            .or_insert_with(|| assets.add(slots::patch_mesh(slots, vertices)))
+            .or_insert_with(|| {
+                let mesh = slots::patch_mesh(slots, vertices);
+                let indices = mesh.indices().map_or(0, |indices| indices.len() * 4);
+                let bytes = mesh.count_vertices() * mesh.get_vertex_size() as usize + indices;
+                (assets.add(mesh), bytes as u64)
+            })
+            .0
             .clone()
+    }
+
+    /// GPU bytes of every mesh built (vertex data plus indices), recorded
+    /// when built: the meshes live only in the render world.
+    pub fn bytes(&self) -> u64 {
+        self.meshes.values().map(|(_, bytes)| bytes).sum()
     }
 
     /// Drops every mesh (the slot count changed with the quality tier).

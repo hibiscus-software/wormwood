@@ -41,7 +41,7 @@ use bevy::{
     render::{
         diagnostic::RenderDiagnosticsPlugin,
         render_resource::{TextureFormat, TextureUsages},
-        view::screenshot::{Screenshot, save_to_disk},
+        view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
     },
 };
 
@@ -53,6 +53,7 @@ use crate::{
     player::{CameraMode, PlayerCamera, PlayerLook},
     render::MainCamera,
     ui::PauseScreen,
+    world::grass::render::stats::GrassReport,
     world::terrain::Heightmap,
 };
 
@@ -72,8 +73,10 @@ enum CaptureMenu {
 /// Frames ignored while shaders compile and TAA history fills.
 const WARMUP_FRAMES: usize = 300;
 const MEASURED_FRAMES: usize = 1200;
-/// Frames to wait after requesting the screenshot before exiting.
-const EXIT_DELAY_FRAMES: usize = 30;
+/// Frames to wait after the screenshot is saved before exiting, and the
+/// most to wait for it (an offscreen readback can take many frames).
+const EXIT_DELAY_FRAMES: usize = 5;
+const SCREENSHOT_TIMEOUT_FRAMES: usize = 600;
 
 #[derive(Resource, Debug)]
 struct CaptureRun {
@@ -92,6 +95,8 @@ struct CaptureRun {
     gpu_samples_ms: Vec<f64>,
     /// Summed GPU milliseconds per top-level pass over the measured frames.
     gpu_passes_ms: BTreeMap<String, f64>,
+    /// Frame on which the screenshot was saved.
+    saved_at: Option<usize>,
 }
 
 /// Passes listed by name in the summary.
@@ -163,6 +168,7 @@ pub(super) fn build(app: &mut App) {
             samples_ms: Vec::with_capacity(MEASURED_FRAMES),
             gpu_samples_ms: Vec::with_capacity(MEASURED_FRAMES),
             gpu_passes_ms: BTreeMap::new(),
+            saved_at: None,
         })
         .add_systems(
             PreUpdate,
@@ -309,15 +315,26 @@ fn run_capture(
             .map(|(pass, ms)| format!("{pass} {ms:.3}"))
             .collect();
         info!("capture gpu: mean {gpu_mean:.3} ms; {}", listed.join(", "));
+        commands.insert_resource(GrassReport);
         let screenshot = match &run.target {
             Some(image) => Screenshot::image(image.clone()),
             None => Screenshot::primary_window(),
         };
         commands
             .spawn(screenshot)
-            .observe(save_to_disk(run.path.clone()));
+            .observe(save_to_disk(run.path.clone()))
+            .observe(|_: On<ScreenshotCaptured>, mut run: ResMut<CaptureRun>| {
+                run.saved_at = Some(run.frame);
+            });
     }
-    if frame == WARMUP_FRAMES + MEASURED_FRAMES + EXIT_DELAY_FRAMES {
+    let measured = WARMUP_FRAMES + MEASURED_FRAMES;
+    let saved = run
+        .saved_at
+        .is_some_and(|at| frame >= at + EXIT_DELAY_FRAMES);
+    if frame > measured && (saved || frame == measured + SCREENSHOT_TIMEOUT_FRAMES) {
+        if !saved {
+            error!("capture: screenshot not saved after {SCREENSHOT_TIMEOUT_FRAMES} frames");
+        }
         exit.write(AppExit::Success);
     }
 }

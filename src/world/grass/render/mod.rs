@@ -9,6 +9,7 @@
 
 pub mod material;
 pub mod patches;
+pub mod stats;
 pub mod textures;
 
 use bevy::{
@@ -47,6 +48,12 @@ pub(super) fn build(app: &mut App) {
                 .chain()
                 .after(WindSystems)
                 .run_if(resource_exists::<GrassMaterialHandle>),
+        )
+        .add_systems(
+            Update,
+            stats::report
+                .after(update)
+                .run_if(resource_exists::<stats::GrassReport>),
         );
 }
 
@@ -117,7 +124,7 @@ fn create(
     });
     let handle = GrassMaterialHandle(material);
     let count = patches::spawn(&mut commands, &chunks, &field, &heightmap, &handle);
-    info!("grass: {count} patches, {} slots each", settings.slots());
+    info!("grass: {count} patches");
     commands.insert_resource(handle);
     commands.insert_resource(GrassFrameBuffer(frame));
 }

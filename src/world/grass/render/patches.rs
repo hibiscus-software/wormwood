@@ -29,6 +29,8 @@ use crate::world::terrain::{Heightmap, TerrainChunk};
 /// One grass patch.
 #[derive(Component, Debug)]
 pub struct GrassPatch {
+    /// Patch grid coordinate.
+    pub coord: UVec2,
     /// World bounds of everything the patch can draw.
     pub world_min: Vec3,
     pub world_max: Vec3,
@@ -64,6 +66,7 @@ pub fn spawn(
                 let world_max = Vec3::from(aabb.max()) + Vec3::new(corner.x, 0.0, corner.y);
                 parent.spawn((
                     GrassPatch {
+                        coord: patch,
                         world_min,
                         world_max,
                         mesh: (0, 0),

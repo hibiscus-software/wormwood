@@ -24,6 +24,9 @@ use bevy::{
 
 const SHADER: &str = "shaders/grass/grass.wesl";
 const PREPASS_SHADER: &str = "shaders/grass/prepass.wesl";
+/// Main-pass depth bias (depth units and slope factor), see `specialize`.
+const MAIN_PASS_DEPTH_BIAS: i32 = 16;
+const MAIN_PASS_SLOPE_BIAS: f32 = 2.0;
 
 /// Values fixed for a terrain and a quality tier. Layout matches
 /// `GrassParams` in `shaders/grass/bindings.wesl`.
@@ -109,6 +112,18 @@ impl Material for GrassMaterial {
         ])?];
         // Blades are seen from both sides.
         descriptor.primitive.cull_mode = None;
+        // The main pass draws where the prepass depth is >= its own. The
+        // two passes build the blade in different shader modules, and a
+        // rounding difference that puts the main pass a hair farther
+        // rejects the blade and leaves the pixel uncoloured (black); on
+        // thin, swaying blades that flickers. Nudge the main pass towards
+        // the camera (reverse-Z: positive bias is nearer).
+        if descriptor.label.as_deref() == Some("opaque_mesh_pipeline")
+            && let Some(depth) = descriptor.depth_stencil.as_mut()
+        {
+            depth.bias.constant = MAIN_PASS_DEPTH_BIAS;
+            depth.bias.slope_scale = MAIN_PASS_SLOPE_BIAS;
+        }
         // Light through the blades (Bevy's second diffuse lobe).
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment

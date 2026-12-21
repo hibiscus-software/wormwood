@@ -30,13 +30,6 @@ use super::super::heightmap::Heightmap;
 pub const TEXELS_PER_METRE: f32 = 2.0;
 
 /// What the ground map says about one place.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "CPU access for tests; the grass reads the map on the GPU"
-    )
-)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroundCell {
     pub coverage: f32,
@@ -160,7 +153,6 @@ impl GroundMap {
     }
 
     /// The texel containing world XZ (clamped to the map).
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the recipe tests"))]
     pub fn cell_at(&self, x: f32, z: f32) -> GroundCell {
         let last = self.side as f32 - 1.0;
         let col = ((x - self.origin.x) / self.texel).clamp(0.0, last) as usize;
