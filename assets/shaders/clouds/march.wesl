@@ -25,7 +25,7 @@ import bevy_pbr::render::mesh_view_bindings::{
     view, lights,
     atmosphere, atmosphere_transmittance_texture, atmosphere_transmittance_sampler
 };
-import super::types::CloudView;
+import super::types::{CloudView, MAX_DISTANCE};
 import super::bindings::clouds;
 import super::medium::{
     PI, layer_segment, height_at, coarse_density, density_at, cloud_phase, beer_powder,
@@ -38,8 +38,6 @@ import super::medium::{
 @group(1) @binding(8) var sky_map: texture_cube<f32>;
 @group(1) @binding(9) var sky_sampler: sampler;
 
-// Clouds further than this are lost in the haze anyway, metres.
-const MAX_DISTANCE: f32 = 60000.0;
 // Most directional lights considered (sun and moon).
 const MAX_LIGHTS: u32 = 2u;
 // First light-march step, metres; each next one doubles.
@@ -133,7 +131,10 @@ struct MarchOutput {
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     let trace_pixel = vec2<u32>(in.position.xy);
-    let uv = in.position.xy / cloud_view.trace_size;
+    // A different point of the pixel every frame (R2 sequence): the
+    // temporal resolve turns these into an antialiased edge.
+    let subpixel = fract(vec2(0.5) + f32(clouds.frame % 256u) * vec2(0.7548777, 0.5698403)) - 0.5;
+    let uv = (floor(in.position.xy) + 0.5 + subpixel) / cloud_view.trace_size;
     let full_pixel = min(vec2<u32>(uv * cloud_view.target_size), vec2<u32>(cloud_view.target_size) - 1u);
     let depth = textureLoad(depth_texture, full_pixel, 0);
     let eye = view.world_position;

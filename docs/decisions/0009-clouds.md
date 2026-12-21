@@ -163,8 +163,20 @@ Per sample, in physical units (cd/m², pre-exposed like every other pass):
   cloud point (at its cloud distance) is moved back by the cloud drift of
   the last frame and projected with last frame's unjittered view-projection.
   The history is clipped to the variance of the current 3×3 neighbourhood
-  (Salvi 2016) in YCoCg, and rejected off-screen or where the depth class
-  changed (sky versus geometry). Camera turns therefore reproject exactly
+  (Salvi 2016, γ = 1.25) in YCoCg, sampled with five-tap Catmull-Rom so
+  the history does not soften when resampled every frame, and rejected
+  off-screen or where the march limit moved by more than 10% (sky versus
+  geometry, disocclusion). Only pixels with cloud in them take the drift;
+  the sky behind does not move. The weather offset wraps by its tile, so the
+  drift is taken the short way round.
+- Each frame traces a different point of its pixel (R2 sequence), which the
+  accumulation turns into antialiased cloud edges. The two resolved targets
+  ping-pong by frame parity under fixed `TextureCache` labels (as Bevy's
+  TAA does).
+- Bind groups for all three passes are built in `PrepareBindGroups` only
+  when every input exists (noise generated, images loaded, sky cubemap
+  ready); a view without them skips the composite too, so the first frames
+  never blend uninitialised targets over the scene. Camera turns therefore reproject exactly
   and moving clouds carry their history with them: no ghosting by
   construction, and the clip catches what the model misses (shape change,
   parallax inside the layer).

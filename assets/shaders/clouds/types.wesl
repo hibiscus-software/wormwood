@@ -7,6 +7,10 @@
 // Uniform blocks of the cloud passes. Field order matches
 // `sky::clouds::render::{CloudFrame, CloudView}`.
 
+// Rays end here at the latest: clouds further away are lost in the haze,
+// metres. Also the distance of sky pixels in the cloud targets.
+const MAX_DISTANCE: f32 = 60000.0;
+
 struct CloudFrame {
     planet_center: vec3<f32>,
     planet_radius: f32,

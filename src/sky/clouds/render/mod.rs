@@ -9,8 +9,11 @@
 //!
 //! 1. [`march`]: ray march at trace resolution, writing in-scattered light,
 //!    transmittance and the cloud distance.
-//! 2. [`composite`]: blends the clouds over the scene,
-//!    `scene × transmittance + light`.
+//! 2. [`resolve`]: temporal accumulation at trace resolution. Last frame's
+//!    result is reprojected through the cloud distance (moved by the cloud
+//!    drift), clipped to the new frame's neighbourhood and blended in.
+//! 3. [`composite`]: depth-aware upsample to full resolution, blending the
+//!    clouds over the scene, `scene × transmittance + light`.
 //!
 //! The main world fills [`CloudFrame`] (the medium, the drift, the budget)
 //! and the [`CloudView`] of the main camera (its matrices now and last
@@ -20,16 +23,21 @@
 
 mod composite;
 mod march;
+mod resolve;
 
 use bevy::{
     camera::{Camera3dDepthTextureUsage, CameraUpdateSystems},
+    diagnostic::FrameCount,
     light::GeneratedEnvironmentMapLight,
     pbr::{MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts},
     prelude::*,
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems,
-        extract_component::{ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin},
+        extract_component::{
+            ComponentUniforms, ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin,
+        },
         extract_resource::{ExtractResource, ExtractResourcePlugin},
+        render_asset::RenderAssets,
         render_resource::{
             binding_types::{
                 sampler, texture_2d, texture_3d, texture_cube, texture_depth_2d, uniform_buffer,
@@ -38,14 +46,17 @@ use bevy::{
         },
         renderer::{RenderDevice, RenderQueue},
         sync_world::RenderEntity,
-        texture::{CachedTexture, TextureCache},
-        view::ExtractedView,
+        texture::{CachedTexture, GpuImage, TextureCache},
+        view::{ExtractedView, ViewDepthStencilTexture},
     },
     transform::TransformSystems,
 };
 
 use super::{
-    noise::blue::{BLUE_NOISE_SIZE, blue_noise_image},
+    noise::{
+        CloudNoise,
+        blue::{BLUE_NOISE_SIZE, blue_noise_image},
+    },
     settings,
     weather::{
         CloudDrift, DETAIL_TILE_METRES, SHAPE_TILE_METRES, WeatherMap, WeatherState,
@@ -136,11 +147,26 @@ struct ExtractedWeatherMap(Handle<Image>);
 #[derive(Component)]
 struct CloudSkyMap(AssetId<Image>);
 
-/// Per-view trace targets.
+/// Per-view targets: this frame's trace, and the two resolved frames that
+/// alternate as history (written this frame, read from last frame).
 #[derive(Component)]
 struct CloudTargets {
     color: CachedTexture,
     depth: CachedTexture,
+    resolved_color: CachedTexture,
+    resolved_depth: CachedTexture,
+    history_color: CachedTexture,
+    history_depth: CachedTexture,
+}
+
+/// Bind groups of a view's cloud passes. Only views whose inputs are all
+/// ready get one; the passes skip the others (the composite included, so a
+/// view never blends targets nothing has written).
+#[derive(Component)]
+struct CloudBindGroups {
+    march: BindGroup,
+    resolve: BindGroup,
+    composite: BindGroup,
 }
 
 pub(in crate::sky::clouds) fn build(app: &mut App) {
@@ -181,9 +207,11 @@ pub(in crate::sky::clouds) fn build(app: &mut App) {
                 write_frame.in_set(RenderSystems::PrepareResources),
                 prepare_targets.in_set(RenderSystems::PrepareResources),
                 prepare_pipelines.in_set(RenderSystems::Prepare),
+                prepare_bind_groups.in_set(RenderSystems::PrepareBindGroups),
             ),
         );
     march::build(render_app);
+    resolve::build(render_app);
     composite::build(render_app);
 }
 
@@ -303,33 +331,149 @@ fn prepare_targets(
     mut commands: Commands,
     mut texture_cache: ResMut<TextureCache>,
     render_device: Res<RenderDevice>,
+    frame_count: Res<FrameCount>,
     views: Query<(Entity, &CloudView)>,
 ) {
     for (entity, view) in &views {
         let size = view.trace_size.as_uvec2().max(UVec2::ONE);
-        let descriptor = |label: &'static str, format: TextureFormat| TextureDescriptor {
-            label: Some(label),
-            size: Extent3d {
-                width: size.x,
-                height: size.y,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format,
-            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
+        let mut get = |label: &'static str, format: TextureFormat| {
+            texture_cache.get(
+                &render_device,
+                TextureDescriptor {
+                    label: Some(label),
+                    size: Extent3d {
+                        width: size.x,
+                        height: size.y,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format,
+                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+            )
         };
-        commands.entity(entity).insert(CloudTargets {
-            color: texture_cache.get(
-                &render_device,
-                descriptor("cloud_trace_color", COLOR_FORMAT),
-            ),
-            depth: texture_cache.get(
-                &render_device,
-                descriptor("cloud_trace_depth", DEPTH_FORMAT),
-            ),
+        let color = get("cloud_trace_color", COLOR_FORMAT);
+        let depth = get("cloud_trace_depth", DEPTH_FORMAT);
+        // The cache hands back the same texture for the same label each
+        // frame; swapping the labels by frame parity makes them ping-pong.
+        let color_a = get("cloud_history_color_a", COLOR_FORMAT);
+        let color_b = get("cloud_history_color_b", COLOR_FORMAT);
+        let depth_a = get("cloud_history_depth_a", DEPTH_FORMAT);
+        let depth_b = get("cloud_history_depth_b", DEPTH_FORMAT);
+        let targets = if frame_count.0.is_multiple_of(2) {
+            CloudTargets {
+                color,
+                depth,
+                resolved_color: color_a,
+                resolved_depth: depth_a,
+                history_color: color_b,
+                history_depth: depth_b,
+            }
+        } else {
+            CloudTargets {
+                color,
+                depth,
+                resolved_color: color_b,
+                resolved_depth: depth_b,
+                history_color: color_a,
+                history_depth: depth_a,
+            }
+        };
+        commands.entity(entity).insert(targets);
+    }
+}
+
+type BindGroupView = (
+    Entity,
+    &'static CloudTargets,
+    &'static ViewDepthStencilTexture,
+    &'static CloudSkyMap,
+);
+
+#[expect(clippy::too_many_arguments, reason = "a render system's inputs")]
+fn prepare_bind_groups(
+    mut commands: Commands,
+    render_device: Res<RenderDevice>,
+    pipeline_cache: Res<PipelineCache>,
+    pipelines: Option<Res<CloudPipelines>>,
+    frame: Res<CloudFrameBuffer>,
+    view_uniforms: Res<ComponentUniforms<CloudView>>,
+    noise: Option<Res<CloudNoise>>,
+    (blue_noise, weather_map): (Option<Res<BlueNoise>>, Option<Res<ExtractedWeatherMap>>),
+    images: Res<RenderAssets<GpuImage>>,
+    views: Query<BindGroupView>,
+) {
+    let (Some(pipelines), Some(noise), Some(blue_noise), Some(weather_map)) =
+        (pipelines, noise, blue_noise, weather_map)
+    else {
+        return;
+    };
+    let (Some(frame_binding), Some(view_binding), Some(blue), Some(weather)) = (
+        frame.0.binding(),
+        view_uniforms.uniforms().binding(),
+        images.get(&blue_noise.0),
+        images.get(&weather_map.0),
+    ) else {
+        return;
+    };
+    if !noise.ready {
+        return;
+    }
+    for (entity, targets, depth, sky_map) in &views {
+        let (Some(depth_view), Some(sky)) = (
+            depth.attachment.depth_stencil_views().depth_only_view(),
+            images.get(sky_map.0),
+        ) else {
+            continue;
+        };
+        let march = render_device.create_bind_group(
+            Some("cloud_march_bind_group"),
+            &pipeline_cache.get_bind_group_layout(&pipelines.march_layout),
+            &BindGroupEntries::sequential((
+                frame_binding.clone(),
+                &noise.shape.view,
+                &noise.detail.view,
+                &pipelines.noise_sampler,
+                &weather.texture_view,
+                view_binding.clone(),
+                depth_view,
+                &blue.texture_view,
+                &sky.texture_view,
+                &pipelines.linear_sampler,
+            )),
+        );
+        let resolve = render_device.create_bind_group(
+            Some("cloud_resolve_bind_group"),
+            &pipeline_cache.get_bind_group_layout(&pipelines.resolve_layout),
+            &BindGroupEntries::sequential((
+                frame_binding.clone(),
+                view_binding.clone(),
+                &targets.color.default_view,
+                &targets.depth.default_view,
+                &targets.history_color.default_view,
+                &targets.history_depth.default_view,
+                &pipelines.linear_sampler,
+            )),
+        );
+        let composite = render_device.create_bind_group(
+            Some("cloud_composite_bind_group"),
+            &pipeline_cache.get_bind_group_layout(&pipelines.composite_layout),
+            &BindGroupEntries::sequential((
+                frame_binding.clone(),
+                view_binding.clone(),
+                &targets.resolved_color.default_view,
+                &targets.resolved_depth.default_view,
+                &pipelines.linear_sampler,
+                depth_view,
+            )),
+        );
+        commands.entity(entity).insert(CloudBindGroups {
+            march,
+            resolve,
+            composite,
         });
     }
 }
@@ -338,6 +482,7 @@ fn prepare_targets(
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum CloudPass {
     March,
+    Resolve,
     Composite,
 }
 
@@ -353,10 +498,12 @@ struct CloudPipelineKey {
 struct CloudPipelines {
     mesh_view_layouts: MeshPipelineViewLayouts,
     march_layout: BindGroupLayoutDescriptor,
+    resolve_layout: BindGroupLayoutDescriptor,
     composite_layout: BindGroupLayoutDescriptor,
     noise_sampler: Sampler,
     linear_sampler: Sampler,
     march_shader: Handle<Shader>,
+    resolve_shader: Handle<Shader>,
     composite_shader: Handle<Shader>,
     fullscreen: bevy::core_pipeline::FullscreenShader,
 }
@@ -388,6 +535,21 @@ fn init_pipelines(
             ),
         ),
     );
+    let resolve_layout = BindGroupLayoutDescriptor::new(
+        "cloud_resolve_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (
+                uniform_buffer::<CloudFrame>(false),
+                uniform_buffer::<CloudView>(true),
+                texture_2d(float),
+                texture_2d(unfilterable),
+                texture_2d(float),
+                texture_2d(unfilterable),
+                sampler(SamplerBindingType::Filtering),
+            ),
+        ),
+    );
     let composite_layout = BindGroupLayoutDescriptor::new(
         "cloud_composite_layout",
         &BindGroupLayoutEntries::sequential(
@@ -398,6 +560,7 @@ fn init_pipelines(
                 texture_2d(float),
                 texture_2d(unfilterable),
                 sampler(SamplerBindingType::Filtering),
+                texture_depth_2d(),
             ),
         ),
     );
@@ -413,10 +576,12 @@ fn init_pipelines(
     commands.insert_resource(CloudPipelines {
         mesh_view_layouts: mesh_view_layouts.clone(),
         march_layout,
+        resolve_layout,
         composite_layout,
         noise_sampler: render_device.create_sampler(&linear(AddressMode::Repeat)),
         linear_sampler: render_device.create_sampler(&linear(AddressMode::ClampToEdge)),
         march_shader: asset_server.load(march::SHADER),
+        resolve_shader: asset_server.load(resolve::SHADER),
         composite_shader: asset_server.load(composite::SHADER),
         fullscreen: fullscreen.clone(),
     });
@@ -436,6 +601,15 @@ impl SpecializedRenderPipeline for CloudPipelines {
                 "cloud_march_pipeline",
                 self.march_layout.clone(),
                 self.march_shader.clone(),
+                vec![
+                    Some(ColorTargetState::from(COLOR_FORMAT)),
+                    Some(ColorTargetState::from(DEPTH_FORMAT)),
+                ],
+            ),
+            CloudPass::Resolve => (
+                "cloud_resolve_pipeline",
+                self.resolve_layout.clone(),
+                self.resolve_shader.clone(),
                 vec![
                     Some(ColorTargetState::from(COLOR_FORMAT)),
                     Some(ColorTargetState::from(DEPTH_FORMAT)),
@@ -483,6 +657,7 @@ impl SpecializedRenderPipeline for CloudPipelines {
 #[derive(Component)]
 struct CloudPipelineIds {
     march: CachedRenderPipelineId,
+    resolve: CachedRenderPipelineId,
     composite: CachedRenderPipelineId,
 }
 
@@ -519,8 +694,57 @@ fn prepare_pipelines(
         };
         let ids = CloudPipelineIds {
             march: specialize(CloudPass::March),
+            resolve: specialize(CloudPass::Resolve),
             composite: specialize(CloudPass::Composite),
         };
         commands.entity(entity).insert(ids);
     }
+}
+
+/// Records one fullscreen draw of a cloud pass into `attachments`, timed
+/// under `label`.
+fn fullscreen_pass(
+    ctx: &mut bevy::render::renderer::RenderContext,
+    label: &'static str,
+    attachments: &[Option<RenderPassColorAttachment>],
+    pipeline: &RenderPipeline,
+    view_bind_group: &bevy::pbr::MeshViewBindGroup,
+    bind_group: &BindGroup,
+    view_index: u32,
+) {
+    use bevy::render::diagnostic::RecordDiagnostics;
+
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let time_span = diagnostics.time_span(ctx.command_encoder(), label);
+    {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_render_pass(&RenderPassDescriptor {
+                label: Some(label),
+                color_attachments: attachments,
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &view_bind_group.main, &view_bind_group.main_offsets);
+        pass.set_bind_group(1, bind_group, &[view_index]);
+        pass.draw(0..3, 0..1);
+    }
+    time_span.end(ctx.command_encoder());
+}
+
+/// A target the pass overwrites entirely.
+fn overwrite(view: &TextureView) -> Option<RenderPassColorAttachment<'_>> {
+    Some(RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: Operations {
+            load: LoadOp::Clear(default()),
+            store: StoreOp::Store,
+        },
+    })
 }

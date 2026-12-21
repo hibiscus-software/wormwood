@@ -15,7 +15,9 @@
 //! `WORMWOOD_CAPTURE_TIME=<hours>` also sets the local time of day and pauses
 //! the clock, so screenshots show an exact hour. Player input is ignored
 //! during a capture; `WORMWOOD_CAPTURE_VIEW=<azimuth>,<pitch>` (degrees,
-//! azimuth clockwise from north) fixes the view direction.
+//! azimuth clockwise from north) fixes the view direction, and
+//! `WORMWOOD_CAPTURE_PAN=<degrees per second>` turns it steadily (to show
+//! ghosting in the screenshot).
 //!
 //! `WORMWOOD_CAPTURE_MENU=pause` (or `settings`, `settings/graphics`,
 //! `settings/controls`) opens that menu (and tab) once the
@@ -73,6 +75,7 @@ const MENU_ENV_VAR: &str = "WORMWOOD_CAPTURE_MENU";
 const POS_ENV_VAR: &str = "WORMWOOD_CAPTURE_POS";
 const SIZE_ENV_VAR: &str = "WORMWOOD_CAPTURE_SIZE";
 const WEATHER_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER";
+const PAN_ENV_VAR: &str = "WORMWOOD_CAPTURE_PAN";
 
 /// Which menu a capture opens.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +98,8 @@ struct CaptureRun {
     weather: Option<WeatherPreset>,
     /// Azimuth and pitch in degrees.
     view: Option<(f32, f32)>,
+    /// Azimuth turn, degrees per real second.
+    pan: f32,
     /// Free-fly camera at world X, Z and height above the terrain.
     position: Option<Vec3>,
     /// Offscreen render size, and the image once created.
@@ -160,6 +165,11 @@ pub(super) fn build(app: &mut App) {
         WeatherPreset::from_name(&name)
             .unwrap_or_else(|| panic!("{WEATHER_ENV_VAR} must name a weather preset, got {name:?}"))
     });
+    let pan = std::env::var(PAN_ENV_VAR).map_or(0.0, |pan| {
+        pan.trim()
+            .parse::<f32>()
+            .unwrap_or_else(|_| panic!("{PAN_ENV_VAR} must be degrees per second, got {pan:?}"))
+    });
     let menu = std::env::var(MENU_ENV_VAR)
         .ok()
         .map(|menu| match menu.trim() {
@@ -182,6 +192,7 @@ pub(super) fn build(app: &mut App) {
             time_of_day,
             weather,
             view,
+            pan,
             position,
             size,
             target: None,
@@ -267,9 +278,15 @@ fn open_menu(
 }
 
 /// Keeps stray mouse and keyboard input out of the capture.
-fn hold_input(run: Res<CaptureRun>, mut actions: ResMut<Actions>, mut look: ResMut<PlayerLook>) {
+fn hold_input(
+    run: Res<CaptureRun>,
+    time: Res<Time<Real>>,
+    mut actions: ResMut<Actions>,
+    mut look: ResMut<PlayerLook>,
+) {
     *actions = Actions::default();
     if let Some((azimuth, pitch)) = run.view {
+        let azimuth = azimuth + run.pan * time.elapsed_secs();
         // Yaw turns -Z (north) towards -X (west); azimuth turns it east.
         look.yaw = (-azimuth).to_radians();
         look.pitch = pitch.to_radians();
