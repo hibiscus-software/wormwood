@@ -21,6 +21,9 @@ Thumbs.db
 # Generated plant models stay local (rebuilt with
 # `cargo run -p gen_trees --release`). See docs/decisions/0017.
 /assets/models/vegetation/**/*.glb
+# So does the list of their baked impostors
+# (`cargo run -p bake_impostors --release`).
+/assets/models/vegetation/impostors.ron
 
 # Built sounds stay local (rebuilt with `tools/fetch_audio`, `tools/prep_audio`
 # and `tools/make_loop`). Sonniss files must never be committed. See

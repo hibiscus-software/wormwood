@@ -101,15 +101,31 @@ fn run(options: &Options) -> Result<(), String> {
     let text = fs::read_to_string(JOB_FILE)
         .map_err(|e| format!("cannot read {JOB_FILE} (run from the repo root): {e}"))?;
     let file: JobFile = ron::from_str(&text).map_err(|e| format!("{JOB_FILE}: {e}"))?;
+    let jobs = file.expanded();
+    // A name selects a job, or with a trailing `*` every job starting so.
+    let selected = |job: &Job| {
+        options.jobs.is_empty()
+            || options
+                .jobs
+                .iter()
+                .any(|name| match name.strip_suffix('*') {
+                    Some(prefix) => job.name.starts_with(prefix),
+                    None => &job.name == name,
+                })
+    };
     for name in &options.jobs {
-        if !file.jobs.iter().any(|j| &j.name == name) {
+        let found = match name.strip_suffix('*') {
+            Some(prefix) => jobs.iter().any(|j| j.name.starts_with(prefix)),
+            None => jobs.iter().any(|j| &j.name == name),
+        };
+        if !found {
             return Err(format!("no job named {name} in {JOB_FILE}"));
         }
     }
 
     let total = Instant::now();
-    for job in &file.jobs {
-        if !options.jobs.is_empty() && !options.jobs.contains(&job.name) {
+    for job in &jobs {
+        if !selected(job) {
             continue;
         }
         job.validate()?;
@@ -162,6 +178,8 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
     if coupled && !force {
         println!("  baked outputs incomplete: rebuilding the tiers and the calibration");
     }
+    // The plain copy comes from the same pass as the tiers.
+    let coupled = coupled || job.plain.as_ref().is_some_and(|path| !path.exists());
     let pending: Vec<&Tier> = job
         .tiers
         .iter()
@@ -273,6 +291,10 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
             load(base_w, base_h)
         })?
     };
+    if let Some(path) = &job.plain {
+        write_png(path, job, &base, 1024)?;
+        println!("  plain copy {}", path.display());
+    }
     let chain = timed("mip chain", || filter::mip_chain(base));
     let mut encoded: Vec<Option<Vec<u8>>> = vec![None; chain.len()];
 
@@ -361,33 +383,46 @@ fn encode_level(image: &LinearImage, job: &Job, level: usize) -> Vec<u8> {
 
 /// Saves a leaf atlas as an 8-bit PNG, at most 2048 px wide, to look at.
 fn write_preview(dir: &Path, job: &Job, atlas: &LinearImage) -> Result<(), String> {
-    let width = atlas.width.min(2048);
-    let height = job::tier_height(width, atlas.width, atlas.height);
-    let small = filter::resample(atlas, width, height);
+    let path = dir.join(format!("{}.png", job.name));
+    write_png(&path, job, atlas, 2048)?;
+    println!("  preview {}", path.display());
+    Ok(())
+}
+
+/// Saves `image` as an 8-bit RGB PNG at most `max_width` wide, in the
+/// job's transfer.
+fn write_png(path: &Path, job: &Job, image: &LinearImage, max_width: usize) -> Result<(), String> {
+    let width = image.width.min(max_width);
+    let height = job::tier_height(width, image.width, image.height);
+    let small = filter::resample(image, width, height);
     let srgb = job.transfer == color::Transfer::Srgb;
+    let to_byte = |v: f32| {
+        if srgb {
+            color::linear_to_srgb_u8(v)
+        } else {
+            (v.clamp(0.0, 1.0) * 255.0).round() as u8
+        }
+    };
+    let channels = small.channels;
     let bytes: Vec<u8> = small
         .data
-        .iter()
-        .map(|&v| {
-            if srgb {
-                color::linear_to_srgb_u8(v)
-            } else {
-                (v.clamp(0.0, 1.0) * 255.0).round() as u8
-            }
+        .chunks(channels)
+        .flat_map(|texel| {
+            let at = |c: usize| to_byte(texel[c.min(channels - 1)]);
+            [at(0), at(1), at(2)]
         })
         .collect();
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let path = dir.join(format!("{}.png", job.name));
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
     image::save_buffer(
-        &path,
+        path,
         &bytes,
         width as u32,
         height as u32,
         image::ExtendedColorType::Rgb8,
     )
-    .map_err(|e| format!("{}: {e}", path.display()))?;
-    println!("  preview {}", path.display());
-    Ok(())
+    .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Writes through a `.part` file and renames it into place, so an

@@ -23,7 +23,7 @@ use crate::{
         GraphicsQuality,
         tiered_textures::{load_tier, tier_name},
     },
-    world::vegetation::species::{bark_set, leaf_set},
+    world::vegetation::species::SurfaceSets,
 };
 
 /// Albedo of a set that has textures but whose files are missing, and of
@@ -39,6 +39,7 @@ pub struct PlantSurfaces {
 
 /// What making a material needs.
 pub struct SurfaceAssets<'a> {
+    pub sets: &'a SurfaceSets,
     pub quality: GraphicsQuality,
     pub asset_server: &'a AssetServer,
     pub images: &'a mut Assets<Image>,
@@ -128,20 +129,20 @@ impl PlantSurfaces {
         if let Some(handle) = self.bark.get(name) {
             return handle.clone();
         }
-        let set = bark_set(name);
+        let set = assets.sets.bark.get(name).cloned();
         if set.is_none() {
             warn!("unknown bark set {name}");
         }
         // Without textures: full occlusion, the set's roughness, mid height.
-        let roughness = set.map_or(0.9, |s| s.roughness);
+        let roughness = set.as_ref().map_or(0.9, |s| s.roughness);
         let ([albedo, normal, pack], found) = maps(
             assets,
-            set.and_then(|s| s.textures),
+            set.as_ref().and_then(|s| s.textures.as_deref()),
             ImageAddressMode::Repeat,
             [255, (roughness * 255.0) as u8, 128, 255],
         );
-        let colour = match set {
-            Some(s) if found || s.textures.is_none() => s.colour,
+        let colour: [f32; 3] = match &set {
+            Some(s) if found || s.textures.is_none() => s.colour.into(),
             _ => STAND_IN,
         };
         let handle = assets.materials.add(PlantMaterial {
@@ -163,26 +164,31 @@ impl PlantSurfaces {
         if let Some(handle) = self.leaf.get(name) {
             return handle.clone();
         }
-        let set = leaf_set(name);
+        let set = assets.sets.leaf.get(name).cloned();
         if set.is_none() {
             warn!("unknown leaf set {name}");
         }
         // Without textures: the set's roughness, a thin, whole blade.
-        let roughness = set.map_or(0.6, |s| s.roughness);
+        let roughness = set.as_ref().map_or(0.6, |s| s.roughness);
         let ([albedo, normal, pack], found) = maps(
             assets,
-            set.and_then(|s| s.textures),
+            set.as_ref().and_then(|s| s.textures.as_deref()),
             ImageAddressMode::ClampToEdge,
             [(roughness * 255.0) as u8, 128, 255, 255],
         );
-        let colour = match set {
-            Some(s) if found || s.textures.is_none() => s.colour,
+        let colour: [f32; 3] = match &set {
+            Some(s) if found || s.textures.is_none() => s.colour.into(),
             _ => STAND_IN,
         };
         let handle = assets.materials.add(PlantMaterial {
             params: PlantParams {
                 colour: Vec3::from(colour).extend(1.0),
-                surface: Vec4::new(1.0, set.map_or(0.3, |s| s.translucency), 1.0, LEAF_CUTOFF),
+                surface: Vec4::new(
+                    1.0,
+                    set.as_ref().map_or(0.3, |s| s.translucency),
+                    1.0,
+                    LEAF_CUTOFF,
+                ),
             },
             albedo,
             normal,

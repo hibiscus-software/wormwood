@@ -21,6 +21,8 @@
 //   which dims the ambient light (the sun's own shadows come from the
 //   shadow maps), and in green a random number per leaf card, which sets
 //   the cards a little apart in brightness.
+// - Levels of detail hand over through Bevy's visibility ranges: a dither
+//   pattern, applied here and in the prepass.
 // - Normal maps are OpenGL (green up the image). The tangent frame comes
 //   from the screen-space derivatives of position and UV, so it is right
 //   on any mesh and on both sides of a card.
@@ -81,6 +83,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let dp2 = dpdy(world);
     let duv1 = dpdx(uv);
     let duv2 = dpdy(uv);
+
+    // The hand-over between levels of detail.
+    @if(VISIBILITY_RANGE_DITHER)
+    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
 
     if leaf && leaf_opacity(pack.b, uv) < plant.surface.w {
         discard;

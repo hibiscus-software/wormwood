@@ -16,7 +16,7 @@ use std::fs;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-pub use sets::{bark_set, leaf_set};
+pub use sets::SurfaceSets;
 
 use crate::core::tiered_textures::on_disk;
 
@@ -26,7 +26,7 @@ const SPECIES_DIR: &str = "models/vegetation/species";
 #[derive(Deserialize, Clone, Debug)]
 pub struct Species {
     pub name: String,
-    /// Names of its bark and leaf surfaces, see [`bark_set`], [`leaf_set`].
+    /// Names of its bark and leaf surfaces, see [`SurfaceSets`].
     pub bark: String,
     pub leaf: String,
     pub ages: Vec<Age>,
@@ -35,11 +35,18 @@ pub struct Species {
 #[derive(Deserialize, Clone, Debug)]
 pub struct Age {
     pub name: String,
+    /// Height of a typical plant of this age, metres.
+    pub height: f32,
     /// How many different plants of this age were grown.
     pub variants: u32,
 }
 
 impl Species {
+    /// Height of a typical plant of an age, metres.
+    pub fn height(&self, age: &str) -> Option<f32> {
+        self.ages.iter().find(|a| a.name == age).map(|a| a.height)
+    }
+
     /// Asset path of one grown plant: the `pick`th of that age, wrapping
     /// round its variants. None if the species has no such age.
     pub fn model(&self, age: &str, pick: u32) -> Option<String> {
@@ -60,6 +67,11 @@ impl SpeciesTable {
     pub fn get(&self, name: &str) -> Option<&Species> {
         self.0.iter().find(|s| s.name == name)
     }
+}
+
+/// Reads the surfaces file, see [`SurfaceSets`].
+pub fn load_surfaces() -> SurfaceSets {
+    sets::load()
 }
 
 /// Reads the species files. A file that cannot be read is reported and
@@ -97,11 +109,22 @@ mod tests {
     #[test]
     fn repo_species_parse_and_have_surfaces() {
         let table = load();
+        let sets = load_surfaces();
         assert!(table.0.len() >= 9, "species files missing");
         for s in &table.0 {
             assert!(!s.ages.is_empty(), "{}", s.name);
-            assert!(bark_set(&s.bark).is_some(), "{}: bark {}", s.name, s.bark);
-            assert!(leaf_set(&s.leaf).is_some(), "{}: leaf {}", s.name, s.leaf);
+            assert!(
+                sets.bark.contains_key(&s.bark),
+                "{}: bark {}",
+                s.name,
+                s.bark
+            );
+            assert!(
+                sets.leaf.contains_key(&s.leaf),
+                "{}: leaf {}",
+                s.name,
+                s.leaf
+            );
         }
         assert!(table.get("silver_birch").is_some());
     }

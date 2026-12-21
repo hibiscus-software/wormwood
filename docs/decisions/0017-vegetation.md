@@ -235,6 +235,76 @@ Open after step 2: the oak's trunk still runs to the top where it should
 break up into limbs; the reed has no plume; reed and weed have no scans;
 the bark sizes are estimates.
 
+## Levels of detail (`render::lod`, `render::impostor`, `tools/bake_impostors`)
+
+Three levels per plant, each a child entity with a Bevy `VisibilityRange`:
+the full mesh (`near` in the glb), the reduced mesh (`mid`) and an
+impostor. Neighbouring ranges overlap over the last 15 % of the nearer
+one, and both shaders call `visibility_range_dither` in the main pass and
+the prepass, so one level thins out in a dither pattern while the next
+fills in. TAA hides the pattern. Nothing pops.
+
+| Tier | Full mesh to | Reduced mesh to |
+| --- | --- | --- |
+| Low | 12 m | 50 m |
+| Medium | 18 m | 80 m |
+| High | 25 m | 110 m |
+| Ultra | 35 m | 150 m |
+
+The distances are `tree_near` and `tree_mesh` in `QualityBudget`, scaled
+by the plant's own scale, and follow the grass tier until step 9 gives
+vegetation its own setting. Impostors run to 4 km, past what the haze lets
+through. A plant without an impostor keeps its reduced mesh to 60 times
+its height.
+
+**Impostors.** `bake_impostors` is a small software rasteriser, so the
+bake needs no GPU and gives the same files on every machine. For each
+plant it draws the `near` mesh orthographically from 8 directions round
+the trunk (45 degrees apart, 512 px frames, 3x3 supersampled, 4 columns by
+2 rows) and writes albedo, normal (in each view's own right/up/towards-
+viewer axes), and a pack of sky visibility, leaf share and opacity to
+`assets/source/vegetation/impostors/`. It reads the bark and leaf maps
+from plain PNG copies that `compress_textures` writes beside its KTX2
+output (`plain:` in `compress.ron`), so the baker does not need a KTX2
+decoder. `compress.ron` then turns the bakes into KTX2 with one job
+template per map (`each:` expands it per plant). The frame of every plant
+goes into `assets/models/vegetation/impostors.ron`, which is generated and
+not committed, like the textures.
+
+In the game one quad per plant turns about the trunk to face the camera
+(or the light, in the shadow passes), blends the two nearest views by
+angle, rebuilds the world normal from the view's axes and is lit like the
+mesh: same PBR path, same diffuse transmission, same sky occlusion, the
+species' leaf and bark colours applied by the leaf share. Eight views
+proved enough because the crowns are irregular and the card is never seen
+closer than 50 m.
+
+Not done: the impostors are upright cards, so from far above (not a view
+the player has) they thin out. Views from above would fix that if a
+flying camera ever needs it.
+
+**Instancing.** Every level of every plant of one kind shares one mesh
+and one material, so Bevy's automatic batching draws them instanced. No
+instancing code of our own.
+
+**Virtual geometry (Bevy 0.20 meshlets) was evaluated and rejected** for
+trees. Read from the 0.20 source: meshlet materials must be opaque (no
+alpha mask, no transmission), may not use derivatives in the fragment
+shader, need Vulkan or Metal and do not work with MSAA. Leaves are alpha-
+cut cards with transmission and a derivative tangent frame, which is every
+one of those. It could carry the bark alone, but trunks are a few thousand
+triangles and gain nothing.
+
+**Surfaces file.** `assets/models/vegetation/surfaces.ron` now holds what
+each bark and leaf set is made of (texture prefix, colour, roughness,
+translucency), read by the game and, for the texture names, by the baker.
+It was a table in `species/sets.rs`.
+
+Measured on the 12-plant sample row at Ultra, 1600x900: all meshes at
+100 m 50 FPS (19.9 ms, GPU 10.4 ms); all impostors at 360 m 138 FPS
+(7.2 ms, GPU 6.7 ms). Most of the difference is grass in view, so real
+numbers wait for placement and step 9.
+
 ## Cody's answers (2026-12-21)
 
 "If there's any CC0 scans or anything else we can use and recolor or

@@ -72,6 +72,19 @@ to rebuild. Jobs whose source is missing are skipped with a message.
 
 See `assets/textures/CREDITS.md` for attribution.
 
+### Plants
+
+The trees are generated and their far views baked, after the textures:
+
+```sh
+cargo run -p gen_trees --release                               # grow the plant models (assets/models/vegetation/)
+cargo run -p bake_impostors --release                          # draw each plant's far views
+cargo run -p compress_textures --release -- --job "impostor_*" # compress those views
+```
+
+Without the last two steps far plants keep their meshes. See
+`docs/decisions/0017-vegetation.md`.
+
 ## Layout
 
 `src/` is organized by category, one Bevy plugin each: `app`, `core`, `input`,

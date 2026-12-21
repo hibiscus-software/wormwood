@@ -45,6 +45,13 @@
 // what this map holds on the twig's stem and leaf stalks, and `shade` how
 // much the leaves differ in brightness (colour maps).
 //
+// `plain` also writes the largest tier's image, at most 1024 wide, as an
+// 8-bit PNG, for tools that do not read KTX2 (`tools/bake_impostors` reads
+// the bark scans and leaf atlases this way).
+//
+// `each` runs a job once per entry, the entry standing for `{}` in `name`,
+// `source`, the `pack` sources, `plain` and `output`.
+//
 // `star_bake` (HDR jobs) builds a physically calibrated star map. The source
 // is the faint layer (NASA SVS 4851 Milky Way map without Hipparcos/Tycho
 // stars), area-resampled (Y-preserving) to the largest tier. Steps, in f32 on
@@ -367,6 +374,7 @@
             name: "bark_pine_albedo",
             source: "assets/source/vegetation/pine_bark/pine_bark_diff_8k.png",
             transfer: Srgb,
+            plain: Some("assets/source/vegetation/plain/bark_pine_albedo.png"),
             output: "assets/textures/vegetation/bark_pine_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -412,6 +420,7 @@
             name: "bark_oak_albedo",
             source: "assets/source/vegetation/Bark012/Bark012_8K-PNG_Color.png",
             transfer: Srgb,
+            plain: Some("assets/source/vegetation/plain/bark_oak_albedo.png"),
             output: "assets/textures/vegetation/bark_oak_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -457,6 +466,7 @@
             name: "bark_alder_albedo",
             source: "assets/source/vegetation/jolcham_oak_bark_01/jolcham_oak_bark_01_diff_8k.png",
             transfer: Srgb,
+            plain: Some("assets/source/vegetation/plain/bark_alder_albedo.png"),
             output: "assets/textures/vegetation/bark_alder_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -502,6 +512,7 @@
             name: "bark_aspen_albedo",
             source: "assets/source/vegetation/Bark005/Bark005_8K-PNG_Color.png",
             transfer: Srgb,
+            plain: Some("assets/source/vegetation/plain/bark_aspen_albedo.png"),
             output: "assets/textures/vegetation/bark_aspen_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -547,6 +558,7 @@
             name: "bark_aspen_old_albedo",
             source: "assets/source/vegetation/tree_bark_03/tree_bark_03_diff_8k.png",
             transfer: Srgb,
+            plain: Some("assets/source/vegetation/plain/bark_aspen_old_albedo.png"),
             output: "assets/textures/vegetation/bark_aspen_old_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -592,6 +604,7 @@
             name: "bark_willow_albedo",
             source: "assets/source/vegetation/bark_willow_02/bark_willow_02_diff_8k.png",
             transfer: Srgb,
+            plain: Some("assets/source/vegetation/plain/bark_willow_albedo.png"),
             output: "assets/textures/vegetation/bark_willow_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -637,6 +650,7 @@
             name: "bark_birch_albedo",
             source: "assets/source/vegetation/BirchBark01/BirchBark01_6K_BaseColor.png",
             transfer: Srgb,
+            plain: Some("assets/source/vegetation/plain/bark_birch_albedo.png"),
             output: "assets/textures/vegetation/bark_birch_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -698,6 +712,7 @@
                 stem: Some((0.13, 0.09, 0.06)),
                 shade: 0.3,
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_birch_albedo.png"),
             output: "assets/textures/vegetation/leaf_birch_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -746,6 +761,7 @@
                 fill: false,
                 stem: Some((0.8, 1.0, 1.0)),
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_birch_pack.png"),
             output: "assets/textures/vegetation/leaf_birch_pack",
             format: Bc7Unorm,
             tiers: [
@@ -770,6 +786,7 @@
                 stem: Some((0.13, 0.09, 0.06)),
                 shade: 0.3,
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_birch_yellow_albedo.png"),
             output: "assets/textures/vegetation/leaf_birch_yellow_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -818,6 +835,7 @@
                 fill: false,
                 stem: Some((0.8, 1.0, 1.0)),
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_birch_yellow_pack.png"),
             output: "assets/textures/vegetation/leaf_birch_yellow_pack",
             format: Bc7Unorm,
             tiers: [
@@ -842,6 +860,7 @@
                 stem: Some((0.13, 0.09, 0.06)),
                 shade: 0.3,
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_oak_albedo.png"),
             output: "assets/textures/vegetation/leaf_oak_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -890,6 +909,7 @@
                 fill: false,
                 stem: Some((0.8, 1.0, 1.0)),
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_oak_pack.png"),
             output: "assets/textures/vegetation/leaf_oak_pack",
             format: Bc7Unorm,
             tiers: [
@@ -914,6 +934,7 @@
                 stem: Some((0.13, 0.09, 0.06)),
                 shade: 0.3,
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_oak_brown_albedo.png"),
             output: "assets/textures/vegetation/leaf_oak_brown_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -962,6 +983,7 @@
                 fill: false,
                 stem: Some((0.8, 1.0, 1.0)),
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_oak_brown_pack.png"),
             output: "assets/textures/vegetation/leaf_oak_brown_pack",
             format: Bc7Unorm,
             tiers: [
@@ -986,6 +1008,7 @@
                 stem: Some((0.13, 0.09, 0.06)),
                 shade: 0.3,
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_aspen_albedo.png"),
             output: "assets/textures/vegetation/leaf_aspen_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -1034,6 +1057,7 @@
                 fill: false,
                 stem: Some((0.8, 1.0, 1.0)),
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_aspen_pack.png"),
             output: "assets/textures/vegetation/leaf_aspen_pack",
             format: Bc7Unorm,
             tiers: [
@@ -1058,6 +1082,7 @@
                 stem: Some((0.13, 0.09, 0.06)),
                 shade: 0.3,
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_alder_albedo.png"),
             output: "assets/textures/vegetation/leaf_alder_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -1106,6 +1131,7 @@
                 fill: false,
                 stem: Some((0.8, 1.0, 1.0)),
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_alder_pack.png"),
             output: "assets/textures/vegetation/leaf_alder_pack",
             format: Bc7Unorm,
             tiers: [
@@ -1130,6 +1156,7 @@
                 stem: Some((0.13, 0.09, 0.06)),
                 shade: 0.3,
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_willow_albedo.png"),
             output: "assets/textures/vegetation/leaf_willow_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -1178,6 +1205,7 @@
                 fill: false,
                 stem: Some((0.8, 1.0, 1.0)),
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_willow_pack.png"),
             output: "assets/textures/vegetation/leaf_willow_pack",
             format: Bc7Unorm,
             tiers: [
@@ -1202,6 +1230,7 @@
                 reoutline: false,
                 fill: true,
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_pine_albedo.png"),
             output: "assets/textures/vegetation/leaf_pine_albedo",
             format: Bc7Srgb,
             tiers: [
@@ -1253,6 +1282,7 @@
                 reoutline: false,
                 fill: false,
             )),
+            plain: Some("assets/source/vegetation/plain/leaf_pine_pack.png"),
             output: "assets/textures/vegetation/leaf_pine_pack",
             format: Bc7Unorm,
             tiers: [
@@ -1260,6 +1290,178 @@
                 (name: "medium", width: 716),
                 (name: "high", width: 1432),
                 (name: "ultra", width: 2864),
+            ],
+        ),
+        // Plant impostors (`tools/bake_impostors`): eight views round each
+        // plant tall enough to be seen from far off, four to a row. Per
+        // plant: albedo, normal (in the view's axes) and a pack with R the
+        // share of sky light, G the share of leaf, B opacity. Add a plant
+        // here when the baker's `--list` names a new one.
+        (
+            name: "impostor_{}_albedo",
+            source: "assets/source/vegetation/impostors/{}_albedo.png",
+            transfer: Srgb,
+            each: Some([
+                "aspen_young_00",
+                "aspen_young_01",
+                "aspen_young_02",
+                "aspen_mature_00",
+                "aspen_mature_01",
+                "aspen_mature_02",
+                "black_alder_young_00",
+                "black_alder_young_01",
+                "black_alder_young_02",
+                "black_alder_mature_00",
+                "black_alder_mature_01",
+                "black_alder_mature_02",
+                "hazel_mature_00",
+                "hazel_mature_01",
+                "hazel_mature_02",
+                "pedunculate_oak_young_00",
+                "pedunculate_oak_young_01",
+                "pedunculate_oak_young_02",
+                "pedunculate_oak_mature_00",
+                "pedunculate_oak_mature_01",
+                "pedunculate_oak_mature_02",
+                "scots_pine_young_00",
+                "scots_pine_young_01",
+                "scots_pine_young_02",
+                "scots_pine_mature_00",
+                "scots_pine_mature_01",
+                "scots_pine_mature_02",
+                "silver_birch_young_00",
+                "silver_birch_young_01",
+                "silver_birch_young_02",
+                "silver_birch_mature_00",
+                "silver_birch_mature_01",
+                "silver_birch_mature_02",
+                "white_willow_young_00",
+                "white_willow_young_01",
+                "white_willow_young_02",
+                "white_willow_mature_00",
+                "white_willow_mature_01",
+                "white_willow_mature_02",
+            ]),
+            output: "assets/textures/vegetation/impostors/{}_albedo",
+            format: Bc7Srgb,
+            tiers: [
+                (name: "low", width: 512),
+                (name: "medium", width: 512),
+                (name: "high", width: 1024),
+                (name: "ultra", width: 2048),
+            ],
+        ),
+        (
+            name: "impostor_{}_normal",
+            source: "assets/source/vegetation/impostors/{}_normal.png",
+            transfer: Linear,
+            rgb_normal: true,
+            each: Some([
+                "aspen_young_00",
+                "aspen_young_01",
+                "aspen_young_02",
+                "aspen_mature_00",
+                "aspen_mature_01",
+                "aspen_mature_02",
+                "black_alder_young_00",
+                "black_alder_young_01",
+                "black_alder_young_02",
+                "black_alder_mature_00",
+                "black_alder_mature_01",
+                "black_alder_mature_02",
+                "hazel_mature_00",
+                "hazel_mature_01",
+                "hazel_mature_02",
+                "pedunculate_oak_young_00",
+                "pedunculate_oak_young_01",
+                "pedunculate_oak_young_02",
+                "pedunculate_oak_mature_00",
+                "pedunculate_oak_mature_01",
+                "pedunculate_oak_mature_02",
+                "scots_pine_young_00",
+                "scots_pine_young_01",
+                "scots_pine_young_02",
+                "scots_pine_mature_00",
+                "scots_pine_mature_01",
+                "scots_pine_mature_02",
+                "silver_birch_young_00",
+                "silver_birch_young_01",
+                "silver_birch_young_02",
+                "silver_birch_mature_00",
+                "silver_birch_mature_01",
+                "silver_birch_mature_02",
+                "white_willow_young_00",
+                "white_willow_young_01",
+                "white_willow_young_02",
+                "white_willow_mature_00",
+                "white_willow_mature_01",
+                "white_willow_mature_02",
+            ]),
+            output: "assets/textures/vegetation/impostors/{}_normal",
+            format: Bc5Unorm,
+            tiers: [
+                (name: "low", width: 512),
+                (name: "medium", width: 512),
+                (name: "high", width: 1024),
+                (name: "ultra", width: 2048),
+            ],
+        ),
+        (
+            name: "impostor_{}_pack",
+            source: "assets/source/vegetation/impostors/{}_sky.png",
+            transfer: Linear,
+            pack: Some((
+                green: "assets/source/vegetation/impostors/{}_leaf.png",
+                blue: "assets/source/vegetation/impostors/{}_opacity.png",
+            )),
+            each: Some([
+                "aspen_young_00",
+                "aspen_young_01",
+                "aspen_young_02",
+                "aspen_mature_00",
+                "aspen_mature_01",
+                "aspen_mature_02",
+                "black_alder_young_00",
+                "black_alder_young_01",
+                "black_alder_young_02",
+                "black_alder_mature_00",
+                "black_alder_mature_01",
+                "black_alder_mature_02",
+                "hazel_mature_00",
+                "hazel_mature_01",
+                "hazel_mature_02",
+                "pedunculate_oak_young_00",
+                "pedunculate_oak_young_01",
+                "pedunculate_oak_young_02",
+                "pedunculate_oak_mature_00",
+                "pedunculate_oak_mature_01",
+                "pedunculate_oak_mature_02",
+                "scots_pine_young_00",
+                "scots_pine_young_01",
+                "scots_pine_young_02",
+                "scots_pine_mature_00",
+                "scots_pine_mature_01",
+                "scots_pine_mature_02",
+                "silver_birch_young_00",
+                "silver_birch_young_01",
+                "silver_birch_young_02",
+                "silver_birch_mature_00",
+                "silver_birch_mature_01",
+                "silver_birch_mature_02",
+                "white_willow_young_00",
+                "white_willow_young_01",
+                "white_willow_young_02",
+                "white_willow_mature_00",
+                "white_willow_mature_01",
+                "white_willow_mature_02",
+            ]),
+            output: "assets/textures/vegetation/impostors/{}_pack",
+            format: Bc7Unorm,
+            tiers: [
+                (name: "low", width: 512),
+                (name: "medium", width: 512),
+                (name: "high", width: 1024),
+                (name: "ultra", width: 2048),
             ],
         ),
     ],

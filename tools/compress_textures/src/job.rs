@@ -20,7 +20,39 @@ pub struct JobFile {
     pub jobs: Vec<Job>,
 }
 
-#[derive(Deserialize)]
+impl JobFile {
+    /// The jobs to run: every job with an `each` list becomes one job per
+    /// entry, with the entry put in place of `{}` in its name and paths.
+    pub fn expanded(self) -> Vec<Job> {
+        let fill = |path: &PathBuf, entry: &str| {
+            PathBuf::from(path.to_string_lossy().replace("{}", entry))
+        };
+        self.jobs
+            .into_iter()
+            .flat_map(|job| match job.each.clone() {
+                None => vec![job],
+                Some(entries) => entries
+                    .iter()
+                    .map(|entry| {
+                        let mut one = job.clone();
+                        one.each = None;
+                        one.name = job.name.replace("{}", entry);
+                        one.source = fill(&job.source, entry);
+                        one.output = job.output.replace("{}", entry);
+                        one.plain = job.plain.as_ref().map(|p| fill(p, entry));
+                        if let Some(pack) = one.pack.as_mut() {
+                            pack.green = fill(&pack.green, entry);
+                            pack.blue = fill(&pack.blue, entry);
+                        }
+                        one
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
+#[derive(Deserialize, Clone)]
 pub struct Job {
     /// Name used with `--job`.
     pub name: String,
@@ -61,6 +93,16 @@ pub struct Job {
     /// The tiers and the calibration are always rebuilt together.
     #[serde(default)]
     pub star_bake: Option<StarBake>,
+    /// Runs the job once per entry, the entry standing for `{}` in `name`,
+    /// `source`, the `pack` sources, `plain` and `output`: for sets of
+    /// like textures (the plant impostors).
+    #[serde(default)]
+    pub each: Option<Vec<String>>,
+    /// Also writes the largest tier's image, at most 1024 wide, as a plain
+    /// 8-bit PNG here, for tools that read textures but not KTX2 (the
+    /// impostor baker reads the leaf atlases this way).
+    #[serde(default)]
+    pub plain: Option<PathBuf>,
     /// Output path without the tier suffix: `<output>.<tier>.ktx2`.
     pub output: String,
     pub format: Format,

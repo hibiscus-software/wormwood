@@ -8,6 +8,7 @@
 // leaves cut to the same outline as in the main pass.
 
 import bevy_pbr::prepass::io::{VertexOutput, FragmentOutput};
+import bevy_pbr::render::pbr_functions;
 import bevy_pbr::render::pbr_prepass_functions;
 import super::plant::{plant, pack_map, plant_sampler, leaf_opacity};
 
@@ -24,6 +25,8 @@ fn cut(in: VertexOutput) {
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
 @if(MAY_DISCARD)
     cut(in);
+@if(VISIBILITY_RANGE_DITHER)
+    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
 
     var out: FragmentOutput;
 
@@ -48,4 +51,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 fn fragment(in: VertexOutput) {
 @if(MAY_DISCARD)
     cut(in);
+@if(VISIBILITY_RANGE_DITHER)
+    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
 }

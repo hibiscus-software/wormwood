@@ -22,7 +22,8 @@ pub struct VegetationPlugin;
 
 impl Plugin for VegetationPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(species::load());
+        app.insert_resource(species::load())
+            .insert_resource(species::load_surfaces());
         render::build(app);
         app.add_plugins(placement::SampleStandPlugin);
     }

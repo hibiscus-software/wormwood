@@ -541,6 +541,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bake_impostors"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "image",
+ "rayon",
+ "ron",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

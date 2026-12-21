@@ -16,6 +16,7 @@ members = [
     "tools/prep_audio",
     "tools/make_loop",
     "tools/gen_trees",
+    "tools/bake_impostors",
 ]
 default-members = ["."]
 

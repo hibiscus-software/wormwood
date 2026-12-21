@@ -5,19 +5,23 @@
  */
 
 //! How plants are drawn: the vertex attributes the models carry for the
-//! wind, the plant material and the materials of the bark and leaf sets.
+//! wind, the plant material and the materials of the bark and leaf sets,
+//! the impostors, and the levels of detail that tie them together.
 
 mod attributes;
+mod impostor;
+mod lod;
 mod material;
 mod surfaces;
 
 use bevy::prelude::*;
 
 pub use attributes::{ATTRIBUTE_LEAF, ATTRIBUTE_PIVOT, ATTRIBUTE_WIND};
-pub use material::PlantMaterial;
-pub use surfaces::{PlantSurfaces, SurfaceAssets};
+pub use lod::PlantSpawner;
 
 pub(super) fn build(app: &mut App) {
     material::build(app);
-    app.init_resource::<PlantSurfaces>();
+    impostor::build(app);
+    lod::build(app);
+    app.init_resource::<surfaces::PlantSurfaces>();
 }

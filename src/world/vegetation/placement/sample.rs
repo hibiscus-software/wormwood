@@ -8,20 +8,11 @@
 //! it lets the models and their surfaces be judged in the game's light
 //! until the real placement stands.
 
-use std::path::Path;
-
-use bevy::{gltf::GltfAssetLabel, prelude::*};
+use bevy::prelude::*;
 
 use crate::{
     app::AppState,
-    core::TextureQuality,
-    world::{
-        terrain::Heightmap,
-        vegetation::{
-            render::{PlantMaterial, PlantSurfaces, SurfaceAssets},
-            species::SpeciesTable,
-        },
-    },
+    world::{terrain::Heightmap, vegetation::render::PlantSpawner},
 };
 
 /// Species, age, then where it stands: x, z.
@@ -48,54 +39,13 @@ impl Plugin for SampleStandPlugin {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_stand(
-    mut commands: Commands,
-    heightmap: Res<Heightmap>,
-    species: Res<SpeciesTable>,
-    quality: Res<TextureQuality>,
-    asset_server: Res<AssetServer>,
-    mut surfaces: ResMut<PlantSurfaces>,
-    mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<PlantMaterial>>,
-) {
-    let mut assets = SurfaceAssets {
-        quality: quality.0,
-        asset_server: &asset_server,
-        images: &mut images,
-        materials: &mut materials,
-    };
+fn spawn_stand(mut commands: Commands, heightmap: Res<Heightmap>, mut plants: PlantSpawner) {
     let mut missing = 0;
     for (name, age, x, z) in STAND {
-        let Some(kind) = species.get(name) else {
+        let at = Transform::from_xyz(x, heightmap.height_at(x, z), z);
+        if plants.spawn(&mut commands, name, age, 0, at).is_none() {
             missing += 1;
-            continue;
-        };
-        let Some(path) = kind.model(age, 0) else {
-            missing += 1;
-            continue;
-        };
-        if !Path::new("assets").join(&path).exists() {
-            missing += 1;
-            continue;
         }
-        // The near mesh: bark is its first primitive, leaves its second.
-        let primitive = |primitive| {
-            asset_server
-                .load(GltfAssetLabel::Primitive { mesh: 0, primitive }.from_asset(path.clone()))
-        };
-        let bark = surfaces.bark(&kind.bark, &mut assets);
-        let leaves = surfaces.leaf(&kind.leaf, &mut assets);
-        commands
-            .spawn((
-                Name::new(format!("{name} {age}")),
-                Transform::from_xyz(x, heightmap.height_at(x, z), z),
-                Visibility::default(),
-            ))
-            .with_children(|plant| {
-                plant.spawn((Mesh3d(primitive(0)), MeshMaterial3d(bark)));
-                plant.spawn((Mesh3d(primitive(1)), MeshMaterial3d(leaves)));
-            });
     }
     if missing > 0 {
         warn!(

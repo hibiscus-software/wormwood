@@ -48,6 +48,11 @@ pub struct QualityBudget {
     pub grass_near: f32,
     pub grass_distance: f32,
     pub grass_shadow_distance: f32,
+    /// Plants: how far the full mesh of a tree is drawn, and how far its
+    /// reduced mesh before the impostor takes over (metres, for a plant at
+    /// its grown size). See `world::vegetation::render::lod`.
+    pub tree_near: f32,
+    pub tree_mesh: f32,
     /// Fog ray-march segments inside the shadow distance (light shafts).
     pub fog_near_steps: u32,
     /// Fog segments beyond the shadow distance (unshadowed, smooth light).
@@ -77,6 +82,8 @@ impl GraphicsQuality {
                 grass_near: 5.0,
                 grass_distance: 60.0,
                 grass_shadow_distance: 8.0,
+                tree_near: 12.0,
+                tree_mesh: 50.0,
                 fog_near_steps: 10,
                 fog_far_steps: 4,
                 fog_ambient_steps: 4,
@@ -93,6 +100,8 @@ impl GraphicsQuality {
                 grass_near: 7.0,
                 grass_distance: 90.0,
                 grass_shadow_distance: 12.0,
+                tree_near: 18.0,
+                tree_mesh: 80.0,
                 fog_near_steps: 16,
                 fog_far_steps: 6,
                 fog_ambient_steps: 6,
@@ -109,6 +118,8 @@ impl GraphicsQuality {
                 grass_near: 9.0,
                 grass_distance: 120.0,
                 grass_shadow_distance: 16.0,
+                tree_near: 25.0,
+                tree_mesh: 110.0,
                 fog_near_steps: 24,
                 fog_far_steps: 8,
                 fog_ambient_steps: 8,
@@ -125,6 +136,8 @@ impl GraphicsQuality {
                 grass_near: 10.0,
                 grass_distance: 150.0,
                 grass_shadow_distance: 24.0,
+                tree_near: 35.0,
+                tree_mesh: 150.0,
                 fog_near_steps: 40,
                 fog_far_steps: 12,
                 fog_ambient_steps: 8,
