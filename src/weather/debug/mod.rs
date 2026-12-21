@@ -30,7 +30,10 @@ use crate::{
     core::time::WorldClock,
     input::Actions,
     render::MainCamera,
-    world::wind::{GustField, Wind},
+    world::{
+        terrain::ground::PuddleMap,
+        wind::{GustField, Wind},
+    },
 };
 
 /// Held arrows repeat after this delay, at this interval (seconds).
@@ -306,7 +309,7 @@ fn show_panel(
         Res<ClimateNow>,
     ),
     (clock, wind, gusts): (Res<WorldClock>, Res<Wind>, Res<GustField>),
-    (rain, wetness): (Res<Rain>, Res<SurfaceWetness>),
+    (rain, wetness, puddles): (Res<Rain>, Res<SurfaceWetness>, Option<Res<PuddleMap>>),
     cursor: Res<PanelCursor>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut texts: Query<&mut Text>,
@@ -364,8 +367,17 @@ fn show_panel(
     );
     let _ = writeln!(
         out,
-        "surfaces   film {:.2} mm  soak {:.2} mm",
-        wetness.film, wetness.soak
+        "surfaces   film {:.2} mm  soak {:.2} mm  puddles {:.1} mm  water {:.0}% of 8 m",
+        wetness.film,
+        wetness.soak,
+        wetness.puddles,
+        match (puddles, camera.single()) {
+            (Some(puddles), Ok(camera)) => {
+                let at = camera.translation();
+                100.0 * puddles.water_share(at.x, at.z, 8.0, wetness.surface().puddles)
+            }
+            _ => 0.0,
+        }
     );
     let _ = writeln!(out);
     for index in 0..ROWS {

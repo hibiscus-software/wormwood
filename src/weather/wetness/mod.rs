@@ -7,15 +7,20 @@
 //! How wet the surfaces are: the water the rain leaves and the air takes
 //! back.
 //!
-//! [`SurfaceWetness`] keeps two stores, in millimetres of water:
+//! [`SurfaceWetness`] keeps three stores, in millimetres of water:
 //!
 //! - the **film** on top of things (blades, soil crumbs, stones), which
 //!   fills within minutes of rain and is what shines;
 //! - the **soak** in the top of the ground, which the film drains into and
-//!   which is what darkens it.
+//!   which is what darkens it;
+//! - the **puddles**: the depth of water in the deepest basins of the
+//!   puddle map (`world::terrain::ground::PuddleMap`). They are fed by
+//!   what the ground does not take, rain faster than it can soak in and
+//!   all of it once the ground is full, gathered from the ground around
+//!   each basin.
 //!
 //! Rain fills them; evaporation empties them, the film first and the soak
-//! slowly after it. Evaporation follows the air ([`evaporation`]): a
+//! slowly after it, and the puddles also seep away into the ground. Evaporation follows the air ([`evaporation`]): a
 //! Dalton-type mass transfer from the vapour pressure deficit and the wind,
 //! plus the share of the sun's energy that goes into it. So a wet meadow
 //! dries in an hour or two of sun and breeze, and stays wet all of a still,
@@ -54,6 +59,17 @@ const CLINGING_SHARE: f32 = 0.5;
 /// Evaporation from the ground once the film is gone, against that from
 /// open water: the water has to come up through the soil.
 const SOAK_DRYING: f32 = 0.35;
+/// Depth of the deepest puddles when full, mm.
+pub const PUDDLE_MM: f32 = 20.0;
+/// Rain the ground takes in at most, mm/h (a loam under grass, already
+/// damp); faster rain runs off the top.
+const INFILTRATION: f32 = 4.0;
+/// Area that drains into a basin, against the basin's own.
+const CATCHMENT: f32 = 6.0;
+/// Puddles seep into the ground under them at this rate, mm/h.
+const SEEPAGE: f32 = 1.5;
+/// Rain rate at which rings cover the water, mm/h.
+const RINGS_FULL_RATE: f32 = 2.0;
 /// Dew: forms above this humidity when the sun is off the ground, at this
 /// rate (mm/h), up to this share of the film.
 const DEW_HUMIDITY: f32 = 0.93;
@@ -74,6 +90,9 @@ const SUN_EVAPORATION: f32 = 7.0e-4;
 pub struct SurfaceWetness {
     pub film: f32,
     pub soak: f32,
+    pub puddles: f32,
+    /// Rain rate falling on the surfaces now, mm/h.
+    rain: f32,
     /// The clock when the stores were last stepped (Julian day).
     last_day: Option<f64>,
 }
@@ -120,6 +139,9 @@ impl SurfaceWetness {
         Self {
             film: film * FILM_MM,
             soak: wetness * SOAK_MM,
+            // Only ground soaked through has water standing on it.
+            puddles: 0.8 * smoothstep(0.7, 1.0, wetness) * PUDDLE_MM,
+            rain,
             last_day: None,
         }
     }
@@ -142,7 +164,16 @@ impl SurfaceWetness {
         let drained = running * (hours / DRAIN_HOURS).min(1.0) * room;
         let over = (self.film - drained - FILM_MM).max(0.0);
         self.film = (self.film - drained).min(FILM_MM);
-        self.soak = (self.soak + drained + over).min(SOAK_MM);
+        self.soak += drained;
+        let taken_in = over.min(INFILTRATION * hours).min(SOAK_MM - self.soak);
+        self.soak = (self.soak + taken_in).min(SOAK_MM);
+
+        // What the ground did not take runs to the basins, which seep and
+        // evaporate.
+        self.puddles += (over - taken_in) * CATCHMENT;
+        self.puddles -= ((SEEPAGE * hours).min(self.puddles) + evaporation - taken).max(0.0);
+        self.puddles = self.puddles.clamp(0.0, PUDDLE_MM);
+        self.rain = rain.max(0.0);
 
         // Dew in saturated air with no sun on the ground.
         if weather.humidity > DEW_HUMIDITY && sunlight <= 1.0 {
@@ -164,6 +195,8 @@ impl SurfaceWetness {
         SurfaceWater {
             soak: (self.soak / SOAK_MM).clamp(0.0, 1.0),
             film: (self.film / FILM_MM).clamp(0.0, 1.0),
+            puddles: (self.puddles / PUDDLE_MM).clamp(0.0, 1.0),
+            rain: (self.rain / RINGS_FULL_RATE).clamp(0.0, 1.0).powf(0.7),
         }
     }
 }
@@ -300,11 +333,63 @@ mod tests {
 
     #[test]
     fn settles_to_the_weather() {
-        let rain = WeatherPreset::Rain.state();
+        let rain = WeatherState {
+            wetness: 0.86,
+            ..WeatherPreset::Rain.state()
+        };
         let wet = SurfaceWetness::settled(&rain, 2.0).surface();
         assert_eq!(wet.film, 1.0);
         assert!((wet.soak - rain.wetness).abs() < 1e-6);
+        assert!(wet.puddles > 0.1 && wet.puddles < 0.5, "{wet:?}");
+        assert!(wet.rain > 0.9);
         let dry = SurfaceWetness::settled(&air(15.0, 0.5, 2.0), 0.0).surface();
-        assert_eq!((dry.film, dry.soak), (0.0, 0.0));
+        assert_eq!(
+            (dry.film, dry.soak, dry.puddles, dry.rain),
+            (0.0, 0.0, 0.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn puddles_form_and_recede() {
+        let mut weather = air(9.0, 0.8, 3.0);
+        // An hour of drizzle wets the ground and leaves no puddles.
+        let mut wetness = SurfaceWetness::default();
+        for _ in 0..60 {
+            wetness.step(&weather, 0.3, 0.0, 1.0 / 60.0);
+        }
+        assert_eq!(wetness.surface().puddles, 0.0);
+
+        // Heavy rain on dry ground: water stands within minutes (it falls
+        // faster than the ground takes it) and the basins are full within
+        // the half hour.
+        let mut wetness = SurfaceWetness::default();
+        let mut last = 0.0;
+        let mut first = None;
+        for minute in 1..=30 {
+            wetness.step(&weather, 20.0, 0.0, 1.0 / 60.0);
+            let now = wetness.surface().puddles;
+            assert!(now >= last && now - last < 0.12, "jump at minute {minute}");
+            if first.is_none() && now > 0.05 {
+                first = Some(minute);
+            }
+            last = now;
+        }
+        assert!(first.is_some_and(|minute| minute <= 6), "{first:?}");
+        assert_eq!(last, 1.0);
+
+        // They go over the following hours, long after the film.
+        let mut gone = None;
+        for minute in 1..=(36 * 60) {
+            weather.wetness = wetness.surface().soak;
+            wetness.step(&weather, 0.0, 30.0, 1.0 / 60.0);
+            let now = wetness.surface().puddles;
+            assert!(now <= last);
+            last = now;
+            if gone.is_none() && now == 0.0 {
+                gone = Some(minute as f32 / 60.0);
+            }
+        }
+        let gone = gone.expect("the puddles go");
+        assert!((6.0..20.0).contains(&gone), "{gone}");
     }
 }

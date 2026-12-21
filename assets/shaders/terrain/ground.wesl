@@ -20,13 +20,20 @@
 //   soak darkens the ground by how porous each set is, most in the
 //   hollows, and the film that stands on soaked ground makes it shine, so
 //   it picks up the sky.
+// - Puddles: where the water level is above the bed of the puddle map
+//   (`ground::puddles`) plus the surface's own relief, the ground is under
+//   water. The water is flat and smooth and reflects the sky, shows the
+//   ground through its shallows and its own murk where it is deep, carries
+//   the rings of the rain (`weather/ripples.wesl`) and ripples in the wind;
+//   the rim it wets is mud.
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_bindings::mesh;
-import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_bindings::{view, globals};
 import bevy_pbr::render::pbr_types;
 import bevy_pbr::render::pbr_functions;
 import super::super::grass::canopy::canopy_albedo;
+import super::super::weather::ripples::ripple_slope;
 
 struct GroundParams {
     tile_metres: vec4<f32>,
@@ -37,7 +44,11 @@ struct GroundParams {
     grass_fade_start: f32,
     grass_fade_end: f32,
     // x: the soak, 0 (dry) to 1 (soaked). y: the film on top, 0 to 1.
+    // z: the level of the standing water, 0 to 1. w: how thickly rain
+    // falls on it, 0 to 1.
     water: vec4<f32>,
+    // xy: the unit direction the wind blows towards. z: its speed, m/s.
+    wind: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> ground: GroundParams;
@@ -53,6 +64,7 @@ struct GroundParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var mud_albedo: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(11) var mud_normal: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var mud_pack: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(13) var puddle_map: texture_2d<f32>;
 
 // Hex cells per texture repeat (larger: more, smaller cells).
 const HEX_DENSITY: f32 = 1.6;
@@ -67,6 +79,48 @@ const PARALLAX_MAX_STEPS: f32 = 12.0;
 const SOAKED_ALBEDO: vec3<f32> = vec3<f32>(0.64, 0.55, 0.85);
 // Roughness of ground under a film of water.
 const FILM_ROUGHNESS: f32 = 0.45;
+// Depth of the water, metres, where the level is a whole unit above the
+// bed.
+const PUDDLE_DEPTH: f32 = 0.06;
+// How far the surface's relief moves the bed, in units of the level: the
+// waterline runs round the clods.
+const PUDDLE_RELIEF: f32 = 0.12;
+// The rim above the water that it keeps wet and muddy, in units of the
+// level.
+const PUDDLE_SHORE: f32 = 0.16;
+// Muddy water: what it scatters back, and how fast it hides its bed, 1/m.
+const MURK_ALBEDO: vec3<f32> = vec3<f32>(0.085, 0.075, 0.06);
+const MURK_PER_METRE: f32 = 45.0;
+// Roughness of still water, and of water under rain too far off for its
+// rings to show.
+const WATER_ROUGHNESS: f32 = 0.035;
+const RAINED_ROUGHNESS: f32 = 0.16;
+// Steepest slope of the wind's ripples (in a strong breeze).
+const WAVELET_SLOPE: f32 = 0.16;
+
+// The slope of the water (rise per metre along X and Z) from the wind:
+// three trains of capillary-gravity waves a few centimetres long, fanned
+// about the wind's direction, each at its own phase speed, in patches
+// that run with the wind (cat's paws).
+fn wavelet_slope(xz: vec2<f32>, time: f32) -> vec2<f32> {
+    let strength = smoothstep(1.0, 7.0, ground.wind.z);
+    if strength <= 0.0 {
+        return vec2<f32>(0.0);
+    }
+    let along = ground.wind.xy;
+    let across = vec2<f32>(-along.y, along.x);
+    let paws = value_noise((xz - along * (0.5 * ground.wind.z * time)) / 0.8);
+    let amplitude = WAVELET_SLOPE * strength * (0.25 + 0.75 * paws);
+    // Direction (as a turn from the wind), wavelength (m), speed (m/s), share.
+    var slope = vec2<f32>(0.0);
+    let d0 = normalize(along - 0.45 * across);
+    slope += d0 * (0.45 * cos(6.2831853 / 0.07 * (dot(xz, d0) - 0.23 * time)));
+    let d1 = normalize(along + 0.12 * across);
+    slope += d1 * (0.35 * cos(6.2831853 / 0.13 * (dot(xz, d1) - 0.45 * time)));
+    let d2 = normalize(along + 0.6 * across);
+    slope += d2 * (0.2 * cos(6.2831853 / 0.21 * (dot(xz, d2) - 0.57 * time)));
+    return slope * amplitude;
+}
 
 // Integer hash (PCG-style) of a 2D lattice point, to [0, 1)^2.
 fn hash2(p: vec2<f32>) -> vec2<f32> {
@@ -234,14 +288,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // Derivatives before any branching; per set they are scaled by 1/tile.
     let dxz = dpdx(world.xz);
     let dyz = dpdy(world.xz);
-    let cell = textureSample(ground_map, ground_map_sampler, (world.xz - ground.map_origin) * ground.map_inv_size);
+    let map_uv = (world.xz - ground.map_origin) * ground.map_inv_size;
+    let cell = textureSample(ground_map, ground_map_sampler, map_uv);
+    let bed = textureSample(puddle_map, ground_map_sampler, map_uv).r;
+    let level = ground.water.z;
 
     let tiles = ground.tile_metres.xyz;
     let g_turf = Grad(dxz / tiles.x, dyz / tiles.x);
     let g_soil = Grad(dxz / tiles.y, dyz / tiles.y);
     let g_mud = Grad(dxz / tiles.z, dyz / tiles.z);
 
-    let base = base_weights(cell);
+    // The rim of a puddle is mud.
+    var base = base_weights(cell);
+    let rim = (1.0 - smoothstep(0.0, PUDDLE_SHORE, bed - level)) * smoothstep(0.0, 0.05, level);
+    base = mix(base, vec3<f32>(0.0, 0.0, 1.0), 0.85 * rim);
     var dominant = 0u;
     if base.y > base.x && base.y >= base.z {
         dominant = 1u;
@@ -280,7 +340,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
 
     var albedo = w.x * turf.albedo + w.y * soil.albedo + w.z * mud.albedo;
     var roughness = w.x * turf.roughness + w.y * soil.roughness + w.z * mud.roughness;
-    let occlusion = w.x * turf.occlusion + w.y * soil.occlusion + w.z * mud.occlusion;
+    var occlusion = w.x * turf.occlusion + w.y * soil.occlusion + w.z * mud.occlusion;
+    // How far the water stands over this point of the surface, in units of
+    // the level (negative: above the water).
+    let relief = w.x * turf.height + w.y * soil.height + w.z * mud.height;
+    let over = level - bed - PUDDLE_RELIEF * (relief - 0.5);
     let nt = w.x * turf.normal + w.y * soil.normal + w.z * mud.normal;
 
     // Macro variation over tens of metres: brightness and an olive/brown
@@ -298,12 +362,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
 
     // Wet ground. The hollows hold water when the rest has dried; even
     // dry weather leaves the ground a little damp.
-    let wet = clamp(mix(0.1, 1.0, ground.water.x) + 0.6 * cell.g, 0.0, 1.0);
+    let shore = (1.0 - smoothstep(0.0, PUDDLE_SHORE, -over)) * step(1e-4, level);
+    let wet = max(clamp(mix(0.1, 1.0, ground.water.x) + 0.6 * cell.g, 0.0, 1.0), shore);
     albedo *= mix(1.0, dot(w, SOAKED_ALBEDO), wet);
     roughness = mix(roughness, roughness * 0.85, wet * wet);
     // The film stands on ground that cannot take it in, least on turf,
     // whose litter holds it between the stalks.
-    let film = ground.water.y * smoothstep(0.35, 0.9, wet) * (1.0 - 0.5 * w.x);
+    let film = max(ground.water.y, shore) * smoothstep(0.35, 0.9, wet) * (1.0 - 0.5 * w.x);
     roughness = mix(roughness, FILM_ROUGHNESS, 0.2 * film);
 
     // Tangent frame of the world-aligned UVs: U along +X, image up (+Y of the
@@ -311,13 +376,44 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let T = normalize(vec3(1.0, 0.0, 0.0) - geometric_n * geometric_n.x);
     let B = cross(geometric_n, T);
     let nz = sqrt(max(1.0 - dot(nt, nt), 0.0));
-    let N = normalize(T * nt.x + B * nt.y + geometric_n * nz);
+    var N = normalize(T * nt.x + B * nt.y + geometric_n * nz);
+
+    // Standing water. Far grass hides it, as it hides the ground.
+    let water = smoothstep(0.0, 0.03, over) * (1.0 - canopy) * step(1e-4, level);
+    var reflectance = 0.5;
+    if water > 0.0 {
+        // Its bed shows through the shallows; deeper, its own murk.
+        let depth = max(over, 0.0) * PUDDLE_DEPTH;
+        albedo = mix(albedo, MURK_ALBEDO, water * (1.0 - exp(-MURK_PER_METRE * depth)));
+        occlusion = mix(occlusion, 1.0, water);
+        // Rings of the rain and ripples of the wind, while a pixel is
+        // small enough to show them; beyond, they roughen the reflection.
+        let footprint = max(length(dxz), length(dyz));
+        let rings = 1.0 - smoothstep(0.008, 0.035, footprint);
+        let ripples = 1.0 - smoothstep(0.02, 0.09, footprint);
+        var slope = vec2<f32>(0.0);
+        if rings > 0.0 {
+            slope += rings * ripple_slope(world.xz, globals.time, ground.water.w);
+        }
+        if ripples > 0.0 {
+            slope += ripples * wavelet_slope(world.xz, globals.time);
+        }
+        let surface = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
+        N = normalize(mix(N, surface, water));
+        let disturbed = max(
+            (1.0 - rings) * ground.water.w,
+            (1.0 - ripples) * smoothstep(1.0, 7.0, ground.wind.z),
+        );
+        roughness = mix(roughness, mix(WATER_ROUGHNESS, RAINED_ROUGHNESS, disturbed), water);
+        // Water's F0 is 0.02 (Bevy: 0.16 reflectance^2).
+        reflectance = mix(0.5, 0.354, water);
+    }
 
     var pbr = pbr_types::pbr_input_new();
     pbr.material.base_color = vec4<f32>(albedo, 1.0);
-    pbr.material.perceptual_roughness = clamp(roughness, 0.08, 1.0);
+    pbr.material.perceptual_roughness = clamp(roughness, 0.03, 1.0);
     pbr.material.metallic = 0.0;
-    pbr.material.reflectance = vec3<f32>(0.5);
+    pbr.material.reflectance = vec3<f32>(reflectance);
     pbr.diffuse_occlusion = vec3<f32>(occlusion);
     pbr.specular_occlusion = occlusion;
     pbr.frag_coord = in.position;

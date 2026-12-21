@@ -15,6 +15,7 @@ use bevy::{
 };
 
 const SHADER: &str = "shaders/terrain/ground.wesl";
+const PREPASS_SHADER: &str = "shaders/terrain/ground_prepass.wesl";
 
 /// Uniform block shared with `ground.wesl`. Field order matters.
 #[derive(ShaderType, Clone, Copy, Debug, Default)]
@@ -37,8 +38,12 @@ pub struct GroundParams {
     pub grass_fade_end: f32,
     /// The water on the surface (`SurfaceWater`): x the soak, 0 (dry) to 1
     /// (soaked), which darkens porous ground; y the film on top, which
-    /// makes it shine.
+    /// makes it shine; z the level of the standing water; w how thickly
+    /// rain falls on it.
     pub water: Vec4,
+    /// The wind over the water: xy the unit direction it blows towards,
+    /// z its mean speed, m/s.
+    pub wind: Vec4,
 }
 
 /// The ground's textures, per set: albedo (sRGB), normal (BC5, X and Y) and
@@ -71,11 +76,18 @@ pub struct GroundMaterial {
     pub mud_normal: Handle<Image>,
     #[texture(12)]
     pub mud_pack: Handle<Image>,
+    /// See `ground::puddles`: the bed of the standing water.
+    #[texture(13)]
+    pub puddle_map: Handle<Image>,
 }
 
 impl Material for GroundMaterial {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
+    }
+
+    fn prepass_fragment_shader() -> ShaderRef {
+        PREPASS_SHADER.into()
     }
 }
 

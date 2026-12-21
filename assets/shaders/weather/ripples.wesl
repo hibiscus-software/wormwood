@@ -18,14 +18,14 @@ import super::super::grass::hash::{pcg3d, unit};
 
 const PI: f32 = 3.14159265358979;
 // Edge of a cell, metres, and the seconds between its drops.
-const RIPPLE_CELL: f32 = 0.2;
-const RIPPLE_PERIOD: f32 = 0.9;
+const RIPPLE_CELL: f32 = 0.35;
+const RIPPLE_PERIOD: f32 = 1.5;
 // How far a ring runs, metres (less than a cell, so the neighbours are
 // enough), and the half-width of its crest.
-const RIPPLE_REACH: f32 = 0.19;
-const RIPPLE_WIDTH: f32 = 0.011;
+const RIPPLE_REACH: f32 = 0.33;
+const RIPPLE_WIDTH: f32 = 0.028;
 // Height of the crest when the ring starts, metres.
-const RIPPLE_HEIGHT: f32 = 0.0018;
+const RIPPLE_HEIGHT: f32 = 0.014;
 
 // The slope of the water (rise per metre along world X and Z) at `xz`
 // from the rings of the rain. `time` is in seconds; `activity` is the
