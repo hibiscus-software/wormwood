@@ -21,6 +21,7 @@ use bevy::prelude::*;
 use super::{
     WeatherPreset, WeatherState, WeatherSystems,
     climate::ClimateNow,
+    precipitation::Rain,
     simulation::{FORCE_BLEND_SECONDS, Field, WeatherControl, WeatherReport, WeatherSimulation},
     wind::{beaufort, beaufort_name, speed_at_10m, wind_aloft},
 };
@@ -103,7 +104,15 @@ fn step_of(field: Field) -> Step {
         Field::WindSpeed => linear(0.25, 0.0, 25.0, " m/s", 2),
         Field::GradientWind => linear(0.5, 0.0, 40.0, " m/s", 1),
         Field::Gustiness => linear(0.05, 0.0, 1.0, "", 2),
-        Field::Precipitation => linear(0.2, 0.0, 50.0, " mm/h", 1),
+        Field::Precipitation => Step {
+            by: 1.2,
+            factor: true,
+            min: 0.0,
+            max: 100.0,
+            wrap: false,
+            unit: " mm/h",
+            decimals: 2,
+        },
         Field::Temperature => linear(0.5, -30.0, 40.0, " C", 1),
         Field::Humidity => linear(0.02, 0.2, 1.0, "", 2),
         Field::Wetness => linear(0.05, 0.0, 1.0, "", 2),
@@ -295,7 +304,7 @@ fn show_panel(
         Res<WeatherControl>,
         Res<ClimateNow>,
     ),
-    (clock, wind, gusts): (Res<WorldClock>, Res<Wind>, Res<GustField>),
+    (clock, wind, gusts, rain): (Res<WorldClock>, Res<Wind>, Res<GustField>, Res<Rain>),
     cursor: Res<PanelCursor>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut texts: Query<&mut Text>,
@@ -339,6 +348,17 @@ fn show_panel(
         beaufort_name(force),
         wind_aloft(&state, state.cloud_mid_height()).length(),
         clock.time_scale
+    );
+    let _ = writeln!(
+        out,
+        "rain       {} {:.1} mm/h  drops {:.1} mm  {:.1} m/s  {:.0} /m3 ({:.0}%)  streaks {:.0} cm",
+        rain.class(),
+        rain.rate,
+        rain.drop_diameter,
+        rain.fall_speed,
+        rain.density,
+        rain.density_fraction() * 100.0,
+        rain.streak_length * 100.0
     );
     let _ = writeln!(out);
     for index in 0..ROWS {
