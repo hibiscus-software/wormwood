@@ -10,8 +10,11 @@
 //!   effects) with their volume settings, the sampler pools, the listener
 //!   on the main camera, and the sound bank (where each sound's files live,
 //!   its playback gain).
+//! - [`ambience`]: the rural bed by time of day and weather, and sparse
+//!   distant details.
 //! - [`weather`]: weather sound (wind now; rain, thunder and snow later).
 
+pub mod ambience;
 pub mod engine;
 pub mod weather;
 
@@ -22,6 +25,7 @@ pub struct AudioPlugin;
 impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         engine::build(app);
+        ambience::build(app);
         weather::build(app);
     }
 }
