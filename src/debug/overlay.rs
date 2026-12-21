@@ -14,7 +14,7 @@ use bevy::{
 };
 
 use crate::{
-    core::{GraphicsQuality, time::WorldClock},
+    core::{Settings, time::WorldClock},
     input::Actions,
     render::MainCamera,
     sky::{FogState, SkyState},
@@ -62,7 +62,7 @@ fn toggle_overlay(actions: Res<Actions>, mut overlay: Single<&mut Visibility, Wi
 
 fn update_overlay(
     diagnostics: Res<DiagnosticsStore>,
-    quality: Res<GraphicsQuality>,
+    settings: Res<Settings>,
     clock: Res<WorldClock>,
     (sky, fog): (Res<SkyState>, Res<FogState>),
     overlay: Single<(&Visibility, &Children), With<DebugOverlay>>,
@@ -97,7 +97,7 @@ fn update_overlay(
             let _ = writeln!(out, "Camera     -");
         }
     }
-    let _ = writeln!(out, "Quality    {}", *quality);
+    let _ = writeln!(out, "Quality    {}", settings.graphics.quality);
     let local = clock.local();
     let _ = writeln!(
         out,

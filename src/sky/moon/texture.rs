@@ -18,7 +18,7 @@ use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 
 use super::photometry::MEAN_ALBEDO;
 use crate::{
-    core::GraphicsQuality,
+    core::TextureQuality,
     sky::celestial::{
         background::{SkyMaterial, SkyMaterialHandle},
         textures::{equirect_sampler, load_tier, tier_name},
@@ -35,7 +35,7 @@ const FALLBACK_WIDTH: u32 = 512;
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         Update,
-        select_texture.run_if(resource_changed::<GraphicsQuality>),
+        select_texture.run_if(resource_changed::<TextureQuality>),
     );
 }
 
@@ -48,14 +48,14 @@ struct Fallbacks {
 
 /// Picks the tier's KTX2 files if they exist, procedural stand-ins otherwise.
 fn select_texture(
-    quality: Res<GraphicsQuality>,
+    quality: Res<TextureQuality>,
     asset_server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     sky: Res<SkyMaterialHandle>,
     mut materials: ResMut<Assets<SkyMaterial>>,
     mut fallbacks: Local<Fallbacks>,
 ) {
-    let tier = tier_name(*quality);
+    let tier = tier_name(quality.0);
     let albedo = load_tier(&asset_server, ALBEDO_PREFIX, tier, true).unwrap_or_else(|path| {
         warn!(
             "moon albedo {path} not found; using a procedural moon. Fetch and compress \

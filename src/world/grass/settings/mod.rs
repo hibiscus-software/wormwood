@@ -18,7 +18,7 @@
 use bevy::prelude::*;
 
 use super::generation::{recipe::PATCH_SIZE, slots::LOD_VERTICES};
-use crate::core::GraphicsQuality;
+use crate::core::{GraphicsQuality, GrassQuality};
 
 /// A blade grows from nothing at fraction = rank to full size at fraction =
 /// rank * (1 + FADE_BAND).
@@ -118,12 +118,12 @@ pub(super) fn build(app: &mut App) {
     app.insert_resource(GrassSettings::for_quality(GraphicsQuality::default()))
         .add_systems(
             PreUpdate,
-            follow_quality.run_if(resource_exists_and_changed::<GraphicsQuality>),
+            follow_quality.run_if(resource_exists_and_changed::<GrassQuality>),
         );
 }
 
-fn follow_quality(quality: Res<GraphicsQuality>, mut settings: ResMut<GrassSettings>) {
-    settings.set_if_neq(GrassSettings::for_quality(*quality));
+fn follow_quality(quality: Res<GrassQuality>, mut settings: ResMut<GrassSettings>) {
+    settings.set_if_neq(GrassSettings::for_quality(quality.0));
 }
 
 pub(crate) fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {

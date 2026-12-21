@@ -47,5 +47,6 @@ impl Plugin for AppPlugin {
                 GameUiPlugin,
             ));
         states::build(app);
+        window::build(app);
     }
 }

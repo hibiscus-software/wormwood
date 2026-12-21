@@ -12,12 +12,14 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::prelude::*;
 
 use super::{EYE_HEIGHT, PLAYER_HEIGHT, Player};
-use crate::{core::Settings, input::Actions};
+use crate::{core::Settings, input::Actions, render::MainCamera};
 
 /// Free-fly speed in m/s (multiplied while sprinting).
 const FLY_SPEED: f32 = 12.0;
 const FLY_SPRINT_MULTIPLIER: f32 = 6.0;
 const PITCH_LIMIT: f32 = FRAC_PI_2 - 0.01;
+/// Radians of view rotation per pixel of mouse motion at sensitivity 1.
+const LOOK_RATE: f32 = 0.0025;
 
 /// Marks the camera driven by this rig.
 #[derive(Component, Debug)]
@@ -84,7 +86,11 @@ pub(super) fn mouse_look(
     mut look: ResMut<PlayerLook>,
     mut camera: Single<&mut Transform, With<PlayerCamera>>,
 ) {
-    let delta = actions.look * settings.mouse_sensitivity;
+    let controls = &settings.controls;
+    let mut delta = actions.look * (LOOK_RATE * controls.mouse_sensitivity);
+    if controls.invert_y {
+        delta.y = -delta.y;
+    }
     look.yaw = (look.yaw - delta.x).rem_euclid(std::f32::consts::TAU);
     look.pitch = (look.pitch - delta.y).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     // The player body never rotates, so the local rotation is the view.
@@ -109,4 +115,18 @@ pub(super) fn free_fly(
         FLY_SPEED
     };
     camera.translation += direction * speed * time.delta_secs();
+}
+
+/// Follows the field-of-view setting.
+pub(super) fn follow_fov(
+    settings: Res<Settings>,
+    mut cameras: Query<&mut Projection, With<MainCamera>>,
+) {
+    let fov = settings.video.fov_degrees.to_radians();
+    for mut projection in &mut cameras {
+        let stale = matches!(&*projection, Projection::Perspective(p) if p.fov != fov);
+        if stale && let Projection::Perspective(perspective) = projection.as_mut() {
+            perspective.fov = fov;
+        }
+    }
 }

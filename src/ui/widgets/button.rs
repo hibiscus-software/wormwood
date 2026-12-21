@@ -34,6 +34,15 @@ pub struct MenuButtonChevron;
 #[derive(Component)]
 pub struct MenuButtonSheen;
 
+/// An always-visible icon tinted like the label (selector arrows).
+#[derive(Component)]
+pub struct MenuButtonIcon;
+
+/// Holds a button in the pressed look while it waits for input (a key
+/// binding listening for a key).
+#[derive(Component)]
+pub struct Armed;
+
 pub fn menu_button(ui: &UiAssets, label: &str, destructive: bool) -> impl Bundle {
     (
         Button,
@@ -112,11 +121,83 @@ pub fn action_button(ui: &UiAssets, label: &str, primary: bool) -> impl Bundle {
     )
 }
 
+/// Square icon button, the height of a control row (selector arrows).
+pub fn icon_button(ui: &UiAssets, icon: Handle<Image>, flip_x: bool) -> impl Bundle {
+    (
+        Button,
+        Hovered::default(),
+        MenuButton::default(),
+        Node {
+            width: px(metric::BUTTON_HEIGHT),
+            height: px(metric::BUTTON_HEIGHT),
+            border: UiRect::all(px(metric::HAIRLINE)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BackgroundColor(color::GUNMETAL_900.with_alpha(0.86)),
+        BorderColor::all(color::GUNMETAL_600),
+        children![
+            (
+                MenuButtonSheen,
+                stretched_layer(ui.sheen_v.clone(), color::HOT.with_alpha(0.03)),
+            ),
+            (
+                MenuButtonIcon,
+                Node {
+                    width: px(16),
+                    height: px(16),
+                    ..default()
+                },
+                ImageNode {
+                    image: icon,
+                    flip_x,
+                    color: color::BONE,
+                    ..default()
+                },
+            ),
+        ],
+    )
+}
+
+/// A fixed-width button with a centred label, the height of a control row
+/// (key bindings).
+pub fn value_button(ui: &UiAssets, label: &str, width: f32) -> impl Bundle {
+    (
+        Button,
+        Hovered::default(),
+        MenuButton::default(),
+        Node {
+            width: px(width),
+            height: px(metric::BUTTON_HEIGHT),
+            border: UiRect::all(px(metric::HAIRLINE)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BackgroundColor(color::GUNMETAL_900.with_alpha(0.86)),
+        BorderColor::all(color::GUNMETAL_600),
+        children![
+            (
+                MenuButtonSheen,
+                stretched_layer(ui.sheen_v.clone(), color::HOT.with_alpha(0.03)),
+            ),
+            (
+                MenuButtonLabel,
+                Text::new(label.to_uppercase()),
+                ui.semibold(metric::TEXT_ACTION),
+                TextColor(color::BONE),
+            ),
+        ],
+    )
+}
+
 /// A styled button and the state its look depends on.
 type ButtonState = (
     &'static MenuButton,
     &'static Hovered,
     Has<Pressed>,
+    Has<Armed>,
     Has<InteractionDisabled>,
     &'static mut BackgroundColor,
     &'static mut BorderColor,
@@ -128,7 +209,35 @@ type ChevronQuery<'w, 's> = Query<
     'w,
     's,
     (&'static mut ImageNode, &'static mut Visibility),
-    (With<MenuButtonChevron>, Without<MenuButtonSheen>),
+    (
+        With<MenuButtonChevron>,
+        Without<MenuButtonSheen>,
+        Without<MenuButtonIcon>,
+    ),
+>;
+
+/// A button's sheen layer.
+type SheenQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut ImageNode,
+    (
+        With<MenuButtonSheen>,
+        Without<MenuButtonChevron>,
+        Without<MenuButtonIcon>,
+    ),
+>;
+
+/// A button's icon.
+type IconQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut ImageNode,
+    (
+        With<MenuButtonIcon>,
+        Without<MenuButtonChevron>,
+        Without<MenuButtonSheen>,
+    ),
 >;
 
 /// One place decides how every state looks; see the state table in the style guide.
@@ -136,10 +245,13 @@ pub fn style_menu_buttons(
     mut buttons: Query<ButtonState, With<Button>>,
     mut labels: Query<&mut TextColor, With<MenuButtonLabel>>,
     mut chevrons: ChevronQuery,
-    mut sheens: Query<&mut ImageNode, With<MenuButtonSheen>>,
+    mut sheens: SheenQuery,
+    mut icons: IconQuery,
 ) {
-    for (button, hovered, pressed, disabled, mut fill, mut border, children) in &mut buttons {
+    for (button, hovered, pressed, armed, disabled, mut fill, mut border, children) in &mut buttons
+    {
         let hovered = hovered.get() && !disabled;
+        let pressed = pressed || armed;
         let (bg, line, mut text, sheen) = if disabled {
             (
                 color::GUNMETAL_900.with_alpha(0.5),
@@ -195,6 +307,10 @@ pub fn style_menu_buttons(
                     Visibility::Hidden
                 };
                 visibility.set_if_neq(show);
+                if image.color != text {
+                    image.color = text;
+                }
+            } else if let Ok(mut image) = icons.get_mut(child) {
                 if image.color != text {
                     image.color = text;
                 }

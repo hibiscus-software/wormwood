@@ -18,7 +18,7 @@ use bevy::{
 
 use super::generation::{GRASS_SEED, GrassField, PatchMeshes};
 use super::settings::GrassSettings;
-use crate::core::GraphicsQuality;
+use crate::core::TextureQuality;
 use crate::player::{PLAYER_HEIGHT, Player};
 use crate::render::MainCamera;
 use crate::world::terrain::{
@@ -49,6 +49,12 @@ pub(super) fn build(app: &mut App) {
                 .chain()
                 .after(WindSystems)
                 .run_if(resource_exists::<GrassMaterialHandle>),
+        )
+        .add_systems(
+            Update,
+            follow_textures.run_if(
+                resource_exists::<GrassMaterialHandle>.and_then(resource_changed::<TextureQuality>),
+            ),
         )
         .add_systems(
             Update,
@@ -103,14 +109,14 @@ fn create(
     wind: Res<Wind>,
     dampness: Res<Dampness>,
     settings: Res<GrassSettings>,
-    quality: Res<GraphicsQuality>,
+    quality: Res<TextureQuality>,
     asset_server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut materials: ResMut<Assets<GrassMaterial>>,
     chunks: Query<(Entity, &TerrainChunk, &Transform)>,
 ) {
-    let blades = textures::load(*quality, &asset_server, &mut images);
+    let blades = textures::load(quality.0, &asset_server, &mut images);
     let frame = buffers.add(ShaderBuffer::new(
         frame_data(Vec3::ZERO, 0.0, wind.gpu().to_array(), BodyPush::default()),
         RenderAssetUsages::RENDER_WORLD,
@@ -131,6 +137,23 @@ fn create(
     info!("grass: {count} patches");
     commands.insert_resource(handle);
     commands.insert_resource(GrassFrameBuffer(frame));
+}
+
+/// A new texture tier: the blade strips of that tier.
+fn follow_textures(
+    quality: Res<TextureQuality>,
+    asset_server: Res<AssetServer>,
+    handle: Res<GrassMaterialHandle>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<GrassMaterial>>,
+) {
+    let blades = textures::load(quality.0, &asset_server, &mut images);
+    if let Some(mut material) = materials.get_mut(&handle.0) {
+        material.blade_albedo = blades.albedo;
+        material.blade_dry = blades.dry;
+        material.blade_normal = blades.normal;
+        material.blade_pack = blades.pack;
+    }
 }
 
 /// A new tier: new slot count and range, for the grass and for the ground's

@@ -17,7 +17,7 @@ pub use map::GroundMap;
 pub use material::{GroundMaterial, GroundParams};
 
 use super::heightmap::Heightmap;
-use crate::core::GraphicsQuality;
+use crate::core::TextureQuality;
 
 /// Seed of the ground map (coverage, wetness, paths, dead share).
 pub const GROUND_SEED: u32 = 0x5e7;
@@ -48,7 +48,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(
             Update,
             (
-                textures::select_textures.run_if(resource_changed::<GraphicsQuality>),
+                textures::select_textures.run_if(resource_changed::<TextureQuality>),
                 update_params.run_if(resource_changed::<Dampness>),
             )
                 .run_if(resource_exists::<GroundMaterialHandle>),

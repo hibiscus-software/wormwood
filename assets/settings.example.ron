@@ -1,13 +1,52 @@
-// Copy to `assets/settings.ron` to override the defaults. Every field is
-// optional; missing fields keep their default value.
+// The settings menu writes `assets/settings.ron`; copy this file there to
+// start from it instead. Every field is optional; missing fields keep their
+// default value. `video`, `graphics` and `controls` are the menu's tabs; the
+// sections after them are development tuning, set here only.
 (
-    // Low, Medium, High or Ultra.
-    quality: High,
-    // Radians of view rotation per pixel of mouse motion.
-    mouse_sensitivity: 0.0025,
-    // Vertical field of view in degrees.
-    fov_degrees: 75.0,
-    vsync: true,
+    video: (
+        // Fullscreen, Borderless or Windowed.
+        display_mode: Windowed,
+        // Window size or fullscreen video mode, physical pixels. Borderless
+        // uses the desktop resolution.
+        resolution: (1600, 900),
+        vsync: true,
+        // Vertical field of view in degrees.
+        fov_degrees: 75.0,
+    ),
+    graphics: (
+        // Low, Medium, High or Ultra for each feature; all four equal is a
+        // preset.
+        quality: (
+            textures: High,
+            shadows: High,
+            grass: High,
+            // Fog ray-march steps and the sky's scattering tables.
+            fog: High,
+        ),
+        // Temporal anti-aliasing; off falls back to SMAA.
+        taa: true,
+        bloom: true,
+        film_grain: true,
+        vignette: true,
+        // Share of the window's resolution the 3D view renders at (0.5 to 1.0).
+        render_scale: 1.0,
+        // Exposure offset in stops (-1.0 to 1.0).
+        brightness: 0.0,
+    ),
+    controls: (
+        // Rebindable keys (Bevy key names). Esc and the debug keys are fixed.
+        keys: (
+            forward: KeyW,
+            back: KeyS,
+            left: KeyA,
+            right: KeyD,
+            sprint: ShiftLeft,
+            jump: Space,
+        ),
+        // Mouse look speed, 1.0 is the default rate.
+        mouse_sensitivity: 1.0,
+        invert_y: false,
+    ),
     time: (
         // Real hours per game day.
         day_length_hours: 8.0,
@@ -49,11 +88,10 @@
         contrast: 1.0,
         // White balance: CIE x shift, negative is cooler (0.0 is D65).
         temperature: -0.005,
-        // Film grain and lens vignette, each with an off switch.
-        film_grain: true,
+        // Film grain strength (the switch is graphics.film_grain).
         grain_strength: 0.006,
-        vignette: true,
-        // Darkening in the corners (0.0 none, 1.0 black).
+        // Darkening in the corners, 0.0 none, 1.0 black (the switch is
+        // graphics.vignette).
         vignette_strength: 0.15,
     ),
     wind: (

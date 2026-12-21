@@ -16,7 +16,7 @@ default = []
 dev = ["bevy/dynamic_linking"]
 
 [dependencies]
-bevy = "=0.20.1"
+bevy = { version = "=0.20.1", features = ["serialize"] }
 avian3d = "=0.8.0"
 noise = "=0.9.0"
 ron = "=0.12.3"

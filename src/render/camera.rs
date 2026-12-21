@@ -7,18 +7,29 @@
 //! Render configuration attached to the [`MainCamera`].
 
 use bevy::{
-    anti_alias::taa::TemporalAntiAliasing,
+    anti_alias::{smaa::Smaa, taa::TemporalAntiAliasing},
     camera::{Exposure, Hdr},
-    core_pipeline::tonemapping::Tonemapping,
+    core_pipeline::{
+        prepass::{DepthPrepass, MotionVectorPrepass},
+        tonemapping::Tonemapping,
+    },
     post_process::bloom::Bloom,
     prelude::*,
-    render::view::ColorGrading,
+    render::{
+        camera::{MipBias, TemporalJitter},
+        view::ColorGrading,
+    },
 };
 
 use super::MainCamera;
+use crate::core::Settings;
 
 pub(super) fn build(app: &mut App) {
-    app.add_observer(configure_main_camera);
+    app.add_observer(configure_main_camera).add_systems(
+        Update,
+        apply_effects
+            .run_if(resource_changed::<Settings>.or_else(any_match_filter::<Added<MainCamera>>)),
+    );
 }
 
 /// Subtle bloom: only very bright highlights (the sun, later emissives) bleed.
@@ -36,10 +47,48 @@ fn configure_main_camera(add: On<Add<MainCamera>>, mut commands: Commands) {
         // time of day. Grading is set by `render::grading`.
         Exposure::SUNLIGHT,
         ColorGrading::default(),
-        BLOOM,
-        // TAA requires MSAA off; it pulls in the depth and motion-vector
-        // prepasses, jitter and mip bias it needs.
+        // TAA and SMAA both need MSAA off. The grass reads the depth and
+        // motion-vector prepasses whether TAA is on or not.
         Msaa::Off,
-        TemporalAntiAliasing::default(),
+        DepthPrepass,
+        MotionVectorPrepass,
     ));
+}
+
+/// Anti-aliasing and bloom from the graphics settings. TAA brings its
+/// jitter and mip bias; they go with it, or the image would keep shaking.
+fn apply_effects(
+    settings: Res<Settings>,
+    mut commands: Commands,
+    cameras: Query<(Entity, Has<TemporalAntiAliasing>, Has<Bloom>), With<MainCamera>>,
+) {
+    let graphics = &settings.graphics;
+    for (entity, taa, bloom) in &cameras {
+        let mut camera = commands.entity(entity);
+        match (graphics.taa, taa) {
+            (true, false) => {
+                camera
+                    .remove::<Smaa>()
+                    .insert(TemporalAntiAliasing::default());
+            }
+            (false, true) => {
+                camera
+                    .remove::<(TemporalAntiAliasing, TemporalJitter, MipBias)>()
+                    .insert(Smaa::default());
+            }
+            (false, false) => {
+                camera.insert_if_new(Smaa::default());
+            }
+            (true, true) => {}
+        }
+        match (graphics.bloom, bloom) {
+            (true, false) => {
+                camera.insert(BLOOM);
+            }
+            (false, true) => {
+                camera.remove::<Bloom>();
+            }
+            _ => {}
+        }
+    }
 }

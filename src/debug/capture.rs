@@ -8,15 +8,17 @@
 //!
 //! Set `WORMWOOD_CAPTURE=<path.png>` to let the game warm up, measure frame
 //! times, log a summary, save a screenshot to `<path.png>` and exit. The F3
-//! overlay is shown so the screenshot carries the numbers. Disable vsync in
-//! `assets/settings.ron` to measure uncapped frame times.
+//! overlay is shown so the screenshot carries the numbers. Turn vsync off (settings
+//! menu, or `video: (vsync: false)` in `assets/settings.ron`) to measure
+//! uncapped frame times.
 //!
 //! `WORMWOOD_CAPTURE_TIME=<hours>` also sets the local time of day and pauses
 //! the clock, so screenshots show an exact hour. Player input is ignored
 //! during a capture; `WORMWOOD_CAPTURE_VIEW=<azimuth>,<pitch>` (degrees,
 //! azimuth clockwise from north) fixes the view direction.
 //!
-//! `WORMWOOD_CAPTURE_MENU=pause` (or `settings`) opens that menu once the
+//! `WORMWOOD_CAPTURE_MENU=pause` (or `settings`, `settings/graphics`,
+//! `settings/controls`) opens that menu (and tab) once the
 //! game is running, for UI screenshots.
 //!
 //! `WORMWOOD_CAPTURE_POS=<x>,<z>,<height>` detaches the camera into free-fly
@@ -52,7 +54,10 @@ use crate::{
     input::{Actions, InputActionSystems},
     player::{CameraMode, PlayerCamera, PlayerLook},
     render::MainCamera,
-    ui::PauseScreen,
+    ui::{
+        PauseScreen,
+        menus::settings::{ActiveSettingsTab, SettingsTab},
+    },
     world::grass::render::stats::GrassReport,
     world::terrain::Heightmap,
 };
@@ -68,7 +73,7 @@ const SIZE_ENV_VAR: &str = "WORMWOOD_CAPTURE_SIZE";
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 enum CaptureMenu {
     Pause,
-    Settings,
+    Settings(SettingsTab),
 }
 /// Frames ignored while shaders compile and TAA history fills.
 const WARMUP_FRAMES: usize = 300;
@@ -149,8 +154,13 @@ pub(super) fn build(app: &mut App) {
         .ok()
         .map(|menu| match menu.trim() {
             "pause" => CaptureMenu::Pause,
-            "settings" => CaptureMenu::Settings,
-            _ => panic!("{MENU_ENV_VAR} must be pause or settings, got {menu:?}"),
+            "settings" | "settings/video" => CaptureMenu::Settings(SettingsTab::Video),
+            "settings/graphics" => CaptureMenu::Settings(SettingsTab::Graphics),
+            "settings/controls" => CaptureMenu::Settings(SettingsTab::Controls),
+            _ => panic!(
+                "{MENU_ENV_VAR} must be pause, settings or settings/<video|graphics|controls>, \
+                 got {menu:?}"
+            ),
         });
     if let Some(menu) = menu {
         app.insert_resource(menu)
@@ -231,11 +241,15 @@ fn open_menu(
     screen: Option<Res<State<PauseScreen>>>,
     mut next_pause: ResMut<NextState<PauseState>>,
     mut next_screen: ResMut<NextState<PauseScreen>>,
+    mut tab: ResMut<ActiveSettingsTab>,
 ) {
-    match (pause.get(), screen.as_deref().map(State::get)) {
-        (PauseState::Running, _) => next_pause.set(PauseState::Paused),
-        (PauseState::Paused, Some(PauseScreen::Main)) if *menu == CaptureMenu::Settings => {
+    match (pause.get(), screen.as_deref().map(State::get), *menu) {
+        (PauseState::Running, ..) => next_pause.set(PauseState::Paused),
+        (PauseState::Paused, Some(PauseScreen::Main), CaptureMenu::Settings(_)) => {
             next_screen.set(PauseScreen::Settings)
+        }
+        (PauseState::Paused, Some(PauseScreen::Settings), CaptureMenu::Settings(which)) => {
+            tab.set_if_neq(ActiveSettingsTab(which));
         }
         _ => {}
     }

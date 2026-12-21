@@ -9,6 +9,7 @@
 
 mod camera;
 mod grading;
+pub mod scale;
 
 use bevy::prelude::*;
 
@@ -24,5 +25,6 @@ impl Plugin for RenderSetupPlugin {
     fn build(&self, app: &mut App) {
         camera::build(app);
         grading::build(app);
+        scale::build(app);
     }
 }

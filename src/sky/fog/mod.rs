@@ -20,7 +20,7 @@ use bevy::prelude::*;
 
 use super::{atmosphere::GROUND_ALBEDO, celestial::SkySystems, exposure::NIGHT_FLOOR_LUX};
 use crate::{
-    core::{GraphicsQuality, Settings, time::WorldClock},
+    core::{FogQuality, Settings, ShadowQuality, time::WorldClock},
     render::MainCamera,
 };
 pub use render::HeightFog;
@@ -125,7 +125,7 @@ fn drive_from_time_of_day(
 fn apply_to_camera(
     mut commands: Commands,
     fog: Res<FogState>,
-    quality: Res<GraphicsQuality>,
+    (quality, shadows): (Res<FogQuality>, Res<ShadowQuality>),
     cameras: Query<(Entity, Option<&HeightFog>), With<MainCamera>>,
 ) {
     let budget = quality.budget();
@@ -145,7 +145,7 @@ fn apply_to_camera(
             ground_albedo: GROUND_ALBEDO.x,
             // Airglow and starlight: a uniform sky of radiance L gives π L.
             ambient_floor: NIGHT_FLOOR_LUX / std::f32::consts::PI,
-            shadow_distance: budget.shadow_distance,
+            shadow_distance: shadows.budget().shadow_distance,
             near_steps: budget.fog_near_steps,
             far_steps: budget.fog_far_steps,
         };

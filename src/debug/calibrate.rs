@@ -115,10 +115,10 @@ pub(super) fn build(app: &mut App) {
             saturation: 1.0,
             temperature: 0.0,
             contrast: 1.0,
-            film_grain: false,
-            vignette: false,
             ..default()
         };
+        settings.graphics.film_grain = false;
+        settings.graphics.vignette = false;
     }
     let altitudes: Vec<f32> = match std::env::var(ALTITUDES_ENV_VAR) {
         Ok(list) => list

@@ -4,18 +4,22 @@
  * root directory of this project.
  */
 
-//! Graphics quality tiers and the per-tier budgets later stages read.
+//! Graphics quality tiers, the per-tier budgets later stages read, and the
+//! tier chosen for each feature.
 
 use std::fmt;
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// The active graphics quality tier.
+/// A graphics quality tier.
 ///
 /// Systems that scale with quality read [`GraphicsQuality::budget`] instead of
-/// matching on the tier themselves, so all budgets live in one table.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// matching on the tier themselves, so all budgets live in one table. Each
+/// feature has its own tier ([`QualityLevels`]); a system reads its feature's
+/// resource ([`TextureQuality`], [`ShadowQuality`], [`GrassQuality`],
+/// [`FogQuality`]) and the part of the budget that belongs to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GraphicsQuality {
     Low,
     Medium,
@@ -50,6 +54,8 @@ pub struct QualityBudget {
 }
 
 impl GraphicsQuality {
+    pub const ALL: [Self; 4] = [Self::Low, Self::Medium, Self::High, Self::Ultra];
+
     pub fn budget(self) -> QualityBudget {
         match self {
             Self::Low => QualityBudget {
@@ -107,5 +113,102 @@ impl GraphicsQuality {
 impl fmt::Display for GraphicsQuality {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(self, f)
+    }
+}
+
+/// The tier of each feature. All four equal is one of the presets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QualityLevels {
+    /// Texture resolution: ground, grass, moon, stars.
+    pub textures: GraphicsQuality,
+    /// Sun and moon shadow maps: cascades, size and distance.
+    pub shadows: GraphicsQuality,
+    /// Grass density and range.
+    pub grass: GraphicsQuality,
+    /// Fog ray-march steps and the sky's scattering tables.
+    pub fog: GraphicsQuality,
+}
+
+impl QualityLevels {
+    /// Every feature at `tier`.
+    pub fn uniform(tier: GraphicsQuality) -> Self {
+        Self {
+            textures: tier,
+            shadows: tier,
+            grass: tier,
+            fog: tier,
+        }
+    }
+
+    /// The preset these levels match, or `None` for a custom mix.
+    pub fn preset(self) -> Option<GraphicsQuality> {
+        (self == Self::uniform(self.textures)).then_some(self.textures)
+    }
+}
+
+impl fmt::Display for QualityLevels {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.preset() {
+            Some(tier) => write!(f, "{tier}"),
+            None => write!(
+                f,
+                "Custom (textures {}, shadows {}, grass {}, fog {})",
+                self.textures, self.shadows, self.grass, self.fog
+            ),
+        }
+    }
+}
+
+macro_rules! feature_quality {
+    ($(#[$doc:meta] $name:ident => $field:ident),* $(,)?) => {
+        $(
+            #[$doc]
+            #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Deref)]
+            pub struct $name(pub GraphicsQuality);
+        )*
+
+        /// Inserts the feature tiers for `levels`.
+        pub(super) fn insert_feature_quality(app: &mut App, levels: QualityLevels) {
+            $(app.insert_resource($name(levels.$field));)*
+        }
+
+        /// Copies changed tiers from the settings, so each feature's systems
+        /// only see a change to their own tier.
+        pub(super) fn follow_settings(
+            settings: Res<super::Settings>,
+            $(mut $field: ResMut<$name>,)*
+        ) {
+            let levels = settings.graphics.quality;
+            $($field.set_if_neq($name(levels.$field));)*
+        }
+    };
+}
+
+feature_quality! {
+    /// The texture tier.
+    TextureQuality => textures,
+    /// The shadow tier.
+    ShadowQuality => shadows,
+    /// The grass tier.
+    GrassQuality => grass,
+    /// The fog and sky tier.
+    FogQuality => fog,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_and_custom() {
+        for tier in GraphicsQuality::ALL {
+            assert_eq!(QualityLevels::uniform(tier).preset(), Some(tier));
+        }
+        let mixed = QualityLevels {
+            grass: GraphicsQuality::Low,
+            ..default()
+        };
+        assert_eq!(mixed.preset(), None);
     }
 }

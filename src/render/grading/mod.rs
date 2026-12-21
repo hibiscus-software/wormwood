@@ -21,7 +21,7 @@ use bevy::{post_process::effect_stack::Vignette, prelude::*, render::view::Color
 
 use super::MainCamera;
 use crate::{
-    core::{GradingSettings, Settings},
+    core::{GradingSettings, GraphicsSettings, Settings},
     sky::{SkyState, SkySystems, ground_illuminance, mesopic},
 };
 pub use grain::FilmGrain;
@@ -37,8 +37,10 @@ pub(super) fn build(app: &mut App) {
 }
 
 /// The camera's grading for the settings at a mesopic level (0 day, 1 night).
-fn color_grading(settings: &GradingSettings, night: f32) -> ColorGrading {
+/// Brightness is an exposure offset in stops on top of the sky's exposure.
+fn color_grading(settings: &GradingSettings, brightness: f32, night: f32) -> ColorGrading {
     let mut grading = ColorGrading::default();
+    grading.global.exposure = brightness.clamp(-1.0, 1.0);
     grading.global.temperature = settings.temperature;
     grading.global.post_saturation = 1.0 + (MESOPIC_SATURATION - 1.0) * night;
     for section in [
@@ -71,19 +73,25 @@ fn apply_grading(
     mut cameras: Query<(Entity, &mut ColorGrading), With<MainCamera>>,
 ) {
     let grading = &settings.grading;
+    let GraphicsSettings {
+        film_grain,
+        vignette: lens_vignette,
+        brightness,
+        ..
+    } = settings.graphics;
     let night = mesopic(ground_illuminance(&sky));
     for (entity, mut current) in &mut cameras {
-        let wanted = color_grading(grading, night);
+        let wanted = color_grading(grading, brightness, night);
         if *current != wanted {
             *current = wanted;
         }
         let mut camera = commands.entity(entity);
-        if grading.vignette && grading.vignette_strength > 0.0 {
+        if lens_vignette && grading.vignette_strength > 0.0 {
             camera.insert(vignette(grading.vignette_strength));
         } else {
             camera.remove::<Vignette>();
         }
-        if grading.film_grain && grading.grain_strength > 0.0 {
+        if film_grain && grading.grain_strength > 0.0 {
             camera.insert(FilmGrain {
                 strength: grading.grain_strength.min(0.1),
                 frame: frames.0,
@@ -106,7 +114,7 @@ mod tests {
             contrast: 1.0,
             ..default()
         };
-        assert_eq!(color_grading(&neutral, 0.0), ColorGrading::default());
+        assert_eq!(color_grading(&neutral, 0.0, 0.0), ColorGrading::default());
     }
 
     #[test]

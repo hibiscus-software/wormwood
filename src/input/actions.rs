@@ -9,10 +9,14 @@
 use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*};
 
 use super::cursor::CursorGrab;
-use crate::app::PauseState;
+use crate::{
+    app::PauseState,
+    core::{KeySettings, Settings},
+};
 
-/// Which physical keys drive which actions.
-#[derive(Resource, Clone, Debug)]
+/// Which physical keys drive which actions. Movement, sprint and jump come
+/// from the settings (rebindable in the menu); the rest are fixed.
+#[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct KeyBindings {
     pub forward: KeyCode,
     pub back: KeyCode,
@@ -82,6 +86,49 @@ pub struct Actions {
     pub time_faster: bool,
     /// Whole days to jump this frame (PageUp / PageDown).
     pub day_step: i32,
+}
+
+impl KeyBindings {
+    /// True if `key` drives one of the fixed actions (free-fly descend,
+    /// debug and time keys), so it cannot be rebound to another.
+    pub fn is_fixed(&self, key: KeyCode) -> bool {
+        [
+            self.descend,
+            self.toggle_free_fly,
+            self.toggle_physics_debug,
+            self.toggle_overlay,
+            self.time_back,
+            self.time_forward,
+            self.time_pause,
+            self.time_slower,
+            self.time_faster,
+            self.day_back,
+            self.day_forward,
+        ]
+        .contains(&key)
+    }
+}
+
+/// Takes the rebindable keys from the settings.
+pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyBindings>) {
+    let KeySettings {
+        forward,
+        back,
+        left,
+        right,
+        sprint,
+        jump,
+    } = settings.controls.keys;
+    let next = KeyBindings {
+        forward,
+        back,
+        left,
+        right,
+        sprint,
+        jump,
+        ..bindings.clone()
+    };
+    bindings.set_if_neq(next);
 }
 
 pub(super) fn collect_actions(

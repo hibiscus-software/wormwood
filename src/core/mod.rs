@@ -13,10 +13,16 @@ pub mod time;
 
 use bevy::prelude::*;
 
-pub use quality::GraphicsQuality;
-pub use settings::{FogSettings, GradingSettings, Settings, WindSettings};
+pub use quality::{
+    FogQuality, GraphicsQuality, GrassQuality, QualityLevels, ShadowQuality, TextureQuality,
+};
+pub use settings::{
+    ControlSettings, DisplayMode, FogSettings, GradingSettings, GraphicsSettings, KeySettings,
+    Settings, VideoSettings, WindSettings,
+};
 
-/// Inserts [`Settings`] and the [`GraphicsQuality`] tier it selects.
+/// Inserts [`Settings`] and the quality tier of each feature it selects;
+/// keeps the tiers in step when the settings change.
 ///
 /// Settings are passed in because the app reads them before plugins are
 /// built (window options depend on them).
@@ -26,14 +32,16 @@ pub struct CorePlugin {
 
 impl Plugin for CorePlugin {
     fn build(&self, app: &mut App) {
-        let quality = self.settings.quality;
+        let quality = self.settings.graphics.quality;
         info!(
-            "graphics quality {quality} (settings file {}): {:?}",
+            "graphics quality {quality} (settings file {})",
             Settings::path().display(),
-            quality.budget()
         );
-        app.insert_resource(quality)
-            .insert_resource(self.settings.clone());
+        quality::insert_feature_quality(app, quality);
+        app.insert_resource(self.settings.clone()).add_systems(
+            PreUpdate,
+            quality::follow_settings.run_if(resource_changed::<Settings>),
+        );
         time::build(app);
     }
 }

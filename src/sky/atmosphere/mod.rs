@@ -18,7 +18,10 @@ use bevy::{
     prelude::*,
 };
 
-use crate::{core::GraphicsQuality, render::MainCamera};
+use crate::{
+    core::{FogQuality, GraphicsQuality},
+    render::MainCamera,
+};
 
 /// Earth radius used by the atmosphere, metres.
 pub const EARTH_RADIUS: f32 = 6_360_000.0;
@@ -32,10 +35,7 @@ const AERIAL_VIEW_MAX_DISTANCE: f32 = 4_000.0;
 pub(super) fn build(app: &mut App) {
     app.add_systems(Startup, spawn_atmosphere)
         .add_observer(configure_camera)
-        .add_systems(
-            Update,
-            apply_quality.run_if(resource_changed::<GraphicsQuality>),
-        );
+        .add_systems(Update, apply_quality.run_if(resource_changed::<FogQuality>));
 }
 
 /// Height of the atmosphere shell in metres (`Atmosphere::earth`: 6360 to
@@ -200,20 +200,16 @@ fn settings_for(quality: GraphicsQuality) -> (AtmosphereSettings, AtmosphereEnvi
     (settings, environment)
 }
 
-fn configure_camera(
-    add: On<Add<MainCamera>>,
-    quality: Res<GraphicsQuality>,
-    mut commands: Commands,
-) {
-    commands.entity(add.entity).insert(settings_for(*quality));
+fn configure_camera(add: On<Add<MainCamera>>, quality: Res<FogQuality>, mut commands: Commands) {
+    commands.entity(add.entity).insert(settings_for(quality.0));
 }
 
 fn apply_quality(
-    quality: Res<GraphicsQuality>,
+    quality: Res<FogQuality>,
     cameras: Query<Entity, With<MainCamera>>,
     mut commands: Commands,
 ) {
     for camera in &cameras {
-        commands.entity(camera).insert(settings_for(*quality));
+        commands.entity(camera).insert(settings_for(quality.0));
     }
 }

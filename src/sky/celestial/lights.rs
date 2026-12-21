@@ -12,7 +12,7 @@ use bevy::{
     prelude::*,
 };
 
-use crate::core::GraphicsQuality;
+use crate::core::ShadowQuality;
 
 /// Marks the sun and moon directional lights.
 #[derive(Component, Debug)]
@@ -29,7 +29,7 @@ pub const SHADOW_HANDOVER_ALTITUDE: f32 = -std::f32::consts::PI / 180.0;
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         Update,
-        apply_shadow_quality.run_if(resource_changed::<GraphicsQuality>),
+        apply_shadow_quality.run_if(resource_changed::<ShadowQuality>),
     );
 }
 
@@ -59,7 +59,7 @@ pub fn set_shadows(light: &mut Mut<DirectionalLight>, enabled: bool) {
 /// Applies the quality tier's shadow budget (also runs once at startup).
 fn apply_shadow_quality(
     mut commands: Commands,
-    quality: Res<GraphicsQuality>,
+    quality: Res<ShadowQuality>,
     lights: Query<Entity, With<CelestialLight>>,
 ) {
     let budget = quality.budget();

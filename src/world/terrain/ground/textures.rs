@@ -194,7 +194,7 @@ pub fn assign(material: &mut GroundMaterial, index: usize, textures: SetTextures
 
 /// Reloads every set when the quality tier changes.
 pub(super) fn select_textures(
-    quality: Res<GraphicsQuality>,
+    quality: Res<crate::core::TextureQuality>,
     asset_server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut fallbacks: ResMut<GroundFallbacks>,
@@ -202,7 +202,7 @@ pub(super) fn select_textures(
     mut materials: ResMut<Assets<GroundMaterial>>,
 ) {
     let sets: Vec<SetTextures> = (0..SETS.len())
-        .map(|index| load_set(index, *quality, &asset_server, &mut images, &mut fallbacks))
+        .map(|index| load_set(index, quality.0, &asset_server, &mut images, &mut fallbacks))
         .collect();
     let Some(mut material) = materials.get_mut(&handle.0) else {
         return;

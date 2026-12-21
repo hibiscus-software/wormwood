@@ -4,28 +4,29 @@
  * root directory of this project.
  */
 
-//! User settings, loaded once at startup from `assets/settings.ron`.
+//! User settings, loaded at startup from `assets/settings.ron` and written
+//! back when the settings menu applies a change.
+//!
+//! `video`, `graphics` and `controls` are what the settings menu shows; the
+//! other sections are development tuning, edited in the file only.
 
 use std::{fs, path::PathBuf};
 
 use bevy::{asset::io::file::FileAssetReader, prelude::*};
 use serde::{Deserialize, Serialize};
 
-use super::quality::GraphicsQuality;
+use super::quality::QualityLevels;
 
 /// Settings file, relative to the asset root.
 const SETTINGS_FILE: &str = "settings.ron";
 
 /// User-facing settings. Every field is optional in the file.
-#[derive(Resource, Clone, Debug, Serialize, Deserialize)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub quality: GraphicsQuality,
-    /// Radians of view rotation per pixel of mouse motion.
-    pub mouse_sensitivity: f32,
-    /// Vertical field of view in degrees.
-    pub fov_degrees: f32,
-    pub vsync: bool,
+    pub video: VideoSettings,
+    pub graphics: GraphicsSettings,
+    pub controls: ControlSettings,
     pub time: TimeSettings,
     pub sky: SkySettings,
     pub fog: FogSettings,
@@ -33,11 +34,124 @@ pub struct Settings {
     pub wind: WindSettings,
 }
 
+/// How the game window covers the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DisplayMode {
+    /// Exclusive fullscreen at the chosen resolution.
+    Fullscreen,
+    /// A window without decorations covering the monitor, at its resolution.
+    Borderless,
+    #[default]
+    Windowed,
+}
+
+/// Display and view (the menu's Video tab).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VideoSettings {
+    pub display_mode: DisplayMode,
+    /// Window size, or the fullscreen video mode, in physical pixels.
+    /// Borderless always uses the monitor's resolution.
+    pub resolution: UVec2,
+    pub vsync: bool,
+    /// Vertical field of view in degrees.
+    pub fov_degrees: f32,
+}
+
+impl Default for VideoSettings {
+    fn default() -> Self {
+        Self {
+            display_mode: DisplayMode::Windowed,
+            resolution: UVec2::new(1600, 900),
+            vsync: true,
+            fov_degrees: 75.0,
+        }
+    }
+}
+
+/// Rendering quality and image effects (the menu's Graphics tab).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GraphicsSettings {
+    /// Quality tier of each feature; all equal is a preset.
+    pub quality: QualityLevels,
+    /// Temporal anti-aliasing. Off falls back to SMAA, which leaves the
+    /// grass shimmering.
+    pub taa: bool,
+    pub bloom: bool,
+    pub film_grain: bool,
+    pub vignette: bool,
+    /// Share of the window's pixels the 3D view renders at (0.5 to 1.0),
+    /// scaled up to the window.
+    pub render_scale: f32,
+    /// Exposure offset in stops (-1 to 1).
+    pub brightness: f32,
+}
+
+impl Default for GraphicsSettings {
+    fn default() -> Self {
+        Self {
+            quality: QualityLevels::default(),
+            taa: true,
+            bloom: true,
+            film_grain: true,
+            vignette: true,
+            render_scale: 1.0,
+            brightness: 0.0,
+        }
+    }
+}
+
+/// The rebindable keys. Esc and the debug keys are fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeySettings {
+    pub forward: KeyCode,
+    pub back: KeyCode,
+    pub left: KeyCode,
+    pub right: KeyCode,
+    pub sprint: KeyCode,
+    pub jump: KeyCode,
+}
+
+impl Default for KeySettings {
+    fn default() -> Self {
+        Self {
+            forward: KeyCode::KeyW,
+            back: KeyCode::KeyS,
+            left: KeyCode::KeyA,
+            right: KeyCode::KeyD,
+            sprint: KeyCode::ShiftLeft,
+            jump: KeyCode::Space,
+        }
+    }
+}
+
+/// Keys and mouse (the menu's Controls tab).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ControlSettings {
+    pub keys: KeySettings,
+    /// Mouse look speed, 1.0 is the default rate.
+    pub mouse_sensitivity: f32,
+    pub invert_y: bool,
+}
+
+impl Default for ControlSettings {
+    fn default() -> Self {
+        Self {
+            keys: KeySettings::default(),
+            mouse_sensitivity: 1.0,
+            invert_y: false,
+        }
+    }
+}
+
 /// 15 October in a common year (2026).
 const DAY_OF_YEAR_15_OCTOBER: u32 = 288;
 
 /// Where and when the world is, and how fast time runs.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TimeSettings {
     /// Real hours per game day.
@@ -72,7 +186,7 @@ impl Default for TimeSettings {
 }
 
 /// Artistic controls for the sky. Physical defaults are 1.0.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SkySettings {
     /// Multiplier on the moon's direct light.
@@ -102,7 +216,7 @@ impl Default for SkySettings {
 
 /// Ground mist and haze (see `sky::fog`). Visibilities are meteorological
 /// (5% contrast) at the ground; the time of day blends between them.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FogSettings {
     pub enabled: bool,
@@ -134,8 +248,9 @@ impl Default for FogSettings {
 
 /// Colour grading and lens effects (see `render::grading`). The look is
 /// set in `docs/art-direction.md`: if an effect is noticeable as an
-/// effect, it is too strong.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// effect, it is too strong. The grain and vignette switches are in
+/// [`GraphicsSettings`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GradingSettings {
     /// Saturation before the tone curve (1 is unchanged).
@@ -146,11 +261,9 @@ pub struct GradingSettings {
     /// Contrast before the tone curve (1 is unchanged). Bevy pivots it at
     /// 0.5 in scene light, so below 1 it also lifts black.
     pub contrast: f32,
-    pub film_grain: bool,
     /// Standard deviation of the grain in display-encoded mid-grey (0.0 to
     /// 0.1).
     pub grain_strength: f32,
-    pub vignette: bool,
     /// Darkening in the corners (0 none, 1 black).
     pub vignette_strength: f32,
 }
@@ -161,16 +274,14 @@ impl Default for GradingSettings {
             saturation: 0.9,
             temperature: -0.005,
             contrast: 1.0,
-            film_grain: true,
             grain_strength: 0.006,
-            vignette: true,
             vignette_strength: 0.15,
         }
     }
 }
 
 /// The wind at the start (see `world::wind`); stage 04 weather takes over.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindSettings {
     /// Where the wind comes from, degrees clockwise from north (270 is a
@@ -191,22 +302,6 @@ impl Default for WindSettings {
             from_degrees: 290.0,
             speed: 3.0,
             gustiness: 0.5,
-        }
-    }
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            quality: GraphicsQuality::default(),
-            mouse_sensitivity: 0.0025,
-            fov_degrees: 75.0,
-            vsync: true,
-            time: TimeSettings::default(),
-            sky: SkySettings::default(),
-            fog: FogSettings::default(),
-            grading: GradingSettings::default(),
-            wind: WindSettings::default(),
         }
     }
 }
@@ -237,23 +332,60 @@ impl Settings {
             Err(_) => Self::default(),
         }
     }
+
+    /// Writes the settings file, every field included. A failure is logged;
+    /// the game keeps running with the settings in memory.
+    pub fn save(&self) {
+        let path = Self::path();
+        let text = match ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default()) {
+            Ok(text) => text,
+            Err(err) => {
+                warn!("could not write settings: {err}");
+                return;
+            }
+        };
+        match fs::write(&path, text) {
+            Ok(()) => info!("settings saved to {}", path.display()),
+            Err(err) => warn!("could not write {}: {err}", path.display()),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    use crate::core::GraphicsQuality;
+
     #[test]
     fn partial_file_keeps_defaults() {
-        let settings: Settings = ron::from_str("(quality: Ultra)").unwrap();
-        assert_eq!(settings.quality, GraphicsQuality::Ultra);
-        assert_eq!(settings.fov_degrees, Settings::default().fov_degrees);
+        let settings: Settings = ron::from_str("(graphics: (quality: (grass: Ultra)))").unwrap();
+        assert_eq!(settings.graphics.quality.grass, GraphicsQuality::Ultra);
+        assert_eq!(settings.graphics.quality.fog, GraphicsQuality::High);
+        assert_eq!(settings.video, VideoSettings::default());
     }
 
     #[test]
     fn example_file_parses() {
         let text = include_str!("../../assets/settings.example.ron");
         let settings: Settings = ron::from_str(text).unwrap();
-        assert_eq!(settings.quality, GraphicsQuality::High);
+        assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn saved_file_reads_back() {
+        let mut settings = Settings::default();
+        settings.controls.keys.jump = KeyCode::KeyF;
+        settings.video.display_mode = DisplayMode::Borderless;
+        settings.graphics.quality.shadows = GraphicsQuality::Low;
+        let text =
+            ron::ser::to_string_pretty(&settings, ron::ser::PrettyConfig::default()).unwrap();
+        assert_eq!(ron::from_str::<Settings>(&text).unwrap(), settings);
+    }
+
+    #[test]
+    fn old_top_level_fields_are_ignored() {
+        let settings: Settings = ron::from_str("(quality: Ultra, vsync: false)").unwrap();
+        assert_eq!(settings, Settings::default());
     }
 }

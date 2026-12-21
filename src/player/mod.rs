@@ -57,6 +57,10 @@ impl Plugin for PlayerPlugin {
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
+                Update,
+                camera::follow_fov.run_if(resource_changed::<Settings>),
+            )
+            .add_systems(
                 FixedUpdate,
                 controller::systems().run_if(in_state(AppState::InGame)),
             );
@@ -89,7 +93,7 @@ fn spawn_player(mut commands: Commands, heightmap: Res<Heightmap>, settings: Res
         Name::new("Main camera"),
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
-            fov: settings.fov_degrees.to_radians(),
+            fov: settings.video.fov_degrees.to_radians(),
             near: 0.05,
             ..default()
         }),

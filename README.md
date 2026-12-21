@@ -35,12 +35,16 @@ without them, using procedural stand-ins).
 
 ## Settings
 
-Copy `assets/settings.example.ron` to `assets/settings.ron` to override the
-graphics quality tier (Low, Medium, High, Ultra), mouse sensitivity, field of
-view, vsync, the world clock (day length, latitude, longitude, start date),
-sky multipliers (moonlight, stars, drawn sun and moon size), the fog (dawn
-and dusk mist, all-day haze, or off) and the colour grading (saturation,
-contrast, white balance, film grain and vignette, each with an off switch).
+The in-game settings menu (Esc, Settings) covers the video, graphics and
+control options and writes them to `assets/settings.ron`: display mode,
+resolution, vsync, field of view; the quality preset or the tier of each
+feature (textures, shadows, grass, fog and sky); TAA, bloom, film grain,
+vignette, render scale and brightness; key bindings, mouse sensitivity and
+invert Y. The same file also holds development tuning that is not in the
+menu: the world clock (day length, latitude, longitude, start date), sky
+multipliers (moonlight, stars, drawn sun and moon size), the fog (dawn and
+dusk mist, all-day haze, or off), the colour grading and the starting wind.
+`assets/settings.example.ron` lists every field with its default.
 The world starts at 09:00 on 15 October in Polesia (51° N); a game day lasts
 8 real hours by default.
 

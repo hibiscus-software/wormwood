@@ -7,7 +7,7 @@ should read as game UI at a glance and then get out of the way.
 ![Pause menu](img/pause_menu_detail.png)
 
 Applies to every menu, HUD element and inventory screen. The pause menu
-(`src/ui/menus/pause.rs`) and settings screen (`src/ui/menus/settings.rs`) are
+(`src/ui/menus/pause.rs`) and settings screen (`src/ui/menus/settings/`) are
 the reference implementations.
 
 ![Settings](img/settings_menu_detail.png)
@@ -69,6 +69,8 @@ in `assets/ui/fonts/`.
 | Panel tab title | SemiBold | 13 | `BONE` |
 | Button label | SemiBold | 14 | `BONE` |
 | Action button / tab label | SemiBold | 13 | `BONE` / `STEEL` |
+| Option label / value | SemiBold | 13 | `BONE` (value disabled: `GUNMETAL_500`) |
+| Section caption | Regular | 11 | `STEEL` |
 | Hint / body | Regular | 11 | `STEEL` |
 | Keycap | SemiBold | 10 | `STEEL` |
 
@@ -156,8 +158,24 @@ them.
 
 The selected tab is always one step lighter than the title bar above it.
 
-**Action footer** — 44 tall, hairline above. Navigation (Back) sits left;
+**Action footer** — 44 tall, hairline above. Navigation (Back) sits left,
+followed by Defaults (resets the showing tab, pending until Apply);
 decisions sit right, ordered Cancel then the primary action, 6 px apart.
+Cancel and Apply are disabled while nothing is pending.
+
+**Option page** (`widgets/selector.rs`) — two equal columns 24 apart, each a
+section caption over 32-tall option rows 6 apart. A row is the label on the
+left and a 200-wide control on the right.
+
+**Selector** — `‹ value ›`: two 32 × 32 icon buttons (the chevron, flipped
+for back) either side of a value box (control fill, hairline, centred
+value). Arrows use the button states; the chevron is tinted like a label.
+Enumerations wrap, numbers stop at their ends. An option that does not
+apply disables its arrows and greys its value.
+
+**Key binding** — a 200-wide value button showing the key. Clicking it arms
+it: it holds the pressed look (`Armed`, amber) and reads `PRESS A KEY`
+until a key arrives; Esc cancels.
 
 **Key hint** — 16 px tall keycap with a `GUNMETAL_500` hairline, then the
 action in `STEEL`.
@@ -193,13 +211,15 @@ in `UiAssets`.
 src/ui/
   mod.rs            GameUiPlugin, canvas scaling
   theme.rs          palette, metrics, UiAssets
-  widgets/          layers.rs, panel.rs, button.rs, tabs.rs
-  menus/            pause.rs, settings.rs
+  widgets/          layers.rs, panel.rs, button.rs, tabs.rs, selector.rs
+  menus/            pause.rs, settings/ (mod.rs, options.rs, keys.rs)
 ```
 
 Built against Bevy 0.20. `app::PauseState` (a sub-state of `InGame`) pauses
 `Time<Virtual>`, the world clock and player input; its sub-state
 `PauseScreen::{Main, Settings}` picks the panel. Esc pauses, steps back from
-Settings, then resumes. Exit to Desktop quits. Messages for the game to
-handle: `SettingsAction::{Cancel, Apply}`.
-Settings options go into the entity tagged `SettingsPage(tab)`.
+Settings, then resumes. Exit to Desktop quits. The settings screen edits
+`PendingSettings`; `SettingsAction::{Apply, Cancel, Defaults}` commit it to
+`core::Settings` (and `settings.ron`), discard it, or reset the showing tab.
+Systems follow `Settings` from there. Add an option as a `Choice` in
+`menus/settings/options.rs` (label, value, step) and list it in `fill_page`.

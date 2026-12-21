@@ -19,7 +19,7 @@ use super::celestial::{
     background::{FLAG_STAR_TEXTURE, SkyMaterial, SkyMaterialHandle},
     textures::{load_tier, on_disk, tier_name},
 };
-use crate::core::GraphicsQuality;
+use crate::core::TextureQuality;
 
 const MAP_PREFIX: &str = "textures/sky/stars";
 /// Written by the bake: the map's storage scale (radiance × 100).
@@ -41,19 +41,19 @@ const SLOPE_TOLERANCE: f64 = 0.1;
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         Update,
-        select_map.run_if(resource_changed::<GraphicsQuality>),
+        select_map.run_if(resource_changed::<TextureQuality>),
     );
 }
 
 /// Picks the tier's star map if it and its calibration exist; otherwise the
 /// shader draws procedural stars.
 fn select_map(
-    quality: Res<GraphicsQuality>,
+    quality: Res<TextureQuality>,
     asset_server: Res<AssetServer>,
     sky: Res<SkyMaterialHandle>,
     mut materials: ResMut<Assets<SkyMaterial>>,
 ) {
-    let map = load_tier(&asset_server, MAP_PREFIX, tier_name(*quality), false)
+    let map = load_tier(&asset_server, MAP_PREFIX, tier_name(quality.0), false)
         .and_then(|handle| read_calibration().map(|scale| (handle, scale)));
     let Some(mut material) = materials.get_mut(&sky.0) else {
         return;

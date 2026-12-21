@@ -10,6 +10,7 @@
 pub mod button;
 pub mod layers;
 pub mod panel;
+pub mod selector;
 pub mod tabs;
 
 use bevy::prelude::*;

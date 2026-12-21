@@ -12,6 +12,8 @@ mod cursor;
 
 use bevy::{input::InputSystems, prelude::*};
 
+use crate::core::Settings;
+
 pub use actions::{Actions, KeyBindings};
 pub use cursor::CursorGrab;
 
@@ -28,7 +30,11 @@ impl Plugin for ActionInputPlugin {
             .init_resource::<CursorGrab>()
             .add_systems(
                 PreUpdate,
-                (cursor::update_cursor_grab, actions::collect_actions)
+                (
+                    actions::follow_settings.run_if(resource_changed::<Settings>),
+                    cursor::update_cursor_grab,
+                    actions::collect_actions,
+                )
                     .chain()
                     .in_set(InputActionSystems)
                     .after(InputSystems),
