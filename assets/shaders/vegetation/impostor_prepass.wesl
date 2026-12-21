@@ -23,6 +23,8 @@ struct VertexOutput {
     @location(2) @interpolate(flat) views: vec3<f32>,
     @if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
     @location(3) unclipped_depth: f32,
+    @if(MOTION_VECTOR_PREPASS)
+    @location(5) previous_world_position: vec4<f32>,
     @if(VISIBILITY_RANGE_DITHER)
     @location(4) @interpolate(flat) visibility_range_dither: i32,
 }
@@ -35,6 +37,9 @@ fn vertex(in: Vertex) -> VertexOutput {
     out.position = position_world_to_clip(c.world);
     out.uv = in.uv;
     out.views = c.views;
+
+    @if(MOTION_VECTOR_PREPASS)
+    out.previous_world_position = vec4<f32>(c.previous, 1.0);
 
     @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
         out.unclipped_depth = out.position.z;
@@ -73,9 +78,8 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
 @if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
     out.frag_depth = in.unclipped_depth;
 
-    // The plant stands still; only the camera moves.
 @if(MOTION_VECTOR_PREPASS)
-    out.motion_vector = pbr_prepass_functions::calculate_motion_vector(in.world_position, in.world_position);
+    out.motion_vector = pbr_prepass_functions::calculate_motion_vector(in.world_position, in.previous_world_position);
 
     return out;
 }

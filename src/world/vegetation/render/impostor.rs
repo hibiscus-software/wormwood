@@ -23,8 +23,11 @@ use bevy::{
     pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin},
     platform::collections::HashMap,
     prelude::*,
-    render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    render::{
+        render_resource::{
+            AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        },
+        storage::ShaderBuffer,
     },
     shader::ShaderRef,
 };
@@ -34,6 +37,7 @@ use crate::core::{
     GraphicsQuality,
     tiered_textures::{load_tier, on_disk, tier_name},
 };
+use crate::world::vegetation::wind::PlantFrame;
 
 const SHADER: &str = "shaders/vegetation/impostor.wesl";
 const PREPASS_SHADER: &str = "shaders/vegetation/impostor_prepass.wesl";
@@ -111,6 +115,12 @@ pub struct ImpostorMaterial {
     pub normal: Handle<Image>,
     #[texture(4)]
     pub pack: Handle<Image>,
+    /// The wind and the water, and the gust texture, as on the meshes.
+    #[storage(5, read_only)]
+    pub frame: Handle<ShaderBuffer>,
+    #[texture(6)]
+    #[sampler(7)]
+    pub gusts: Handle<Image>,
 }
 
 impl Material for ImpostorMaterial {
@@ -209,6 +219,7 @@ pub fn material(
     extent: Extent,
     colours: ImpostorColours,
     quality: GraphicsQuality,
+    frame: &PlantFrame,
     asset_server: &AssetServer,
 ) -> Result<ImpostorMaterial, String> {
     let tier = tier_name(quality);
@@ -227,6 +238,8 @@ pub fn material(
         albedo: get("albedo", true)?,
         normal: get("normal", false)?,
         pack: get("pack", false)?,
+        frame: frame.buffer.clone(),
+        gusts: frame.gusts.clone(),
     })
 }
 

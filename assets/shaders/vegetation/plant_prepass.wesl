@@ -4,13 +4,55 @@
  * root directory of this project.
  */
 
-// Plants, prepass and shadows: Bevy's default prepass fragment, with the
-// leaves cut to the same outline as in the main pass.
+// Plants, prepass and shadows: the same vertices as the main pass, moved by
+// the same wind (and by last frame's, for the motion vectors), with the
+// leaves cut to the same outline.
 
-import bevy_pbr::prepass::io::{VertexOutput, FragmentOutput};
+import bevy_pbr::prepass::io::FragmentOutput;
+import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::pbr_functions;
 import bevy_pbr::render::pbr_prepass_functions;
-import super::plant::{plant, pack_map, plant_sampler, leaf_opacity};
+import bevy_pbr::render::view_transformations::position_world_to_clip;
+import super::plant::{plant, pack_map, plant_sampler, leaf_opacity, Vertex, place};
+import super::wind::plant_motion;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @if(MOTION_VECTOR_PREPASS)
+    @location(3) previous_world_position: vec4<f32>,
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
+    @location(4) unclipped_depth: f32,
+    @if(VISIBILITY_RANGE_DITHER)
+    @location(5) @interpolate(flat) visibility_range_dither: i32,
+}
+
+@vertex
+fn vertex(in: Vertex) -> VertexOutput {
+    let p = place(in);
+    let world = p.rest + plant_motion(p.wind, false);
+    var out: VertexOutput;
+    out.world_position = vec4<f32>(world, 1.0);
+    out.position = position_world_to_clip(world);
+    out.world_normal = p.wind.normal;
+    out.uv = in.uv;
+
+    @if(MOTION_VECTOR_PREPASS)
+    out.previous_world_position = vec4<f32>(p.rest + plant_motion(p.wind, true), 1.0);
+
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
+        out.unclipped_depth = out.position.z;
+        out.position.z = min(out.position.z, 1.0);
+    }
+
+    @if(VISIBILITY_RANGE_DITHER)
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(
+        in.instance_index, p.origin);
+
+    return out;
+}
 
 @if(MAY_DISCARD)
 fn cut(in: VertexOutput) {

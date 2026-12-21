@@ -28,6 +28,8 @@ import bevy_pbr::render::pbr_types;
 import bevy_pbr::render::pbr_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 
+import super::wind::{plant_wind, trunk_sway};
+
 struct ImpostorParams {
     // rgb: linear multiplier on the albedo of leaves. w: the share of
     // light that passes through a leaf.
@@ -78,6 +80,8 @@ struct VertexOutput {
 
 struct Card {
     world: vec3<f32>,
+    // The same corner last frame: only the wind has moved it.
+    previous: vec3<f32>,
     views: vec3<f32>,
     axis: vec2<f32>,
     origin: vec4<f32>,
@@ -115,8 +119,13 @@ fn card(instance_index: u32, corner: vec3<f32>) -> Card {
     out.axis = axis_x.xz;
     out.origin = world_from_local[3];
     let height = mix(impostor.extent.y, impostor.extent.z, corner.y);
-    out.world = origin + right * (corner.x * impostor.extent.x * scale)
+    let rest = origin + right * (corner.x * impostor.extent.x * scale)
         + vec3<f32>(0.0, height * scale, 0.0);
+    // The trunk's sway, as on the meshes: the card leans with the wind.
+    let tall = max(impostor.extent.z * scale, 0.3);
+    let share = height / max(impostor.extent.z, 1e-3);
+    out.world = rest + trunk_sway(plant_wind(origin, tall, false), tall, share);
+    out.previous = rest + trunk_sway(plant_wind(origin, tall, true), tall, share);
     return out;
 }
 

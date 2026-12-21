@@ -23,12 +23,16 @@
 //   the cards a little apart in brightness.
 // - Levels of detail hand over through Bevy's visibility ranges: a dither
 //   pattern, applied here and in the prepass.
+// - The wind moves every vertex (`wind.wesl`), in the main pass, the
+//   depth pass and the shadow passes alike.
 // - Normal maps are OpenGL (green up the image). The tangent frame comes
 //   from the screen-space derivatives of position and UV, so it is right
 //   on any mesh and on both sides of a card.
 
-import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_bindings::mesh;
+import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::view_transformations::position_world_to_clip;
+import super::wind::{WindVertex, plant_motion};
 import bevy_pbr::render::pbr_types;
 import bevy_pbr::render::pbr_functions;
 
@@ -58,6 +62,77 @@ const LEAF_THICKNESS: f32 = 0.001;
 const CROWN_FLOOR: f32 = 0.18;
 // How far apart in brightness the leaf cards of a crown lie.
 const CARD_VARIATION: f32 = 0.24;
+
+// A vertex as `tools/gen_trees` writes it (`world::vegetation::render`,
+// `attributes`).
+struct Vertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    // r: sky seen through the crown. g: a random number per leaf card.
+    @location(3) color: vec4<f32>,
+    // Height share, place along the limb, flutter weight, limb phase.
+    @location(4) wind: vec4<f32>,
+    // Where the limb leaves the trunk, and its stiffness.
+    @location(5) pivot: vec4<f32>,
+    // The leaf's base, and its rank (-1 on wood).
+    @location(6) leaf: vec4<f32>,
+}
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    // x: sky seen through the crown. y: the leaf card's random number.
+    @location(3) shade: vec2<f32>,
+    @location(4) @interpolate(flat) instance_index: u32,
+    @if(VISIBILITY_RANGE_DITHER)
+    @location(5) @interpolate(flat) visibility_range_dither: i32,
+}
+
+// A vertex in the world: where it rests, what the wind needs to move it,
+// and the plant's foot.
+struct Placed {
+    rest: vec3<f32>,
+    wind: WindVertex,
+    origin: vec4<f32>,
+}
+
+fn place(in: Vertex) -> Placed {
+    let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
+    var out: Placed;
+    out.rest = (world_from_local * vec4<f32>(in.position, 1.0)).xyz;
+    out.origin = world_from_local[3];
+    out.wind.position = out.rest;
+    out.wind.normal = mesh_functions::mesh_normal_local_to_world(in.normal, in.instance_index);
+    out.wind.root = world_from_local[3].xyz;
+    out.wind.scale = length(world_from_local[1].xyz);
+    out.wind.local_height = in.position.y;
+    out.wind.wind = in.wind;
+    out.wind.pivot = (world_from_local * vec4<f32>(in.pivot.xyz, 1.0)).xyz;
+    out.wind.stiffness = in.pivot.w;
+    out.wind.leaf = in.leaf;
+    return out;
+}
+
+@vertex
+fn vertex(in: Vertex) -> VertexOutput {
+    let p = place(in);
+    let world = p.rest + plant_motion(p.wind, false);
+    var out: VertexOutput;
+    out.world_position = vec4<f32>(world, 1.0);
+    out.position = position_world_to_clip(world);
+    out.world_normal = p.wind.normal;
+    out.uv = in.uv;
+    out.shade = in.color.rg;
+    out.instance_index = in.instance_index;
+    @if(VISIBILITY_RANGE_DITHER)
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(
+        in.instance_index, p.origin);
+    return out;
+}
 
 // A leaf texel's opacity, corrected for the mip it is read at. Call where
 // derivatives are defined (before any discard).
@@ -106,12 +181,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // B runs down the image; the map's green runs up it.
     var N = normalize(T * (scale * nt.x) - B * (scale * nt.y) + face * nz);
 
-    var sky = 1.0;
-    var card = 0.5;
-@if(VERTEX_COLORS) {
-    sky = in.color.r;
-    card = in.color.g;
-}
+    let sky = in.shade.x;
+    let card = in.shade.y;
 
     var albedo = texel * plant.colour.rgb;
     var roughness = 1.0;

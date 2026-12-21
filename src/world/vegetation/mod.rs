@@ -9,12 +9,13 @@
 //! The plants are grown offline by `tools/gen_trees` into
 //! `assets/models/vegetation/` (see `docs/decisions/0017-vegetation.md`).
 //! The game dresses them in their bark and leaf scans (`render`), draws
-//! them at three levels of detail and stands them over the land from a
-//! seed (`placement`).
+//! them at three levels of detail, stands them over the land from a seed
+//! (`placement`) and moves them in the wind (`wind`).
 
 pub mod placement;
 pub mod render;
 pub mod species;
+mod wind;
 
 use bevy::{gltf::GltfPlugin, prelude::*};
 
@@ -25,6 +26,7 @@ impl Plugin for VegetationPlugin {
         app.insert_resource(species::load())
             .insert_resource(species::load_surfaces());
         render::build(app);
+        wind::build(app);
         app.add_plugins(placement::PlacementPlugin);
     }
 }

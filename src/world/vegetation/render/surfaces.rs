@@ -18,6 +18,7 @@ use bevy::{
 };
 
 use super::material::{LEAF_CUTOFF, PlantMaterial, PlantParams};
+use crate::world::vegetation::wind::PlantFrame;
 use crate::{
     core::{
         GraphicsQuality,
@@ -44,6 +45,7 @@ pub struct SurfaceAssets<'a> {
     pub asset_server: &'a AssetServer,
     pub images: &'a mut Assets<Image>,
     pub materials: &'a mut Assets<PlantMaterial>,
+    pub frame: &'a PlantFrame,
 }
 
 fn sampler(address: ImageAddressMode) -> ImageSamplerDescriptor {
@@ -153,6 +155,8 @@ impl PlantSurfaces {
             albedo,
             normal,
             pack,
+            frame: assets.frame.buffer.clone(),
+            gusts: assets.frame.gusts.clone(),
             leaf: false,
         });
         self.bark.insert(name.to_owned(), handle.clone());
@@ -193,6 +197,8 @@ impl PlantSurfaces {
             albedo,
             normal,
             pack,
+            frame: assets.frame.buffer.clone(),
+            gusts: assets.frame.gusts.clone(),
             leaf: true,
         });
         self.leaf.insert(name.to_owned(), handle.clone());

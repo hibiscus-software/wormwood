@@ -12,11 +12,16 @@ use bevy::{
     mesh::MeshVertexBufferLayoutRef,
     pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin},
     prelude::*,
-    render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    render::{
+        render_resource::{
+            AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        },
+        storage::ShaderBuffer,
     },
     shader::ShaderRef,
 };
+
+use super::attributes::{ATTRIBUTE_LEAF, ATTRIBUTE_PIVOT, ATTRIBUTE_WIND};
 
 const SHADER: &str = "shaders/vegetation/plant.wesl";
 const PREPASS_SHADER: &str = "shaders/vegetation/plant_prepass.wesl";
@@ -50,6 +55,13 @@ pub struct PlantMaterial {
     pub normal: Handle<Image>,
     #[texture(4)]
     pub pack: Handle<Image>,
+    /// The wind and the water, rewritten every frame, and the gust
+    /// texture (`world::vegetation::wind`).
+    #[storage(5, read_only)]
+    pub frame: Handle<ShaderBuffer>,
+    #[texture(6)]
+    #[sampler(7)]
+    pub gusts: Handle<Image>,
     /// Leaves are cut out of their cards and seen from both sides.
     pub leaf: bool,
 }
@@ -69,8 +81,16 @@ impl From<&PlantMaterial> for PlantKey {
 }
 
 impl Material for PlantMaterial {
+    fn vertex_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
+    }
+
+    fn prepass_vertex_shader() -> ShaderRef {
+        PREPASS_SHADER.into()
     }
 
     fn prepass_fragment_shader() -> ShaderRef {
@@ -88,9 +108,20 @@ impl Material for PlantMaterial {
     fn specialize(
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
+        layout: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        // The same attributes in every pass (`Vertex` in `plant.wesl`):
+        // the wind moves the plant in the shadow and depth passes too.
+        descriptor.vertex.buffers = vec![layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+            Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
+            ATTRIBUTE_WIND.at_shader_location(4),
+            ATTRIBUTE_PIVOT.at_shader_location(5),
+            ATTRIBUTE_LEAF.at_shader_location(6),
+        ])?];
         if key.bind_group_data.leaf {
             descriptor.primitive.cull_mode = None;
             // Light through the leaves (Bevy's second diffuse lobe).

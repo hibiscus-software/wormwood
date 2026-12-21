@@ -354,6 +354,33 @@ Cost so far (Ultra, 1600x900, looking at the forest from the spawn point):
 39 FPS, 25.9 ms a frame with the GPU at 12.8 ms, so the frame is bound by
 the CPU: 6,403 plants are about 33,000 entities. Step 9 deals with that.
 
+## Wind (`world::vegetation::wind`, `shaders/vegetation/wind.wesl`)
+
+Plants move in the vertex shader, from the one wind field of stage 05
+(`world::wind`): the gust texture is read at the plant's foot with the same
+offset the grass and the sound use, so a gust front crosses the field, then
+the trees in it. The speed is raised with the crown's height (a log
+profile; the field is given at 2 m).
+
+Three motions with their own onsets, so a rising wind shows first in the
+leaves, then in the branches, then in the crowns:
+
+| Motion | Driven by | Onset |
+| --- | --- | --- |
+| Flutter of leaves and thin twigs | flutter weight per vertex, phase per leaf | 0.3 m/s; a slow sway that gives way to a fast tremble from 2.5 m/s |
+| Limbs swinging about their pivots | angle grows with speed squared, less for stiff limbs, own frequency and phase per limb | visible from about 4 m/s |
+| Trunk lean and sway | tip deflection 0.00025 v^2 of the height, levelling off at 10 % | visible from about 8 m/s; reeds and weeds bend up to 16 times as far |
+
+Frequencies are fixed per plant and per limb (from hashes) and the
+amplitudes are what change with the speed, so no phase ever jumps when the
+wind changes. The prepass runs the same motion with last frame's wind for
+the motion vectors (TAA), and the shadow passes move with the main pass.
+Impostors lean and sway with the trunk term only, from the same function,
+so a tree does not straighten up when it hands over to its card.
+
+The wind and the water on the surfaces reach the shaders in one 64-byte
+storage buffer shared by every plant material and rewritten each frame.
+
 ## Cody's answers (2026-12-21)
 
 "If there's any CC0 scans or anything else we can use and recolor or

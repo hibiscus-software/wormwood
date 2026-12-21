@@ -32,7 +32,10 @@ use super::{
 };
 use crate::{
     core::{GrassQuality, TextureQuality, tiered_textures::on_disk},
-    world::vegetation::species::{SpeciesTable, SurfaceSets},
+    world::vegetation::{
+        species::{SpeciesTable, SurfaceSets},
+        wind::PlantFrame,
+    },
 };
 
 /// Share of a level's range over which it hands over to the next.
@@ -64,6 +67,7 @@ pub struct PlantSpawner<'w> {
     /// Vegetation follows the grass tier until it has one of its own.
     detail: Res<'w, GrassQuality>,
     asset_server: Res<'w, AssetServer>,
+    frame: Res<'w, PlantFrame>,
     surfaces: ResMut<'w, PlantSurfaces>,
     cache: ResMut<'w, ImpostorCache>,
     images: ResMut<'w, Assets<Image>>,
@@ -129,6 +133,7 @@ impl PlantSpawner<'_> {
             asset_server: &self.asset_server,
             images: &mut self.images,
             materials: &mut self.materials,
+            frame: &self.frame,
         };
         let bark = self.surfaces.bark(&kind.bark, &mut assets);
         let leaves = self.surfaces.leaf(&kind.leaf, &mut assets);
@@ -152,6 +157,7 @@ impl PlantSpawner<'_> {
                 extent,
                 colours,
                 self.texture_quality.0,
+                &self.frame,
                 &self.asset_server,
             );
             let handle = match made {
