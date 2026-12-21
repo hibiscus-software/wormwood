@@ -5,8 +5,8 @@
  */
 
 // What every rain pass binds at group 1 (`weather::precipitation::rain`):
-// the frame's values, the gust field, the top-down cover depth and the sky
-// light constants.
+// the frame's values, the gust field, the top-down cover depth, the sky
+// light constants and the terrain's heights.
 
 import super::super::wind::field::WindField;
 
@@ -33,8 +33,12 @@ struct RainFrame {
     light: vec4<f32>,
     // xyz: direction to the sun.
     sun: vec4<f32>,
-    // Streaks drawn in each box.
+    // The terrain heights: xy the world XZ of the first sample, z the
+    // metres between samples, w the samples per side.
+    ground: vec4<f32>,
+    // Streaks drawn in each box, and splashes drawn.
     count: u32,
+    splash_count: u32,
 }
 
 @group(1) @binding(0) var<uniform> rain: RainFrame;
@@ -42,6 +46,7 @@ struct RainFrame {
 @group(1) @binding(2) var gust_sampler: sampler;
 @group(1) @binding(3) var cover_depth: texture_depth_2d;
 @group(1) @binding(4) var sky_constants: texture_2d<f32>;
+@group(1) @binding(5) var heightfield: texture_2d<f32>;
 
 // A height no rain is below.
 const NO_COVER: f32 = -1.0e9;
@@ -64,6 +69,19 @@ fn cover_height(xz: vec2<f32>) -> f32 {
         return NO_COVER;
     }
     return rain.cover.w - (1.0 - depth) * rain.light.x;
+}
+
+// Height of the terrain at a point (bilinear between its samples).
+fn ground_height(xz: vec2<f32>) -> f32 {
+    let last = rain.ground.w - 1.0;
+    let g = clamp((xz - rain.ground.xy) / rain.ground.z, vec2<f32>(0.0), vec2<f32>(last));
+    let cell = min(vec2<u32>(floor(g)), vec2<u32>(u32(last) - 1u));
+    let f = g - vec2<f32>(cell);
+    let h00 = textureLoad(heightfield, cell, 0).r;
+    let h01 = textureLoad(heightfield, cell + vec2<u32>(1u, 0u), 0).r;
+    let h10 = textureLoad(heightfield, cell + vec2<u32>(0u, 1u), 0).r;
+    let h11 = textureLoad(heightfield, cell + vec2<u32>(1u, 1u), 0).r;
+    return mix(mix(h00, h01, f.x), mix(h10, h11, f.x), f.y);
 }
 
 fn sky_constant(texel: u32) -> vec3<f32> {

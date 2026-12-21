@@ -29,19 +29,13 @@
 // - Streaks below the cover depth (under a roof or a crown) are not drawn,
 //   and the scene's depth hides those behind things.
 
-import bevy_pbr::render::mesh_view_bindings::{view, lights};
+import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 import super::super::grass::hash::{pcg3d, unit};
 import super::super::wind::field::{gust_noise, gust_speed};
-import super::super::sky::ambient_types::{
-    MAX_LIGHTS, TEXEL_SKY_MEAN, TEXEL_GROUND_IRRADIANCE, TEXEL_LIGHT_AT_EYE, TEXEL_SHADOW_MEAN,
-};
-import super::rain_frame::{
-    rain, gusts, gust_sampler, sky_constants, cover_height, sky_constant,
-};
+import super::rain_frame::{rain, gusts, gust_sampler, cover_height};
+import super::rain_light::drop_radiance;
 
-const PI: f32 = 3.14159265358979;
-const FRAC_1_4PI: f32 = 0.0795774715459477;
 // Narrowest a streak is drawn, pixels.
 const MIN_PIXELS: f32 = 1.0;
 // How much wider than the drop its blurred trace is.
@@ -50,14 +44,6 @@ const TRACE_WIDTH: f32 = 1.3;
 const NEAR_FADE: vec2<f32> = vec2<f32>(0.25, 1.0);
 // Opacity of the closest streaks against that of far ones.
 const NEAR_OPACITY: f32 = 0.45;
-// What a drop passes on of the light behind it, and how much of that is
-// sky (the rest is the ground seen through its lower half).
-const DROP_TRANSMISSION: f32 = 0.85;
-const SKY_SHARE: f32 = 0.8;
-// Forward scattering of direct light by drops (Henyey-Greenstein), capped
-// so a streak across the sun's disc does not flare.
-const DROP_ANISOTROPY: f32 = 0.8;
-const PHASE_CAP: f32 = 1.5;
 
 struct StreakOutput {
     @builtin(position) position: vec4<f32>,
@@ -167,34 +153,6 @@ fn vertex(
     out.to_eye = to_eye;
     out.half_widths = 0.5 * vec2<f32>(quad_width, width) / pixel;
     return out;
-}
-
-fn henyey_greenstein(cos_theta: f32, g: f32) -> f32 {
-    let denom = 1.0 + g * g - 2.0 * g * cos_theta;
-    return FRAC_1_4PI * (1.0 - g * g) / (denom * sqrt(denom));
-}
-
-// Radiance of a drop seen along `to_eye`.
-fn drop_radiance(to_eye: vec3<f32>) -> vec3<f32> {
-    let sky = sky_constant(TEXEL_SKY_MEAN);
-    let ground = rain.light.y * sky_constant(TEXEL_GROUND_IRRADIANCE) / PI;
-    var radiance = DROP_TRANSMISSION * mix(ground, sky, SKY_SHARE) + vec3<f32>(rain.light.z);
-
-    let towards_eye = normalize(to_eye);
-    let cloud_shadow = textureLoad(sky_constants, vec2(TEXEL_SHADOW_MEAN, 0u), 0).rg;
-    let count = min(lights.n_directional_lights, MAX_LIGHTS);
-    for (var i = 0u; i < count; i++) {
-        let arriving = sky_constant(TEXEL_LIGHT_AT_EYE + i);
-        if (all(arriving <= vec3<f32>(0.0))) {
-            continue;
-        }
-        let to_light = lights.directional_lights[i].direction_to_light.xyz;
-        // The clouds' mean transmittance towards the sun (x) or the moon (y).
-        let through = select(cloud_shadow.y, cloud_shadow.x, dot(to_light, rain.sun.xyz) > 0.9999);
-        let phase = min(henyey_greenstein(dot(-to_light, towards_eye), DROP_ANISOTROPY), PHASE_CAP);
-        radiance += arriving * (through * phase);
-    }
-    return radiance;
 }
 
 @fragment

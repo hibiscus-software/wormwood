@@ -59,6 +59,8 @@ pub struct QualityBudget {
     /// roofs and trees. See `weather::precipitation`.
     pub rain_streaks: u32,
     pub rain_cover_size: u32,
+    /// Most rain splashes on the ground around the camera.
+    pub rain_splashes: u32,
 }
 
 impl GraphicsQuality {
@@ -80,6 +82,7 @@ impl GraphicsQuality {
                 fog_ambient_steps: 4,
                 rain_streaks: 30_000,
                 rain_cover_size: 128,
+                rain_splashes: 1_500,
             },
             Self::Medium => QualityBudget {
                 max_texture_size: 2048,
@@ -95,6 +98,7 @@ impl GraphicsQuality {
                 fog_ambient_steps: 6,
                 rain_streaks: 60_000,
                 rain_cover_size: 256,
+                rain_splashes: 3_000,
             },
             Self::High => QualityBudget {
                 max_texture_size: 4096,
@@ -110,6 +114,7 @@ impl GraphicsQuality {
                 fog_ambient_steps: 8,
                 rain_streaks: 120_000,
                 rain_cover_size: 512,
+                rain_splashes: 6_000,
             },
             Self::Ultra => QualityBudget {
                 max_texture_size: u32::MAX,
@@ -125,6 +130,7 @@ impl GraphicsQuality {
                 fog_ambient_steps: 8,
                 rain_streaks: 200_000,
                 rain_cover_size: 1024,
+                rain_splashes: 12_000,
             },
         }
     }

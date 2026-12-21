@@ -4,7 +4,8 @@
  * root directory of this project.
  */
 
-//! Rain as it is seen: streaks in a volume around the camera.
+//! Rain as it is seen: streaks in a volume around the camera, and the
+//! splashes where it lands.
 //!
 //! The streaks are built in the vertex shader from the instance index
 //! (`shaders/weather/rain.wesl`), so there is no particle state to simulate
@@ -12,6 +13,10 @@
 //! rain has fallen and drifted with the wind since the start. The travel is
 //! integrated every frame from the fall speed and the wind, so a change of
 //! intensity or wind never makes the rain jump.
+//!
+//! Splashes are built the same way (`shaders/weather/splash.wesl`): each
+//! instance lives over and over at a new place on the terrain
+//! ([`RainGround`]) or on what covers it.
 //!
 //! [`RainFrame`] is everything the shaders read, rebuilt each frame from the
 //! [`Rain`] model, the wind field, the camera and the cover depth
@@ -37,7 +42,11 @@ use crate::{
     core::{Settings, WeatherQuality},
     render::MainCamera,
     sky::{FogState, GROUND_ALBEDO, NIGHT_FLOOR_LUX, SkyState},
-    world::wind::{Wind, WindSystems, WindUniform},
+    world::{
+        grass::generation::GrassField,
+        terrain::Heightmap,
+        wind::{Wind, WindSystems, WindUniform},
+    },
 };
 
 /// The box of streaks that pass close by: its size (metres) and how far
@@ -85,8 +94,26 @@ pub struct RainFrame {
     pub light: Vec4,
     /// xyz: direction to the sun.
     pub sun: Vec4,
+    /// The terrain heights: xy the world XZ of the first sample, z the
+    /// metres between samples, w the samples per side.
+    pub ground: Vec4,
     /// Streaks drawn in each box.
     pub count: u32,
+    /// Splashes drawn.
+    pub splash_count: u32,
+}
+
+/// The terrain's heights for the splashes: the `R32Float` heightfield and
+/// where its samples are.
+#[derive(Resource, Clone, Debug, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
+pub struct RainGround {
+    pub heightfield: Handle<Image>,
+    /// World XZ of the first sample.
+    pub origin: Vec2,
+    /// Metres between samples, and samples per side.
+    pub spacing: f32,
+    pub side: u32,
 }
 
 /// Marks the views the rain is drawn in.
@@ -98,7 +125,13 @@ pub(super) fn build(app: &mut App) {
     app.init_resource::<RainTravel>()
         .init_resource::<RainFrame>()
         .add_observer(add_view)
-        .add_systems(Update, advance_travel.after(WindSystems))
+        .add_systems(
+            Update,
+            (
+                advance_travel.after(WindSystems),
+                find_ground.run_if(not(resource_exists::<RainGround>)),
+            ),
+        )
         .add_systems(
             PostUpdate,
             update_frame
@@ -111,6 +144,23 @@ pub(super) fn build(app: &mut App) {
 
 fn add_view(add: On<Add<MainCamera>>, mut commands: Commands) {
     commands.entity(add.entity).insert(RainView);
+}
+
+/// Takes the terrain's heights from the grass, which keeps them on the GPU.
+fn find_ground(
+    mut commands: Commands,
+    field: Option<Res<GrassField>>,
+    heightmap: Option<Res<Heightmap>>,
+) {
+    let (Some(field), Some(heightmap)) = (field, heightmap) else {
+        return;
+    };
+    commands.insert_resource(RainGround {
+        heightfield: field.heightfield.clone(),
+        origin: heightmap.origin(),
+        spacing: field.heightfield_spacing,
+        side: field.heightfield_side,
+    });
 }
 
 /// Moves the rain on: down at the median drop's speed, sideways with the
@@ -136,11 +186,16 @@ fn streak_count(rain: &Rain, budget: u32) -> u32 {
     (rain.density_fraction() * (budget / 2) as f32).round() as u32
 }
 
+/// The share of a tier's splashes a rain draws: as many as drops land.
+fn splash_count(rain: &Rain, budget: u32) -> u32 {
+    (rain.density_fraction() * budget as f32).round() as u32
+}
+
 fn update_frame(
     time: Res<Time>,
     (rain, travel, wind): (Res<Rain>, Res<RainTravel>, Res<Wind>),
     (sky, fog, cover): (Res<SkyState>, Res<FogState>, Res<CoverRegion>),
-    (settings, quality): (Res<Settings>, Res<WeatherQuality>),
+    (settings, quality, ground): (Res<Settings>, Res<WeatherQuality>, Option<Res<RainGround>>),
     camera: Query<(&GlobalTransform, &Camera, &Projection), With<MainCamera>>,
     mut last_position: Local<Option<Vec3>>,
     mut frame: ResMut<RainFrame>,
@@ -191,7 +246,14 @@ fn update_frame(
             0.0,
         ),
         sun: sky.sun_direction.extend(0.0),
+        ground: ground.as_ref().map_or(Vec4::ZERO, |ground| {
+            ground
+                .origin
+                .extend(ground.spacing)
+                .extend(ground.side as f32)
+        }),
         count: streak_count(&rain, quality.budget().rain_streaks),
+        splash_count: ground.map_or(0, |_| splash_count(&rain, quality.budget().rain_splashes)),
     };
 }
 
@@ -225,5 +287,10 @@ mod tests {
         assert!(count(0.5) > 0 && count(0.5) < count(5.0));
         assert!(count(5.0) < count(30.0));
         assert_eq!(count(60.0), budget / 2);
+        let budget = GraphicsQuality::High.budget().rain_splashes;
+        let splashes = |rate: f32| splash_count(&Rain(RainModel::for_rate(rate)), budget);
+        assert_eq!(splashes(0.0), 0);
+        assert!(splashes(1.0) > 0 && splashes(1.0) < splashes(20.0));
+        assert_eq!(splashes(60.0), budget);
     }
 }

@@ -4,9 +4,9 @@
  * root directory of this project.
  */
 
-//! The rain pass: one instanced draw of streak quads into the main colour
-//! target, depth-tested against the scene, after the temporal anti-aliasing
-//! and before bloom and the tone curve.
+//! The rain pass: an instanced draw of streak quads and one of splash
+//! quads into the main colour target, depth-tested against the scene,
+//! after the temporal anti-aliasing and before bloom and the tone curve.
 //!
 //! It sits after TAA because a streak is in a different place every frame:
 //! the history blend would keep a tenth of each and smear the rest into a
@@ -15,8 +15,8 @@
 //!
 //! The pass binds the mesh view bind group (the view and the lights) like
 //! the fog, plus its own group: [`RainFrame`], the gust texture, the cover
-//! depth of the cover camera (rendered earlier in the same frame) and the
-//! sky light constants.
+//! depth of the cover camera (rendered earlier in the same frame), the sky
+//! light constants and the terrain's heightfield.
 
 use bevy::{
     core_pipeline::{Core3dSystems, core_3d::CORE_3D_DEPTH_FORMAT, schedule::Core3d},
@@ -41,12 +41,13 @@ use bevy::{
     },
 };
 
-use super::{RainFrame, RainView};
+use super::{RainFrame, RainGround, RainView};
 use crate::{
     sky::SkyConstants, weather::precipitation::occlusion::RainCoverView, world::wind::WindGusts,
 };
 
 const SHADER: &str = "shaders/weather/rain.wesl";
+const SPLASH_SHADER: &str = "shaders/weather/splash.wesl";
 
 /// The gust texture, extracted.
 #[derive(Resource, Clone, Debug, ExtractResource)]
@@ -61,16 +62,22 @@ struct RainFrameBuffer(UniformBuffer<RainFrame>);
 struct RainPipelineKey {
     view_key: MeshPipelineViewLayoutKey,
     target_format: TextureFormat,
+    /// The splashes' pipeline, not the streaks'.
+    splash: bool,
 }
 
 #[derive(Component)]
-struct RainPipelineId(CachedRenderPipelineId);
+struct RainPipelineId {
+    streaks: CachedRenderPipelineId,
+    splashes: CachedRenderPipelineId,
+}
 
 #[derive(Resource)]
 struct RainPipeline {
     mesh_view_layouts: MeshPipelineViewLayouts,
     layout: BindGroupLayoutDescriptor,
     shader: Handle<Shader>,
+    splash_shader: Handle<Shader>,
     /// Bound as the cover depth while the cover camera is off: all zero,
     /// which reads as open sky.
     no_cover: TextureView,
@@ -80,6 +87,7 @@ pub(super) fn build(app: &mut App) {
     app.add_plugins((
         ExtractResourcePlugin::<RainFrame>::default(),
         ExtractResourcePlugin::<RainGusts>::default(),
+        ExtractResourcePlugin::<RainGround>::default(),
         ExtractComponentPlugin::<RainView>::default(),
     ))
     .add_systems(Update, follow_gusts);
@@ -138,6 +146,7 @@ fn init_pipeline(
                 sampler(SamplerBindingType::Filtering),
                 texture_depth_2d(),
                 texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_2d(TextureSampleType::Float { filterable: false }),
             ),
         ),
     );
@@ -161,6 +170,7 @@ fn init_pipeline(
         mesh_view_layouts: mesh_view_layouts.clone(),
         layout,
         shader: asset_server.load(SHADER),
+        splash_shader: asset_server.load(SPLASH_SHADER),
         no_cover,
     });
 }
@@ -174,18 +184,23 @@ impl SpecializedRenderPipeline for RainPipeline {
             shader_defs.push("ATMOSPHERE".into());
         }
         let view_layout = self.mesh_view_layouts.get_view_layout(key.view_key);
+        let (label, shader) = if key.splash {
+            ("rain_splashes_pipeline", &self.splash_shader)
+        } else {
+            ("rain_streaks_pipeline", &self.shader)
+        };
         RenderPipelineDescriptor {
-            label: Some("rain_streaks_pipeline".into()),
+            label: Some(label.into()),
             layout: vec![view_layout.main_layout, self.layout.clone()],
             vertex: VertexState {
-                shader: self.shader.clone(),
+                shader: shader.clone(),
                 shader_defs: shader_defs.clone(),
                 entry_point: Some("vertex".into()),
                 buffers: Vec::new(),
                 constants: Vec::new(),
             },
             fragment: Some(FragmentState {
-                shader: self.shader.clone(),
+                shader: shader.clone(),
                 shader_defs,
                 entry_point: Some("fragment".into()),
                 targets: vec![Some(ColorTargetState {
@@ -239,15 +254,22 @@ fn prepare_pipelines(
         let Some(mesh_key) = view_key_cache.get(&view.retained_view_entity) else {
             continue;
         };
-        let id = pipelines.specialize(
-            &pipeline_cache,
-            &pipeline,
-            RainPipelineKey {
-                view_key: (*mesh_key).into(),
-                target_format: view.target_format,
-            },
-        );
-        commands.entity(entity).insert(RainPipelineId(id));
+        let mut specialize = |splash: bool| {
+            pipelines.specialize(
+                &pipeline_cache,
+                &pipeline,
+                RainPipelineKey {
+                    view_key: (*mesh_key).into(),
+                    target_format: view.target_format,
+                    splash,
+                },
+            )
+        };
+        let id = RainPipelineId {
+            streaks: specialize(false),
+            splashes: specialize(true),
+        };
+        commands.entity(entity).insert(id);
     }
 }
 
@@ -268,24 +290,28 @@ fn rain_streaks(
     pipeline: Option<Res<RainPipeline>>,
     frame: Res<RainFrame>,
     buffer: Res<RainFrameBuffer>,
-    gusts: Option<Res<RainGusts>>,
+    (gusts, ground): (Option<Res<RainGusts>>, Option<Res<RainGround>>),
     images: Res<RenderAssets<GpuImage>>,
     mut ctx: RenderContext,
 ) {
     if frame.count == 0 {
         return;
     }
-    let (Some(pipeline), Some(gusts)) = (pipeline, gusts) else {
+    let (Some(pipeline), Some(gusts), Some(ground)) = (pipeline, gusts, ground) else {
         return;
     };
     let (target, depth, id, view_bind_group, constants) = view.into_inner();
-    let (Some(render_pipeline), Some(frame_binding), Some(gusts)) = (
-        pipeline_cache.get_render_pipeline(id.0),
+    let (Some(streaks), Some(frame_binding), Some(gusts), Some(heightfield)) = (
+        pipeline_cache.get_render_pipeline(id.streaks),
         buffer.0.binding(),
         images.get(&gusts.0),
+        images.get(&ground.heightfield),
     ) else {
         return;
     };
+    let splashes = pipeline_cache
+        .get_render_pipeline(id.splashes)
+        .filter(|_| frame.splash_count > 0);
     let cover = cover
         .single()
         .ok()
@@ -300,6 +326,7 @@ fn rain_streaks(
             &gusts.sampler,
             cover,
             &constants.0.default_view,
+            &heightfield.texture_view,
         )),
     );
 
@@ -325,9 +352,14 @@ fn rain_streaks(
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-        pass.set_pipeline(render_pipeline);
         pass.set_bind_group(0, &view_bind_group.main, &view_bind_group.main_offsets);
         pass.set_bind_group(1, &bind_group, &[]);
+        // The splashes first: they are on the ground, behind the streaks.
+        if let Some(splashes) = splashes {
+            pass.set_pipeline(splashes);
+            pass.draw(0..6, 0..frame.splash_count);
+        }
+        pass.set_pipeline(streaks);
         // Two boxes, interleaved: even instances near, odd far.
         pass.draw(0..6, 0..frame.count * 2);
     }
