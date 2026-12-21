@@ -83,6 +83,10 @@ const HIGH_SUN_DAY: u32 = 172;
 const HIGH_SUN_FROM: f32 = 28.0;
 /// Frames to let the LUTs, environment map and TAA settle after a change.
 const SETTLE_FRAMES: u32 = 24;
+/// Frames before the first reading: the render pipelines compile in the
+/// background after startup, and until the cloud and sky passes exist the
+/// card is lit by an unfinished sky.
+const STARTUP_FRAMES: u32 = 300;
 /// Linear value of a grey card lit exactly as the table says.
 const EXPECTED: f32 = 0.18 / std::f32::consts::PI * 250.0 / 120.0;
 const CARD_ALBEDO: f32 = 0.18;
@@ -385,7 +389,12 @@ fn run_calibration(
         }
     }
     run.frames_in_step += 1;
-    if run.frames_in_step == SETTLE_FRAMES && !run.requested {
+    let settle = if run.index == 0 && step.ev_offset == 0.0 {
+        STARTUP_FRAMES
+    } else {
+        SETTLE_FRAMES
+    };
+    if run.frames_in_step == settle && !run.requested {
         run.requested = true;
         let readings = run.readings.clone();
         let index = run.index;

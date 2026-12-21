@@ -515,3 +515,31 @@ resolution, sky pixels only).
 
 `cloud_composite` on High, 13:00: 2560 × 1440 0.08 → 0.13 ms, 3840 × 2160
 0.17 → 0.26 ms, so the layer costs 0.05 and 0.10 ms.
+
+### 12. Overcast grass
+
+No grading change was needed, so `render::grading` has no weather-keyed
+adjustment and `settings.ron` no new values.
+
+- *Card.* Recalibrated after steps 7 to 11 (`WORMWOOD_CALIBRATE`, grading
+  off): overcast and low overcast read 0.981 of Kasten–Czeplak at 30° with
+  0.0 % colour spread, 0.95 at 15° with at most 2.1 %. Clear is unchanged
+  (26 % at 30°, the sun's own colour).
+- *Grass.* Looking down at the sward at 13:00 (`WORMWOOD_CAPTURE_VIEW=200,-20`,
+  near third of the frame, mean sRGB): overcast 70 / 66 / 53 graded and
+  68 / 62 / 49 ungraded, clear 64 / 57 / 44 and 64 / 55 / 42. Under overcast
+  the grass is a little brighter than under a clear sky (auto exposure) and
+  less warm (blue to green 0.81 against 0.78): olive, neither dark nor blue.
+  The blue cast of the handoff was the sky's light before step 6.
+- *Transmission.* The blade material sets
+  `STANDARD_MATERIAL_DIFFUSE_TRANSMISSION`, and with it Bevy adds the
+  environment map's diffuse light for the reversed normal, unoccluded, times
+  the transmitted colour (`pbr_functions.wesl`). Ambient light does reach
+  the back of the blade.
+- *Occlusion.* 0.5 at the root rising to 1 at 80 % of the blade's height,
+  times 40 % of the texture's occlusion. It applies to the ambient light of
+  the lit face only. Left as it is: under all-diffuse light it is what
+  keeps the sward's depth.
+- *Calibration tool.* The first reading of a run was taken 24 frames after
+  startup, before the sky and cloud pipelines had compiled, and read 0 or a
+  blue card (the 30° morning row). The first step now waits 300 frames.
