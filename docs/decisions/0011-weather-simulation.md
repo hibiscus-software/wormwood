@@ -55,3 +55,23 @@ runs on real seconds and works on the regime values before `compose`, so
 forcing and releasing (`0`) never jump: temperature stays tied to the
 climate and the daily cycle throughout. Per-field overrides replace values
 last.
+
+## Dynamic wind
+
+- Speeds: the state's wind is at 2 m. The Beaufort scale and the station
+  record are at 10 m, related by a log profile over grass (z0 = 3 cm,
+  × 1.38).
+- Windy spells (a 40 h noise) strengthen any regime by up to 2×, so a
+  storm on a windy afternoon reaches a gale. Calm comes from fog, still
+  nights and the evening calm.
+- Gusts have three layers in one texture: fronts (about 12 m), gust groups
+  (the same texture at 8× scale, about 100 m) giving bursts and lulls, and
+  flutter. The shaping's mean over the field is removed (`gust_bias`), so
+  the local speed averages to the mean wind at any gustiness (tested).
+- `GustField` keeps the texture bytes on the CPU and `Wind::speed_at`
+  repeats the shader's bilinear read and shaping. Sound uses it, so a gust
+  is heard where and when the grass shows it.
+- The direction veers and backs over hours (simulation) and wanders up to
+  ±12° over tens of seconds in gusty wind (`world::wind`).
+- Aloft the wind is the gradient wind, veered 25° and growing slowly with
+  height. It carries the clouds faster than the surface wind.

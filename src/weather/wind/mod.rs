@@ -4,8 +4,15 @@
  * root directory of this project.
  */
 
-//! The wind from the weather: the surface wind that moves the grass
-//! (written into `world::wind`) and the wind aloft that carries the clouds.
+//! The wind from the weather: the surface wind that moves the grass and
+//! drives the wind sound (written into `world::wind`, which adds the
+//! travelling gust fronts, gust groups and the short-term wander), the
+//! wind aloft that carries the clouds, and the Beaufort scale.
+//!
+//! The surface speed is at 2 m above the grass; the Beaufort scale and the
+//! climate's station wind are at 10 m. Over short grass (roughness length
+//! about 3 cm) the log wind profile puts the 10 m wind about 1.38 times
+//! the 2 m wind.
 
 use bevy::prelude::*;
 
@@ -20,6 +27,12 @@ const GRADIENT_HEIGHT: f32 = 1_000.0;
 /// The gradient wind is veered clockwise from the surface wind by this
 /// angle (Ekman turning, northern hemisphere).
 pub const VEER_DEGREES: f32 = 25.0;
+/// Roughness length of the meadow, metres.
+const ROUGHNESS: f32 = 0.03;
+/// Upper bounds of Beaufort forces 0 to 11, m/s at 10 m.
+const BEAUFORT_LIMITS: [f32; 12] = [
+    0.5, 1.6, 3.4, 5.5, 8.0, 10.8, 13.9, 17.2, 20.8, 24.5, 28.5, 32.7,
+];
 
 pub(super) fn build(app: &mut App) {
     app.configure_sets(Update, WeatherSystems::Wind.before(WindSystems))
@@ -28,9 +41,40 @@ pub(super) fn build(app: &mut App) {
 
 /// Copies the state's mean wind into the wind field.
 fn feed_surface_wind(weather: Res<WeatherState>, mut wind: ResMut<Wind>) {
-    wind.direction = direction_from(weather.wind_from);
-    wind.speed = weather.wind_speed;
-    wind.gustiness = weather.gustiness;
+    wind.set_mean(weather.wind_from, weather.wind_speed, weather.gustiness);
+}
+
+/// Wind speed at 10 m from the speed at 2 m (log profile over grass).
+pub fn speed_at_10m(speed_2m: f32) -> f32 {
+    speed_2m * (10.0 / ROUGHNESS).ln() / (2.0 / ROUGHNESS).ln()
+}
+
+/// Beaufort force (0 to 12) of a 10 m wind speed.
+pub fn beaufort(speed_10m: f32) -> u8 {
+    BEAUFORT_LIMITS
+        .iter()
+        .position(|&limit| speed_10m < limit)
+        .unwrap_or(BEAUFORT_LIMITS.len()) as u8
+}
+
+/// Name of a Beaufort force.
+pub fn beaufort_name(force: u8) -> &'static str {
+    const NAMES: [&str; 13] = [
+        "calm",
+        "light air",
+        "light breeze",
+        "gentle breeze",
+        "moderate breeze",
+        "fresh breeze",
+        "strong breeze",
+        "near gale",
+        "gale",
+        "strong gale",
+        "storm",
+        "violent storm",
+        "hurricane force",
+    ];
+    NAMES[usize::from(force.min(12))]
 }
 
 /// Wind velocity (m/s, world XZ) at a height above the ground: the
@@ -45,6 +89,15 @@ pub fn wind_aloft(weather: &WeatherState, height: f32) -> Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn beaufort_scale() {
+        assert_eq!(beaufort(0.2), 0);
+        assert_eq!(beaufort(4.0), 3);
+        assert_eq!(beaufort(18.0), 8);
+        assert_eq!(beaufort_name(beaufort(18.0)), "gale");
+        assert!((speed_at_10m(1.0) - 1.383).abs() < 0.01);
+    }
 
     #[test]
     fn aloft_is_faster_and_veered() {

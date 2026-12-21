@@ -18,7 +18,12 @@ use crate::{
     input::Actions,
     render::MainCamera,
     sky::{FogState, SkyState},
-    weather::{WeatherState, simulation::WeatherReport},
+    weather::{
+        WeatherState,
+        simulation::WeatherReport,
+        wind::{beaufort, beaufort_name, speed_at_10m, wind_aloft},
+    },
+    world::wind::{GustField, Wind},
 };
 
 #[derive(Component, Debug)]
@@ -62,15 +67,14 @@ fn toggle_overlay(actions: Res<Actions>, mut overlay: Single<&mut Visibility, Wi
 }
 
 fn update_overlay(
-    diagnostics: Res<DiagnosticsStore>,
-    settings: Res<Settings>,
-    clock: Res<WorldClock>,
+    (diagnostics, settings, clock): (Res<DiagnosticsStore>, Res<Settings>, Res<WorldClock>),
     (sky, fog, weather, report): (
         Res<SkyState>,
         Res<FogState>,
         Res<WeatherState>,
         Res<WeatherReport>,
     ),
+    (wind, gusts): (Res<Wind>, Res<GustField>),
     overlay: Single<(&Visibility, &Children), With<DebugOverlay>>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut texts: Query<&mut Text>,
@@ -144,12 +148,21 @@ fn update_overlay(
     );
     let _ = writeln!(
         out,
-        "Air        {:+.1} C  rh {:.0}%  wind {:.1} m/s from {:.0}  wet {:.2}",
+        "Air        {:+.1} C  rh {:.0}%  wet {:.2}",
         w.temperature,
         w.humidity * 100.0,
+        w.wetness
+    );
+    let here = eye.map_or(wind.speed, |p| wind.speed_at(&gusts, p.xz()));
+    let force = beaufort(speed_at_10m(w.wind_speed));
+    let _ = writeln!(
+        out,
+        "Wind       {:.1} m/s from {:.0} (F{force} {})  here {here:.1}  gust {:.2}  aloft {:.1}",
         w.wind_speed,
         w.wind_from,
-        w.wetness
+        beaufort_name(force),
+        w.gustiness,
+        wind_aloft(w, w.cloud_mid_height()).length()
     );
     let _ = writeln!(
         out,

@@ -55,6 +55,10 @@ const SPEED: u64 = 14;
 const GRADIENT: u64 = 15;
 const TEMPERATURE: u64 = 16;
 const SHOWERS: u64 = 17;
+const WINDY: u64 = 18;
+/// Windy spells: on some days a deep pressure gradient strengthens the
+/// wind of any regime by up to this factor.
+const WINDY_BOOST: f32 = 1.0;
 /// Prevailing wind direction (degrees from), and how far it wanders.
 const PREVAILING_FROM: f32 = 270.0;
 const DIRECTION_SWING_SLOW: f32 = 75.0;
@@ -218,6 +222,15 @@ impl Field {
     }
 }
 
+/// The ground's wetness under a forced regime: as after a couple of hours
+/// of its rain.
+fn forced_wetness(regime: WeatherPreset) -> f32 {
+    let state = regime.state();
+    state
+        .wetness
+        .max(1.0 - (-state.precipitation * 2.0 / WETTING_MM).exp())
+}
+
 impl WeatherControl {
     pub fn new(seed: u64) -> Self {
         Self {
@@ -237,8 +250,8 @@ impl WeatherControl {
             seconds: seconds.max(1e-3),
             from_weight: self.force.map_or(0.0, |f| f.weight()),
             wetness: (
-                self.force.map_or(regime.state().wetness, |f| f.wetness()),
-                regime.state().wetness,
+                self.force.map_or(forced_wetness(regime), |f| f.wetness()),
+                forced_wetness(regime),
             ),
         });
     }
@@ -251,7 +264,7 @@ impl WeatherControl {
             progress: 1.0,
             seconds: 1.0,
             from_weight: 1.0,
-            wetness: (regime.state().wetness, regime.state().wetness),
+            wetness: (forced_wetness(regime), forced_wetness(regime)),
         });
     }
 
@@ -527,7 +540,8 @@ pub fn compose(
 
     // Wind: the month's strength, the daily cycle, slow variation and a
     // direction that veers and backs over the hours.
-    let climate_wind = climate.wind_speed / REFERENCE_WIND;
+    let windy = 1.0 + WINDY_BOOST * smoothstep(0.3, 0.95, n(WINDY, 40.0));
+    let climate_wind = climate.wind_speed / REFERENCE_WIND * windy;
     w.wind_from = (PREVAILING_FROM
         + DIRECTION_SWING_SLOW * n(DIRECTION_SLOW, 30.0)
         + DIRECTION_SWING_FAST * n(DIRECTION_FAST, 7.0))
@@ -537,6 +551,7 @@ pub fn compose(
         * diurnal::wind_factor(solar_hour, sunrise, w.cloud_cover)
         * (1.0 + 0.25 * n(SPEED, 4.0));
     w.gradient_wind = values.gradient_wind * climate_wind * (1.0 + 0.2 * n(GRADIENT, 9.0));
+    w.gustiness = (values.gustiness + 0.25 * (windy - 1.0)).min(1.0);
 
     // Temperature: the month's mean, the regime's anomaly, the daily curve
     // (wider under a clear sky than under the month's usual sky).
