@@ -4,11 +4,12 @@
  * root directory of this project.
  */
 
-//! Sky: atmosphere, sun, moon, stars, fog and exposure, all driven by the
-//! world clock. Clouds follow in stage 04.
+//! Sky: atmosphere, sun, moon, stars, clouds, fog and exposure, all driven by the
+//! world clock.
 
 mod atmosphere;
 mod celestial;
+mod clouds;
 mod exposure;
 mod fog;
 mod moon;
@@ -42,6 +43,7 @@ impl Plugin for SkyPlugin {
         stars::build(app);
         exposure::build(app);
         fog::build(app);
+        clouds::build(app);
     }
 }
 
