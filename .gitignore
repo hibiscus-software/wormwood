@@ -23,3 +23,6 @@ Thumbs.db
 # docs/decisions/0013.
 /assets/audio/**/*.wav
 /assets/audio/**/*.flac
+
+# Chrome traces from `--features trace` (a minute is gigabytes).
+trace-*.json

@@ -149,3 +149,38 @@ set. The "before" set is `docs/screenshots/04b/before/`
 (`<preset>_<hhmm>_<shot>.jpg`). It shows what the review said: an even white
 overcast at the zenith, smooth blobs from above the deck, blue-grey grass
 under cloud. The view-depth view is nearly uniform across a broken deck.
+
+**2. Stutter: not reproduced, nothing fixed.** Per-frame traces of CPU frame
+time and GPU passes (`WORMWOOD_CAPTURE_TRACE`), clock running, focused window,
+release build, no frame above twice the median in any of: borderless 1080p
+vsync off (600 frames, CPU 25.8 / GPU 15.5 ms median) and on (25.3 / 15.0),
+exclusive fullscreen (24.8 / 14.4), and Cody's own setup, windowed 1600 × 900
+vsync off (1200 frames, 22.8 ± 0.7 ms, max 29.2, after step 3). No period in
+the frame times (autocorrelation below 0.3 at every lag). The checklist:
+
+- Pacing: no spike focused, vsync on or off. 1440p could not be tested on
+  screen (the monitor is 1080p); offscreen 1440p runs show none either.
+- Video memory: 6.35 of 12.2 GB in use on Ultra. Not the cause.
+- Each Ultra setting alone from High (median CPU / GPU ms, 400 frames):
+  High 16.0 / 9.9; fog 18.9 / 12.6; textures 16.1 / 10.0; shadows 16.4 /
+  10.0; grass 22.2 / 12.0; clouds 16.6 / 10.5. Three CPU-only 48–53 ms frames
+  appeared in these runs (textures twice, clouds once) and did not recur in a
+  600-frame Chrome trace of the same setup.
+- `ROTATION_STEP`: the shadow maps are redrawn every frame whether or not the
+  light turned, so a step costs nothing. The handoff's "eight times a second"
+  assumed 0.25°/s; the clock runs at 3× (an 8-hour day), 0.0125°/s, a step
+  every 2.4 s.
+
+A Chrome trace (`--features trace`) of Ultra shows the main thread waiting on
+the render thread, which waits for a swapchain image: the frame is GPU-bound
+at about 24 ms while the timed passes sum to 14 ms. The rest is mostly the
+shadow-map draws, which Bevy records outside the `per_view_shadow_pass`
+timestamps, so the capture's GPU total under-reports Ultra. Grass on Ultra
+alone adds 6.2 ms of frame time for 2.1 ms of timed GPU work.
+
+What Cody sees is most likely the frame rate itself: about 40 fps on a 60 Hz
+panel, so frames stay up for one or two refreshes unevenly (with vsync) or
+tear (without). That is judder at a steady frame time, not a spike, and no
+code change smooths it. It shrinks with the cost cuts in steps 3–5 (fog
+alone saves 3 ms on Ultra at 1440p). If Cody can name what stutters (camera,
+clouds, shadows) and how often, the trace tooling is in place to follow it.
