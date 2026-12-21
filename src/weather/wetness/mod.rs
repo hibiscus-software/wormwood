@@ -79,6 +79,9 @@ const DEW_SHARE: f32 = 0.45;
 const FOLLOW_HOURS: f32 = 4.0;
 /// A clock step longer than this (game seconds) is a jump, not a frame.
 const JUMP_SECONDS: f64 = 600.0;
+/// The longest step the stores take when a drying is worked out at once,
+/// hours.
+const DRYING_STEP_HOURS: f32 = 1.0 / 12.0;
 /// Luminous efficacy of daylight, lm/W.
 const DAYLIGHT_EFFICACY: f32 = 110.0;
 /// Evaporation per W/m² of sunlight on the ground, mm/h: 1 W/m² evaporates
@@ -146,6 +149,23 @@ impl SurfaceWetness {
         }
     }
 
+    /// The stores as they stand `hours` after rain that soaked everything
+    /// has stopped, dried in the air of `weather` with `sunlight` W/m² on
+    /// the ground the whole time.
+    pub fn after_rain(weather: &WeatherState, sunlight: f32, hours: f32) -> Self {
+        let soaked = WeatherState {
+            wetness: 1.0,
+            ..*weather
+        };
+        let mut stores = Self::settled(&soaked, 1.0);
+        let steps = (hours.max(0.0) / DRYING_STEP_HOURS).ceil() as u32;
+        for _ in 0..steps {
+            stores.step(weather, 0.0, sunlight, hours / steps as f32);
+        }
+        stores.rain = 0.0;
+        stores
+    }
+
     /// Moves the stores on by `hours` of `rain` mm/h in the air of
     /// `weather`, with `sunlight` W/m² on the ground.
     pub fn step(&mut self, weather: &WeatherState, rain: f32, sunlight: f32, hours: f32) {
@@ -201,6 +221,12 @@ impl SurfaceWetness {
     }
 }
 
+/// Starts the surfaces as they stand so many hours after soaking rain
+/// has stopped, instead of settled to the weather (for captures of the
+/// ground drying: `WORMWOOD_CAPTURE_DRYING`).
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct DriedFor(pub f32);
+
 pub(super) fn build(app: &mut App) {
     app.init_resource::<SurfaceWetness>()
         .add_systems(Update, update.after(WeatherSystems::Precipitation));
@@ -211,6 +237,7 @@ fn update(
     clock: Res<WorldClock>,
     (weather, rain, control): (Res<WeatherState>, Res<Rain>, Res<WeatherControl>),
     sky: Res<SkyState>,
+    dried: Option<Res<DriedFor>>,
     mut wetness: ResMut<SurfaceWetness>,
     mut surface: ResMut<SurfaceWater>,
 ) {
@@ -223,7 +250,9 @@ fn update(
         .last_day
         .is_none_or(|last| ((day - last) * 86_400.0 - expected).abs() > JUMP_SECONDS);
     let forced = control.overrides.get(Field::Wetness).is_some();
-    if jumped || forced {
+    if let (Some(dried), true, false) = (&dried, jumped, forced) {
+        *wetness = SurfaceWetness::after_rain(&weather, sunlight(&sky, &weather), dried.0);
+    } else if jumped || forced {
         *wetness = SurfaceWetness::settled(&weather, rain.rate);
     } else {
         let hours = (seconds / 3_600.0) as f32;
@@ -347,6 +376,33 @@ mod tests {
             (dry.film, dry.soak, dry.puddles, dry.rain),
             (0.0, 0.0, 0.0, 0.0)
         );
+    }
+
+    #[test]
+    fn a_soaked_field_dries_in_order() {
+        // A mild breezy afternoon under cloud.
+        let weather = air(10.0, 0.7, 3.0);
+        let at = |hours: f32| SurfaceWetness::after_rain(&weather, 60.0, hours).surface();
+        let wet = at(0.0);
+        assert_eq!((wet.film, wet.soak, wet.rain), (1.0, 1.0, 0.0));
+        assert!(wet.puddles > 0.7);
+        // The film goes first, within a few hours; the puddles outlast
+        // it; the ground is the last to lose its darkness.
+        let afternoon = at(3.0);
+        assert_eq!(afternoon.film, 0.0);
+        assert!(afternoon.puddles > 0.3 && afternoon.puddles < wet.puddles);
+        assert!(afternoon.soak > 0.4);
+        let next_day = at(24.0);
+        assert_eq!(next_day.puddles, 0.0);
+        assert!(next_day.soak < 0.1);
+        // Nothing gets wetter on the way.
+        let mut previous = wet;
+        for hour in 1..=24 {
+            let now = at(hour as f32);
+            assert!(now.film <= previous.film && now.soak <= previous.soak);
+            assert!(now.puddles <= previous.puddles);
+            previous = now;
+        }
     }
 
     #[test]

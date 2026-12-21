@@ -33,6 +33,9 @@
 //! forces the mean wind at 2 m (and its gustiness).
 //! `WORMWOOD_CAPTURE_RAIN=<mm/h>` forces the precipitation rate and
 //! `WORMWOOD_CAPTURE_WETNESS=<0..1>` how wet the ground is.
+//! `WORMWOOD_CAPTURE_DRYING=<hours>` starts the surfaces as they stand that
+//! long after soaking rain has stopped, dried by the capture's weather and
+//! light (the wetness model run forward, not an override).
 //! `WORMWOOD_CAPTURE_WEATHER_PANEL=1` opens the weather panel (F4).
 //!
 //! `WORMWOOD_CAPTURE_SIZE=<width>x<height>` renders the game into an
@@ -106,6 +109,7 @@ use crate::{
     weather::{
         WeatherPreset, WeatherState,
         simulation::{Field, WeatherControl},
+        wetness::DriedFor,
     },
     world::grass::render::stats::GrassReport,
     world::terrain::Heightmap,
@@ -123,6 +127,7 @@ const WIND_ENV_VAR: &str = "WORMWOOD_CAPTURE_WIND";
 const PANEL_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER_PANEL";
 const RAIN_ENV_VAR: &str = "WORMWOOD_CAPTURE_RAIN";
 const WETNESS_ENV_VAR: &str = "WORMWOOD_CAPTURE_WETNESS";
+const DRYING_ENV_VAR: &str = "WORMWOOD_CAPTURE_DRYING";
 const SHOT_ENV_VAR: &str = "WORMWOOD_CAPTURE_SHOT";
 const EV_ENV_VAR: &str = "WORMWOOD_CAPTURE_EV";
 const QUALITY_ENV_VAR: &str = "WORMWOOD_CAPTURE_QUALITY";
@@ -428,6 +433,9 @@ pub(super) fn build(app: &mut App) {
     if let Some(menu) = menu {
         app.insert_resource(menu)
             .add_systems(Update, open_menu.run_if(state_exists::<PauseState>));
+    }
+    if let Some(hours) = env_number(DRYING_ENV_VAR) {
+        app.insert_resource(DriedFor(hours));
     }
     app.add_plugins(RenderDiagnosticsPlugin)
         .insert_resource(CaptureRun {
