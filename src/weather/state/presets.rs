@@ -189,8 +189,9 @@ impl WeatherPreset {
                 humidity: 0.98,
                 ..base
             },
-            // Nimbostratus: a deep, closed, dark deck with steady rain and
-            // about 10 km visibility in it.
+            // Nimbostratus: a deep, closed, dark deck with steady rain. The
+            // rain itself takes the distance (`sky::fog::weather`): about
+            // 5 km of visibility in it.
             Self::Rain => WeatherState {
                 cloud_cover: 1.0,
                 cloud_type: 0.05,
@@ -200,9 +201,7 @@ impl WeatherPreset {
                 cloud_fill: 0.95,
                 high_cloud: 0.9,
                 mist: 0.1,
-                fog_density: 3.0e-4,
-                fog_height: 150.0,
-                haze: 2.0,
+                haze: 1.0,
                 haze_height: 2.0,
                 wind_speed: 4.0,
                 gradient_wind: 12.0,
@@ -242,9 +241,7 @@ impl WeatherPreset {
                 cloud_fill: 0.5,
                 high_cloud: 0.8,
                 mist: 0.2,
-                fog_density: 5.0e-4,
-                fog_height: 200.0,
-                haze: 1.5,
+                haze: 1.0,
                 haze_height: 1.5,
                 wind_speed: 6.5,
                 gradient_wind: 15.0,

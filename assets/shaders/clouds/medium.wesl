@@ -176,6 +176,45 @@ fn weather_at(p: vec3<f32>) -> Weather {
     return Weather(edge, coverage, kind, column(w.b, w.a, edge));
 }
 
+// How thick a column of the deck is, 0 a thin lane to 1 a full cell, from
+// the cell field and the smooth field (both uniform on 0..1).
+fn column_thickness(cells: f32, field: f32) -> f32 {
+    let sum = mix(field, cells, CELL_WEIGHT);
+    return clamp(0.5 + (sum - 0.5) * THICKNESS_CONTRAST, 0.0, 1.0);
+}
+
+// Showers fall from the thick cells of the deepest parts of a cloud field
+// (the smooth thickness field over SHAFT_FIELD, about a fifth of the
+// sky, and in it the cell field over SHAFT_CELLS): single shafts some
+// kilometres apart, 0 outside them and 1 in the middle of one.
+const SHAFT_FIELD: vec2<f32> = vec2<f32>(0.78, 0.86);
+const SHAFT_CELLS: vec2<f32> = vec2<f32>(0.15, 0.5);
+// The shower around the eye reaches this far, metres: even to the first
+// distance, handing over to the shafts under the cells by the second.
+const SHAFT_NEAR: vec2<f32> = vec2<f32>(800.0, 3000.0);
+
+// Length of the path through the shower around the eye, for a ray that
+// ends at distance `t`: the integral of 1 - smoothstep(SHAFT_NEAR, t).
+fn local_shower_path(t: f32) -> f32 {
+    let span = SHAFT_NEAR.y - SHAFT_NEAR.x;
+    let x = clamp((t - SHAFT_NEAR.x) / span, 0.0, 1.0);
+    return min(t, SHAFT_NEAR.x) + span * (x - x * x * x + 0.5 * x * x * x * x);
+}
+
+// The share of a shaft's core at a point below the cloud base. The rain
+// trails behind its cloud as it falls into slower air (a parabola: the
+// wind falls off evenly to the ground), so the map is read that far ahead.
+fn rain_shaft(p: vec3<f32>) -> f32 {
+    let fallen = clamp(1.0 - height_at(p) / clouds.base, 0.0, 1.0);
+    let source = p.xz + clouds.rain_trail * fallen * fallen;
+    let uv = (source - clouds.weather_offset) / clouds.weather_tile;
+    let w = textureSampleLevel(weather_map, noise_sampler, uv, 0.0);
+    let threshold = 1.0 - clouds.cover;
+    let covered = smoothstep(threshold, threshold + COVER_RAMP, w.r);
+    return covered * smoothstep(SHAFT_FIELD.x, SHAFT_FIELD.y, w.a)
+        * smoothstep(SHAFT_CELLS.x, SHAFT_CELLS.y, w.b);
+}
+
 // The local base and top of the deck over a column, from the cell field
 // `cells`, the smooth field `field` (both uniform on 0..1) and the field
 // edge ramp `edge`. Thick cells reach the layer's base and top; thin lanes
@@ -183,8 +222,7 @@ fn weather_at(p: vec3<f32>) -> Weather {
 // meet at PINCH_HEIGHT.
 fn column(cells: f32, field: f32, edge: f32) -> vec2<f32> {
     let depth = clouds.top - clouds.base;
-    let sum = mix(field, cells, CELL_WEIGHT);
-    let thick = clamp(0.5 + (sum - 0.5) * THICKNESS_CONTRAST, 0.0, 1.0);
+    let thick = column_thickness(cells, field);
     let lost = (1.0 - mix(MIN_THICKNESS, 1.0, thick)) * depth;
     let base = clouds.base + lost * BASE_SHARE;
     let top = clouds.top - lost * (1.0 - BASE_SHARE);

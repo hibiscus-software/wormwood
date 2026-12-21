@@ -52,6 +52,9 @@ struct CloudFrame {
     high_axis: vec2<f32>,
     high_travel: f32,
     high_cover: f32,
+    rain_trail: vec2<f32>,
+    rain_extinction: f32,
+    rain_local: f32,
 }
 
 struct CloudView {

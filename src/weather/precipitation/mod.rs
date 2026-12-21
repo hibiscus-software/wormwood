@@ -38,6 +38,20 @@ impl Rain {
     }
 }
 
+/// Cloud types (`WeatherState::cloud_type`) over which rain turns from an
+/// even fall out of a layer into showers under the cells of convective
+/// cloud.
+const SHOWER_TYPES: (f32, f32) = (0.3, 0.8);
+
+/// How much of the rain falls as showers, 0 (steady rain from a layer: the
+/// same for kilometres around) to 1 (showers: shafts under single cells,
+/// with clear air between).
+pub fn shower_share(weather: &WeatherState) -> f32 {
+    let (low, high) = SHOWER_TYPES;
+    let t = ((weather.cloud_type - low) / (high - low)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 pub(super) fn build(app: &mut App) {
     app.init_resource::<Rain>()
         .add_systems(Update, derive_rain.in_set(WeatherSystems::Precipitation));

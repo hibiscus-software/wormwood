@@ -94,6 +94,9 @@ pub struct RainModel {
     pub density: f32,
     /// Length of a drop's streak in still air, metres.
     pub streak_length: f32,
+    /// Extinction of light by the drops, 1/m: what the rain takes from the
+    /// view at a distance.
+    pub extinction: f32,
 }
 
 impl Default for RainModel {
@@ -133,6 +136,11 @@ impl RainModel {
             fall_speed: speed,
             density: present * N0 / lambda * (-lambda * VISIBLE_DIAMETER).exp(),
             streak_length: speed * STREAK_SECONDS,
+            // Drops are far larger than the wavelength, so each removes
+            // twice its cross-section: 2 ∫ N(D) π D²/4 dD = π N0 / Λ³,
+            // in mm²/m³. That is 0.37 R^0.63 per km: 8 km of visibility
+            // in 1 mm/h, 2 km in 10, under 1 km in a downpour.
+            extinction: present * std::f32::consts::PI * N0 / lambda.powi(3) * 1.0e-6,
         }
     }
 
@@ -177,6 +185,20 @@ mod tests {
         assert!(downpour.fall_speed > 6.0 && downpour.fall_speed < 7.5);
         assert!(downpour.streak_length > 2.0 * drizzle.streak_length);
         assert_eq!(RainModel::for_rate(0.0).density, 0.0);
+        assert_eq!(RainModel::for_rate(0.0).extinction, 0.0);
+        // Visibility (3 / extinction): 8 km in light rain, 2 km in heavy.
+        let visibility = |rate: f32| 2.996 / RainModel::for_rate(rate).extinction;
+        assert!(
+            (visibility(1.0) - 8_200.0).abs() < 300.0,
+            "{}",
+            visibility(1.0)
+        );
+        assert!(
+            (visibility(10.0) - 1_900.0).abs() < 150.0,
+            "{}",
+            visibility(10.0)
+        );
+        assert!(visibility(60.0) < 800.0);
         assert_eq!(RainModel::for_rate(80.0).density_fraction(), 1.0);
     }
 
@@ -192,6 +214,7 @@ mod tests {
             assert!(now.fall_speed >= previous.fall_speed, "{rate}");
             assert!(now.density >= previous.density, "{rate}");
             assert!(now.streak_length >= previous.streak_length, "{rate}");
+            assert!(now.extinction >= previous.extinction, "{rate}");
             assert!(now.drop_diameter - previous.drop_diameter < 0.02, "{rate}");
             assert!(now.fall_speed - previous.fall_speed < 0.1, "{rate}");
             assert!(

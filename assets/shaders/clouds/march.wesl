@@ -16,6 +16,11 @@
 // bright. Integration is energy-conserving per
 // step: L += T S (1 - e^(-sigma ds)), T *= e^(-sigma ds).
 //
+// Below the base, showers are a thin grey medium lit by the light under
+// the clouds: the shower around the eye, which ends a little way off, and
+// further out the shafts under the cells, which veil what is behind them
+// and trail back from their cloud.
+//
 // Output 0: in-scattered light (pre-exposed) and transmittance.
 // Output 1: transmittance-weighted cloud distance and the march limit, m.
 
@@ -29,14 +34,16 @@ import bevy_pbr::render::mesh_view_bindings::{
     atmosphere, atmosphere_transmittance_texture, atmosphere_transmittance_sampler
 };
 import super::types::{
-    CloudView, MAX_DISTANCE, VIEW_TRANSMITTANCE, VIEW_SUN_DEPTH, VIEW_DIRECT,
+    CloudView, MAX_DISTANCE, VIEW_OFF, VIEW_TRANSMITTANCE, VIEW_SUN_DEPTH, VIEW_DIRECT,
     VIEW_AMBIENT, VIEW_STEPS, VIEW_VIEW_DEPTH,
 };
 import super::bindings::clouds;
-import package::shaders::sky::ambient_types::{TEXEL_SKY_IRRADIANCE, TEXEL_LIGHT_AT_EYE};
+import package::shaders::sky::ambient_types::{
+    TEXEL_SKY_MEAN, TEXEL_SKY_IRRADIANCE, TEXEL_LIGHT_AT_EYE,
+};
 import super::medium::{
     PI, layer_segment, height_at, coarse_density, density_at, cloud_phase, beer_powder,
-    diffusion, Sample,
+    diffusion, Sample, below, rain_shaft, local_shower_path, SHAFT_NEAR,
 };
 
 @group(1) @binding(5) var<uniform> cloud_view: CloudView;
@@ -62,6 +69,17 @@ const MIN_FINE_STEP: f32 = 4.0;
 const FINE_STEP_PER_METRE: f32 = 0.012;
 // Empty fine samples in a row before the march goes back to coarse probes.
 const EMPTY_RUN: u32 = 6u;
+// Samples along the ray below the base for the rain shafts, and how far
+// out they go, metres.
+const SHAFT_STEPS: u32 = 20u;
+const SHAFT_FAR: f32 = 25000.0;
+// Single-scattering albedo of rain (clear water drops) and how much of
+// the light under the clouds reaches the inside of a shaft's core, which
+// stands under the thickest cloud.
+const SHAFT_ALBEDO: f32 = 0.95;
+const SHAFT_CORE_LIGHT: f32 = 0.3;
+// The same for the shower around the eye.
+const SHAFT_LOCAL_LIGHT: f32 = 0.8;
 // Optical depth shown as white by the depth debug views (log scale).
 const DEBUG_DEPTH_WHITE: f32 = 64.0;
 
@@ -191,13 +209,15 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     out.light = vec4(0.0, 0.0, 0.0, 1.0);
     out.depth = vec2(limit, limit);
     let segment = layer_segment(eye, ray, limit);
-    if (segment.x >= segment.y) {
+    let shafts = clouds.rain_extinction > 0.0 && clouds.debug_view == VIEW_OFF
+        && height_at(eye) < clouds.base;
+    if (segment.x >= segment.y && !shafts) {
         return out;
     }
 
     // Lights at the layer: each directional light after the atmosphere,
     // evaluated where the ray enters the layer.
-    let entry = eye + ray * segment.x;
+    let entry = eye + ray * min(segment.x, MAX_DISTANCE);
     var light_list: array<Light, MAX_LIGHTS>;
     let light_count = min(lights.n_directional_lights, MAX_LIGHTS);
     var ground_direct = vec3(0.0);
@@ -254,6 +274,48 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     var key_depth = 0.0;
     var weighted_distance = 0.0;
     var weight_sum = 0.0;
+    // Rain shafts: the stretch of the ray under the base, from where the
+    // shafts start to the cloud, the ground or the scene.
+    if (shafts) {
+        var end = min(limit, SHAFT_FAR);
+        let under_base = below(eye, ray, clouds.base);
+        end = min(end, under_base.y);
+        let under_ground = below(eye, ray, 0.0);
+        if (under_ground.x <= under_ground.y && under_ground.x > 0.0) {
+            end = min(end, under_ground.x);
+        }
+        // Drops throw light on forwards, so a veil of rain shows the sky
+        // behind it: the mean radiance of the sky under the clouds.
+        let under_clouds = sky_constant(TEXEL_SKY_MEAN) + vec3(clouds.ambient_floor);
+        // The shower around the eye, in front of everything else.
+        if (end > 0.0) {
+            let path = local_shower_path(end);
+            let local_transmittance = exp(-clouds.rain_local * path);
+            let absorbed = 1.0 - local_transmittance;
+            light += SHAFT_ALBEDO * under_clouds * SHAFT_LOCAL_LIGHT * absorbed;
+            weighted_distance += 0.5 * min(end, SHAFT_NEAR.y) * absorbed;
+            weight_sum += absorbed;
+            transmittance *= local_transmittance;
+        }
+        let start = SHAFT_NEAR.x;
+        if (end > start) {
+            let ds = (end - start) / f32(SHAFT_STEPS);
+            for (var i = 0u; i < SHAFT_STEPS; i++) {
+                let ts = start + (f32(i) + jitter) * ds;
+                let core = rain_shaft(eye + ray * ts) * smoothstep(SHAFT_NEAR.x, SHAFT_NEAR.y, ts);
+                if (core <= 0.0) {
+                    continue;
+                }
+                let step_transmittance = exp(-clouds.rain_extinction * core * ds);
+                let absorbed = transmittance * (1.0 - step_transmittance);
+                light += SHAFT_ALBEDO * under_clouds * mix(1.0, SHAFT_CORE_LIGHT, core) * absorbed;
+                weighted_distance += ts * absorbed;
+                weight_sum += absorbed;
+                transmittance *= step_transmittance;
+            }
+        }
+    }
+
     var t = segment.x + jitter * coarse_step;
     var last_empty = segment.x;
     var fine = false;
