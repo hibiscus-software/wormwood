@@ -328,6 +328,10 @@ impl StormCells {
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Deref)]
 pub struct StormLocal(pub Passage);
 
+/// The systems that move the cells and write their passage.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CellSystems;
+
 pub(in crate::weather) fn build(app: &mut App) {
     app.init_resource::<StormCells>()
         .init_resource::<StormLocal>()
@@ -335,6 +339,7 @@ pub(in crate::weather) fn build(app: &mut App) {
             Update,
             (summon, spawn, advance, apply_passage)
                 .chain()
+                .in_set(CellSystems)
                 .in_set(WeatherSystems::Storm),
         );
 }

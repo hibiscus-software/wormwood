@@ -31,6 +31,8 @@ pub struct KeyBindings {
     pub toggle_weather_panel: KeyCode,
     /// Brings a storm cell in from upwind.
     pub summon_storm: KeyCode,
+    /// Strikes lightning in front of the camera.
+    pub strike_lightning: KeyCode,
     /// Weather panel: select a row, change it, clear its override, clear
     /// every override.
     pub panel_up: KeyCode,
@@ -67,6 +69,7 @@ impl Default for KeyBindings {
             toggle_overlay: KeyCode::F3,
             toggle_weather_panel: KeyCode::F4,
             summon_storm: KeyCode::F6,
+            strike_lightning: KeyCode::F7,
             panel_up: KeyCode::ArrowUp,
             panel_down: KeyCode::ArrowDown,
             panel_left: KeyCode::ArrowLeft,
@@ -112,6 +115,7 @@ pub struct Actions {
     pub toggle_overlay: bool,
     pub toggle_weather_panel: bool,
     pub summon_storm: bool,
+    pub strike_lightning: bool,
     /// Weather panel arrows held: x left (-1) / right (1), y down (-1) /
     /// up (1). The panel repeats held keys itself.
     pub panel_axis: IVec2,
@@ -143,6 +147,7 @@ impl KeyBindings {
             self.toggle_overlay,
             self.toggle_weather_panel,
             self.summon_storm,
+            self.strike_lightning,
             self.time_back,
             self.time_forward,
             self.time_pause,
@@ -220,6 +225,7 @@ pub(super) fn collect_actions(
     actions.toggle_overlay = keys.just_pressed(bindings.toggle_overlay);
     actions.toggle_weather_panel = keys.just_pressed(bindings.toggle_weather_panel);
     actions.summon_storm = keys.just_pressed(bindings.summon_storm);
+    actions.strike_lightning = keys.just_pressed(bindings.strike_lightning);
     actions.panel_axis = IVec2::new(
         axis(bindings.panel_right, bindings.panel_left) as i32,
         axis(bindings.panel_up, bindings.panel_down) as i32,

@@ -113,3 +113,35 @@ with the same noise as the layer:
   extinction: the fog shades itself and would make a cloudburst as dark
   as a fog of that visibility), which closes the view to 1.5 km under a
   strong core.
+
+## Lightning scheduling (`weather::storm::lightning`)
+
+- **Rate.** A mature cell flashes 1.5 to 9 times a minute by its
+  intensity, scaled by the activity curve of its life (none while it
+  builds, most between 42% and 62%, fading with the rain). Ordinary
+  single cells are measured at a few flashes a minute, strong ones at ten
+  and more.
+- **Timing.** Each cell integrates its rate into a charge and flashes
+  when the charge reaches a threshold drawn from an exponential
+  distribution (seeded by the cell and the flash's number). That is a
+  Poisson process whose rate can change under it: irregular gaps, pairs
+  in quick succession, long pauses, and the same sequence for the same
+  seed.
+- **Kind.** 8% of the flashes reach the ground when a cell starts to
+  flash, 28% at its most active (ratios of 3 to 4 in-cloud flashes per
+  ground flash are the mid-latitude norm, higher early in a storm).
+- **Place.** In-cloud flashes sit in the tower (35% to 80% of its depth)
+  or, once the anvil is there, four times in ten out along it. Ground
+  flashes strike within 1.25 radii of the middle of the rain; the channel
+  leaves the cloud base up to half the base's height to the side.
+- **A flash** (`flash.rs`) is a list of strokes with luminous energies,
+  not a brightness curve: 3 to 4 return strokes on average (up to 9) 35
+  to 110 ms apart for a ground flash, the first the strongest, a quarter
+  of them followed by a continuing current; 4 to 11 weaker, slower pulses
+  over 0.2 to 0.6 s for an in-cloud flash. The energy of a first stroke
+  (2.9e6 cd·s) is from Guo & Krider's optical measurements. Everything
+  that shows a flash asks for the energy that fell into its frame, so the
+  light is the same at any frame rate.
+- **Debug.** `F7` strikes 900 m in front of the camera. The weather
+  panel shows the flash rate and the latest flash (kind, distance,
+  bearing, strokes, lux at the player, time to its thunder).

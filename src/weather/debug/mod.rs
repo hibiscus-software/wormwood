@@ -12,7 +12,8 @@
 //! with `*`. Delete hands the row back to the simulation, Backspace hands
 //! back every value. The regime row blends to a regime over
 //! [`FORCE_BLEND_SECONDS`] or back to the simulation. Number keys `1` to `5`
-//! and `0` still work too. `F6` brings a storm cell in from upwind.
+//! and `0` still work too. `F6` brings a storm cell in from upwind,
+//! `F7` strikes lightning in front of the camera.
 
 use std::fmt::Write;
 
@@ -23,7 +24,10 @@ use super::{
     climate::ClimateNow,
     precipitation::{Rain, ShowerOverhead, shower_share, showers},
     simulation::{FORCE_BLEND_SECONDS, Field, WeatherControl, WeatherReport, WeatherSimulation},
-    storm::{StormCells, StormLocal},
+    storm::{
+        Lightning, StormCells, StormLocal,
+        lightning::{FlashKind, flash_rate},
+    },
     wetness::SurfaceWetness,
     wind::{beaufort, beaufort_name, speed_at_10m, wind_aloft},
 };
@@ -313,6 +317,7 @@ struct Water<'w> {
     overhead: Res<'w, ShowerOverhead>,
     storms: Res<'w, StormCells>,
     storm: Res<'w, StormLocal>,
+    lightning: Res<'w, Lightning>,
 }
 
 fn show_panel(
@@ -338,6 +343,7 @@ fn show_panel(
         overhead,
         storms,
         storm,
+        lightning,
     } = water;
     let (visibility, children) = panel.into_inner();
     if *visibility == Visibility::Hidden {
@@ -436,6 +442,27 @@ fn show_panel(
             storm.cover * 100.0,
             storm.gloom
         );
+        let rate: f32 = storms.cells.iter().map(flash_rate).sum();
+        let _ = write!(out, "lightning  {rate:.1} flashes/min");
+        if let Some(last) = lightning.last {
+            let kind = match last.kind {
+                FlashKind::Ground => "ground",
+                FlashKind::InCloud => "cloud",
+            };
+            let _ = write!(
+                out,
+                "  last: {kind} {:.1} km at {:.0} deg, {} strokes, {:.1} lx, {:.0} s ago",
+                last.distance / 1000.0,
+                last.bearing,
+                last.strokes,
+                last.lux,
+                last.seconds_ago
+            );
+            if last.thunder_in() > 0.0 {
+                let _ = write!(out, ", thunder in {:.1} s", last.thunder_in());
+            }
+        }
+        let _ = writeln!(out);
     }
     if let Some(ear) = ear {
         let _ = writeln!(

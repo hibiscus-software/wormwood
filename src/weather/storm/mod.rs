@@ -8,13 +8,17 @@
 //!
 //! - [`cells`]: the storm cells: where they are born, how they travel and
 //!   live, and what they do to the weather where the player stands.
+//! - [`lightning`]: when and where each cell flashes.
 
 pub mod cells;
+pub mod lightning;
 
 use bevy::prelude::*;
 
 pub use cells::{StormCells, StormLocal};
+pub use lightning::Lightning;
 
 pub(super) fn build(app: &mut App) {
     cells::build(app);
+    lightning::build(app);
 }
