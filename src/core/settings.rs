@@ -30,6 +30,7 @@ pub struct Settings {
     pub sky: SkySettings,
     pub fog: FogSettings,
     pub grading: GradingSettings,
+    pub wind: WindSettings,
 }
 
 /// 15 October in a common year (2026).
@@ -168,6 +169,32 @@ impl Default for GradingSettings {
     }
 }
 
+/// The wind at the start (see `world::wind`); stage 04 weather takes over.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindSettings {
+    /// Where the wind comes from, degrees clockwise from north (270 is a
+    /// westerly).
+    pub from_degrees: f32,
+    /// Mean wind speed at 2 m above the ground, m/s.
+    pub speed: f32,
+    /// Gust strength: 0 is steady, 1 doubles the speed in the strongest
+    /// gusts.
+    pub gustiness: f32,
+}
+
+impl Default for WindSettings {
+    fn default() -> Self {
+        // A fresh west-north-westerly, typical of an October afternoon on
+        // the Polesian plain (about 4 to 5 m/s at 10 m).
+        Self {
+            from_degrees: 290.0,
+            speed: 3.0,
+            gustiness: 0.5,
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -179,6 +206,7 @@ impl Default for Settings {
             sky: SkySettings::default(),
             fog: FogSettings::default(),
             grading: GradingSettings::default(),
+            wind: WindSettings::default(),
         }
     }
 }

@@ -4,10 +4,11 @@
  * root directory of this project.
  */
 
-//! The world: terrain (later: grass, wind).
+//! The world: terrain and wind (later: grass).
 
 mod props;
 pub mod terrain;
+pub mod wind;
 
 use bevy::prelude::*;
 
@@ -15,6 +16,6 @@ pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((terrain::TerrainPlugin, props::PropsPlugin));
+        app.add_plugins((terrain::TerrainPlugin, wind::WindPlugin, props::PropsPlugin));
     }
 }

@@ -53,7 +53,7 @@ is stored on the CPU or the GPU.
 - **Prepass and shadows.** The same vertex function runs in the prepass
   (depth and TAA motion vectors, with wind evaluated at the previous frame's
   time) and in the shadow pass. LOD and density are computed from the *main
-  camera* position, passed in the material uniform, not from the view being
+  camera* position, passed in a per-frame buffer, not from the view being
   rendered, so the blades that cast shadows are the blades that are drawn.
   Only patches within the shadow range cast (`NotShadowCaster` beyond it).
 - **LOD and thinning.** A patch takes the LOD mesh for its *nearest* point
@@ -85,8 +85,11 @@ is stored on the CPU or the GPU.
   and a short shadow range.
 - Faded-out slots still cost their vertices (they are collapsed, not
   skipped) until the patch drops to a smaller LOD mesh.
-- Wind changes the material uniform every frame, which re-uploads one small
-  uniform buffer.
+- Per-frame values (camera position, wind now and last frame) live in a
+  `ShaderBuffer` asset bound as read-only storage, rewritten in place each
+  frame. They cannot go in the material uniform: changing a material asset
+  makes Bevy re-extract every mesh that uses it (`mark_meshes_as_changed_if_
+  their_materials_changed`), about 16k patches a frame.
 
 ## Ground
 
@@ -122,7 +125,11 @@ is stored on the CPU or the GPU.
 strength, and a gust offset integrated each frame from the wind velocity (so
 speed changes never make the pattern jump). Gusts come from a tileable 2D
 noise texture made at startup and scrolled by that offset. Grass now and
-clouds in stage 04 sample the same texture with the same offset.
+clouds in stage 04 sample the same texture with the same offset, through
+`shaders/wind/field.wesl`. The texture is 4D Perlin noise sampled on a torus,
+so it repeats every 120 m with no seam; both offsets wrap by the same whole
+tiles, so their difference (used for motion vectors) is unchanged by the
+wrap.
 
 ## Textures
 

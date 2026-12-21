@@ -56,4 +56,12 @@
         // Darkening in the corners (0.0 none, 1.0 black).
         vignette_strength: 0.15,
     ),
+    wind: (
+        // Where the wind comes from, degrees clockwise from north.
+        from_degrees: 290.0,
+        // Mean speed at 2 m above the ground, m/s.
+        speed: 3.0,
+        // 0.0 steady; 1.0 doubles the speed in the strongest gusts.
+        gustiness: 0.5,
+    ),
 )
