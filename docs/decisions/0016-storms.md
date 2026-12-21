@@ -211,7 +211,15 @@ and read by everything they light.
   linger for ten frames.
 - **The rain.** The rain pass gets the direction and illuminance of the
   flash light and adds the drops' forward-scattered glint and an even
-  share, as for the sun.
+  share, as for the sun. But lightning freezes rain: a streak is a
+  drop's path over the eye's integration time, and a stroke's light
+  lasts a small part of it, so the flash lights a twentieth of each
+  streak, at a place of its own, and not the path. Lit whole, a close
+  night strike in a downpour was a screen of white lines (the drops
+  throw the light forwards, five times brighter than white paper, and
+  the squall makes the streaks long). All the returned light belongs in
+  the lit piece, twenty times brighter; it is drawn twice as bright, the
+  rest being highlight there is no room for. Splashes are lit as before.
 - **Exposure.** The exposure is scripted from the sun, the moon and the
   cover; it never meters the image, so a flash cannot move it (nothing to
   switch off). What needs handling is the range: a strike a kilometre off
@@ -340,3 +348,43 @@ and read by everything they light.
   code's arithmetic; nobody has listened to it yet. The dip's depth and
   release (`DUCK_DECIBELS`, `DUCK_RELEASE` in `audio::weather::thunder`)
   and the seven thunder gains are the things to tune by ear.
+
+## Captures and what was checked
+
+`docs/screenshots/07/`, all from `WORMWOOD_CAPTURE_STORM` (one strong
+cell on a track over the camera, Thunderstorm preset), 14:00 and 23:00:
+
+- `storm_pass_day.webp`, `storm_pass_night.webp`: time-lapses of a whole
+  pass, 21 stills each: the cell from 14 km out to overhead looking
+  towards it (north-west), then to 14 km gone looking after it. It grows
+  as it comes (phase 0.2 to 0.8 of its life). In the night one every
+  second still holds a flash (in the cloud, or a ground strike at
+  1.1 km) and the others none: with no flash the frame is black.
+- `day_1` to `day_7`: the tower and anvil on the horizon at 8 km, the
+  shelf and rain curtain at 6 km, the gust front, the core, the back of
+  the storm, clear air behind it, and a strike 1.3 km off in the rain.
+- `night_1` to `night_7`: a flash in the cloud 14 km and 6 km off, the
+  dark between flashes, a strike at 1.1 km in the downpour (land lit,
+  rain frozen), a flash overhead in the core, a strike behind the rain,
+  and the storm leaving.
+
+**These are not video.** The handoff asks for video of a pass; the
+capture tool writes stills and there is no encoder on this machine
+(no ffmpeg), so the pass is shown as time-lapses of held frames, without
+sound. Nothing in them shows the flicker of the strokes in motion or the
+thunder. A real-time recording with sound is still to be made (F6 brings
+a cell in, F7 strikes 900 m ahead; the weather panel shows the last
+flash's distance and the seconds until its thunder).
+
+Checked otherwise:
+
+- Delay: tests hold that the first sound of every peal arrives at
+  distance / 343 m/s to within a metre's worth, from 120 m to 12 km, and
+  a run with a cell overhead logged each peal scheduled at that delay.
+  The takes' lead-ins are measured and taken off (see Thunder).
+- The thunder and the mix have not been listened to (see Storm mix).
+- GPU time, 1280×720, High, from the same runs: 11.0 ms with the cell
+  14 km off, 10.8 to 11.4 ms as it arrives and passes over (the cloud
+  march is 1.3 ms before and 0.6 ms under the core, where the rays end
+  early). A held ground flash adds 2.7 ms for the flash light's shadow
+  view; in play that is paid only in the frames a flash lasts.
