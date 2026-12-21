@@ -131,6 +131,17 @@ so it repeats every 120 m with no seam; both offsets wrap by the same whole
 tiles, so their difference (used for motion vectors) is unchanged by the
 wrap.
 
+fBm noise bunches around its mean, so each layer is stretched to put its
+5th and 95th percentiles at 0.1 and 0.9; without that the gust threshold was
+almost never crossed and fronts did not show.
+
+Blades respond with a steady lean from drag (speed squared over stiffness,
+capped) plus a flutter whose phase travels downwind. Only the tip and the
+control point move, each kept at its distance from the root, so blades bend
+without stretching and the root never swims. The prepass evaluates the
+same blade at the previous frame's wind time and offset for TAA motion
+vectors.
+
 ## Textures
 
 Cody approved running `fetch_textures` and `compress_textures` for this

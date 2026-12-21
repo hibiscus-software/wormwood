@@ -184,20 +184,36 @@ fn gust_texture(size: u32, seed: u32) -> Image {
             b.sin() * radius,
         ]
     };
-    let mut data = Vec::with_capacity((size * size * 2) as usize);
+    let count = (size * size) as usize;
+    let mut layers = [Vec::with_capacity(count), Vec::with_capacity(count)];
     for y in 0..size {
         for x in 0..size {
             let (u, v) = (
                 f64::from(x) / f64::from(size),
                 f64::from(y) / f64::from(size),
             );
-            // Radius sets the feature count per tile: fronts about 25 m
+            // Radius sets the feature count per tile: gust fronts about 12 m
             // across, flutter about 6 m.
-            let r = fronts.get(torus(u, v, 0.8)) as f32;
-            let g = flutter.get(torus(u, v, 3.0)) as f32;
-            data.push(unorm8(0.5 + 0.85 * r));
-            data.push(unorm8(0.5 + 0.85 * g));
+            layers[0].push(fronts.get(torus(u, v, 1.6)) as f32);
+            layers[1].push(flutter.get(torus(u, v, 3.0)) as f32);
         }
+    }
+    // fBm bunches around its mean; stretch each layer so its 5th and 95th
+    // percentiles land on 0.1 and 0.9, so the shaping thresholds in
+    // `field.wesl` select a predictable share of the area.
+    for layer in &mut layers {
+        let mut sorted = layer.clone();
+        sorted.sort_by(f32::total_cmp);
+        let lo = sorted[count / 20];
+        let hi = sorted[count - 1 - count / 20];
+        for value in layer.iter_mut() {
+            *value = 0.1 + 0.8 * (*value - lo) / (hi - lo).max(1e-6);
+        }
+    }
+    let mut data = Vec::with_capacity(count * 2);
+    for i in 0..count {
+        data.push(unorm8(layers[0][i]));
+        data.push(unorm8(layers[1][i]));
     }
     let mut image = Image::new(
         Extent3d {

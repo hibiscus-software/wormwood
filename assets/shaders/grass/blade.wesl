@@ -11,9 +11,17 @@
 // Shape: a quadratic Bezier from the root through a control point above it
 // to the tip, which leans out along the blade's facing. The width runs
 // across the blade, perpendicular to the lean, and tapers to a point.
+//
+// Wind moves the tip and the control point, never the root, and keeps
+// their distances from the root, so blades bend instead of stretching or
+// sliding. The push grows with the square of the local wind speed (drag)
+// over the blade's stiffness; the local speed comes from the gust field, so
+// gust fronts travel across the grass as waves of deeper lean. On top, each
+// blade flutters at its own phase and rate.
 
 import bevy_pbr::render::mesh_functions::get_world_from_local;
-import super::bindings::{params, frame, heightfield, ground_map, ground_map_sampler};
+import super::bindings::{params, frame, heightfield, ground_map, ground_map_sampler, gusts, gust_sampler};
+import super::super::wind::field::{gust_noise, gust_speed};
 import super::recipe::{blade_root, make_blade, terrain_at, Blade, PATCH_SIZE, KIND_LEAF};
 
 struct BladeVertex {
@@ -76,6 +84,56 @@ fn rest_spine(b: Blade, root: vec3<f32>, facing: vec3<f32>, height: f32) -> Spin
     return Spine(root, control, tip);
 }
 
+// Speed (m/s) at which a blade of stiffness 1 leans its tip out by its
+// whole height.
+const WIND_FULL_LEAN: f32 = 9.0;
+// Flutter: sway as a share of the height, and its rate in Hz.
+const FLUTTER: f32 = 0.06;
+const FLUTTER_RATE: vec2<f32> = vec2<f32>(0.9, 2.2);
+// Gust waves in the flutter phase: metres per cycle along the wind.
+const FLUTTER_WAVELENGTH: f32 = 3.0;
+
+// Horizontal tip displacement from the wind, as a share of the blade's
+// height.
+fn wind_push(b: Blade, xz: vec2<f32>, previous: bool) -> vec2<f32> {
+    let wind = frame.wind;
+    let offset = select(wind.gust_offset, wind.previous_gust_offset, previous);
+    let time = select(wind.time, wind.previous_time, previous);
+    let noise = gust_noise(gusts, gust_sampler, wind, xz, offset);
+    let speed = gust_speed(wind, noise);
+    let stiffness = max(b.stiffness, 0.2);
+
+    // Drag: steady lean downwind.
+    let lean = speed / WIND_FULL_LEAN;
+    let push = min(lean * lean / stiffness, 0.85);
+
+    // Flutter about that lean, phase travelling with the wind.
+    let rate = mix(FLUTTER_RATE.x, FLUTTER_RATE.y, fract(b.phase * 7.31));
+    let along = dot(xz, wind.direction) / FLUTTER_WAVELENGTH;
+    let phase = 6.2831853 * (b.phase + rate * time - along);
+    let strength = FLUTTER * (0.4 + noise.y) * min(speed / 3.0, 2.0) / stiffness;
+    let swing = sin(phase) * strength;
+    let sway = cos(phase * 1.37 + 1.1) * strength * 0.35;
+
+    let across = vec2<f32>(-wind.direction.y, wind.direction.x);
+    return wind.direction * (push + swing) + across * sway;
+}
+
+// Moves `point` horizontally by `push` (metres) and puts it back at its
+// distance from the root, above the root.
+fn bend_point(root: vec3<f32>, point: vec3<f32>, push: vec2<f32>) -> vec3<f32> {
+    let reach = length(point - root);
+    var moved = point + vec3<f32>(push.x, 0.0, push.y) - root;
+    moved.y = max(moved.y, reach * 0.08);
+    return root + normalize(moved + vec3<f32>(0.0, 1e-6, 0.0)) * reach;
+}
+
+fn wind_spine(rest: Spine, push: vec2<f32>, height: f32) -> Spine {
+    let tip = bend_point(rest.root, rest.tip, push * height);
+    let control = bend_point(rest.root, rest.control, push * height * 0.55);
+    return Spine(rest.root, control, tip);
+}
+
 // `slot` is the vertex attribute (slot u, slot v, slot index), `along` is
 // (t, side). `previous` evaluates the blade as it was last frame (motion
 // vectors).
@@ -106,7 +164,8 @@ fn blade_vertex(slot: vec3<f32>, along: vec2<f32>, instance_index: u32, previous
 
     let facing = vec3<f32>(cos(b.facing), 0.0, sin(b.facing));
     let width_axis = vec3<f32>(-facing.z, 0.0, facing.x);
-    let spine = rest_spine(b, base, facing, b.height * size);
+    let height = b.height * size;
+    let spine = wind_spine(rest_spine(b, base, facing, height), wind_push(b, root.xz, previous), height);
 
     let t = along.x;
     let side = along.y;
