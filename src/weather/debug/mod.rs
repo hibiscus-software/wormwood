@@ -27,6 +27,7 @@ use super::{
     wind::{beaufort, beaufort_name, speed_at_10m, wind_aloft},
 };
 use crate::{
+    audio::weather::rain::{RainEar, Shelter},
     core::time::WorldClock,
     input::Actions,
     render::MainCamera,
@@ -310,6 +311,7 @@ fn show_panel(
     ),
     (clock, wind, gusts): (Res<WorldClock>, Res<Wind>, Res<GustField>),
     (rain, wetness, puddles): (Res<Rain>, Res<SurfaceWetness>, Option<Res<PuddleMap>>),
+    (ear, shelter): (Option<Res<RainEar>>, Res<Shelter>),
     cursor: Res<PanelCursor>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut texts: Query<&mut Text>,
@@ -379,6 +381,17 @@ fn show_panel(
             _ => 0.0,
         }
     );
+    if let Some(ear) = ear {
+        let _ = writeln!(
+            out,
+            "rain sound {:.2} mm/h  grass {:.0}%  soil {:.0}%  water {:.0}%  cover {:.0}%",
+            ear.rate,
+            ear.around.grass * 100.0,
+            ear.around.soil * 100.0,
+            ear.around.water * 100.0,
+            shelter.cover * 100.0
+        );
+    }
     let _ = writeln!(out);
     for index in 0..ROWS {
         let marker = if index == cursor.row { '>' } else { ' ' };

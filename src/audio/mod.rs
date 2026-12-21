@@ -12,7 +12,7 @@
 //!   its playback gain).
 //! - [`ambience`]: the rural bed by time of day and weather, and sparse
 //!   distant details.
-//! - [`weather`]: weather sound (wind now; rain, thunder and snow later).
+//! - [`weather`]: weather sound (wind and rain now; thunder and snow later).
 
 pub mod ambience;
 pub mod engine;
