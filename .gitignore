@@ -18,6 +18,10 @@ Thumbs.db
 /assets/textures/**/*.ktx2
 /assets/textures/**/*.calibration.ron
 
+# Generated plant models stay local (rebuilt with
+# `cargo run -p gen_trees --release`). See docs/decisions/0017.
+/assets/models/vegetation/**/*.glb
+
 # Built sounds stay local (rebuilt with `tools/fetch_audio`, `tools/prep_audio`
 # and `tools/make_loop`). Sonniss files must never be committed. See
 # docs/decisions/0013.

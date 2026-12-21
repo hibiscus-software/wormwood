@@ -1,0 +1,20 @@
+// Common reed (Phragmites australis), dry in autumn: a clump of straight
+// canes with long narrow leaves on their upper half. The plume is not built
+// yet.
+(
+    name: "common_reed",
+    bark: "reed",
+    leaf: "reed",
+    stems: 9,
+    stem_spread: 6.0,
+    ages: [
+        (name: "mature", height: 2.4, radius: 0.004, bare: 0.3, depth: 0, density: 1.0, variants: 4),
+    ],
+    trunk: (tip: 0.4, taper: 1.0, flare: 0.0, wobble: 0.02, lean: 5.0),
+    levels: [],
+    leaves: (
+        per_metre: 5.0, on_levels: 1, length: 0.35, length_spread: 0.25, stalk: 0.0,
+        profile: [(0.0, 0.03), (0.3, 0.045), (1.0, 0.005)],
+        angle: 35.0, turn: 180.0, hang: 0.25, fold: 15.0, atlas: (4, 1), flutter: 1.2,
+    ),
+)

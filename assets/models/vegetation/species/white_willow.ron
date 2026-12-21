@@ -1,0 +1,38 @@
+// White willow (Salix alba), by water: a short thick leaning trunk, steep
+// limbs, and long slender twigs that trail. Narrow leaves.
+(
+    name: "white_willow",
+    bark: "willow",
+    leaf: "willow",
+    ages: [
+        (name: "sapling", height: 3.0, radius: 0.02, bare: 0.12, depth: 2, density: 2.4, variants: 3),
+        (name: "young", height: 9.0, radius: 0.12, bare: 0.15, depth: 3, density: 1.2, variants: 3),
+        (name: "mature", height: 16.0, radius: 0.32, bare: 0.18, depth: 3, density: 1.0, variants: 3),
+    ],
+    trunk: (tip: 0.3, taper: 1.0, flare: 0.4, wobble: 0.03, lean: 12.0),
+    levels: [
+        (
+            per_metre: 1.6, whorl: 1, start: 0.0,
+            angle: (55.0, 25.0), angle_spread: 10.0, turn: 137.5,
+            length: 0.45, length_spread: 0.25, crown: Dome,
+            radius: 0.6, rise: 0.05, droop: 0.05, wobble: 0.15, stiffness: 0.7,
+        ),
+        (
+            per_metre: 2.0, whorl: 1, start: 0.2,
+            angle: (50.0, 35.0), angle_spread: 12.0, turn: 137.5,
+            length: 0.4, length_spread: 0.3, crown: Round,
+            radius: 0.5, rise: 0.0, droop: 0.5, wobble: 0.18, stiffness: 0.5,
+        ),
+        (
+            per_metre: 6.0, whorl: 1, start: 0.15,
+            angle: (55.0, 35.0), angle_spread: 15.0, turn: 137.5,
+            length: 0.5, length_spread: 0.3, crown: Round,
+            radius: 0.55, rise: 0.0, droop: 5.0, wobble: 0.2, stiffness: 0.25,
+        ),
+    ],
+    leaves: (
+        per_metre: 18.0, on_levels: 1, length: 0.09, length_spread: 0.2, stalk: 0.08,
+        profile: [(0.0, 0.03), (0.4, 0.085), (0.8, 0.05), (1.0, 0.01)],
+        angle: 40.0, turn: 137.5, hang: 0.3, fold: 10.0, atlas: (4, 2), flutter: 1.0,
+    ),
+)

@@ -141,6 +141,42 @@ Rough download size for the picks above: about 4.5 GB for the eight
 ambientCG sets at their largest PNG size. The six Poly Haven bark sets and
 the props were not sized.
 
+## The generator as built
+
+`cargo run -p gen_trees --release` reads every species file and writes
+`assets/models/vegetation/<species>/<species>_<age>_<n>.glb` (ignored by
+git, like the textures). `-- --preview <dir>` writes side views as PNG
+instead, for judging habit without starting the game.
+
+- **Species files** (`assets/models/vegetation/species/*.ron`, committed):
+  the six trees, hazel, common reed and a tall dead weed. Each has its ages
+  (sapling, young, mature; three variants each), trunk, up to three branch
+  orders and a leaf block. Metres and degrees throughout.
+- **Growth** is Weber and Penn's recursive scheme only. The space
+  colonisation pass planned above was not needed to get the habits apart
+  and is left out.
+- **File:** binary glTF with a `near` and a `mid` node, each a bark and a
+  leaf primitive. Custom vertex attributes carry the wind data: `_WIND`
+  (height on the tree, distance along the limb, flutter weight, limb
+  phase), `_PIVOT` (where the limb leaves the trunk, limb stiffness) and
+  `_LEAF` (the blade's base, the leaf's rank). The scene `extras` hold the
+  height, trunk radius and crown bounds for placement and colliders.
+- **Leaf rank** is a random order from 0 to 1. Dropping the ranks above a
+  share thins the crown evenly, which is what the mid mesh does (35 %, with
+  larger blades) and what leaf fall will use in step 8.
+- **Leaves** are real blades: eight triangles folded along the midrib near,
+  one quad at mid range. The blade follows the species' outline profile and
+  the teeth are left to the texture's alpha.
+- **Size**, mature trees, near mesh: 150 to 310 thousand triangles and 12
+  to 29 thousand leaves; mid mesh about a tenth of that.
+- **Deterministic:** the seed is a hash of species, age and variant, and
+  the generator has its own random source, so the same files give the same
+  bytes everywhere. Tested.
+
+Not built yet: the leaf atlas builder (re-outlining, below), the reed's
+plume, the materials and the loader in the game. The habits have only been
+checked in the side-view previews, not lit and textured.
+
 ## Cody's answers (2026-12-21)
 
 "If there's any CC0 scans or anything else we can use and recolor or
