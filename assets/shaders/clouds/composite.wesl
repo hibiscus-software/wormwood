@@ -21,16 +21,25 @@
 // L = L_c T_ap + (1 - T_c) S (1 - T_ap) / (1 - T_sky), where T_sky is the
 // transmittance of the whole path to space. Distant clouds fade into the
 // horizon sky as distant terrain does.
+//
+// Behind the volumetric layer, on sky pixels, lies the high cloud layer
+// (`high.wesl`): its light is added through the volumetric layer's
+// transmittance and it dims what is behind it (the sky, the sun, the
+// stars).
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{
-    view, atmosphere, atmosphere_transmittance_texture, atmosphere_transmittance_sampler
+    view, lights, atmosphere, atmosphere_transmittance_texture, atmosphere_transmittance_sampler
 };
 import bevy_pbr::atmosphere::{
     functions::clamp_to_surface,
     bruneton_functions::transmittance_lut_r_mu_to_uv,
 };
-import super::types::{CloudFrame, CloudView, MAX_DISTANCE, is_grey_view};
+import super::types::{CloudFrame, CloudView, MAX_DISTANCE, VIEW_OFF, is_grey_view};
+import super::high::{
+    FRAC_1_4PI, high_distance, high_depth, high_slant, high_phase,
+};
+import package::shaders::sky::ambient_types::{TEXEL_SKY_IRRADIANCE, TEXEL_LIGHT_AT_HIGH};
 
 @group(1) @binding(0) var<uniform> clouds: CloudFrame;
 @group(1) @binding(1) var<uniform> cloud_view: CloudView;
@@ -39,6 +48,18 @@ import super::types::{CloudFrame, CloudView, MAX_DISTANCE, is_grey_view};
 @group(1) @binding(4) var linear_sampler: sampler;
 @group(1) @binding(5) var scene_depth: texture_depth_2d;
 @group(1) @binding(6) var sky_map: texture_cube<f32>;
+@group(1) @binding(7) var weather_map: texture_2d<f32>;
+@group(1) @binding(8) var noise_sampler: sampler;
+@group(1) @binding(9) var sky_constants: texture_2d<f32>;
+
+// Most directional lights considered (sun and moon).
+const MAX_LIGHTS: u32 = 2u;
+// How fast the high layer's scattering turns from the phase function to
+// even (many scatterings) with its optical depth along the view.
+const HIGH_MULTIPLE: f32 = 0.7;
+// Lowest sine of a light's elevation used for its path through the high
+// layer: the layer is patchy, so a low sun still reaches it from the side.
+const HIGH_MIN_SINE: f32 = 0.25;
 
 // Distances over which aerial perspective fades in, metres.
 const AERIAL_FADE: vec2<f32> = vec2(1000.0, 4000.0);
@@ -91,6 +112,46 @@ fn aerial_perspective(eye: vec3<f32>, ray: vec3<f32>, distance: f32) -> AerialPe
     return AerialPerspective(transmittance, share);
 }
 
+// The high cloud layer along a sky ray: its light (not pre-exposed) and its
+// transmittance. A thin layer: the light scattered towards the eye is the
+// share the view path meets, times each light's irradiance at the layer and
+// the phase function (turning even as the path thickens), plus the sky's
+// light.
+fn high_layer(eye: vec3<f32>, ray: vec3<f32>) -> vec4<f32> {
+    let distance = high_distance(eye.y, ray, clouds.planet_radius);
+    if (distance <= 0.0) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let position = eye + ray * distance;
+    let up = normalize(position - clouds.planet_center);
+    let slant = high_slant(dot(ray, up));
+    // The size of a pixel on the layer.
+    let pixel_angle = 2.0 / (view.clip_from_view[1][1] * cloud_view.target_size.y);
+    let footprint = distance * pixel_angle * slant;
+    let depth = high_depth(weather_map, noise_sampler, position.xz, clouds.high_axis,
+        clouds.high_travel, clouds.high_cover, footprint);
+    if (depth <= 1e-4) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let along_view = depth * slant;
+    let transmittance = exp(-along_view);
+    let multiple = 1.0 - exp(-HIGH_MULTIPLE * along_view);
+    var source = textureLoad(sky_constants, vec2(TEXEL_SKY_IRRADIANCE, 0u), 0).rgb * FRAC_1_4PI;
+    let light_count = min(lights.n_directional_lights, MAX_LIGHTS);
+    for (var i = 0u; i < light_count; i++) {
+        let color = textureLoad(sky_constants, vec2(TEXEL_LIGHT_AT_HIGH + i, 0u), 0).rgb;
+        if (all(color <= vec3(0.0))) {
+            continue;
+        }
+        let to_light = lights.directional_lights[i].direction_to_light.xyz;
+        // Half the layer lies, on average, between a point in it and the
+        // light.
+        let reaching = exp(-0.5 * depth / max(to_light.y, HIGH_MIN_SINE));
+        source += color * reaching * mix(high_phase(dot(ray, to_light)), FRAC_1_4PI, multiple);
+    }
+    return vec4(source * (1.0 - transmittance), transmittance);
+}
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let depth = textureLoad(scene_depth, vec2<i32>(in.position.xy), 0);
@@ -125,23 +186,41 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
     }
     let clouds_here = select(best, sum / weight_sum, weight_sum > 1e-4);
-    if (clouds_here.a >= 0.999) {
+    let has_clouds = clouds_here.a < 0.999;
+    if (is_grey_view(clouds.debug_view)) {
+        return select(vec4(0.0, 0.0, 0.0, 1.0), clouds_here, has_clouds);
+    }
+    let has_high = depth == 0.0 && clouds.high_cover > 0.0 && clouds.debug_view == VIEW_OFF
+        && clouds_here.a > 0.01;
+    if (!has_clouds && !has_high) {
         return vec4(0.0, 0.0, 0.0, 1.0);
     }
-    if (is_grey_view(clouds.debug_view)) {
-        return clouds_here;
-    }
 
-    // The cloud distance, from the nearest trace pixel (it is smooth inside
-    // a cloud; the light carries the edges).
-    let nearest = clamp(vec2<i32>(in.uv * cloud_view.trace_size), vec2(0), size - 1);
-    let cloud_distance = textureLoad(cloud_depth, nearest, 0).x;
+    let eye = view.world_position;
     let ndc = vec2(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
     let near = cloud_view.world_from_clip * vec4(ndc, 1.0, 1.0);
-    let ray = normalize(near.xyz / near.w - view.world_position);
-    let aerial = aerial_perspective(view.world_position, ray, cloud_distance);
+    let ray = normalize(near.xyz / near.w - eye);
     let sky = textureSampleLevel(sky_map, linear_sampler, vec3(ray.xy, -ray.z), 0.0).rgb * view.exposure;
-    let light = clouds_here.rgb * aerial.transmittance
-        + (1.0 - clouds_here.a) * sky * aerial.inscatter_share;
-    return vec4(light, clouds_here.a);
+    var light = vec3(0.0);
+    var transmittance = 1.0;
+    if (has_clouds) {
+        // The cloud distance, from the nearest trace pixel (it is smooth
+        // inside a cloud; the light carries the edges).
+        let nearest = clamp(vec2<i32>(in.uv * cloud_view.trace_size), vec2(0), size - 1);
+        let cloud_distance = textureLoad(cloud_depth, nearest, 0).x;
+        let aerial = aerial_perspective(eye, ray, cloud_distance);
+        light = clouds_here.rgb * aerial.transmittance
+            + (1.0 - clouds_here.a) * sky * aerial.inscatter_share;
+        transmittance = clouds_here.a;
+    }
+    if (has_high) {
+        let high = high_layer(eye, ray);
+        if (high.a < 0.999) {
+            let aerial = aerial_perspective(eye, ray, high_distance(eye.y, ray, clouds.planet_radius));
+            light += transmittance * (high.rgb * view.exposure * aerial.transmittance
+                + (1.0 - high.a) * sky * aerial.inscatter_share);
+            transmittance *= high.a;
+        }
+    }
+    return vec4(light, transmittance);
 }

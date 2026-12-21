@@ -53,8 +53,14 @@ const TEXEL_COVER: u32 = 13u;
 // Mean transmittance of the clouds towards the sun (x) and the moon (y)
 // over the ground around the eye, from their shadow maps.
 const TEXEL_SHADOW_MEAN: u32 = 14u;
+// Each light's colour after the atmosphere at the high cloud layer above
+// the eye (MAX_LIGHTS texels).
+const TEXEL_LIGHT_AT_HIGH: u32 = 15u;
 // Width of the row.
-const TEXEL_COUNT: u32 = 15u;
+const TEXEL_COUNT: u32 = 19u;
+
+// Height of the high cloud layer above the ground, metres.
+const HIGH_CLOUD_HEIGHT: f32 = 7000.0;
 
 // Global horizontal irradiance under cover relative to a clear sky
 // (Kasten & Czeplak 1980): 1 - 0.75 C^3.4.

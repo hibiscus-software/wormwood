@@ -12,7 +12,10 @@ pub mod map;
 use bevy::prelude::*;
 
 use crate::{
-    weather::{WeatherState, WeatherSystems, wind::wind_aloft},
+    weather::{
+        WeatherState, WeatherSystems,
+        wind::{wind_aloft, wind_high},
+    },
     world::wind::WindSystems,
 };
 
@@ -25,6 +28,9 @@ const SHAPE_SPEEDUP: f32 = 1.12;
 const DETAIL_SPEEDUP: f32 = 1.3;
 /// The detail noise rises through the layer, m/s (convective boil).
 const DETAIL_RISE: f32 = 0.6;
+/// The high layer's travel wraps here: a whole number of every period its
+/// pattern is read at along the wind (`shaders/clouds/high.wesl`).
+pub const HIGH_WRAP_METRES: f32 = 600_000.0;
 
 /// How far the cloud mass and its noise have drifted, metres, now and last
 /// frame. Each offset wraps by its own texture's tile, so nothing jumps.
@@ -39,6 +45,10 @@ pub struct CloudDrift {
     pub detail: Vec3,
     /// Wind velocity at the layer, m/s, XZ.
     pub velocity: Vec2,
+    /// The high cloud layer: the direction it moves in (unit, XZ) and how
+    /// far it has moved along it, metres (wrapped by [`HIGH_WRAP_METRES`]).
+    pub high_axis: Vec2,
+    pub high_travel: f32,
 }
 
 /// The weather map texture.
@@ -94,4 +104,7 @@ fn drift(time: Res<Time>, weather: Res<WeatherState>, mut drift: ResMut<CloudDri
     let rise = (drift.detail.y + DETAIL_RISE * dt).rem_euclid(DETAIL_TILE_METRES);
     let detail = wrap(detail, DETAIL_TILE_METRES);
     drift.detail = Vec3::new(detail.x, rise, detail.y);
+    let high = wind_high(&weather);
+    drift.high_axis = high.try_normalize().unwrap_or(Vec2::X);
+    drift.high_travel = (drift.high_travel + high.length() * dt).rem_euclid(HIGH_WRAP_METRES);
 }

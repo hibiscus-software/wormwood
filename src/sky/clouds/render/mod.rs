@@ -126,6 +126,11 @@ pub struct CloudFrame {
     pub history_blend: f32,
     /// [`CloudDebugView::code`]: 0 draws the lit clouds.
     pub debug_view: u32,
+    /// The high cloud layer: the unit direction it moves in (XZ), how far
+    /// it has moved along it (metres) and its cover, 0 to 1.
+    pub high_axis: Vec2,
+    pub high_travel: f32,
+    pub high_cover: f32,
 }
 
 /// What the cloud passes need about the main camera, as the shaders read
@@ -285,6 +290,9 @@ fn update_frame(
         frame: frame.frame.wrapping_add(1),
         history_blend: budget.history_blend,
         debug_view: debug_view.code(),
+        high_axis: drift.high_axis,
+        high_travel: drift.high_travel,
+        high_cover: w.high_cloud.clamp(0.0, 1.0),
     };
 }
 
@@ -484,6 +492,9 @@ fn prepare_bind_groups(
                 &pipelines.linear_sampler,
                 depth_view,
                 &sky.texture_view,
+                &weather.texture_view,
+                &pipelines.noise_sampler,
+                &constants.0.default_view,
             )),
         );
         commands.entity(entity).insert(CloudBindGroups {
@@ -578,6 +589,11 @@ fn init_pipelines(
                 sampler(SamplerBindingType::Filtering),
                 texture_depth_2d(),
                 texture_cube(float),
+                // The high cloud layer: the weather map as its noise, a
+                // repeating sampler and the sky constants row.
+                texture_2d(float),
+                sampler(SamplerBindingType::Filtering),
+                texture_2d(unfilterable),
             ),
         ),
     );

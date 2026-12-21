@@ -481,3 +481,37 @@ the fine 4 km one and choose per lookup, which Bevy's single light texture
 cannot do: the terrain shader would have to sample the maps itself, as the
 fog does. Whichever is chosen, all terrain Bevy lights must lie inside the
 map, because its lookup has no fallback.
+
+**11. High cloud.** Built as planned, in the cloud composite (full
+resolution, sky pixels only).
+
+- *Weather.* `WeatherState::high_cloud` is the layer's cover, set per preset
+  (0.2 clear, 0.25 scattered, 0.35 broken, 0.5 overcast, 0.9 rain). It moves
+  with `weather::wind::wind_high`: 2.5 times the gradient wind and veered
+  20° further than the low cloud's wind, so the two layers cross.
+- *Pattern.* No new texture: the weather map's uniform noise fields are read
+  in the frame of the wind at 7 km, stretched five times along it, so they
+  become fibres (60 × 12 km per repeat) with strands in them (20 × 4 km),
+  inside patches (600 × 300 km) whose pattern also bends the fibres across
+  the wind. The frame slides along the wind (travel wrapped at 600 km, a
+  whole number of every period). Below a cover of 0.45 the layer is cirrus
+  (optical depth up to 0.3); by 0.85 it has merged into an altostratus sheet
+  (up to 1.5) that keeps the streaks as texture. The map has no mips, so
+  each lookup fades to its mean as a pixel's footprint on the layer passes
+  its feature size (towards the horizon).
+- *Light.* A thin layer: the share of the view path it scatters, times each
+  light's irradiance after the atmosphere at 7 km (four new texels of the
+  sky constants, so a sun below the ground's horizon still lights it, red)
+  and an ice phase function that turns even as the path thickens, plus the
+  clear sky's irradiance. Aerial perspective as for the volumetric layer,
+  over the distance to the shell (up to 300 km at the horizon).
+- *Order.* Its light is added through the volumetric layer's transmittance
+  and its own transmittance dims what is behind it: the sky, the sun's disc,
+  the stars.
+- *Not done.* The layer does not dim the ground's light: under a closed
+  altostratus sheet the sun's disc is veiled but the ground and the low
+  clouds are lit as under a clear sky. The presets with a thick sheet (rain,
+  thunderstorm) have a closed low deck that hides it.
+
+`cloud_composite` on High, 13:00: 2560 × 1440 0.08 → 0.13 ms, 3840 × 2160
+0.17 → 0.26 ms, so the layer costs 0.05 and 0.10 ms.

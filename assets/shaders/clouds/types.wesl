@@ -49,6 +49,9 @@ struct CloudFrame {
     frame: u32,
     history_blend: f32,
     debug_view: u32,
+    high_axis: vec2<f32>,
+    high_travel: f32,
+    high_cover: f32,
 }
 
 struct CloudView {

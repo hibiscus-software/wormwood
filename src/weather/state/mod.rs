@@ -31,6 +31,9 @@ pub struct WeatherState {
     /// 0 lets the coverage field open holes; 1 closes the deck (its
     /// structure stays as density variation).
     pub cloud_fill: f32,
+    /// Fraction of the sky covered by high cloud (cirrus, and altostratus
+    /// as it closes), 0 to 1.
+    pub high_cloud: f32,
 
     /// Factor on the time-of-day radiation mist (dawn and dusk).
     pub mist: f32,
@@ -100,6 +103,7 @@ impl WeatherState {
             cloud_top: mix(self.cloud_top, other.cloud_top),
             cloud_extinction: log_mix(self.cloud_extinction, other.cloud_extinction),
             cloud_fill: mix(self.cloud_fill, other.cloud_fill),
+            high_cloud: mix(self.high_cloud, other.high_cloud),
             mist: mix(self.mist, other.mist),
             fog_density: mix(self.fog_density, other.fog_density),
             fog_height: mix(self.fog_height, other.fog_height),
@@ -131,6 +135,7 @@ impl WeatherState {
         self.cloud_top = self.cloud_top.max(self.cloud_base + 50.0);
         self.cloud_extinction = self.cloud_extinction.max(0.0);
         self.cloud_fill = self.cloud_fill.clamp(0.0, 1.0);
+        self.high_cloud = self.high_cloud.clamp(0.0, 1.0);
         self.mist = self.mist.max(0.0);
         self.fog_density = self.fog_density.max(0.0);
         self.fog_height = self.fog_height.max(1.0);

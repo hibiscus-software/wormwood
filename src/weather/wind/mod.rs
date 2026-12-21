@@ -86,6 +86,18 @@ pub fn wind_aloft(weather: &WeatherState, height: f32) -> Vec2 {
     towards * weather.gradient_wind * factor
 }
 
+/// The wind at the high cloud layer (7 km, `HIGH_CLOUD_HEIGHT` in
+/// `shaders/sky/ambient_types.wesl`) against the gradient wind: stronger
+/// (the upper westerlies) and veered further.
+const HIGH_SPEEDUP: f32 = 2.5;
+const HIGH_VEER_DEGREES: f32 = 20.0;
+
+/// Wind velocity (m/s, world XZ) at the high cloud layer.
+pub fn wind_high(weather: &WeatherState) -> Vec2 {
+    let towards = direction_from(weather.wind_from + VEER_DEGREES + HIGH_VEER_DEGREES);
+    towards * weather.gradient_wind * HIGH_SPEEDUP
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
