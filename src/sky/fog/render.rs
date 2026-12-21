@@ -33,7 +33,7 @@ use bevy::{
         render_asset::RenderAssets,
         render_resource::{
             binding_types::{
-                sampler, texture_cube, texture_depth_2d, texture_depth_2d_multisampled,
+                sampler, texture_2d, texture_cube, texture_depth_2d, texture_depth_2d_multisampled,
                 uniform_buffer,
             },
             *,
@@ -44,6 +44,8 @@ use bevy::{
         view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget},
     },
 };
+
+use crate::sky::clouds::{CloudShadowGpu, CloudShadowLights};
 
 const SHADER: &str = "shaders/sky/fog.wesl";
 
@@ -69,6 +71,8 @@ pub struct HeightFog {
     pub ground_albedo: f32,
     /// Radiance of the airglow and starlight floor, cd/m².
     pub ambient_floor: f32,
+    /// Sky light relative to the atmosphere's clear-sky cubemap.
+    pub sky_light_scale: f32,
     /// Distance covered by shadow cascades; shafts are traced inside it.
     pub shadow_distance: f32,
     pub near_steps: u32,
@@ -168,6 +172,10 @@ fn init_pipeline(
                         texture_depth_2d()
                     },
                     texture_cube(TextureSampleType::Float { filterable: true }),
+                    sampler(SamplerBindingType::Filtering),
+                    uniform_buffer::<CloudShadowLights>(false),
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                    texture_2d(TextureSampleType::Float { filterable: true }),
                     sampler(SamplerBindingType::Filtering),
                 ),
             ),
@@ -280,18 +288,21 @@ fn height_fog(
     pipeline: Option<Res<FogPipeline>>,
     uniforms: Res<ComponentUniforms<HeightFog>>,
     images: Res<RenderAssets<GpuImage>>,
+    cloud_shadows: Option<Res<CloudShadowGpu>>,
     mut ctx: RenderContext,
 ) {
-    let Some(pipeline) = pipeline else {
+    // The cloud shadow maps exist from the first rendered frame on.
+    let (Some(pipeline), Some(cloud_shadows)) = (pipeline, cloud_shadows) else {
         return;
     };
     let (target, depth, pipeline_id, uniform_index, view_bind_group, msaa, sky_map) =
         view.into_inner();
-    let (Some(render_pipeline), Some(uniform), Some(sky), Some(depth_view)) = (
+    let (Some(render_pipeline), Some(uniform), Some(sky), Some(depth_view), Some(shadow_lights)) = (
         pipeline_cache.get_render_pipeline(pipeline_id.0),
         uniforms.uniforms().binding(),
         images.get(sky_map.0),
         depth.attachment.depth_stencil_views().depth_only_view(),
+        cloud_shadows.lights.binding(),
     ) else {
         return;
     };
@@ -299,7 +310,16 @@ fn height_fog(
     let bind_group = ctx.render_device().create_bind_group(
         Some("height_fog_bind_group"),
         &pipeline_cache.get_bind_group_layout(&pipeline.layouts[usize::from(multisampled)]),
-        &BindGroupEntries::sequential((uniform, depth_view, &sky.texture_view, &pipeline.sampler)),
+        &BindGroupEntries::sequential((
+            uniform,
+            depth_view,
+            &sky.texture_view,
+            &pipeline.sampler,
+            shadow_lights,
+            &cloud_shadows.views[0],
+            &cloud_shadows.views[1],
+            &cloud_shadows.sampler,
+        )),
     );
 
     let diagnostics = ctx.diagnostic_recorder();

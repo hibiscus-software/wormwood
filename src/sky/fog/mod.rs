@@ -51,6 +51,9 @@ pub struct FogState {
     pub albedo: f32,
     /// Henyey–Greenstein asymmetry of the droplets' phase function.
     pub anisotropy: f32,
+    /// Sky light on the fog relative to the clear sky (the atmosphere's
+    /// cubemap); clouds raise or lower it (`sky::clouds::shadows`).
+    pub sky_light_scale: f32,
 }
 
 impl Default for FogState {
@@ -62,6 +65,7 @@ impl Default for FogState {
             base_height: 0.0,
             albedo: 0.95,
             anisotropy: 0.75,
+            sky_light_scale: 1.0,
         }
     }
 }
@@ -116,6 +120,7 @@ fn drive_from_time_of_day(
         base_height: fog.base_height,
         albedo: fog.albedo,
         anisotropy: fog.anisotropy,
+        sky_light_scale: fog.sky_light_scale,
         ..next
     };
     fog.set_if_neq(next);
@@ -146,6 +151,7 @@ fn apply_to_camera(
             ground_albedo: GROUND_ALBEDO.x,
             // Airglow and starlight: a uniform sky of radiance L gives π L.
             ambient_floor: NIGHT_FLOOR_LUX / std::f32::consts::PI,
+            sky_light_scale: fog.sky_light_scale,
             shadow_distance: shadows.budget().shadow_distance,
             near_steps: budget.fog_near_steps,
             far_steps: budget.fog_far_steps,

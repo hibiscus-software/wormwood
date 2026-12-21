@@ -24,6 +24,9 @@
 mod composite;
 mod march;
 mod resolve;
+mod shadow;
+
+pub(in crate::sky) use shadow::{CloudShadowGpu, CloudShadowLights};
 
 use bevy::{
     camera::{Camera3dDepthTextureUsage, CameraUpdateSystems},
@@ -212,6 +215,7 @@ pub(in crate::sky::clouds) fn build(app: &mut App) {
         );
     march::build(render_app);
     resolve::build(render_app);
+    shadow::build(render_app);
     composite::build(render_app);
 }
 

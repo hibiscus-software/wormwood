@@ -16,7 +16,10 @@
 
 use bevy::{camera::Exposure, prelude::*};
 
-use super::celestial::{SkyState, SkySystems};
+use super::{
+    celestial::{SkyState, SkySystems},
+    clouds::weather::WeatherState,
+};
 use crate::render::MainCamera;
 
 /// Horizontal illuminance on the ground under a clear sky (direct + sky),
@@ -92,6 +95,25 @@ pub fn ground_illuminance(state: &SkyState) -> f32 {
         + NIGHT_FLOOR_LUX
 }
 
+/// Global (direct + diffuse) illuminance under cloud cover `cover` (0 to 1)
+/// relative to a clear sky: Kasten & Czeplak (1980), 1 - 0.75 C^3.4. A full
+/// overcast passes a quarter of the clear-sky light.
+pub fn cloudy_global_fraction(cover: f32) -> f32 {
+    1.0 - 0.75 * cover.clamp(0.0, 1.0).powf(3.4)
+}
+
+/// Share of the clear-sky global illuminance that is diffuse (sky light) at
+/// a sun altitude (radians): about 13% with a high sun, all of it once the
+/// sun is down. A fit to clear-sky measurements (Perez-like).
+pub fn clear_diffuse_share(altitude: f32) -> f32 {
+    let degrees = altitude.to_degrees();
+    if degrees <= 0.0 {
+        1.0
+    } else {
+        (0.12 + 0.6 * (-degrees / 8.0).exp()).min(1.0)
+    }
+}
+
 /// Camera exposure for a ground illuminance, with night compensation.
 pub fn ev100(illuminance: f32) -> f32 {
     let metered = (illuminance * 100.0 / METER_CALIBRATION).log2();
@@ -106,8 +128,15 @@ pub fn mesopic(illuminance: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn apply_exposure(state: Res<SkyState>, mut cameras: Query<&mut Exposure, With<MainCamera>>) {
-    let illuminance = ground_illuminance(&state);
+fn apply_exposure(
+    state: Res<SkyState>,
+    weather: Option<Res<WeatherState>>,
+    mut cameras: Query<&mut Exposure, With<MainCamera>>,
+) {
+    // The meter reads the light under the clouds; the night floor (airglow,
+    // starlight) is above them and dims the same way.
+    let cover = weather.map_or(0.0, |weather| weather.current.cover);
+    let illuminance = ground_illuminance(&state) * cloudy_global_fraction(cover);
     for mut exposure in &mut cameras {
         exposure.ev100 = ev100(illuminance);
     }

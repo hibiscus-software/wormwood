@@ -34,7 +34,8 @@ pub(super) fn build(app: &mut App) {
 }
 
 /// Points a directional light from `towards` (a unit vector to the body),
-/// in steps of [`ROTATION_STEP`].
+/// in steps of [`ROTATION_STEP`]. Only the rotation changes: translation and
+/// scale place the light's cloud-shadow texture (`sky::clouds::shadows`).
 pub fn aim(transform: &mut Transform, towards: Vec3) {
     // A directional light shines along its local -Z.
     let current = transform.forward().as_vec3();
@@ -45,7 +46,7 @@ pub fn aim(transform: &mut Transform, towards: Vec3) {
         } else {
             Vec3::Y
         };
-        *transform = Transform::default().looking_to(target, up);
+        transform.rotation = Transform::default().looking_to(target, up).rotation;
     }
 }
 

@@ -220,13 +220,22 @@ any terrain height, and no material changes.
   goes black.
 - The fog samples the same maps in its own bind group, so sun breaks also
   move through the haze.
-- Overcast lowers direct light through the maps and raises ambient: the
-  ground's diffuse light follows Kasten & Czeplak (1980), global over
-  clear-sky global `1 − 0.75 C^3.4` and diffuse fraction `0.3 + 0.7 C²` with
-  C the sky cover. The clear-sky part of the atmosphere's environment light
-  is scaled by `1 − C` and the cloud light is added as `GlobalAmbientLight`
-  (on top of the night floor) in the colour of sunlight at the ground. The
-  exposure meters the same reduced global illuminance, as a camera would.
+- Each texel's transmittance is 16 samples of the shape density (no
+  detail noise, finer than a texel) along its line from where it rises
+  through the base to where it leaves the top, cut at 20 km for low suns.
+  Below 0.02 sine of altitude a light casts no map. The light's rotation is
+  now set alone in `celestial::lights` (`aim`), so the translation and scale
+  written here survive.
+- Overcast lowers direct light through the maps and raises ambient. The
+  ground's global illuminance follows Kasten & Czeplak (1980), `1 − 0.75
+  C^3.4` of the clear-sky global; the direct beam reaches the ground only
+  through the gaps, `(1 − C)` of the clear direct on average, so the diffuse
+  light is what remains. With `f_d` the clear-sky diffuse share (`0.12 +
+  0.6 e^(−alt/8°)`, 1 below the horizon) the atmosphere's environment light
+  is scaled by `(K(C) − (1 − C)(1 − f_d)) / f_d`, clamped to 0.2–6, and the
+  fog's sky light by the same factor. At a 30° sun this is about 2× under
+  full overcast: flat, shadowless light. At night it only dims (0.25×). The
+  exposure meters the reduced global illuminance, as a camera would.
 - Fallback: without binding arrays (`clustered_decals_are_usable` false) the
   light textures are not drawn; the ambient model still applies and a
   warning is logged.

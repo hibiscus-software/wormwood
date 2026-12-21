@@ -42,6 +42,7 @@ struct HeightFog {
     anisotropy: f32,
     ground_albedo: f32,
     ambient_floor: f32,
+    sky_light_scale: f32,
     shadow_distance: f32,
     near_steps: u32,
     far_steps: u32,
@@ -54,6 +55,26 @@ struct HeightFog {
 @group(1) @binding(1) var depth_texture: texture_depth_2d;
 @group(1) @binding(2) var sky_map: texture_cube<f32>;
 @group(1) @binding(3) var sky_sampler: sampler;
+
+// The clouds' shadow maps for the sun (0) and the moon (1). Field order
+// matches `sky::clouds::shadows::ShadowLight`.
+struct ShadowLight {
+    origin: vec3<f32>,
+    enabled: u32,
+    axis_x: vec3<f32>,
+    texel: f32,
+    axis_y: vec3<f32>,
+    steps: u32,
+    to_light: vec3<f32>,
+    uv_from_world: mat4x4<f32>,
+}
+struct CloudShadows {
+    lights: array<ShadowLight, 2>,
+}
+@group(1) @binding(4) var<uniform> cloud_shadows: CloudShadows;
+@group(1) @binding(5) var sun_cloud_shadow: texture_2d<f32>;
+@group(1) @binding(6) var moon_cloud_shadow: texture_2d<f32>;
+@group(1) @binding(7) var cloud_shadow_sampler: sampler;
 
 const PI: f32 = 3.14159265358979;
 const FRAC_1_4PI: f32 = 0.0795774715459477;
@@ -135,7 +156,25 @@ fn atmosphere_transmittance(position: vec3<f32>, to_light: vec3<f32>, disc_size:
 // Sky radiance (not pre-exposed) in a world direction. The atmosphere writes
 // its cubemap with z flipped (cubemaps are left-handed).
 fn sky_radiance(direction: vec3<f32>) -> vec3<f32> {
-    return textureSampleLevel(sky_map, sky_sampler, vec3(direction.xy, -direction.z), 0.0).rgb;
+    return textureSampleLevel(sky_map, sky_sampler, vec3(direction.xy, -direction.z), 0.0).rgb
+        * fog.sky_light_scale;
+}
+
+// Transmittance of the clouds towards a directional light at a world
+// position, from the clouds' shadow map of that light (1 for any other
+// light). The maps tile, as Bevy's lighting reads them.
+fn cloud_shadow(to_light: vec3<f32>, position: vec3<f32>) -> f32 {
+    let sun = cloud_shadows.lights[0];
+    if (sun.enabled == 1u && dot(sun.to_light, to_light) > 0.9999) {
+        let uv = (sun.uv_from_world * vec4(position, 1.0)).xy;
+        return textureSampleLevel(sun_cloud_shadow, cloud_shadow_sampler, uv, 0.0).r;
+    }
+    let moon = cloud_shadows.lights[1];
+    if (moon.enabled == 1u && dot(moon.to_light, to_light) > 0.9999) {
+        let uv = (moon.uv_from_world * vec4(position, 1.0)).xy;
+        return textureSampleLevel(moon_cloud_shadow, cloud_shadow_sampler, uv, 0.0).r;
+    }
+    return 1.0;
 }
 
 struct SkyLight {
@@ -248,7 +287,7 @@ fn direct_source(
             depth_scale *= OCTAVE_A;
             g *= OCTAVE_C;
         }
-        let visible = shadow_visibility(i, position, to_light);
+        let visible = shadow_visibility(i, position, to_light) * cloud_shadow(to_light, position);
         total += color * (scattered * visible);
     }
     return total;
@@ -294,7 +333,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             color *= atmosphere_transmittance(eye, to_light, (*light).sun_disk_angular_size);
         }
         arriving[i] = color;
-        ground_irradiance += color * max(to_light.y, 0.0);
+        // The ground around the eye is lit through the clouds' gaps.
+        ground_irradiance += color * max(to_light.y, 0.0) * cloud_shadow(to_light, eye);
     }
     // Isotropic scattering sees the mean radiance over the whole sphere.
     let ambient = 0.5 * (sky.mean + fog.ground_albedo * ground_irradiance / PI)
