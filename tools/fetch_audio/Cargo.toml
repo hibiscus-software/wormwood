@@ -1,0 +1,10 @@
+[package]
+name = "fetch_audio"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Copies the audio sources listed in assets/audio/manifest.ron into assets/source/audio"
+
+[dependencies]
+audio_common = { path = "../audio_common" }

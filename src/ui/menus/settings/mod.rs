@@ -4,7 +4,7 @@
  * root directory of this project.
  */
 
-//! Settings screen: Video / Graphics / Controls tabs; Back and Defaults on
+//! Settings screen: Video / Graphics / Audio / Controls tabs; Back and Defaults on
 //! the left of the footer, Cancel and Apply on the right.
 //!
 //! Edits go to [`PendingSettings`]. Apply copies them into
@@ -25,7 +25,7 @@ use bevy::{
 
 use super::pause::{PauseScreen, screen_root};
 use crate::{
-    core::{ControlSettings, GraphicsSettings, Settings, VideoSettings},
+    core::{AudioSettings, ControlSettings, GraphicsSettings, Settings, VideoSettings},
     ui::{
         theme::{UiAssets, color, metric},
         widgets::{
@@ -51,6 +51,7 @@ pub enum SettingsTab {
     #[default]
     Video,
     Graphics,
+    Audio,
     Controls,
 }
 
@@ -59,6 +60,7 @@ impl SettingsTab {
         match self {
             Self::Video => "Video",
             Self::Graphics => "Graphics",
+            Self::Audio => "Audio",
             Self::Controls => "Controls",
         }
     }
@@ -154,6 +156,7 @@ fn handle_actions(
             SettingsAction::Defaults => match active.0 {
                 SettingsTab::Video => pending.0.video = VideoSettings::default(),
                 SettingsTab::Graphics => pending.0.graphics = GraphicsSettings::default(),
+                SettingsTab::Audio => pending.0.audio = AudioSettings::default(),
                 SettingsTab::Controls => pending.0.controls = ControlSettings::default(),
             },
         }
@@ -284,6 +287,19 @@ fn fill_page(page: &mut ChildSpawnerCommands, ui: &UiAssets, which: SettingsTab)
                 ],
             );
         }
+        SettingsTab::Audio => {
+            choice_column(
+                page,
+                ui,
+                "Volume",
+                &[
+                    Choice::MasterVolume,
+                    Choice::AmbienceVolume,
+                    Choice::WeatherVolume,
+                    Choice::EffectsVolume,
+                ],
+            );
+        }
         SettingsTab::Controls => {
             column(page, ui, "Keys", |column| {
                 for action in BindAction::ALL {
@@ -319,12 +335,14 @@ fn spawn_settings_menu(mut commands: Commands, ui: Res<UiAssets>) {
                     children![
                         tab_button(ui, SettingsTab::Video),
                         tab_button(ui, SettingsTab::Graphics),
+                        tab_button(ui, SettingsTab::Audio),
                         tab_button(ui, SettingsTab::Controls),
                     ],
                 ));
                 for which in [
                     SettingsTab::Video,
                     SettingsTab::Graphics,
+                    SettingsTab::Audio,
                     SettingsTab::Controls,
                 ] {
                     panel

@@ -20,7 +20,7 @@
 //! ghosting in the screenshot).
 //!
 //! `WORMWOOD_CAPTURE_MENU=pause` (or `settings`, `settings/graphics`,
-//! `settings/controls`) opens that menu (and tab) once the
+//! `settings/audio`, `settings/controls`) opens that menu (and tab) once the
 //! game is running, for UI screenshots.
 //!
 //! `WORMWOOD_CAPTURE_POS=<x>,<z>,<height>` detaches the camera into free-fly
@@ -45,7 +45,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use bevy::{
     camera::RenderTarget,
-    diagnostic::DiagnosticsStore,
+    diagnostic::{DiagnosticPath, DiagnosticsStore},
     prelude::*,
     render::{
         diagnostic::RenderDiagnosticsPlugin,
@@ -53,6 +53,8 @@ use bevy::{
         view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
     },
 };
+
+use bevy_seedling::diagnostics::AudioDiagnosticsPlugin;
 
 use super::overlay::DebugOverlay;
 use crate::{
@@ -196,9 +198,10 @@ pub(super) fn build(app: &mut App) {
             "pause" => CaptureMenu::Pause,
             "settings" | "settings/video" => CaptureMenu::Settings(SettingsTab::Video),
             "settings/graphics" => CaptureMenu::Settings(SettingsTab::Graphics),
+            "settings/audio" => CaptureMenu::Settings(SettingsTab::Audio),
             "settings/controls" => CaptureMenu::Settings(SettingsTab::Controls),
             _ => panic!(
-                "{MENU_ENV_VAR} must be pause, settings or settings/<video|graphics|controls>, \
+                "{MENU_ENV_VAR} must be pause, settings or settings/<video|graphics|audio|controls>, \
                  got {menu:?}"
             ),
         });
@@ -385,6 +388,15 @@ fn run_capture(
             .map(|(pass, ms)| format!("{pass} {ms:.3}"))
             .collect();
         info!("capture gpu: mean {gpu_mean:.3} ms; {}", listed.join(", "));
+        // Share of real time the audio thread spends rendering (Firewheel's
+        // own profiling, averaged by the diagnostic's history).
+        let audio = |path: &DiagnosticPath| diagnostics.get(path).and_then(|d| d.average());
+        if let Some(block) = audio(&AudioDiagnosticsPlugin::AUDIO_BLOCK) {
+            info!(
+                "capture audio: {block:.2}% of the audio thread ({:.2}% graph overhead)",
+                audio(&AudioDiagnosticsPlugin::AUDIO_GRAPH_OVERHEAD).unwrap_or(f64::NAN)
+            );
+        }
         commands.insert_resource(GrassReport);
         let screenshot = match &run.target {
             Some(image) => Screenshot::image(image.clone()),

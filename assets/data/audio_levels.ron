@@ -1,0 +1,40 @@
+// Playback gain per sound ID, dB (read by `audio::engine::bank`).
+//
+// Prepared sounds are normalised: loops to -28 LUFS integrated, one-shots
+// per ID so the loudest take peaks at -1 dBTP. These gains place each in
+// the mix at 0 dB master. Ladders rise steadily, about 3.5 to 4 dB a step,
+// so a strengthening wind or rain gets louder as well as changing
+// character. One-shots peak far above a loop's loudness and sit lower.
+// Tune by ear; sounds not listed play at 0 dB.
+(
+    gains_db: {
+        // Wind, light air to gale.
+        "W01": -11.0,
+        "W02": -7.5,
+        "W03": -3.5,
+        "W04": 0.0,
+        "W05": 3.5,
+        // Buffeting at the ears and the high howl, faded in with speed.
+        "W06": -3.0,
+        "W07": -6.0,
+        // Gust swells (one-shots).
+        "W08": -16.0,
+        "W09": -12.0,
+        // Grass rustle, light and in strong wind.
+        "G01": -8.0,
+        "G02": -4.0,
+        // Ambience beds: day, night, dawn.
+        "A01": -8.0,
+        "A02": -10.0,
+        "A03": -8.0,
+        // Distant details (one-shots, placed and attenuated by distance).
+        "A08": -10.0,
+        "A09": -12.0,
+        // Rain, drizzle to downpour (stage 06).
+        "R01": -12.0,
+        "R02": -8.5,
+        "R03": -5.0,
+        "R04": -1.5,
+        "R05": 2.0,
+    },
+)

@@ -1,0 +1,10 @@
+[package]
+name = "prep_audio"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Measures and prepares ElevenLabs takes before stitching or playback"
+
+[dependencies]
+audio_common = { path = "../audio_common" }

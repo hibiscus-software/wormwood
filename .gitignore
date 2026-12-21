@@ -17,3 +17,9 @@ Thumbs.db
 /assets/source/
 /assets/textures/**/*.ktx2
 /assets/textures/**/*.calibration.ron
+
+# Built sounds stay local (rebuilt with `tools/fetch_audio`, `tools/prep_audio`
+# and `tools/make_loop`). Sonniss files must never be committed. See
+# docs/decisions/0013.
+/assets/audio/**/*.wav
+/assets/audio/**/*.flac

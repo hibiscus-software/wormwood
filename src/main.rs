@@ -5,6 +5,7 @@
  */
 
 mod app;
+mod audio;
 mod core;
 mod debug;
 mod input;

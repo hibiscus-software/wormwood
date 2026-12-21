@@ -14,6 +14,10 @@
 *.bin filter=lfs diff=lfs merge=lfs -text
 *.blend filter=lfs diff=lfs merge=lfs -text
 *.mtlx filter=lfs diff=lfs merge=lfs -text
+# Audio (only CC0 sounds may be committed, and only through LFS).
+*.wav filter=lfs diff=lfs merge=lfs -text
+*.flac filter=lfs diff=lfs merge=lfs -text
+*.ogg filter=lfs diff=lfs merge=lfs -text
 
 # Screenshots under docs/ stay in plain git so they render on code hosts.
 docs/screenshots/*.png -filter -diff -merge

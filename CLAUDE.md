@@ -35,9 +35,9 @@ stage and take precedence over any tool default.
 - Same rule for `assets/` (shaders, textures, models each split by feature).
 - Category modules: `app` (wiring, states, window), `core` (settings, quality
   tiers), `input` (action mapping), `physics`, `player`, `world`, `sky`,
-  `weather` (the state of the air and its simulation), `render` (all camera
-  render config), `ui` (menus and widgets, style in `docs/ui/UI_STYLE.md`),
-  `debug`.
+  `weather` (the state of the air and its simulation), `audio` (engine,
+  buses and everything that plays), `render` (all camera render config),
+  `ui` (menus and widgets, style in `docs/ui/UI_STYLE.md`), `debug`.
 
 ## Textures
 
@@ -66,6 +66,42 @@ stage and take precedence over any tool default.
 - The only allowed exception is astronomical imagery (moon, star map), which
   neither site carries. Those use NASA public-domain data and are marked as
   such in `CREDITS.md`.
+
+## Audio
+
+- Use existing professional recordings. Do not synthesize a sound when a
+  real recording or a convincing generated one exists. Three allowed
+  sources, in this order:
+  1. Sonniss GDC Game Audio Bundles. Read and follow each bundle's license:
+     the raw sounds may not be redistributed on their own or used to train
+     AI models, so Sonniss files, raw or processed, are never committed.
+     They stay under gitignored paths and are listed in
+     `assets/audio/manifest.ron` (bundle year, file name, use).
+  2. Freesound filtered to CC0, or other clearly CC0 libraries. These may
+     be committed through Git LFS.
+  3. Cody's ElevenLabs takes (48 kHz WAV, by ID and take, under
+     `assets/source/audio/elevenlabs/`). 16-bit is accepted for this source
+     only. Prepare them with `tools/prep_audio` (see handoff 05, "Preparing
+     ElevenLabs takes"), stitch loops with `tools/make_loop` (equal-power
+     crossfades), and mark them AI-generated in `CREDITS.md`.
+- Nothing else: no sounds ripped from games or films, no "free" sounds with
+  unclear, attribution-required or non-commercial terms.
+- Start each audio task with an inventory (search the bundles' file lists,
+  shortlist, record the picks in `docs/decisions/`). Cody downloads the
+  bundles and points `tools/fetch_audio` at them; do not download audio
+  unprompted.
+- Highest quality offered: 48 kHz / 24-bit WAV or FLAC minimum, 96 kHz
+  where available. Untouched sources under `assets/source/audio/`.
+- Loops seamless and 60 s or longer; one-shots at least 6 variations.
+- Every sound is listed in `assets/audio/CREDITS.md` (name, author or
+  library, source, license, format). `tools/fetch_audio` rebuilds the set
+  from the manifest.
+- Mix in real-world terms: distance attenuation, air absorption, no clicks,
+  no audible loop points, no sudden level jumps. Playback gains per ID live
+  in `assets/data/audio_levels.ron`, not in the files.
+- ElevenLabs takes and the sounds built from them are not committed (about
+  1 GB, rebuilt locally with the three tools, like the textures); see
+  `docs/decisions/0013-audio-set.md`.
 
 ## Art direction
 

@@ -1,0 +1,13 @@
+[package]
+name = "audio_common"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Manifest, WAV and measurement code shared by the audio tools"
+
+[dependencies]
+ebur128 = "=0.1.11"
+hound = "=3.5.1"
+ron = "=0.12.3"
+serde = { version = "=1.0.230", features = ["derive"] }

@@ -16,6 +16,7 @@ pub use states::{AppState, PauseState, not_paused};
 use bevy::prelude::*;
 
 use crate::{
+    audio::AudioPlugin,
     core::{CorePlugin, Settings},
     debug::DebugToolsPlugin,
     input::ActionInputPlugin,
@@ -42,6 +43,7 @@ impl Plugin for AppPlugin {
                 PhysicsSetupPlugin,
                 WorldPlugin,
                 WeatherPlugin,
+                AudioPlugin,
                 PlayerPlugin,
                 SkyPlugin,
                 RenderSetupPlugin,

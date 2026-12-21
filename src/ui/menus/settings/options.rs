@@ -22,6 +22,8 @@ const FOV: (f32, f32, f32) = (60.0, 110.0, 5.0);
 const RENDER_SCALE: (f32, f32, f32) = (MIN_RENDER_SCALE, 1.0, 0.05);
 /// Brightness range and step, stops.
 const BRIGHTNESS: (f32, f32, f32) = (-1.0, 1.0, 0.1);
+/// Volume range and step (perceptual, 0 to 1).
+const VOLUME: (f32, f32, f32) = (0.0, 1.0, 0.05);
 /// Mouse sensitivity range and step.
 const SENSITIVITY: (f32, f32, f32) = (0.2, 3.0, 0.1);
 /// Smallest resolution offered.
@@ -54,6 +56,10 @@ pub enum Choice {
     Vignette,
     RenderScale,
     Brightness,
+    MasterVolume,
+    AmbienceVolume,
+    WeatherVolume,
+    EffectsVolume,
     Sensitivity,
     InvertY,
 }
@@ -109,6 +115,10 @@ impl Choice {
             Self::Vignette => "Vignette",
             Self::RenderScale => "Render scale",
             Self::Brightness => "Brightness",
+            Self::MasterVolume => "Master",
+            Self::AmbienceVolume => "Ambience",
+            Self::WeatherVolume => "Weather",
+            Self::EffectsVolume => "Effects",
             Self::Sensitivity => "Sensitivity",
             Self::InvertY => "Invert Y",
         }
@@ -140,6 +150,10 @@ impl Choice {
             Self::RenderScale => format!("{:.0}%", s.graphics.render_scale * 100.0),
             // 0 to 100 with the default exposure at 50.
             Self::Brightness => format!("{:.0}", 50.0 + s.graphics.brightness * 50.0),
+            Self::MasterVolume => percent(s.audio.master),
+            Self::AmbienceVolume => percent(s.audio.ambience),
+            Self::WeatherVolume => percent(s.audio.weather),
+            Self::EffectsVolume => percent(s.audio.effects),
             Self::Sensitivity => format!("{:.1}", s.controls.mouse_sensitivity),
             Self::InvertY => on_off(s.controls.invert_y),
         }
@@ -186,6 +200,12 @@ impl Choice {
             Self::Brightness => {
                 s.graphics.brightness = step_number(s.graphics.brightness, delta, BRIGHTNESS);
             }
+            Self::MasterVolume => s.audio.master = step_number(s.audio.master, delta, VOLUME),
+            Self::AmbienceVolume => {
+                s.audio.ambience = step_number(s.audio.ambience, delta, VOLUME);
+            }
+            Self::WeatherVolume => s.audio.weather = step_number(s.audio.weather, delta, VOLUME),
+            Self::EffectsVolume => s.audio.effects = step_number(s.audio.effects, delta, VOLUME),
             Self::Sensitivity => {
                 s.controls.mouse_sensitivity =
                     step_number(s.controls.mouse_sensitivity, delta, SENSITIVITY);
@@ -193,6 +213,10 @@ impl Choice {
             Self::InvertY => s.controls.invert_y = !s.controls.invert_y,
         }
     }
+}
+
+fn percent(level: f32) -> String {
+    format!("{:.0}%", level * 100.0)
 }
 
 /// The next value in `list`, wrapping around.
@@ -282,12 +306,18 @@ mod tests {
             Choice::Taa,
             Choice::RenderScale,
             Choice::Brightness,
+            Choice::MasterVolume,
+            Choice::WeatherVolume,
             Choice::Sensitivity,
             Choice::InvertY,
         ] {
             let mut s = Settings::default();
             // Step down where the default sits at the top of its range.
-            let delta = if choice == Choice::RenderScale { -1 } else { 1 };
+            let delta = if matches!(choice, Choice::RenderScale | Choice::WeatherVolume) {
+                -1
+            } else {
+                1
+            };
             choice.step(&mut s, delta, &list);
             assert_ne!(s, Settings::default(), "{choice:?}");
             if choice != Choice::DisplayMode {

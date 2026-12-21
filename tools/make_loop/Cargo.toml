@@ -1,0 +1,10 @@
+[package]
+name = "make_loop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Stitches prepared takes of one sound into a long seamless loop"
+
+[dependencies]
+audio_common = { path = "../audio_common" }

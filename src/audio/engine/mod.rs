@@ -1,0 +1,201 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The audio engine: bevy_seedling (Firewheel) with Bevy's own audio left
+//! out (docs/decisions/0012-audio-engine.md).
+//!
+//! Routing:
+//!
+//! ```text
+//! AmbienceBeds  ─┐                 WeatherBeds  ─┐
+//! AmbienceSpatial┴► AmbienceBus ─┐ WeatherSpatial┴► WeatherBus ─┐
+//!                                │ EffectsSpatial ─► EffectsBus ┤
+//!                                └──────────────► MainBus ◄─────┘
+//! ```
+//!
+//! Beds are non-spatial loops (a stereo field around the listener); their
+//! pools give every sample a volume node so it can be faded. Spatial pools
+//! add a spatial node: distance attenuation (inverse distance, 1 m
+//! reference), air absorption (a low-pass falling with distance) and
+//! panning, heard from the listener on the main camera. Mono sounds are
+//! placed this way; stereo ones keep their width.
+//!
+//! Every volume change is smoothed: buses over [`BUS_SMOOTH_SECONDS`],
+//! sample volumes by the nodes' own smoothing and by the callers, which
+//! move gains a little each frame. Nothing is ever switched on or off at
+//! full level.
+
+pub mod bank;
+
+use bevy::prelude::*;
+use bevy_seedling::{firewheel::dsp::distance_attenuation::DistanceAttenuation, prelude::*};
+
+use crate::{core::Settings, render::MainCamera};
+
+pub use bank::{SoundBank, UsedSounds};
+
+/// Seconds a bus takes to follow a volume setting.
+pub const BUS_SMOOTH_SECONDS: f32 = 0.3;
+/// Distance (m) at which a spatial sound is at its own level; it falls
+/// 6 dB per doubling beyond.
+pub const REFERENCE_DISTANCE: f32 = 1.0;
+/// Air absorption: the high frequencies fall away with distance, to a
+/// low-pass at [`FAR_CUTOFF_HZ`] by [`MAX_MUFFLE_DISTANCE`] (about what
+/// a kilometre of autumn air does to a sound).
+const DISTANCE_MUFFLE: f32 = 1.0;
+const MAX_MUFFLE_DISTANCE: f32 = 1_000.0;
+const FAR_CUTOFF_HZ: f32 = 2_000.0;
+
+const PERCEPTUAL: PerceptualVolume = PerceptualVolume::new();
+
+#[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct AmbienceBus;
+
+#[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct WeatherBus;
+
+#[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct EffectsBus;
+
+/// Non-spatial ambience loops.
+#[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct AmbienceBeds;
+
+/// Placed ambience sounds (distant birds, dogs).
+#[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct AmbienceSpatial;
+
+/// Non-spatial weather loops.
+#[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct WeatherBeds;
+
+/// Placed weather sounds (wind from upwind, gusts arriving).
+#[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct WeatherSpatial;
+
+/// Placed effects (footsteps and the like, later stages).
+#[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct EffectsSpatial;
+
+/// Which bus a volume setting drives.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+enum Bus {
+    Ambience,
+    Weather,
+    Effects,
+}
+
+pub(super) fn build(app: &mut App) {
+    app.add_plugins(SeedlingPlugins)
+        .insert_resource(SoundBank::load())
+        .init_resource::<UsedSounds>()
+        .add_systems(Startup, (spawn_buses, bank::report_missing))
+        .add_systems(Update, (attach_listener, follow_volumes));
+}
+
+/// The spatial node every placed sound starts from.
+pub fn spatial_node() -> SpatialBasicNode {
+    SpatialBasicNode {
+        distance_attenuation: DistanceAttenuation {
+            reference_distance: REFERENCE_DISTANCE,
+            distance_muffle_factor: DISTANCE_MUFFLE,
+            max_muffle_distance: MAX_MUFFLE_DISTANCE,
+            max_distance_muffle_cutoff_hz: FAR_CUTOFF_HZ,
+            ..default()
+        },
+        ..default()
+    }
+}
+
+fn bus_node(volume: f32) -> VolumeNode {
+    VolumeNode {
+        volume: PERCEPTUAL.perceptual_to_volume(volume),
+        smooth_seconds: BUS_SMOOTH_SECONDS,
+        ..default()
+    }
+}
+
+fn spawn_buses(mut commands: Commands, settings: Res<Settings>) {
+    let audio = &settings.audio;
+    commands
+        .spawn((bus_node(audio.ambience), AmbienceBus, Bus::Ambience))
+        .connect(MainBus);
+    commands
+        .spawn((bus_node(audio.weather), WeatherBus, Bus::Weather))
+        .connect(MainBus);
+    commands
+        .spawn((bus_node(audio.effects), EffectsBus, Bus::Effects))
+        .connect(MainBus);
+
+    commands
+        .spawn((
+            SamplerPool(AmbienceBeds),
+            sample_effects![VolumeNode::default()],
+        ))
+        .connect(AmbienceBus);
+    commands
+        .spawn((
+            SamplerPool(AmbienceSpatial),
+            sample_effects![VolumeNode::default(), spatial_node()],
+        ))
+        .connect(AmbienceBus);
+    commands
+        .spawn((
+            SamplerPool(WeatherBeds),
+            sample_effects![VolumeNode::default()],
+        ))
+        .connect(WeatherBus);
+    commands
+        .spawn((
+            SamplerPool(WeatherSpatial),
+            sample_effects![VolumeNode::default(), spatial_node()],
+        ))
+        .connect(WeatherBus);
+    commands
+        .spawn((
+            SamplerPool(EffectsSpatial),
+            sample_effects![VolumeNode::default(), spatial_node()],
+        ))
+        .connect(EffectsBus);
+}
+
+/// Hears the world from the main camera.
+fn attach_listener(
+    mut commands: Commands,
+    cameras: Query<Entity, (With<MainCamera>, Without<SpatialListener3D>)>,
+) {
+    for camera in &cameras {
+        commands.entity(camera).insert(SpatialListener3D);
+    }
+}
+
+/// Follows the volume settings, smoothly (the bus nodes smooth the step).
+/// Writes only on a change, so the nodes are not marked changed each frame.
+fn follow_volumes(
+    settings: Res<Settings>,
+    mut master: Query<&mut VolumeNode, With<MainBus>>,
+    mut buses: Query<(&Bus, &mut VolumeNode), Without<MainBus>>,
+) {
+    let audio = &settings.audio;
+    let master_volume = PERCEPTUAL.perceptual_to_volume(audio.master);
+    for mut node in &mut master {
+        if node.volume != master_volume {
+            node.smooth_seconds = BUS_SMOOTH_SECONDS;
+            node.volume = master_volume;
+        }
+    }
+    for (bus, mut node) in &mut buses {
+        let level = match bus {
+            Bus::Ambience => audio.ambience,
+            Bus::Weather => audio.weather,
+            Bus::Effects => audio.effects,
+        };
+        let volume = PERCEPTUAL.perceptual_to_volume(level);
+        if node.volume != volume {
+            node.volume = volume;
+        }
+    }
+}

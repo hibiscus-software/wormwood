@@ -1,0 +1,88 @@
+// The audio set, by ID. `tools/fetch_audio` copies the sources listed here
+// into `assets/source/audio/`, `tools/prep_audio` prepares them and
+// `tools/make_loop` stitches the loops. Every sound is credited in
+// `assets/audio/CREDITS.md`.
+//
+// ElevenLabs sounds follow Cody's sound list (ID, prompt, type, takes).
+// `category` is the feature folder the prepared sound is written to under
+// `assets/audio/`. `takes` picks which delivery the takes come from (`First`
+// is the original delivery, `Second` the regenerated `REDO` set; numbers are
+// 1-based in file-name order). `keep_low` exempts a sound from the rumble
+// high-pass. `single_onset` sets aside one-shot takes with more than one
+// event, except takes `approved` by ear.
+//
+// Sonniss GDC bundle files are never committed (their licence forbids
+// redistributing the raw sounds); they are listed under `sonniss` by bundle
+// year and file name so the set can be rebuilt. None are used yet.
+(
+    elevenlabs: [
+        // Wind (stage 05 uses W01 to W09).
+        (id: "W01", name: "Wind: light air, open field", kind: Loop, category: "weather/wind", stage: 5),
+        (id: "W02", name: "Wind: gentle breeze, open field", kind: Loop, category: "weather/wind", stage: 5),
+        (id: "W03", name: "Wind: fresh breeze, open field", kind: Loop, category: "weather/wind", stage: 5, keep_low: true),
+        (id: "W04", name: "Wind: strong, exposed plain", kind: Loop, category: "weather/wind", stage: 5, keep_low: true),
+        (id: "W05", name: "Wind: gale", kind: Loop, category: "weather/wind", stage: 5, keep_low: true),
+        (id: "W06", name: "Wind: buffeting at the ears", kind: Loop, category: "weather/wind", stage: 5, keep_low: true),
+        (id: "W07", name: "Wind: high whistle and moan", kind: Loop, category: "weather/wind", stage: 5),
+        (id: "W08", name: "Gust: light swell", kind: OneShot, category: "weather/wind", stage: 5),
+        (id: "W09", name: "Gust: strong swell", kind: OneShot, category: "weather/wind", stage: 5),
+        (id: "W10", name: "Wind: over snow", kind: Loop, category: "weather/wind", stage: 9),
+        (id: "W11", name: "Wind: through bare branches", kind: Loop, category: "weather/wind", stage: 9),
+        // Grass.
+        (id: "G01", name: "Grass: short dry grass, light rustle", kind: Loop, category: "weather/grass", stage: 5),
+        (id: "G02", name: "Grass: short grass in strong wind", kind: Loop, category: "weather/grass", stage: 5),
+        // Ambience.
+        (id: "A01", name: "Ambience: overcast autumn day", kind: Loop, category: "ambience", stage: 5),
+        (id: "A02", name: "Ambience: night", kind: Loop, category: "ambience", stage: 5),
+        (id: "A03", name: "Ambience: autumn dawn", kind: Loop, category: "ambience", stage: 5),
+        (id: "A04", name: "Ambience: spring dawn chorus", kind: Loop, category: "ambience", stage: 9),
+        (id: "A05", name: "Ambience: summer day", kind: Loop, category: "ambience", stage: 9),
+        (id: "A06", name: "Ambience: summer night", kind: Loop, category: "ambience", stage: 9),
+        (id: "A07", name: "Ambience: deep winter", kind: Loop, category: "ambience", stage: 9, takes: Second),
+        (id: "A08", name: "Detail: distant crows", kind: OneShot, category: "ambience", stage: 5),
+        (id: "A09", name: "Detail: distant dog", kind: OneShot, category: "ambience", stage: 5),
+        // Rain.
+        (id: "R01", name: "Rain: drizzle on grass", kind: Loop, category: "weather/rain", stage: 6),
+        (id: "R02", name: "Rain: light rain on grass", kind: Loop, category: "weather/rain", stage: 6),
+        (id: "R03", name: "Rain: moderate steady rain", kind: Loop, category: "weather/rain", stage: 6),
+        (id: "R04", name: "Rain: heavy rain", kind: Loop, category: "weather/rain", stage: 6),
+        (id: "R05", name: "Rain: torrential downpour", kind: Loop, category: "weather/rain", stage: 6),
+        (id: "R06", name: "Rain surface: bare soil and mud", kind: Loop, category: "weather/rain", stage: 6, takes: Second),
+        (id: "R07", name: "Rain surface: puddles", kind: Loop, category: "weather/rain", stage: 6),
+        (id: "R08", name: "Rain: distant wash", kind: Loop, category: "weather/rain", stage: 6),
+        (id: "R09", name: "Rain surface: on leaves, under trees", kind: Loop, category: "weather/rain", stage: 8),
+        (id: "R10", name: "Rain: heard from shelter", kind: Loop, category: "weather/rain", stage: 6),
+        (id: "R11", name: "Rain detail: single drop on ground", kind: OneShot, category: "weather/rain", stage: 6),
+        (id: "R12", name: "After rain: dripping", kind: Loop, category: "weather/rain", stage: 6),
+        // First-delivery takes 2, 6 and 7 (ending 3013, 3020, 8156) are the
+        // single drips Cody kept by ear; the rest are counted.
+        (id: "R13", name: "After rain: single drip into puddle", kind: OneShot, category: "weather/rain", stage: 6, takes: Both, single_onset: true, approved: [(First, 2), (First, 6), (First, 7)]),
+        (id: "R14", name: "Sleet on frozen ground", kind: Loop, category: "weather/rain", stage: 9),
+        // Thunder: the low end is the point, never high-passed.
+        (id: "T01", name: "Thunder: very close strike", kind: OneShot, category: "weather/thunder", stage: 7, keep_low: true),
+        (id: "T02", name: "Thunder: long roll after a close strike", kind: OneShot, category: "weather/thunder", stage: 7, keep_low: true),
+        (id: "T03", name: "Thunder: mid-distance", kind: OneShot, category: "weather/thunder", stage: 7, keep_low: true),
+        (id: "T04", name: "Thunder: distant rumble", kind: OneShot, category: "weather/thunder", stage: 7, keep_low: true),
+        (id: "T05", name: "Thunder: very distant", kind: OneShot, category: "weather/thunder", stage: 7, keep_low: true),
+        (id: "T06", name: "Thunder: in-cloud, overhead", kind: OneShot, category: "weather/thunder", stage: 7, keep_low: true, takes: Second),
+        (id: "T07", name: "Lightning: close tearing sizzle", kind: OneShot, category: "weather/thunder", stage: 7, keep_low: true),
+        // Foliage.
+        (id: "F01", name: "Leaves: birch and aspen, light breeze", kind: Loop, category: "foliage", stage: 8),
+        // Second-delivery take 1 swells too much to stitch with the others.
+        (id: "F02", name: "Leaves: birch and aspen, strong wind", kind: Loop, category: "foliage", stage: 8, takes: Pick([(First, 1), (Second, 2), (Second, 3)])),
+        (id: "F03", name: "Pines: light wind", kind: Loop, category: "foliage", stage: 8),
+        (id: "F04", name: "Pines: strong wind", kind: Loop, category: "foliage", stage: 8),
+        (id: "F05", name: "Leaves: oak, moderate wind", kind: Loop, category: "foliage", stage: 8, takes: Second),
+        (id: "F06", name: "Leaves: dry autumn leaves on the tree", kind: Loop, category: "foliage", stage: 9),
+        (id: "F07", name: "Dry reeds and tall dead weeds", kind: Loop, category: "foliage", stage: 8),
+        (id: "F08", name: "Tree: trunk creak", kind: OneShot, category: "foliage", stage: 8),
+        (id: "F09", name: "Tree: branches knocking", kind: OneShot, category: "foliage", stage: 8),
+        (id: "F10", name: "Leaves: gust skittering fallen leaves", kind: OneShot, category: "foliage", stage: 9),
+        (id: "F11", name: "Snow sliding off a branch", kind: OneShot, category: "weather/snow", stage: 9),
+        // Snow.
+        (id: "S01", name: "Snowfall, still air", kind: Loop, category: "weather/snow", stage: 9),
+        (id: "S02", name: "Blizzard", kind: Loop, category: "weather/snow", stage: 9),
+        (id: "S03", name: "Thaw: meltwater dripping", kind: Loop, category: "weather/snow", stage: 9),
+    ],
+    sonniss: [],
+)

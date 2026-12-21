@@ -7,8 +7,9 @@
 //! User settings, loaded at startup from `assets/settings.ron` and written
 //! back when the settings menu applies a change.
 //!
-//! `video`, `graphics` and `controls` are what the settings menu shows; the
-//! other sections are development tuning, edited in the file only.
+//! `video`, `graphics`, `audio` and `controls` are what the settings menu
+//! shows; the other sections are development tuning, edited in the file
+//! only.
 
 use std::{fs, path::PathBuf};
 
@@ -26,6 +27,7 @@ const SETTINGS_FILE: &str = "settings.ron";
 pub struct Settings {
     pub video: VideoSettings,
     pub graphics: GraphicsSettings,
+    pub audio: AudioSettings,
     pub controls: ControlSettings,
     pub time: TimeSettings,
     pub sky: SkySettings,
@@ -303,6 +305,28 @@ impl Default for WindSettings {
             from_degrees: 290.0,
             speed: 3.0,
             gustiness: 0.5,
+        }
+    }
+}
+
+/// Sound volumes (the menu's Audio tab), perceptual: 0 is silent, 1 full
+/// volume (see `audio::engine`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioSettings {
+    pub master: f32,
+    pub ambience: f32,
+    pub weather: f32,
+    pub effects: f32,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        Self {
+            master: 0.8,
+            ambience: 1.0,
+            weather: 1.0,
+            effects: 1.0,
         }
     }
 }
