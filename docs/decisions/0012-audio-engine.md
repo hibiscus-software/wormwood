@@ -49,3 +49,22 @@ the build. Two audio stacks would compete for the output device.
   1 km.
 - The audio set and its gains are covered in
   [0013](0013-audio-set.md).
+
+## Cost (stage 05, Ultra, 1600 x 900)
+
+Measured with capture runs (`docs/screenshots/05/`), each averaging 1200
+frames:
+
+| Wind | Frame time (eye / grass / 8 m up) | Audio thread |
+| --- | --- | --- |
+| calm 0.2 m/s | 16.9 / 16.7 / 19.5 ms | 0.48–0.50 % |
+| breeze 4 m/s | 17.3 / 16.7 / 19.7 ms | 0.50–0.52 % |
+| gale 14 m/s | 17.0 / 16.8 / 19.7 ms | 0.57–0.58 % |
+
+The audio share is Firewheel's own measure: the time spent rendering
+audio as a share of real time on the audio thread. It covers 13 looping
+voices (wind ladder, howl, buffeting, grass, three ambience beds) plus
+swells. No frame-time cost from the audio engine was measurable. Earlier
+unfocused-window captures in this stage ran 22.8 to 23.2 ms before it and
+23.2 ms after it, within run-to-run noise. Those runs used other times of
+day and views, so this is not a controlled comparison.
