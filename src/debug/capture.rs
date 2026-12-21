@@ -67,6 +67,8 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
+use bevy::platform::time::Instant;
+
 use bevy::{
     camera::RenderTarget,
     diagnostic::{DiagnosticPath, DiagnosticsStore},
@@ -264,7 +266,7 @@ struct CaptureRun {
     measured: usize,
     /// Per-frame trace: path, and each frame's CPU ms, GPU ms and passes.
     trace: Option<PathBuf>,
-    trace_rows: Vec<(f64, f64, BTreeMap<String, f64>)>,
+    trace_rows: Vec<(f64, Option<f64>, BTreeMap<String, f64>)>,
     /// Offscreen render size, and the image once created.
     size: Option<UVec2>,
     target: Option<Handle<Image>>,
@@ -274,6 +276,8 @@ struct CaptureRun {
     gpu_samples_ms: Vec<f64>,
     /// Summed GPU milliseconds per top-level pass over the measured frames.
     gpu_passes_ms: BTreeMap<String, f64>,
+    /// Instant of the last frame of GPU timings counted.
+    gpu_seen: Option<Instant>,
     /// Frame on which the screenshot was saved.
     saved_at: Option<usize>,
 }
@@ -400,6 +404,7 @@ pub(super) fn build(app: &mut App) {
             samples_ms: Vec::with_capacity(measured),
             gpu_samples_ms: Vec::with_capacity(measured),
             gpu_passes_ms: BTreeMap::new(),
+            gpu_seen: None,
             saved_at: None,
         })
         .add_systems(
@@ -540,24 +545,38 @@ fn run_capture(
         let cpu_ms = time.delta_secs_f64() * 1000.0;
         run.samples_ms.push(cpu_ms);
         // Top-level passes only (`render/<pass>/elapsed_gpu`): nested spans
-        // are already inside their parent's time.
+        // are already inside their parent's time. Bevy hands over one frame's
+        // timings at a time, all stamped with the same instant, and not on
+        // every frame; the store keeps a pass's last value when it did not
+        // run. So only a frame of fresh timings counts, and within it only
+        // the passes stamped with its instant.
+        let timings: Vec<(&str, f64, Instant)> = diagnostics
+            .iter()
+            .filter_map(|diagnostic| {
+                let components: Vec<&str> = diagnostic.path().components().collect();
+                match (components.as_slice(), diagnostic.measurement()) {
+                    (["render", pass, "elapsed_gpu"], Some(m)) => Some((*pass, m.value, m.time)),
+                    _ => None,
+                }
+            })
+            .collect();
+        let newest = timings.iter().map(|(_, _, time)| *time).max();
+        let fresh = newest.filter(|newest| run.gpu_seen.is_none_or(|seen| *newest > seen));
         let mut total = 0.0;
         let mut passes = BTreeMap::new();
-        for diagnostic in diagnostics.iter() {
-            let components: Vec<&str> = diagnostic.path().components().collect();
-            if let (["render", pass, "elapsed_gpu"], Some(value)) =
-                (components.as_slice(), diagnostic.value())
-            {
+        if let Some(newest) = fresh {
+            run.gpu_seen = Some(newest);
+            for (pass, value, _) in timings.iter().filter(|(_, _, time)| *time == newest) {
                 total += value;
                 *run.gpu_passes_ms.entry((*pass).to_owned()).or_default() += value;
                 if run.trace.is_some() {
-                    passes.insert((*pass).to_owned(), value);
+                    passes.insert((*pass).to_owned(), *value);
                 }
             }
+            run.gpu_samples_ms.push(total);
         }
-        run.gpu_samples_ms.push(total);
         if run.trace.is_some() {
-            run.trace_rows.push((cpu_ms, total, passes));
+            run.trace_rows.push((cpu_ms, fresh.map(|_| total), passes));
         }
     }
     if frame == warmup + measured {
@@ -590,7 +609,10 @@ fn run_capture(
             .take(LISTED_PASSES)
             .map(|(pass, ms)| format!("{pass} {ms:.3}"))
             .collect();
-        info!("capture gpu: mean {gpu_mean:.3} ms; {}", listed.join(", "));
+        info!(
+            "capture gpu: mean {gpu_mean:.3} ms over {frames} timed frames; {}",
+            listed.join(", ")
+        );
         // Share of real time the audio thread spends rendering (Firewheel's
         // own profiling, averaged by the diagnostic's history).
         let audio = |path: &DiagnosticPath| diagnostics.get(path).and_then(|d| d.average());
@@ -626,7 +648,7 @@ fn run_capture(
 
 /// Writes the per-frame trace: one row per measured frame, one column per
 /// top-level pass seen in any frame (empty where a pass did not report).
-fn write_trace(path: &std::path::Path, rows: &[(f64, f64, BTreeMap<String, f64>)]) {
+fn write_trace(path: &std::path::Path, rows: &[(f64, Option<f64>, BTreeMap<String, f64>)]) {
     use std::fmt::Write as _;
 
     let mut names: Vec<&String> = rows.iter().flat_map(|(.., passes)| passes.keys()).collect();
@@ -638,7 +660,11 @@ fn write_trace(path: &std::path::Path, rows: &[(f64, f64, BTreeMap<String, f64>)
     }
     csv.push('\n');
     for (frame, (cpu, gpu, passes)) in rows.iter().enumerate() {
-        let _ = write!(csv, "{frame},{cpu:.3},{gpu:.3}");
+        // The GPU columns are empty on frames without fresh timings.
+        let _ = write!(csv, "{frame},{cpu:.3},");
+        if let Some(gpu) = gpu {
+            let _ = write!(csv, "{gpu:.3}");
+        }
         for name in &names {
             match passes.get(*name) {
                 Some(ms) => {

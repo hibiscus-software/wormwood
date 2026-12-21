@@ -8,13 +8,14 @@
 //! its per-camera settings by quality tier.
 
 pub mod calibration;
+mod environment;
 
 use bevy::{
     light::{
         Atmosphere, AtmosphereEnvironmentMapLight,
         atmosphere::{Falloff, PhaseFunction, ScatteringMedium, ScatteringTerm},
     },
-    pbr::{AtmosphereMode, AtmosphereSettings},
+    pbr::AtmosphereSettings,
     prelude::*,
 };
 
@@ -36,6 +37,7 @@ pub(super) fn build(app: &mut App) {
     app.add_systems(Startup, spawn_atmosphere)
         .add_observer(configure_camera)
         .add_systems(Update, apply_quality.run_if(resource_changed::<FogQuality>));
+    environment::build(app);
 }
 
 /// Height of the atmosphere shell in metres (`Atmosphere::earth`: 6360 to
@@ -181,13 +183,14 @@ fn settings_for(quality: GraphicsQuality) -> (AtmosphereSettings, AtmosphereEnvi
                 transmittance_lut_size: UVec2::new(512, 256),
                 transmittance_lut_samples: 80,
                 multiscattering_lut_samples: 40,
-                sky_view_lut_size: UVec2::new(512, 256),
+                // A sky-view table 1.5 times High's instead of per-pixel ray
+                // marching: no visible difference at noon, sunset or
+                // twilight, at 0.16 ms more than High rather than 3 ms
+                // (0014-sky-realism.md).
+                sky_view_lut_size: UVec2::new(768, 384),
                 sky_view_lut_samples: 32,
-                aerial_view_lut_size: UVec3::new(64, 64, 32),
-                aerial_view_lut_samples: 20,
-                // Per-pixel ray marching: no sky-view LUT resolution limit.
-                sky_max_samples: 32,
-                rendering_method: AtmosphereMode::Raymarched,
+                aerial_view_lut_size: UVec3::new(48, 48, 32),
+                aerial_view_lut_samples: 16,
                 ..base
             },
             256,

@@ -203,3 +203,39 @@ most of it grass and TAA), so the jittered half-resolution term does not
 flicker. Moving-camera ghosting could not be checked unattended (the capture
 camera is fixed); the resolve rejects history on a 10 % change in ray
 length.
+
+**4. Sky.** Ultra now uses the lookup-table sky with a 768 × 384 sky-view
+table (High 512 × 256) and High's aerial-view table (48 × 48 × 32, 16
+samples). The ray-marched and table skies are indistinguishable on Ultra at
+13:00, 18:00 (sunset) and 18:36 (twilight): mean pixel difference under
+2.4 / 255, frame means within 0.6 / 255, no visible change in the horizon
+gradient. So ray marching was removed rather than kept as an option. A
+64 × 64 × 32 aerial table buys nothing here: it reaches 4 km and the world
+is 512 m, where the fog does the haze.
+
+The image-based light is refiltered on alternate frames
+(`sky::atmosphere::environment`): the filter's bind groups are removed after
+`PrepareBindGroups` on odd frames, so Bevy's downsample and filter passes
+skip and the last filtered maps stay bound. The sky cubemap that the clouds
+and fog read is still written every frame. Frame-to-frame difference with
+the clock stopped is unchanged (1.49 / 255).
+
+2560 × 1440, 13:00, clear, 8° up:
+
+|                      | before | after |
+|----------------------|--------|-------|
+| Ultra `render_sky`   | 3.25 ms | 0.09 ms |
+| Ultra `atmosphere_luts` | 0.94 ms | 0.86 ms |
+| High `atmosphere_luts` | 0.66 ms | 0.68 ms |
+| Ultra sky above High | 3.4 ms | 0.18 ms |
+| Light-probe filter (every tier) | 0.67 ms | 0.34 ms |
+
+The capture's GPU accounting was also wrong for skipped passes: Bevy hands
+over one frame's timings at a time, not on every frame (about one frame in
+three at 1440p), and the store keeps a pass's last value when it did not
+run. The capture now counts only frames with fresh timings, and within them
+only passes stamped with that frame's instant; the per-frame trace leaves
+the GPU cells empty elsewhere. Means taken before this change are still
+fair (stale values sample the same distribution), but the per-frame GPU
+column of the step 2 traces repeated values, so only its CPU column is
+evidence there.
