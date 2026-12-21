@@ -58,7 +58,6 @@ impl Weather {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-#[expect(dead_code, reason = "the world is held in October until seasons exist")]
 pub enum Season {
     #[default]
     Spring,

@@ -9,10 +9,13 @@
 //!
 //! - [`state`]: [`WeatherState`], the single source of truth, and the
 //!   named regimes it blends between.
+//! - [`climate`]: monthly normals from a published station record, read
+//!   for any date, and the season.
 //! - [`simulation`]: moves the state on (regime blends).
 //! - [`wind`]: turns the state's wind into the moving wind field
 //!   (`world::wind`) and the wind aloft that carries the clouds.
 
+pub mod climate;
 pub mod simulation;
 pub mod state;
 pub mod wind;
@@ -37,6 +40,7 @@ impl Plugin for WeatherPlugin {
             Update,
             (WeatherSystems::Simulate, WeatherSystems::Wind).chain(),
         );
+        climate::build(app);
         simulation::build(app);
         wind::build(app);
     }

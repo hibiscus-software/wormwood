@@ -1,0 +1,41 @@
+// Monthly climate normals for the Polesia region near 51 N (read by
+// `weather::climate`).
+//
+// Source: "Погода и климат" climate reference portal, station Kyiv
+// (Киев), WMO 33345, http://www.pogodaiklimat.ru/climate/33345.htm (read
+// 2026-12-21). Kyiv is the nearest station for which the portal publishes
+// every field below; it lies about 70 km south of the game's site (51.0 N,
+// 30.1 E) on the southern edge of Polesia. The portal does not state the
+// averaging period or the original publisher of the station data.
+//
+// Per month, as published:
+// - temperature_mean / _max / _min: mean daily, mean daily maximum and mean
+//   daily minimum air temperature, °C.
+// - precipitation_mm: monthly precipitation norm, mm.
+// - rain_days / snow_days: days with rain and days with snow ("дождь",
+//   "снег" in the portal's weather-phenomena table; a day with both counts
+//   in each). No threshold is stated.
+// - fog_days / thunder_days: days with fog and with thunderstorm.
+// - humidity: mean relative humidity, %.
+// - wind_speed: mean wind speed, m/s (station anemometer, 10 m).
+// - cloud_total: mean total cloud amount, tenths ("баллы").
+// - clear_days / cloudy_days / overcast_days: days by total cloud.
+// - snow_cover_days: days with snow cover.
+(
+    station: "Kyiv (WMO 33345)",
+    source: "http://www.pogodaiklimat.ru/climate/33345.htm",
+    months: [
+        (temperature_mean: -3.2, temperature_max: -0.8, temperature_min: -5.5, precipitation_mm: 37.0, rain_days: 8.0, snow_days: 17.0, fog_days: 4.0, thunder_days: 0.2, humidity: 83.0, wind_speed: 2.9, cloud_total: 7.7, clear_days: 2.0, cloudy_days: 10.0, overcast_days: 19.0, snow_cover_days: 20.0),
+        (temperature_mean: -2.3, temperature_max: 0.7, temperature_min: -5.0, precipitation_mm: 39.0, rain_days: 7.0, snow_days: 17.0, fog_days: 5.0, thunder_days: 0.0, humidity: 80.0, wind_speed: 2.9, cloud_total: 7.4, clear_days: 2.0, cloudy_days: 11.0, overcast_days: 15.0, snow_cover_days: 21.0),
+        (temperature_mean: 2.5, temperature_max: 6.5, temperature_min: -0.8, precipitation_mm: 40.0, rain_days: 9.0, snow_days: 10.0, fog_days: 3.0, thunder_days: 0.1, humidity: 74.0, wind_speed: 2.9, cloud_total: 6.7, clear_days: 3.0, cloudy_days: 15.0, overcast_days: 13.0, snow_cover_days: 13.0),
+        (temperature_mean: 10.0, temperature_max: 15.0, temperature_min: 5.7, precipitation_mm: 42.0, rain_days: 13.0, snow_days: 2.0, fog_days: 2.0, thunder_days: 1.0, humidity: 64.0, wind_speed: 2.7, cloud_total: 6.3, clear_days: 4.0, cloudy_days: 16.0, overcast_days: 10.0, snow_cover_days: 1.0),
+        (temperature_mean: 15.8, temperature_max: 21.1, temperature_min: 10.9, precipitation_mm: 65.0, rain_days: 14.0, snow_days: 0.2, fog_days: 1.0, thunder_days: 5.0, humidity: 62.0, wind_speed: 2.4, cloud_total: 5.5, clear_days: 3.0, cloudy_days: 22.0, overcast_days: 6.0, snow_cover_days: 0.0),
+        (temperature_mean: 19.5, temperature_max: 24.6, temperature_min: 14.8, precipitation_mm: 74.0, rain_days: 15.0, snow_days: 0.0, fog_days: 0.4, thunder_days: 7.0, humidity: 67.0, wind_speed: 2.2, cloud_total: 5.7, clear_days: 3.0, cloudy_days: 21.0, overcast_days: 6.0, snow_cover_days: 0.0),
+        (temperature_mean: 21.3, temperature_max: 26.5, temperature_min: 16.7, precipitation_mm: 68.0, rain_days: 14.0, snow_days: 0.0, fog_days: 0.3, thunder_days: 8.0, humidity: 68.0, wind_speed: 2.1, cloud_total: 5.3, clear_days: 4.0, cloudy_days: 22.0, overcast_days: 5.0, snow_cover_days: 0.0),
+        (temperature_mean: 20.5, temperature_max: 25.9, temperature_min: 15.7, precipitation_mm: 56.0, rain_days: 11.0, snow_days: 0.0, fog_days: 0.3, thunder_days: 4.0, humidity: 67.0, wind_speed: 2.0, cloud_total: 4.9, clear_days: 6.0, cloudy_days: 20.0, overcast_days: 5.0, snow_cover_days: 0.0),
+        (temperature_mean: 14.9, temperature_max: 20.0, temperature_min: 10.6, precipitation_mm: 58.0, rain_days: 14.0, snow_days: 0.03, fog_days: 1.0, thunder_days: 2.0, humidity: 74.0, wind_speed: 2.2, cloud_total: 5.7, clear_days: 5.0, cloudy_days: 17.0, overcast_days: 8.0, snow_cover_days: 0.0),
+        (temperature_mean: 8.6, temperature_max: 12.9, temperature_min: 5.1, precipitation_mm: 46.0, rain_days: 12.0, snow_days: 2.0, fog_days: 4.0, thunder_days: 0.2, humidity: 77.0, wind_speed: 2.3, cloud_total: 6.1, clear_days: 4.0, cloudy_days: 16.0, overcast_days: 11.0, snow_cover_days: 0.3),
+        (temperature_mean: 2.6, temperature_max: 5.3, temperature_min: 0.4, precipitation_mm: 46.0, rain_days: 12.0, snow_days: 9.0, fog_days: 7.0, thunder_days: 0.03, humidity: 85.0, wind_speed: 2.7, cloud_total: 7.8, clear_days: 2.0, cloudy_days: 10.0, overcast_days: 18.0, snow_cover_days: 7.0),
+        (temperature_mean: -1.8, temperature_max: 0.5, temperature_min: -3.9, precipitation_mm: 47.0, rain_days: 9.0, snow_days: 16.0, fog_days: 7.0, thunder_days: 0.03, humidity: 86.0, wind_speed: 2.8, cloud_total: 8.1, clear_days: 1.0, cloudy_days: 10.0, overcast_days: 20.0, snow_cover_days: 16.0),
+    ],
+)

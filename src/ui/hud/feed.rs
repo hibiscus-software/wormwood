@@ -6,7 +6,7 @@
 
 //! Keeps the HUD's resources current from the game: the compass from the
 //! main camera, the status block from the world clock and the weather.
-//! Season stays autumn until seasons exist (the world is set in October).
+//! The season comes from the climate, i.e. from the date.
 
 use bevy::{prelude::*, transform::TransformSystems};
 
@@ -14,7 +14,14 @@ use super::{
     compass::{CompassHeading, heading_from_forward},
     status::{HudStatus, Season, Weather},
 };
-use crate::{core::time::WorldClock, render::MainCamera, weather::WeatherState};
+use crate::{
+    core::time::WorldClock,
+    render::MainCamera,
+    weather::{
+        WeatherState,
+        climate::{self, ClimateNow},
+    },
+};
 
 /// Cover from which the sky reads as overcast rather than clear.
 const OVERCAST_COVER: f32 = 0.5;
@@ -49,7 +56,12 @@ fn heading(
     compass.set_if_neq(value);
 }
 
-fn status(clock: Res<WorldClock>, weather: Option<Res<WeatherState>>, mut hud: ResMut<HudStatus>) {
+fn status(
+    clock: Res<WorldClock>,
+    weather: Option<Res<WeatherState>>,
+    climate: Option<Res<ClimateNow>>,
+    mut hud: ResMut<HudStatus>,
+) {
     let local = clock.local();
     let weather = weather.map_or(Weather::Clear, |state| {
         let now = &*state;
@@ -75,7 +87,12 @@ fn status(clock: Res<WorldClock>, weather: Option<Res<WeatherState>>, mut hud: R
         day: local.day as u8,
         month: local.month as u8,
         weather,
-        season: Season::Autumn,
+        season: match climate.map_or(climate::Season::of_month(local.month), |c| c.season) {
+            climate::Season::Winter => Season::Winter,
+            climate::Season::Spring => Season::Spring,
+            climate::Season::Summer => Season::Summer,
+            climate::Season::Autumn => Season::Autumn,
+        },
     };
     hud.set_if_neq(value);
 }
