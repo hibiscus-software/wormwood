@@ -29,10 +29,10 @@ pub(crate) const CELLS: usize = (TERRAIN_SIZE / SAMPLE_SPACING) as usize;
 const CHUNKS_PER_SIDE: usize = CELLS / CHUNK_CELLS;
 
 /// One render chunk of the terrain. Stage 03 attaches grass per chunk.
-#[expect(dead_code, reason = "read by stage 03 grass placement")]
 #[derive(Component, Clone, Copy, Debug)]
 pub struct TerrainChunk {
     /// Chunk grid coordinate; (0, 0) is the -X, -Z corner.
+    #[expect(dead_code, reason = "identifies the chunk in the inspector and logs")]
     pub coord: UVec2,
     /// World-space XZ bounds of the chunk.
     pub bounds: Rect,

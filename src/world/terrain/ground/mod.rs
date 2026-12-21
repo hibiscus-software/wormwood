@@ -38,7 +38,6 @@ impl Default for Dampness {
 pub struct GroundMaterialHandle(pub Handle<GroundMaterial>);
 
 /// The ground map texture, also bound by the grass.
-#[expect(dead_code, reason = "read by the grass placement")]
 #[derive(Resource, Clone, Debug)]
 pub struct GroundMapImage(pub Handle<Image>);
 

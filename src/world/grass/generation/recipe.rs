@@ -31,7 +31,7 @@ pub const PATCH_SIZE: f32 = 4.0;
 /// Clump grid cell, metres.
 pub const CLUMP_CELL: f32 = 0.3;
 /// Largest share of the way a blade is pulled to its clump centre.
-pub const CLUMP_PULL: f32 = 0.5;
+pub const CLUMP_PULL: f32 = 0.35;
 /// Slot jitter as a share of the slot spacing.
 pub const JITTER: f32 = 0.6;
 /// Share of tall seed stalks (the accents) and of broad weed leaves.
@@ -77,6 +77,13 @@ pub struct Root {
 }
 
 /// A finished blade.
+#[cfg_attr(
+    test,
+    expect(
+        dead_code,
+        reason = "mirrors the GPU blade; the tests check some fields"
+    )
+)]
 #[derive(Clone, Copy, Debug)]
 pub struct Blade {
     pub xz: Vec2,
@@ -194,7 +201,7 @@ pub fn blade(root: &Root, ground: GroundSample) -> Blade {
     };
 
     // Dead share: the ground's, shifted per clump so dead blades gather.
-    let dead_share = (ground.dead + 0.4 * (clump[1] - 0.5)).clamp(0.0, 1.0);
+    let dead_share = (0.75 * ground.dead + 0.4 * (clump[1] - 0.5)).clamp(0.0, 1.0);
     let dead = match kind {
         BladeKind::Grass => h4[2] < dead_share,
         BladeKind::Stalk => h4[2] < dead_share.max(0.7),
@@ -208,7 +215,7 @@ pub fn blade(root: &Root, ground: GroundSample) -> Blade {
     let (height, width, lean, stiffness) = match kind {
         BladeKind::Grass => {
             let size = clump[0] + (h2[1] - clump[0]) * 0.6;
-            let width = (0.003 + 0.003 * h2[2]) * if dead { 0.8 } else { 1.0 };
+            let width = (0.004 + 0.004 * h2[2]) * if dead { 0.8 } else { 1.0 };
             let lean = 0.15 + 0.4 * h3[0] + if dead { 0.15 } else { 0.0 };
             let stiffness = 0.45 + 0.4 * h4[0] + if dead { 0.15 } else { 0.0 };
             ((0.05 + 0.10 * size) * shrink, width, lean, stiffness)

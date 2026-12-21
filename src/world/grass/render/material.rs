@@ -1,0 +1,118 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The grass material: one instance shared by every patch, so Bevy batches
+//! them all. Static values sit in the uniform; values that change every
+//! frame (camera, wind) live in a storage buffer, because changing the
+//! material asset would re-extract every patch (see decision 0003).
+
+use bevy::{
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{MaterialPipeline, MaterialPipelineKey},
+    prelude::*,
+    render::{
+        render_resource::{
+            AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        },
+        storage::ShaderBuffer,
+    },
+    shader::ShaderRef,
+};
+
+const SHADER: &str = "shaders/grass/grass.wesl";
+const PREPASS_SHADER: &str = "shaders/grass/prepass.wesl";
+
+/// Values fixed for a terrain and a quality tier. Layout matches
+/// `GrassParams` in `shaders/grass/bindings.wesl`.
+#[derive(ShaderType, Clone, Copy, Debug, Default)]
+pub struct GrassParams {
+    /// World XZ of patch (0, 0)'s corner.
+    pub patch_origin: Vec2,
+    /// World XZ of the ground map's corner, and 1 / its size in metres.
+    pub map_origin: Vec2,
+    pub map_inv_size: f32,
+    /// Heightfield samples per side and metres between them.
+    pub heightfield_side: u32,
+    pub heightfield_spacing: f32,
+    /// Slots in the densest patch mesh.
+    pub slots: u32,
+    pub seed: u32,
+    /// Thinning: full density out to `near`, nothing past `far`.
+    pub near: f32,
+    pub far: f32,
+    /// How wet the ground is (0 dry, 1 soaked); blades get glossier.
+    pub dampness: f32,
+}
+
+/// Per-frame values, as 16 floats (`GrassFrame` in the shader).
+pub fn frame_data(camera: Vec3, wind: [f32; 12]) -> Vec<f32> {
+    let mut data = Vec::with_capacity(16);
+    data.extend_from_slice(&[camera.x, camera.y, camera.z, 0.0]);
+    data.extend_from_slice(&wind);
+    data
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct GrassMaterial {
+    #[uniform(0)]
+    pub params: GrassParams,
+    #[storage(1, read_only)]
+    pub frame: Handle<ShaderBuffer>,
+    #[texture(2, sample_type = "float", filterable = false)]
+    pub heightfield: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub ground_map: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub gusts: Handle<Image>,
+    #[texture(7)]
+    #[sampler(8)]
+    pub blade_albedo: Handle<Image>,
+    #[texture(9)]
+    pub blade_dry: Handle<Image>,
+    #[texture(10)]
+    pub blade_normal: Handle<Image>,
+    #[texture(11)]
+    pub blade_pack: Handle<Image>,
+}
+
+impl Material for GrassMaterial {
+    fn vertex_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
+    fn prepass_vertex_shader() -> ShaderRef {
+        PREPASS_SHADER.into()
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // The same two attributes in every pass: slot (u, v, index) and
+        // (t, side).
+        descriptor.vertex.buffers = vec![layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+        ])?];
+        // Blades are seen from both sides.
+        descriptor.primitive.cull_mode = None;
+        // Light through the blades (Bevy's second diffuse lobe).
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment
+                .shader_defs
+                .push("STANDARD_MATERIAL_DIFFUSE_TRANSMISSION".into());
+        }
+        Ok(())
+    }
+}

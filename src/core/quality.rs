@@ -81,7 +81,7 @@ impl GraphicsQuality {
                 shadow_cascades: 4,
                 shadow_distance: 150.0,
                 shadow_map_size: 2048,
-                grass_density: 800.0,
+                grass_density: 1600.0,
                 grass_near: 9.0,
                 grass_distance: 120.0,
                 grass_shadow_distance: 16.0,

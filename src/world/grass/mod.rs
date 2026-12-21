@@ -8,10 +8,12 @@
 //!
 //! - `generation`: the deterministic blade recipe and its GPU inputs.
 //! - `settings`: density, thinning, LOD and shadow range per quality tier.
+//! - `render`: the material, the patches and the per-frame data.
 //!
 //! The approach is recorded in `docs/decisions/0003-grass.md`.
 
 pub mod generation;
+pub mod render;
 pub mod settings;
 
 use bevy::prelude::*;
@@ -22,5 +24,6 @@ impl Plugin for GrassPlugin {
     fn build(&self, app: &mut App) {
         settings::build(app);
         generation::build(app);
+        render::build(app);
     }
 }

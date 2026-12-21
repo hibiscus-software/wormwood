@@ -14,11 +14,22 @@
 //! generation step, there is nothing to wait for or hitch on when patches
 //! come into range.
 
-// Removed when the grass material reads the field (stage 03 step 4).
-#![expect(dead_code, reason = "read by the grass rendering")]
-
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the CPU mirror of the GPU recipe is run by the tests"
+    )
+)]
 pub mod hash;
 pub mod layout;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the CPU mirror of the GPU recipe is run by the tests"
+    )
+)]
 pub mod recipe;
 pub mod slots;
 
@@ -69,7 +80,11 @@ pub(super) fn build(app: &mut App) {
         .add_systems(PostStartup, setup);
 }
 
-fn setup(mut commands: Commands, heightmap: Res<Heightmap>, mut images: ResMut<Assets<Image>>) {
+pub(super) fn setup(
+    mut commands: Commands,
+    heightmap: Res<Heightmap>,
+    mut images: ResMut<Assets<Image>>,
+) {
     commands.insert_resource(GrassField {
         grid: PatchGrid::new(&heightmap),
         heightfield: images.add(layout::heightfield_image(&heightmap)),

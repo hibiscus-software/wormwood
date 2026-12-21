@@ -14,9 +14,6 @@
 //! offset; shaders sample it through `shaders/wind/field.wesl` with the
 //! values from [`Wind::gpu`].
 
-// Removed when the grass material binds the wind (stage 03 step 4).
-#![expect(dead_code, reason = "the GPU side is read by the grass material")]
-
 use bevy::{
     asset::RenderAssetUsages,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},

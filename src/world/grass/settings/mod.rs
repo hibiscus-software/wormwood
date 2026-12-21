@@ -15,9 +15,6 @@
 //! shader evaluates the same function (`density_fraction` in
 //! `shaders/grass/lod.wesl`).
 
-// Removed when the grass rendering reads the budget (stage 03 step 4).
-#![expect(dead_code, reason = "read by the grass rendering")]
-
 use bevy::prelude::*;
 
 use super::generation::recipe::PATCH_SIZE;
@@ -25,10 +22,13 @@ use crate::core::GraphicsQuality;
 
 /// A blade grows from nothing at fraction = rank to full size at fraction =
 /// rank * (1 + FADE_BAND).
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the grass LOD"))]
 pub const FADE_BAND: f32 = 0.3;
 /// Share of the range over which the far edge fades out.
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the grass LOD"))]
 pub const FAR_FADE: f32 = 0.3;
 /// Widest a thinned blade grows to make up for its missing neighbours.
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the grass LOD"))]
 pub const MAX_WIDEN: f32 = 3.0;
 
 /// The active grass budget.
@@ -46,6 +46,10 @@ pub struct GrassSettings {
     pub lod_distances: [f32; 2],
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "LOD parts are used by the grass LOD")
+)]
 impl GrassSettings {
     pub fn for_quality(quality: GraphicsQuality) -> Self {
         let budget = quality.budget();
@@ -121,6 +125,7 @@ fn follow_quality(quality: Res<GraphicsQuality>, mut settings: ResMut<GrassSetti
     settings.set_if_neq(GrassSettings::for_quality(*quality));
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the grass LOD"))]
 pub(crate) fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)

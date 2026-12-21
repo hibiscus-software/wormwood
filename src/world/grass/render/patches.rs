@@ -1,0 +1,135 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Grass patches: 4 m x 4 m entities under each terrain chunk, all drawing
+//! one shared material with one of the shared slot meshes. Bevy culls them
+//! against the view by their hand-set bounds and batches them together.
+//!
+//! Each frame every patch is placed against the main camera: out of range
+//! patches are hidden, patches near enough cast shadows, and (with LOD) the
+//! mesh follows the distance.
+
+use bevy::{
+    camera::visibility::NoAutoAabb,
+    light::{NotShadowCaster, TransmittedShadowReceiver},
+    prelude::*,
+};
+
+use super::super::generation::{GrassField, PatchMeshes};
+use super::super::settings::GrassSettings;
+use super::GrassMaterialHandle;
+use crate::world::terrain::{Heightmap, TerrainChunk};
+
+/// One grass patch.
+#[derive(Component, Debug)]
+pub struct GrassPatch {
+    /// World bounds of everything the patch can draw.
+    pub world_min: Vec3,
+    pub world_max: Vec3,
+    /// The mesh it has now: (slots, vertices per blade), (0, 0) for none.
+    pub mesh: (u32, u32),
+    pub casts_shadows: bool,
+    pub shown: bool,
+}
+
+impl GrassPatch {
+    /// Distance from `point` to the nearest point of the patch's bounds.
+    pub fn distance(&self, point: Vec3) -> f32 {
+        point.clamp(self.world_min, self.world_max).distance(point)
+    }
+}
+
+/// Spawns every patch, hidden, as children of the terrain chunks.
+pub fn spawn(
+    commands: &mut Commands,
+    chunks: &Query<(Entity, &TerrainChunk, &Transform)>,
+    field: &GrassField,
+    heightmap: &Heightmap,
+    material: &GrassMaterialHandle,
+) -> usize {
+    let mut count = 0;
+    for (entity, chunk, chunk_transform) in chunks {
+        commands.entity(entity).with_children(|parent| {
+            for patch in field.grid.patches_in(chunk.bounds) {
+                let corner = field.grid.corner(patch);
+                let aabb = field.grid.local_aabb(heightmap, patch);
+                let local = corner - chunk_transform.translation.xz();
+                let world_min = Vec3::from(aabb.min()) + Vec3::new(corner.x, 0.0, corner.y);
+                let world_max = Vec3::from(aabb.max()) + Vec3::new(corner.x, 0.0, corner.y);
+                parent.spawn((
+                    GrassPatch {
+                        world_min,
+                        world_max,
+                        mesh: (0, 0),
+                        casts_shadows: true,
+                        shown: false,
+                    },
+                    MeshMaterial3d(material.0.clone()),
+                    Transform::from_xyz(local.x, 0.0, local.y),
+                    aabb,
+                    NoAutoAabb,
+                    TransmittedShadowReceiver,
+                    Visibility::Hidden,
+                ));
+                count += 1;
+            }
+        });
+    }
+    count
+}
+
+/// Places every patch against the camera: shown or hidden, mesh, shadows.
+pub fn place(
+    commands: &mut Commands,
+    patches: &mut Query<(Entity, &mut GrassPatch, &mut Visibility)>,
+    camera: Vec3,
+    settings: &GrassSettings,
+    meshes: &mut PatchMeshes,
+    mesh_assets: &mut Assets<Mesh>,
+    far: f32,
+) {
+    for (entity, mut patch, mut visibility) in patches {
+        let distance = patch.distance(camera);
+        let shown = distance < far;
+        if shown != patch.shown {
+            patch.shown = shown;
+            *visibility = if shown {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        }
+        if !shown {
+            continue;
+        }
+
+        let key = (settings.slots(), 15);
+        if key != patch.mesh {
+            patch.mesh = key;
+            commands
+                .entity(entity)
+                .insert(Mesh3d(meshes.get(key.0, key.1, mesh_assets)));
+        }
+
+        let casts = distance < settings.shadow_distance;
+        if casts != patch.casts_shadows {
+            patch.casts_shadows = casts;
+            if casts {
+                commands.entity(entity).remove::<NotShadowCaster>();
+            } else {
+                commands.entity(entity).insert(NotShadowCaster);
+            }
+        }
+    }
+}
+
+/// Forgets every patch's mesh, so `place` gives each a new one (the slot
+/// count changed).
+pub fn reset_meshes(patches: &mut Query<(Entity, &mut GrassPatch, &mut Visibility)>) {
+    for (_, mut patch, _) in patches {
+        patch.mesh = (0, 0);
+    }
+}

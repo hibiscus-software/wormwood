@@ -19,7 +19,7 @@ import super::hash::{pcg3d, unit, unit3, units};
 
 const PATCH_SIZE: f32 = 4.0;
 const CLUMP_CELL: f32 = 0.3;
-const CLUMP_PULL: f32 = 0.5;
+const CLUMP_PULL: f32 = 0.35;
 const JITTER: f32 = 0.6;
 const STALK_SHARE: f32 = 0.05;
 const LEAF_SHARE: f32 = 0.03;
@@ -72,19 +72,19 @@ fn place_slot(slot: vec2<f32>, symmetry: u32, offset: vec2<f32>) -> vec2<f32> {
 }
 
 fn blade_root(
-    patch: vec2<u32>,
+    cell_patch: vec2<u32>,
     slot: vec2<f32>,
     index: u32,
     slots: u32,
     origin: vec2<f32>,
     seed: u32,
 ) -> Root {
-    let ph = pcg3d(vec3<u32>(patch.x, patch.y, seed_word(seed) ^ 0xa5a50001u));
+    let ph = pcg3d(vec3<u32>(cell_patch.x, cell_patch.y, seed_word(seed) ^ 0xa5a50001u));
     let placed = place_slot(slot, ph.x & 7u, vec2<f32>(unit(ph.y), unit(ph.z)));
-    let hash = pcg3d(vec3<u32>(patch.x, patch.y, index ^ seed_word(seed)));
+    let hash = pcg3d(vec3<u32>(cell_patch.x, cell_patch.y, index ^ seed_word(seed)));
     let spacing = PATCH_SIZE / sqrt(f32(slots));
     let jitter = (vec2<f32>(unit(hash.x), unit(hash.y)) - 0.5) * JITTER * spacing;
-    let xz = origin + (vec2<f32>(patch) + placed) * PATCH_SIZE + jitter;
+    let xz = origin + (vec2<f32>(cell_patch) + placed) * PATCH_SIZE + jitter;
 
     let cell = vec2<i32>(floor(xz / CLUMP_CELL));
     var best_d = 3.0e38;
@@ -129,7 +129,7 @@ fn make_blade(root: Root, coverage: f32, trampled: f32, ground_dead: f32) -> Bla
         kind = KIND_LEAF;
     }
 
-    let dead_share = clamp(ground_dead + 0.4 * (clump.y - 0.5), 0.0, 1.0);
+    let dead_share = clamp(0.75 * ground_dead + 0.4 * (clump.y - 0.5), 0.0, 1.0);
     var dead = h4.z < dead_share;
     if kind == KIND_STALK {
         dead = h4.z < max(dead_share, 0.7);
@@ -148,7 +148,7 @@ fn make_blade(root: Root, coverage: f32, trampled: f32, ground_dead: f32) -> Bla
     if kind == KIND_GRASS {
         let size = clump.x + (h2.y - clump.x) * 0.6;
         height = (0.05 + 0.10 * size) * shrink;
-        width = (0.003 + 0.003 * h2.z) * mix(1.0, 0.8, dead_f);
+        width = (0.004 + 0.004 * h2.z) * mix(1.0, 0.8, dead_f);
         lean = 0.15 + 0.4 * h3.x + 0.15 * dead_f;
         stiffness = 0.45 + 0.4 * h4.x + 0.15 * dead_f;
     } else if kind == KIND_STALK {
