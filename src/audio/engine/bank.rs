@@ -95,12 +95,13 @@ impl SoundBank {
             .into_iter()
             .map(|name| {
                 let path = format!("{folder}/{name}");
-                let peak = std::fs::read(self.root.join(&path))
-                    .ok()
-                    .and_then(|bytes| loudest_moment(&bytes));
+                let bytes = std::fs::read(self.root.join(&path)).ok();
+                let moment =
+                    |find: fn(&[u8]) -> Option<f32>| bytes.as_deref().and_then(find).unwrap_or(0.0);
                 Take {
                     sample: assets.load(path),
-                    peak_seconds: peak.unwrap_or(0.0),
+                    peak_seconds: moment(loudest_moment),
+                    onset_seconds: moment(onset),
                 }
             })
             .collect()
@@ -118,11 +119,47 @@ pub struct Take {
     /// When the take is loudest, seconds from its start (for sounds that
     /// must peak at a moment, like a gust swell reaching the listener).
     pub peak_seconds: f32,
+    /// When the take's sound begins, seconds from its start (for sounds
+    /// that must arrive at a moment, like thunder).
+    pub onset_seconds: f32,
 }
+
+/// Length of the windows [`loudest_moment`] compares, and of the finer
+/// ones [`onset`] does, seconds.
+const LOUDEST_WINDOW: f32 = 0.1;
+const ONSET_WINDOW: f32 = 0.01;
+/// A take has begun once a window reaches this share of the loudest
+/// one's power (-20 dB).
+const ONSET_POWER: f32 = 0.01;
 
 /// Seconds into a WAV file (PCM 16 or 24 bit, or 32-bit float) of its
 /// loudest 100 ms, or `None` if it cannot be read.
 pub fn loudest_moment(bytes: &[u8]) -> Option<f32> {
+    let (powers, hop) = powers(bytes, LOUDEST_WINDOW)?;
+    let loudest = powers
+        .iter()
+        .enumerate()
+        .fold((f32::MIN, 0), |best, (i, power)| {
+            if *power > best.0 { (*power, i) } else { best }
+        })
+        .1;
+    Some((loudest as f32 + 1.0) * hop)
+}
+
+/// Seconds into a WAV file at which its sound begins (the first 10 ms
+/// within 20 dB of the loudest), or `None` if it cannot be read.
+pub fn onset(bytes: &[u8]) -> Option<f32> {
+    let (powers, hop) = powers(bytes, ONSET_WINDOW)?;
+    let loudest = powers.iter().copied().fold(0.0, f32::max);
+    let first = powers
+        .iter()
+        .position(|power| *power >= loudest * ONSET_POWER)?;
+    Some(first as f32 * hop)
+}
+
+/// Signal power of a WAV file in windows of `seconds`, each starting half
+/// a window after the one before, and that step in seconds.
+fn powers(bytes: &[u8], seconds: f32) -> Option<(Vec<f32>, f32)> {
     let u16_at = |i: usize| Some(u16::from_le_bytes(bytes.get(i..i + 2)?.try_into().ok()?));
     let u32_at = |i: usize| Some(u32::from_le_bytes(bytes.get(i..i + 4)?.try_into().ok()?));
     if bytes.get(0..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
@@ -162,9 +199,10 @@ pub fn loudest_moment(bytes: &[u8]) -> Option<f32> {
                 })
             };
             let frames = data.len() / (channels * width);
-            let window = (rate as usize / 10).max(1);
-            let mut best = (f32::MIN, 0usize);
-            for start in (0..frames.saturating_sub(window)).step_by(window / 2) {
+            let window = ((rate as f32 * seconds) as usize).max(2);
+            let hop = window / 2;
+            let mut powers = Vec::with_capacity(frames / hop + 1);
+            for start in (0..frames.saturating_sub(window)).step_by(hop) {
                 let mut power = 0.0;
                 for frame in (start..start + window).step_by(4) {
                     for channel in 0..channels {
@@ -172,11 +210,9 @@ pub fn loudest_moment(bytes: &[u8]) -> Option<f32> {
                         power += v * v;
                     }
                 }
-                if power > best.0 {
-                    best = (power, start + window / 2);
-                }
+                powers.push(power);
             }
-            return Some(best.1 as f32 / rate as f32);
+            return Some((powers, hop as f32 / rate as f32));
         }
         at = body + size + (size & 1);
     }
@@ -240,6 +276,9 @@ mod tests {
         let peak = loudest_moment(&wav).unwrap();
         assert!((peak - 1.5).abs() < 0.06, "{peak}");
         assert_eq!(loudest_moment(b"not a wav"), None);
+        let begins = onset(&wav).unwrap();
+        assert!((begins - 1.45).abs() < 0.011, "{begins}");
+        assert_eq!(onset(b"not a wav"), None);
     }
 
     #[test]

@@ -246,14 +246,19 @@ impl Flash {
     /// Distance from a place to the nearest part of the flash, metres:
     /// what the first thunder travels.
     pub fn distance(&self, at: Vec3) -> f32 {
+        self.nearest(at).distance(at)
+    }
+
+    /// The part of the flash nearest to a place.
+    pub fn nearest(&self, at: Vec3) -> Vec3 {
         match self.kind {
-            FlashKind::InCloud => self.source.distance(at),
+            FlashKind::InCloud => self.source,
             FlashKind::Ground => {
                 // The channel, taken as straight.
                 let along = self.source - self.ground;
                 let t = ((at - self.ground).dot(along) / along.length_squared().max(1e-6))
                     .clamp(0.0, 1.0);
-                (self.ground + along * t).distance(at)
+                self.ground + along * t
             }
         }
     }

@@ -47,5 +47,15 @@
         // After the rain: dripping, and drips into puddles (one-shots).
         "R12": -14.0,
         "R13": -20.0,
+        // Thunder (one-shots). The close strike is the loudest thing in
+        // the game; its parts play together, so each sits below full
+        // scale. Distance is applied in code (audio::weather::thunder).
+        "T01": -3.0,
+        "T02": -6.0,
+        "T03": -3.0,
+        "T04": -3.0,
+        "T05": -5.0,
+        "T06": -3.0,
+        "T07": -9.0,
     },
 )

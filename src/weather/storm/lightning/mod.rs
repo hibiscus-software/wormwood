@@ -221,14 +221,20 @@ fn threshold(seed: u32, count: u32) -> f32 {
     -(1.0 - rolls.next()).max(1e-6).ln()
 }
 
+/// A flash has begun (what the thunder is made from).
+#[derive(Message, Clone, Debug)]
+pub struct LightningFlash(pub Flash);
+
 pub(super) fn build(app: &mut App) {
-    app.init_resource::<Lightning>().add_systems(
-        Update,
-        (age, schedule, strike_on_key)
-            .chain()
-            .after(super::cells::CellSystems)
-            .in_set(WeatherSystems::Storm),
-    );
+    app.init_resource::<Lightning>()
+        .add_message::<LightningFlash>()
+        .add_systems(
+            Update,
+            (age, schedule, strike_on_key)
+                .chain()
+                .after(super::cells::CellSystems)
+                .in_set(WeatherSystems::Storm),
+        );
     bolt::build(app);
     light::build(app);
 }
@@ -273,6 +279,7 @@ fn schedule(
     heightmap: Option<Res<Heightmap>>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut lightning: ResMut<Lightning>,
+    mut begun: MessageWriter<LightningFlash>,
 ) {
     if lightning.held.is_some() {
         return;
@@ -297,6 +304,7 @@ fn schedule(
                 flash.distance(eye) / 1000.0,
                 flash.strokes.len()
             );
+            begun.write(LightningFlash(flash.clone()));
             lightning.strike(flash, eye);
         }
     }
@@ -342,6 +350,7 @@ fn strike_on_key(
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut count: Local<u32>,
     mut lightning: ResMut<Lightning>,
+    mut begun: MessageWriter<LightningFlash>,
 ) {
     if !actions.strike_lightning {
         return;
@@ -358,6 +367,7 @@ fn strike_on_key(
         heightmap.as_deref(),
         0xF1A5 ^ count.wrapping_mul(0x9E37_79B9),
     );
+    begun.write(LightningFlash(flash.clone()));
     lightning.strike(flash, camera.translation());
 }
 

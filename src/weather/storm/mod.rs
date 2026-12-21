@@ -16,7 +16,7 @@ pub mod lightning;
 use bevy::prelude::*;
 
 pub use cells::{StormCells, StormLocal};
-pub use lightning::Lightning;
+pub use lightning::{Lightning, LightningFlash};
 
 pub(super) fn build(app: &mut App) {
     cells::build(app);

@@ -234,3 +234,61 @@ and read by everything they light.
   settings.
 - **Captures.** `WORMWOOD_CAPTURE_LIGHTNING=cloud,<metres>` holds a
   flash inside the cloud.
+
+## Thunder (`audio::weather::thunder`)
+
+- **Inventory.** Nothing new was downloaded or generated. The thunder set
+  is Cody's ElevenLabs takes already prepared for stage 7 (listed in
+  `assets/audio/manifest.ron` and `CREDITS.md`, built locally, not
+  committed; see 0013). 46 takes, 48 kHz / 24-bit:
+
+  | ID | Takes | Length | Heard as | Used for |
+  | --- | --- | --- | --- | --- |
+  | T07 | 4 | 1.5 s | tearing sizzle | ground strike within 350 m |
+  | T01 | 8 | 10 s | sharp crack, short decay | ground strike, to 300 m alone, gone by 2.5 km |
+  | T02 | 6 | 20 s | long roll | with the crack, 0.35 s behind it |
+  | T03 | 8 | 15 s | rolling boom | ground flash around 2.5 km; tails |
+  | T04 | 8 | 18 s | distant rumble | around 7 to 8 km; tails |
+  | T05 | 6 | 15 s | very distant, lows only | 14 km and beyond |
+  | T06 | 6 | 12 s | in-cloud, overhead | in-cloud flash within 4 km |
+
+  The Sonniss bundles were not searched: they are not on this machine,
+  and the set above already covers every distance with six or more takes
+  (T07 has four; it is the one short of the six-variation rule, and only
+  plays inside 350 m).
+- **Delay.** Each recording starts when its sound arrives: distance to
+  the nearest part of the flash (the channel for a ground flash, the
+  discharge's middle for one in the cloud) over 343 m/s, in the same real
+  seconds the cells move in. The takes begin with 0.1 to 1.8 s of
+  near-silence, which would put the count out by up to 600 m, so the bank
+  now measures each take's onset (first 10 ms within 20 dB of its
+  loudest) and the take is started that much early. A strike so close
+  that the sound is due before the lead-in has played starts inside the
+  take. Counting seconds from the flash and multiplying by 343 gives the
+  distance the weather panel shows.
+- **Layers, not filters.** Recordings made at each distance are
+  crossfaded with equal power on the logarithm of the distance (rungs in
+  the table). A close ground strike is sizzle, crack and roll together; a
+  flash in the cloud has no crack, and overhead it is T06, which crosses
+  the sky along the discharge while it plays.
+- **Length and tail.** The far end of a discharge 1.5 km or longer is
+  heard as a second, more distant rumble: 60 % of its length farther
+  away, so later and duller, at 0.6 of the level. A long anvil crawler
+  therefore rolls for many seconds more than a short flash. Takes never
+  repeat back to back, and each peal plays up to 6 % faster or slower,
+  which moves its pitch and length together.
+- **Level.** Full within 300 m, then distance to the power −0.4 (−7 dB
+  at 2.5 km, −13 dB at 14 km), fading to nothing by 25 km. Outdoors the
+  fall is the distance itself, 40 dB over the audible range, which no
+  playback system holds next to rain; this keeps the order and about half
+  the range, and the recordings carry the rest. More return strokes are a
+  little louder (±2 dB). Gains per ID are in `audio_levels.ron`.
+- **Tone.** On top of the recordings' own character, a low-pass at
+  6 kHz·km over the distance (6 kHz at 1 km, 600 Hz at 10 km, floor
+  250 Hz), which is the spatial node's own one-pole filter.
+- **Direction.** The engine's spatial node attenuates from 1 m, right for
+  a bush and wrong for a channel kilometres long, so its distance law is
+  switched off for thunder: each recording is placed 100 m from the
+  listener towards its source and follows as the listener turns. Close
+  strikes pan firmly (0.6), far thunder arrives from a wide part of the
+  sky (0.3), and the stereo takes keep their width.
