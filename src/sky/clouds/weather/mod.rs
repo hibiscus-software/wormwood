@@ -12,8 +12,10 @@ pub mod map;
 use bevy::prelude::*;
 
 use crate::{
+    render::MainCamera,
     weather::{
         WeatherState, WeatherSystems,
+        precipitation::{ShowerOverhead, showers},
         wind::{wind_aloft, wind_high},
     },
     world::wind::WindSystems,
@@ -55,6 +57,39 @@ pub struct CloudDrift {
 #[derive(Resource, Clone, Debug)]
 pub struct WeatherMap(pub Handle<Image>);
 
+/// The weather map's texels, kept to find the showers' cores over the
+/// player (`weather::precipitation::showers`).
+#[derive(Resource, Clone, Debug)]
+struct MapFields {
+    side: usize,
+    /// RGBA8, row by row.
+    texels: Vec<u8>,
+}
+
+impl MapFields {
+    /// The map at `uv` (in tiles, wrapping), filtered as the shaders
+    /// filter it: coverage, type, cells and thickness, 0 to 1.
+    fn sample(&self, uv: Vec2) -> Vec4 {
+        let side = self.side as f32;
+        let at = (uv - uv.floor()) * side - 0.5;
+        let (base, f) = (at.floor(), at - at.floor());
+        let texel = |dx: i32, dy: i32| {
+            let x = (base.x as i32 + dx).rem_euclid(self.side as i32) as usize;
+            let y = (base.y as i32 + dy).rem_euclid(self.side as i32) as usize;
+            let i = (y * self.side + x) * 4;
+            Vec4::new(
+                f32::from(self.texels[i]),
+                f32::from(self.texels[i + 1]),
+                f32::from(self.texels[i + 2]),
+                f32::from(self.texels[i + 3]),
+            ) / 255.0
+        };
+        let top = texel(0, 0).lerp(texel(1, 0), f.x);
+        let bottom = texel(0, 1).lerp(texel(1, 1), f.x);
+        top.lerp(bottom, f.y)
+    }
+}
+
 /// Cloud drift: after the weather and the wind.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CloudDriftSystems;
@@ -68,12 +103,22 @@ pub(in crate::sky::clouds) fn build(app: &mut App) {
                 .after(WindSystems)
                 .after(WeatherSystems::Wind),
         )
-        .add_systems(Update, drift.in_set(CloudDriftSystems));
+        .add_systems(
+            Update,
+            (drift, find_shower).chain().in_set(CloudDriftSystems),
+        );
 }
 
 fn make_map(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let started = std::time::Instant::now();
     let image = map::weather_map(map::MAP_SIZE, 0x5c1d);
+    let side = map::MAP_SIZE as usize;
+    if let Some(data) = &image.data {
+        commands.insert_resource(MapFields {
+            side,
+            texels: data[..side * side * 4].to_vec(),
+        });
+    }
     commands.insert_resource(WeatherMap(images.add(image)));
     info!(
         "weather map {0}x{0} made in {1:.0} ms",
@@ -107,4 +152,24 @@ fn drift(time: Res<Time>, weather: Res<WeatherState>, mut drift: ResMut<CloudDri
     let high = wind_high(&weather);
     drift.high_axis = high.try_normalize().unwrap_or(Vec2::X);
     drift.high_travel = (drift.high_travel + high.length() * dt).rem_euclid(HIGH_WRAP_METRES);
+}
+
+/// How much of a shower's core stands over the player: the weather map
+/// where the rain landing at the player left its cloud (the same place
+/// the shafts in `shaders/clouds/medium.wesl` are read from, on the
+/// ground).
+fn find_shower(
+    weather: Res<WeatherState>,
+    drift: Res<CloudDrift>,
+    fields: Option<Res<MapFields>>,
+    camera: Query<&GlobalTransform, With<MainCamera>>,
+    mut overhead: ResMut<ShowerOverhead>,
+) {
+    let (Some(fields), Ok(camera)) = (fields, camera.single()) else {
+        return;
+    };
+    let source = camera.translation().xz() + showers::trail(&weather);
+    let w = fields.sample((source - drift.weather) / map::MAP_TILE_METRES);
+    let share = showers::core_share(w.x, w.z, w.w, weather.cloud_cover);
+    overhead.set_if_neq(ShowerOverhead(share));
 }

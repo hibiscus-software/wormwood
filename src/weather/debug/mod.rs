@@ -21,7 +21,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use super::{
     WeatherPreset, WeatherState, WeatherSystems,
     climate::ClimateNow,
-    precipitation::Rain,
+    precipitation::{Rain, ShowerOverhead, shower_share, showers},
     simulation::{FORCE_BLEND_SECONDS, Field, WeatherControl, WeatherReport, WeatherSimulation},
     wetness::SurfaceWetness,
     wind::{beaufort, beaufort_name, speed_at_10m, wind_aloft},
@@ -309,6 +309,7 @@ struct Water<'w> {
     puddles: Option<Res<'w, PuddleMap>>,
     ear: Option<Res<'w, RainEar>>,
     shelter: Res<'w, Shelter>,
+    overhead: Res<'w, ShowerOverhead>,
 }
 
 fn show_panel(
@@ -331,6 +332,7 @@ fn show_panel(
         puddles,
         ear,
         shelter,
+        overhead,
     } = water;
     let (visibility, children) = panel.into_inner();
     if *visibility == Visibility::Hidden {
@@ -397,6 +399,15 @@ fn show_panel(
             _ => 0.0,
         }
     );
+    if shower_share(&state) > 0.0 {
+        let _ = writeln!(
+            out,
+            "showers    {:.0}% of the rain  cores {:.1} mm/h  overhead {:.0}%",
+            shower_share(&state) * 100.0,
+            showers::core_rate(&state),
+            overhead.0 * 100.0
+        );
+    }
     if let Some(ear) = ear {
         let _ = writeln!(
             out,

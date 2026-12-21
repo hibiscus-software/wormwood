@@ -9,58 +9,77 @@
 //! - [`intensity`]: what rain of a given rate is made of (drop size, fall
 //!   speed, density, streak length).
 //! - [`rain`]: the streaks around the camera.
+//! - [`showers`]: where convective rain falls: under its cores, not
+//!   everywhere.
 //! - [`occlusion`]: the top-down cover depth that stops rain under roofs
 //!   and trees.
 //!
-//! [`Rain`] holds the rain falling now. It is derived from
-//! [`WeatherState`] every frame (the liquid share of its precipitation)
-//! and read by everything that shows or sounds rain.
+//! [`Rain`] holds the rain falling now at the player. It is derived from
+//! [`WeatherState`] every frame (the liquid share of its precipitation,
+//! and for showers the core overhead) and read by everything that shows
+//! or sounds rain.
 
 pub mod intensity;
 pub mod occlusion;
 pub mod rain;
+pub mod showers;
 
 use bevy::prelude::*;
 
-use super::{WeatherState, WeatherSystems};
+use super::{
+    WeatherState, WeatherSystems,
+    simulation::{Field, WeatherControl},
+};
 pub use intensity::RainModel;
+pub use showers::{ShowerOverhead, shower_share};
 
-/// The rain falling now.
+/// The rain falling now, at the player.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Deref)]
 pub struct Rain(pub RainModel);
 
-impl Rain {
-    /// The rain of a weather state: its precipitation less the share that
-    /// falls as snow.
-    pub fn of(weather: &WeatherState) -> Self {
-        let liquid = weather.precipitation * (1.0 - weather.snow_fraction);
-        Self(RainModel::for_rate(liquid))
-    }
+/// The liquid share of a weather state's precipitation, mm/h.
+pub fn liquid_rate(weather: &WeatherState) -> f32 {
+    weather.precipitation.max(0.0) * (1.0 - weather.snow_fraction.clamp(0.0, 1.0))
 }
 
-/// Cloud types (`WeatherState::cloud_type`) over which rain turns from an
-/// even fall out of a layer into showers under the cells of convective
-/// cloud.
-const SHOWER_TYPES: (f32, f32) = (0.3, 0.8);
+impl Rain {
+    /// The rain of a weather state over the country around: its
+    /// precipitation less the share that falls as snow.
+    pub fn of(weather: &WeatherState) -> Self {
+        Self(RainModel::for_rate(liquid_rate(weather)))
+    }
 
-/// How much of the rain falls as showers, 0 (steady rain from a layer: the
-/// same for kilometres around) to 1 (showers: shafts under single cells,
-/// with clear air between).
-pub fn shower_share(weather: &WeatherState) -> f32 {
-    let (low, high) = SHOWER_TYPES;
-    let t = ((weather.cloud_type - low) / (high - low)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+    /// The rain of a weather state at the player, with that much of a
+    /// shower's core overhead (0 to 1).
+    pub fn at_player(weather: &WeatherState, overhead: f32) -> Self {
+        Self(RainModel::for_rate(showers::rate_at_player(
+            weather, overhead,
+        )))
+    }
 }
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<Rain>()
+        .init_resource::<ShowerOverhead>()
         .add_systems(Update, derive_rain.in_set(WeatherSystems::Precipitation));
     occlusion::build(app);
     rain::build(app);
 }
 
-fn derive_rain(weather: Res<WeatherState>, mut rain: ResMut<Rain>) {
-    rain.set_if_neq(Rain::of(&weather));
+fn derive_rain(
+    weather: Res<WeatherState>,
+    control: Res<WeatherControl>,
+    overhead: Res<ShowerOverhead>,
+    mut rain: ResMut<Rain>,
+) {
+    // A rate set by hand is the rate at the player, wherever the showers
+    // are.
+    let next = if control.overrides.get(Field::Precipitation).is_some() {
+        Rain::of(&weather)
+    } else {
+        Rain::at_player(&weather, overhead.0)
+    };
+    rain.set_if_neq(next);
 }
 
 #[cfg(test)]

@@ -78,10 +78,8 @@ use crate::{
     },
     weather::{
         WeatherState,
-        precipitation::{Rain, RainModel, shower_share},
-        wind::wind_aloft,
+        precipitation::{Rain, RainModel, shower_share, showers},
     },
-    world::wind::direction_from,
 };
 
 /// Format of the traced light and transmittance.
@@ -269,11 +267,6 @@ fn add_view(add: On<Add<MainCamera>>, mut commands: Commands, mut cameras: Query
     }
 }
 
-/// Rain rate in the core of a shaft, mm/h, for 1 mm/h at the player: a
-/// shower's core is heavy whatever reaches the eye, and grows with the
-/// square root of it (6 mm/h for 0.25, 21 for 3, 42 for 12).
-const SHAFT_RATE: f32 = 12.0;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct RainShafts {
     trail: Vec2,
@@ -281,30 +274,25 @@ struct RainShafts {
     local: f32,
 }
 
-/// The showers of a state of the weather: the one around the eye and the
-/// shafts under distant cloud. Steady rain is the fog's (`sky::fog`).
-fn rain_shafts(w: &WeatherState) -> RainShafts {
-    let rain = Rain::of(w);
+/// The showers of a state of the weather: the one around the eye (the
+/// shower's part of the `rain` at the player) and the shafts under
+/// distant cloud. Steady rain is the fog's (`sky::fog`).
+fn rain_shafts(w: &WeatherState, rain: &Rain) -> RainShafts {
     let convective = shower_share(w);
-    if rain.extinction <= 0.0 || convective <= 0.0 {
+    let core = RainModel::for_rate(showers::core_rate(w));
+    if core.extinction <= 0.0 || convective <= 0.0 {
         return RainShafts::default();
     }
-    let core = RainModel::for_rate(rain.rate.sqrt() * SHAFT_RATE);
-    // A drop leaves the cloud with the cloud's wind and falls into slower
-    // air: with the wind falling off evenly to the ground it lands
-    // (aloft − surface) × fall time / 2 behind its cloud.
-    let aloft = wind_aloft(w, w.cloud_base);
-    let surface = direction_from(w.wind_from) * w.wind_speed;
-    let fall_time = w.cloud_base / core.fall_speed.max(1.0);
     RainShafts {
-        trail: (aloft - surface) * 0.5 * fall_time,
+        trail: showers::trail(w),
         extinction: core.extinction * convective,
-        local: rain.extinction * convective,
+        local: RainModel::for_rate(showers::shower_rate(w, rain.rate)).extinction,
     }
 }
 
 fn update_frame(
     weather: Res<WeatherState>,
+    rain: Res<Rain>,
     drift: Res<CloudDrift>,
     quality: Res<CloudQuality>,
     debug_view: Res<CloudDebugView>,
@@ -312,7 +300,7 @@ fn update_frame(
 ) {
     let w = &*weather;
     let budget = settings::budget(quality.0);
-    let shafts = rain_shafts(w);
+    let shafts = rain_shafts(w, &rain);
     *frame = CloudFrame {
         planet_center: Vec3::new(0.0, -EARTH_RADIUS, 0.0),
         planet_radius: EARTH_RADIUS,
