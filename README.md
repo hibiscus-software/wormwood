@@ -38,7 +38,8 @@ without them, using procedural stand-ins).
 The in-game settings menu (Esc, Settings) covers the video, graphics and
 control options and writes them to `assets/settings.ron`: display mode,
 resolution, vsync, field of view; the quality preset or the tier of each
-feature (textures, shadows, grass, fog and sky); TAA, bloom, film grain,
+feature (textures, shadows, grass, fog and sky, clouds, rain); TAA, bloom,
+film grain,
 vignette, render scale and brightness; key bindings, mouse sensitivity and
 invert Y. The same file also holds development tuning that is not in the
 menu: the world clock (day length, latitude, longitude, start date), sky
@@ -74,7 +75,8 @@ See `assets/textures/CREDITS.md` for attribution.
 ## Layout
 
 `src/` is organized by category, one Bevy plugin each: `app`, `core`, `input`,
-`physics`, `player`, `world`, `sky`, `render`, `ui`, `debug`. Design notes live
+`physics`, `player`, `world`, `sky`, `weather`, `audio`, `render`, `ui`,
+`debug`. Design notes live
 in `docs/decisions/`, stage handoffs in `docs/handoffs/`, the UI style guide in
 `docs/ui/UI_STYLE.md`.
 

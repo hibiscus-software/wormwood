@@ -42,7 +42,7 @@ use keys::{BindAction, Rebinding, key_name};
 use options::{Choice, Resolutions};
 
 const PANEL_WIDTH: f32 = 720.0;
-const PAGE_HEIGHT: f32 = 290.0;
+const PAGE_HEIGHT: f32 = 312.0;
 /// Space between the two option columns of a page.
 const COLUMN_GAP: f32 = 24.0;
 
