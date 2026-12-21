@@ -28,7 +28,9 @@
 //! shots.
 //!
 //! `WORMWOOD_CAPTURE_WEATHER=<preset>` (clear, scattered, broken, overcast,
-//! low-overcast) holds that weather instead of the default drift.
+//! low-overcast, fog, rain, showers, thunderstorm) holds that weather
+//! instead of the simulated one. `WORMWOOD_CAPTURE_WIND=<m/s>[,<gustiness>]`
+//! forces the mean wind at 2 m (and its gustiness).
 //!
 //! `WORMWOOD_CAPTURE_SIZE=<width>x<height>` renders the game into an
 //! offscreen image of that size and saves that instead of the window, so
@@ -63,7 +65,10 @@ use crate::{
         PauseScreen,
         menus::settings::{ActiveSettingsTab, SettingsTab},
     },
-    weather::{WeatherPreset, simulation::WeatherControl},
+    weather::{
+        WeatherPreset,
+        simulation::{Field, WeatherControl},
+    },
     world::grass::render::stats::GrassReport,
     world::terrain::Heightmap,
 };
@@ -76,6 +81,7 @@ const POS_ENV_VAR: &str = "WORMWOOD_CAPTURE_POS";
 const SIZE_ENV_VAR: &str = "WORMWOOD_CAPTURE_SIZE";
 const WEATHER_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER";
 const PAN_ENV_VAR: &str = "WORMWOOD_CAPTURE_PAN";
+const WIND_ENV_VAR: &str = "WORMWOOD_CAPTURE_WIND";
 
 /// Which menu a capture opens.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +102,8 @@ struct CaptureRun {
     path: PathBuf,
     time_of_day: Option<f64>,
     weather: Option<WeatherPreset>,
+    /// Forced mean wind speed and gustiness.
+    wind: Option<(f32, Option<f32>)>,
     /// Azimuth and pitch in degrees.
     view: Option<(f32, f32)>,
     /// Azimuth turn, degrees per real second.
@@ -165,6 +173,18 @@ pub(super) fn build(app: &mut App) {
         WeatherPreset::from_name(&name)
             .unwrap_or_else(|| panic!("{WEATHER_ENV_VAR} must name a weather preset, got {name:?}"))
     });
+    let wind = std::env::var(WIND_ENV_VAR).ok().map(|wind| {
+        let parsed: Vec<f32> = wind
+            .split(',')
+            .map(|part| part.trim().parse::<f32>())
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|_| panic!("{WIND_ENV_VAR} must be <m/s>[,<gustiness>], got {wind:?}"));
+        match parsed[..] {
+            [speed] => (speed, None),
+            [speed, gustiness] => (speed, Some(gustiness)),
+            _ => panic!("{WIND_ENV_VAR} must be <m/s>[,<gustiness>], got {wind:?}"),
+        }
+    });
     let pan = std::env::var(PAN_ENV_VAR).map_or(0.0, |pan| {
         pan.trim()
             .parse::<f32>()
@@ -191,6 +211,7 @@ pub(super) fn build(app: &mut App) {
             path: path.into(),
             time_of_day,
             weather,
+            wind,
             view,
             pan,
             position,
@@ -314,6 +335,10 @@ fn run_capture(
         }
         if let Some(preset) = run.weather {
             weather.hold(preset);
+        }
+        if let Some((speed, gustiness)) = run.wind {
+            weather.overrides.set(Field::WindSpeed, Some(speed));
+            weather.overrides.set(Field::Gustiness, gustiness);
         }
     }
     if frame > WARMUP_FRAMES && frame <= WARMUP_FRAMES + MEASURED_FRAMES {

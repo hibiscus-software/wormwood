@@ -124,7 +124,6 @@ impl Overrides {
         self.values[field.index()]
     }
 
-    #[expect(dead_code, reason = "the weather debug panel sets values")]
     pub fn set(&mut self, field: Field, value: Option<f32>) {
         self.values[field.index()] = value;
     }

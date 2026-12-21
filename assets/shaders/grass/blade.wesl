@@ -14,10 +14,19 @@
 //
 // Wind moves the tip and the control point, never the root, and keeps
 // their distances from the root, so blades bend instead of stretching or
-// sliding. The push grows with the square of the local wind speed (drag)
-// over the blade's stiffness; the local speed comes from the gust field, so
-// gust fronts travel across the grass as waves of deeper lean. On top, each
-// blade flutters at its own phase and rate.
+// sliding. Everything scales with the local wind speed from the gust field:
+//
+// - lean: grows with the square of the speed (drag) over the blade's
+//   stiffness and saturates softly, so a gale presses the blades flat;
+// - rolling waves: the gust field's fine layer, travelling with the wind,
+//   deepens and eases the lean in a breeze, and the gust fronts sweep
+//   across as broad waves of deeper lean;
+// - flutter: each blade sways at its own phase. A slow sway in light wind
+//   gives way to a fast, small tremble in strong wind. Two oscillators of
+//   fixed rate are cross-faded by speed, because changing one oscillator's
+//   rate would make its phase jump.
+//
+// In calm air the blades are nearly still.
 
 import bevy_pbr::render::mesh_functions::get_world_from_local;
 import super::bindings::{params, frame, heightfield, ground_map, ground_map_sampler, gusts, gust_sampler};
@@ -90,12 +99,18 @@ fn rest_spine(b: Blade, root: vec3<f32>, facing: vec3<f32>, height: f32) -> Spin
 const MIN_PIXELS: f32 = 1.0;
 
 // Speed (m/s) at which a blade of stiffness 1 leans its tip out by its
-// whole height.
+// whole height (before the soft limit).
 const WIND_FULL_LEAN: f32 = 9.0;
-// Flutter: sway as a share of the height, and its rate in Hz.
+// Furthest lean, as a share of the height: pressed flat.
+const MAX_LEAN: f32 = 0.93;
+// Rolling waves: lean change across the fine layer in a breeze.
+const WAVE: f32 = 0.18;
+// Flutter: sway as a share of the height; slow sway and fast tremble rates
+// in Hz (each blade picks its own within the range).
 const FLUTTER: f32 = 0.06;
-const FLUTTER_RATE: vec2<f32> = vec2<f32>(0.9, 2.2);
-// Gust waves in the flutter phase: metres per cycle along the wind.
+const SWAY_RATE: vec2<f32> = vec2<f32>(0.6, 1.3);
+const TREMBLE_RATE: vec2<f32> = vec2<f32>(2.8, 4.8);
+// Phase waves in the flutter: metres per cycle along the wind.
 const FLUTTER_WAVELENGTH: f32 = 3.0;
 
 // Horizontal tip displacement from the wind, as a share of the blade's
@@ -107,18 +122,33 @@ fn wind_push(b: Blade, xz: vec2<f32>, previous: bool) -> vec2<f32> {
     let noise = gust_noise(gusts, gust_sampler, wind, xz, offset);
     let speed = gust_speed(wind, noise);
     let stiffness = max(b.stiffness, 0.2);
+    // 0 in calm air, 1 from a light breeze up.
+    let moving = smoothstep(0.3, 2.0, speed);
+    // 0 below a fresh breeze, 1 in a gale.
+    let strong = smoothstep(4.0, 11.0, speed);
 
-    // Drag: steady lean downwind.
+    // Drag: steady lean downwind, soft-limited so strong wind presses the
+    // blades flat without a kink.
     let lean = speed / WIND_FULL_LEAN;
-    let push = min(lean * lean / stiffness, 0.85);
+    let drag = lean * lean / stiffness;
+    let pressed = MAX_LEAN * (1.0 - exp(-drag / MAX_LEAN));
 
-    // Flutter about that lean, phase travelling with the wind.
-    let rate = mix(FLUTTER_RATE.x, FLUTTER_RATE.y, fract(b.phase * 7.31));
+    // Rolling waves from the fine layer, strongest in a breeze; flattened
+    // blades have little room left to roll.
+    let wave = WAVE * (noise.y - 0.5) * 2.0 * moving * min(speed / 4.0, 1.0)
+        * (1.0 - 0.7 * strong) / stiffness;
+    let push = clamp(pressed + wave, 0.0, MAX_LEAN);
+
+    // Flutter about that lean, phase travelling with the wind: slow sway
+    // fading into fast tremble as the wind rises.
     let along = dot(xz, wind.direction) / FLUTTER_WAVELENGTH;
-    let phase = 6.2831853 * (b.phase + rate * time - along);
-    let strength = FLUTTER * (0.4 + noise.y) * min(speed / 3.0, 2.0) / stiffness;
-    let swing = sin(phase) * strength;
-    let sway = cos(phase * 1.37 + 1.1) * strength * 0.35;
+    let pick = fract(b.phase * 7.31);
+    let sway_phase = 6.2831853 * (b.phase + mix(SWAY_RATE.x, SWAY_RATE.y, pick) * time - along);
+    let tremble_phase = 6.2831853 * (b.phase * 3.7 + mix(TREMBLE_RATE.x, TREMBLE_RATE.y, pick) * time - along);
+    let strength = FLUTTER * (0.4 + noise.y) * moving * min(speed / 3.0, 2.0) / stiffness;
+    let swing = mix(sin(sway_phase), 0.6 * sin(tremble_phase), strong) * strength;
+    let sway = mix(cos(sway_phase * 1.37 + 1.1), 0.5 * cos(tremble_phase * 1.21 + 0.4), strong)
+        * strength * 0.35;
 
     let across = vec2<f32>(-wind.direction.y, wind.direction.x);
     return wind.direction * (push + swing) + across * sway;
