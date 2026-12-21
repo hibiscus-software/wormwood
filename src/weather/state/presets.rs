@@ -232,16 +232,16 @@ impl WeatherPreset {
                 ..base
             },
             // Thundery weather: the unstable air the storm cells grow in
-            // (`weather::storm`). Towering cumulus with showers over the
-            // country; the heavy rain, the squall and the cold come with
-            // a cell where it passes.
+            // (`weather::storm`). Towering cumulus over the country, dry
+            // between the storms; the rain, the squall and the cold come
+            // with a cell where it passes.
             Self::Thunderstorm => WeatherState {
-                cloud_cover: 0.8,
+                cloud_cover: 0.62,
                 cloud_type: 1.0,
                 cloud_base: 800.0,
                 cloud_top: 4_000.0,
                 cloud_extinction: 0.07,
-                cloud_fill: 0.3,
+                cloud_fill: 0.1,
                 high_cloud: 0.8,
                 mist: 0.2,
                 haze: 1.0,
@@ -249,7 +249,7 @@ impl WeatherPreset {
                 wind_speed: 4.5,
                 gradient_wind: 15.0,
                 gustiness: 0.8,
-                precipitation: 3.0,
+                precipitation: 0.0,
                 temperature: -1.0,
                 humidity: 0.85,
                 storm_energy: 1.0,

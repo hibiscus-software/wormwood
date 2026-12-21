@@ -103,6 +103,13 @@ impl Default for Passage {
     }
 }
 
+impl StormCell {
+    /// The middle of the cell's rain: a little behind the updraught.
+    pub fn rain_center(&self) -> Vec2 {
+        self.position - self.heading() * (RAIN_LAG * self.radius)
+    }
+}
+
 impl Passage {
     /// One cell's passage at `at` (world XZ).
     pub fn of(cell: &StormCell, at: Vec2) -> Self {
@@ -112,7 +119,7 @@ impl Passage {
         let outward = rel.try_normalize().unwrap_or(heading);
         let radius = cell.radius;
 
-        let rain_distance = (rel + heading * (RAIN_LAG * radius)).length();
+        let rain_distance = at.distance(cell.rain_center());
         let rain = cell.core_rate()
             * cell.activity()
             * (1.0 - smoothstep(RAIN_CORE.0 * radius, RAIN_CORE.1 * radius, rain_distance));

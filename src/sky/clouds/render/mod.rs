@@ -26,6 +26,7 @@ mod debug_view;
 mod march;
 mod resolve;
 mod shadow;
+mod storm;
 
 pub use debug_view::CloudDebugView;
 pub(in crate::sky) use shadow::{CloudShadowGpu, CloudShadowLights};
@@ -79,8 +80,10 @@ use crate::{
     weather::{
         WeatherState,
         precipitation::{Rain, RainModel, shower_share, showers},
+        storm::{StormCells, StormLocal},
     },
 };
+use storm::{MAX_STORM_CLOUDS, StormCloud};
 
 /// Format of the traced light and transmittance.
 const COLOR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
@@ -140,6 +143,12 @@ pub struct CloudFrame {
     pub rain_trail: Vec2,
     pub rain_extinction: f32,
     pub rain_local: f32,
+    /// Storm cells: how far their rain trails by the ground (metres, XZ),
+    /// the highest top (0 without cells), how many, and each one's cloud.
+    pub storm_trail: Vec2,
+    pub storm_top: f32,
+    pub storm_count: u32,
+    pub storms: [StormCloud; MAX_STORM_CLOUDS],
 }
 
 /// What the cloud passes need about the main camera, as the shaders read
@@ -277,22 +286,27 @@ struct RainShafts {
 /// The showers of a state of the weather: the one around the eye (the
 /// shower's part of the `rain` at the player) and the shafts under
 /// distant cloud. Steady rain is the fog's (`sky::fog`).
-fn rain_shafts(w: &WeatherState, rain: &Rain) -> RainShafts {
+fn rain_shafts(w: &WeatherState, rain: &Rain, storm_rain: f32) -> RainShafts {
     let convective = shower_share(w);
     let core = RainModel::for_rate(showers::core_rate(w));
+    // A storm cell's rain at the eye is the fog's (`sky::fog::weather`).
+    let liquid = 1.0 - w.snow_fraction.clamp(0.0, 1.0);
+    let showers_rate = (rain.rate - storm_rain.max(0.0) * liquid).max(0.0);
+    let local = RainModel::for_rate(showers::shower_rate(w, showers_rate)).extinction;
     if core.extinction <= 0.0 || convective <= 0.0 {
-        return RainShafts::default();
+        return RainShafts { local, ..default() };
     }
     RainShafts {
         trail: showers::trail(w),
         extinction: core.extinction * convective,
-        local: RainModel::for_rate(showers::shower_rate(w, rain.rate)).extinction,
+        local,
     }
 }
 
 fn update_frame(
     weather: Res<WeatherState>,
     rain: Res<Rain>,
+    (storms, storm): (Res<StormCells>, Res<StormLocal>),
     drift: Res<CloudDrift>,
     quality: Res<CloudQuality>,
     debug_view: Res<CloudDebugView>,
@@ -300,7 +314,8 @@ fn update_frame(
 ) {
     let w = &*weather;
     let budget = settings::budget(quality.0);
-    let shafts = rain_shafts(w, &rain);
+    let shafts = rain_shafts(w, &rain, storm.rain);
+    let (storms, storm_count, storm_top) = storm::storm_clouds(&storms.cells, w);
     *frame = CloudFrame {
         planet_center: Vec3::new(0.0, -EARTH_RADIUS, 0.0),
         planet_radius: EARTH_RADIUS,
@@ -330,6 +345,10 @@ fn update_frame(
         rain_trail: shafts.trail,
         rain_extinction: shafts.extinction,
         rain_local: shafts.local,
+        storm_trail: storm::storm_trail(w),
+        storm_top,
+        storm_count,
+        storms,
     };
 }
 

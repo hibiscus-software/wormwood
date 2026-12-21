@@ -60,8 +60,9 @@ Fields forced in the weather panel are left alone. Rain is added in
 
 **The regime.** The thunderstorm preset used to be the storm: 12 mm/h
 everywhere, closed sky, a squall. It is now the unstable air the cells
-grow in (cover 0.8, showers at 3 mm/h, a fresh breeze); the cell brings
-the rest.
+grow in: towering cumulus at 0.62 cover with gaps (so a storm can be
+seen coming), a fresh breeze and no rain of its own. The cell brings the
+rest.
 
 **Darkening.** A cumulonimbus 8 km deep passes far less light than the
 overcast law of the ambient pass gives (Kasten & Czeplak: 25% of clear
@@ -77,3 +78,38 @@ as evening" of a storm, and the eye's adaptation takes the rest.
 to start. The weather panel shows the nearest cell and what the storms
 do at the player. `WORMWOOD_CAPTURE_STORM` places one cell for a
 capture.
+
+## Storm clouds (`shaders/clouds/storm.wesl`)
+
+A cumulonimbus is three to five times as deep as the cloud layer, so it
+is not a preset of the layer. Each cell is a shape the cloud march fills
+with the same noise as the layer:
+
+- **Tower**: a column over the core from the layer's base to the cell's
+  top (which grows over the first third of its life), flared at the
+  base, narrower at the waist, domed. The low Worley octave of the shape
+  noise moves its side by a third of its radius, which gives turrets one
+  to two kilometres across; the outer part is eroded as cumulus is.
+- **Anvil**: from a quarter of the life on, a wedge of ice cloud under
+  the top, an ellipse reaching 1.3 to 4 radii ahead of the cell along
+  its heading. Ice has a fraction of the water cloud's extinction, no
+  sharp surface and no detail erosion (the detail noise showed as a
+  lattice in it).
+- **Marching.** The layer's stretch of the ray is marched as before (the
+  tower inside the layer is part of the density there). A second stretch
+  covers the heights above the layer's top where the ray passes the
+  circle round a tower or an anvil. The two are marched nearest first.
+  Without cells nothing changes and nothing costs.
+- **Light.** The light march runs up to the storm's top. An anvil far
+  above is beyond its reach, so it is added as an analytic optical depth
+  (in the cloud shadow map too: the ground under an anvil loses the
+  sun). A storm sample sees the sky through the cloud between it and the
+  tower's side, not through a layer's depth: the flanks are lit, the
+  middle of the base is dark. The ground's light on the base is a
+  quarter of that under the open deck.
+- **Rain.** A curtain under each cell, drawn with the showers' shafts
+  (extinction from the cell's rain rate, trailing with the wind shear).
+  At the player the cell's rain goes to the fog instead (40% of its
+  extinction: the fog shades itself and would make a cloudburst as dark
+  as a fog of that visibility), which closes the view to 1.5 km under a
+  strong core.

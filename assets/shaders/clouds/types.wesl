@@ -26,6 +26,24 @@ fn is_grey_view(view: u32) -> bool {
         || view == VIEW_VIEW_DEPTH;
 }
 
+// One storm cell's cloud (`sky::clouds::render::storm::StormCloud`).
+struct StormCloud {
+    // The tower: its middle (XZ), its radius at the base and its top above
+    // the ground, metres.
+    tower: vec4<f32>,
+    // The anvil: its middle (XZ), its reach along and across the heading.
+    anvil: vec4<f32>,
+    // The heading (unit, XZ) and how much there is of the tower and of the
+    // anvil, 0 to 1.
+    state: vec4<f32>,
+    // The rain: its middle (XZ) and its extinction there, 1/m; and the
+    // anvil's depth, metres.
+    rain: vec4<f32>,
+}
+
+// Most storm cells drawn (`weather::storm::cells::MAX_CELLS`).
+const MAX_STORMS: u32 = 6u;
+
 struct CloudFrame {
     planet_center: vec3<f32>,
     planet_radius: f32,
@@ -55,6 +73,12 @@ struct CloudFrame {
     rain_trail: vec2<f32>,
     rain_extinction: f32,
     rain_local: f32,
+    // Storm cells: how far their rain trails by the ground (metres, XZ),
+    // the highest top (0 without cells), how many, and each one's cloud.
+    storm_trail: vec2<f32>,
+    storm_top: f32,
+    storm_count: u32,
+    storms: array<StormCloud, MAX_STORMS>,
 }
 
 struct CloudView {

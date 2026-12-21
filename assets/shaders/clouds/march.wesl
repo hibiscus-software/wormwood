@@ -16,6 +16,11 @@
 // bright. Integration is energy-conserving per
 // step: L += T S (1 - e^(-sigma ds)), T *= e^(-sigma ds).
 //
+// Storm cells (`storm.wesl`) stand on the layer and rise far above it:
+// the ray is marched a second time over the stretch above the layer's top
+// that passes through a cell's tower or anvil, in the order the two
+// stretches lie along it.
+//
 // Below the base, showers are a thin grey medium lit by the light under
 // the clouds: the shower around the eye, which ends a little way off, and
 // further out the shafts under the cells, which veil what is behind them
@@ -45,6 +50,7 @@ import super::medium::{
     PI, layer_segment, height_at, coarse_density, density_at, cloud_phase, beer_powder,
     diffusion, Sample, below, rain_shaft, local_shower_path, SHAFT_NEAR,
 };
+import super::storm::{storm_reach, storm_shade, storm_rain};
 
 @group(1) @binding(5) var<uniform> cloud_view: CloudView;
 @group(1) @binding(6) var depth_texture: texture_depth_2d;
@@ -80,6 +86,13 @@ const SHAFT_ALBEDO: f32 = 0.95;
 const SHAFT_CORE_LIGHT: f32 = 0.3;
 // The same for the shower around the eye.
 const SHAFT_LOCAL_LIGHT: f32 = 0.8;
+// The same inside the rain of a storm cell, under the whole depth of it.
+const SHAFT_STORM_LIGHT: f32 = 0.1;
+// Share of the ground's light under the open deck that there is under a
+// storm cell to light its base (`weather::storm::cells::passage`).
+const STORM_GROUND_LIGHT: f32 = 0.25;
+// A storm sample sees the sky through at most this much cloud, metres.
+const MAX_STORM_DEPTH: f32 = 6000.0;
 // Optical depth shown as white by the depth debug views (log scale).
 const DEBUG_DEPTH_WHITE: f32 = 64.0;
 
@@ -150,7 +163,7 @@ fn light_path(p: vec3<f32>, to_light: vec3<f32>, here: f32) -> LightPath {
     for (var i = 0u; i < clouds.light_steps; i++) {
         let mid = t + 0.5 * step;
         let q = p + (to_light + CONE_KERNEL[i % 6u] * CONE_SPREAD) * mid;
-        if (height_at(q) > clouds.top) {
+        if (height_at(q) > max(clouds.top, clouds.storm_top)) {
             break;
         }
         var sample: Sample;
@@ -166,6 +179,11 @@ fn light_path(p: vec3<f32>, to_light: vec3<f32>, here: f32) -> LightPath {
         t += step;
         step *= 2.0;
     }
+    // An anvil high above shades what is under it.
+    if (clouds.storm_count > 0u) {
+        let q = p + to_light * t;
+        path.depth += storm_shade(q, height_at(q), to_light);
+    }
     return path;
 }
 
@@ -176,6 +194,35 @@ fn light_path(p: vec3<f32>, to_light: vec3<f32>, here: f32) -> LightPath {
 fn entering_flux(facing: f32, to_light: vec3<f32>) -> f32 {
     let slab = max(abs(to_light.y), MIN_ELEVATION_SINE);
     return select(slab * (1.0 + facing), mix(slab, 1.0, facing), facing >= 0.0);
+}
+
+// The stretch of the ray above the layer's top that can hold storm cloud,
+// within [0, limit]. x > y when there is none.
+fn storm_segment(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec2<f32> {
+    let none = vec2(1.0, 0.0);
+    if (clouds.storm_count == 0u || clouds.storm_top <= clouds.top) {
+        return none;
+    }
+    let under_storm = below(origin, dir, clouds.storm_top);
+    if (under_storm.x > under_storm.y) {
+        return none;
+    }
+    var start = max(under_storm.x, 0.0);
+    var to = min(under_storm.y, limit);
+    let under_top = below(origin, dir, clouds.top);
+    if (under_top.x <= under_top.y) {
+        if (height_at(origin) <= clouds.top) {
+            // From where the ray leaves the layer upwards.
+            start = max(start, under_top.y);
+        } else {
+            // Down to where it enters the layer.
+            to = min(to, max(under_top.x, 0.0));
+        }
+    }
+    if (start >= to) {
+        return none;
+    }
+    return storm_reach(origin, dir, start, to);
 }
 
 struct MarchOutput {
@@ -209,9 +256,10 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     out.light = vec4(0.0, 0.0, 0.0, 1.0);
     out.depth = vec2(limit, limit);
     let segment = layer_segment(eye, ray, limit);
-    let shafts = clouds.rain_extinction > 0.0 && clouds.debug_view == VIEW_OFF
-        && height_at(eye) < clouds.base;
-    if (segment.x >= segment.y && !shafts) {
+    let towers = storm_segment(eye, ray, limit);
+    let shafts = (clouds.rain_extinction > 0.0 || clouds.rain_local > 0.0 || clouds.storm_count > 0u)
+        && clouds.debug_view == VIEW_OFF && height_at(eye) < clouds.base;
+    if (segment.x >= segment.y && towers.x >= towers.y && !shafts) {
         return out;
     }
 
@@ -253,9 +301,7 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     // space; on a hit the march steps back to the last empty probe and goes
     // on in fine steps that grow with distance (the pixel's footprint grows
     // the same way), until a run of empty samples hands it back.
-    let length_in = segment.y - segment.x;
     let steps = max(clouds.steps, 1u);
-    let coarse_step = max(length_in / f32(steps), MIN_STEP);
     let noise = textureLoad(blue_noise, trace_pixel % vec2<u32>(textureDimensions(blue_noise)), 0).r;
     let jitter = fract(noise + f32(clouds.frame % 64u) * GOLDEN);
 
@@ -302,13 +348,26 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
             let ds = (end - start) / f32(SHAFT_STEPS);
             for (var i = 0u; i < SHAFT_STEPS; i++) {
                 let ts = start + (f32(i) + jitter) * ds;
-                let core = rain_shaft(eye + ray * ts) * smoothstep(SHAFT_NEAR.x, SHAFT_NEAR.y, ts);
-                if (core <= 0.0) {
+                let p = eye + ray * ts;
+                let distant = smoothstep(SHAFT_NEAR.x, SHAFT_NEAR.y, ts);
+                var core = 0.0;
+                if (clouds.rain_extinction > 0.0) {
+                    core = rain_shaft(p) * distant;
+                }
+                var storm = 0.0;
+                if (clouds.storm_count > 0u) {
+                    let fallen = clamp(1.0 - height_at(p) / clouds.base, 0.0, 1.0);
+                    storm = storm_rain(p.xz, fallen) * distant;
+                }
+                let shower = clouds.rain_extinction * core;
+                let sigma = shower + storm;
+                if (sigma <= 0.0) {
                     continue;
                 }
-                let step_transmittance = exp(-clouds.rain_extinction * core * ds);
+                let lit = (shower * mix(1.0, SHAFT_CORE_LIGHT, core) + storm * SHAFT_STORM_LIGHT) / sigma;
+                let step_transmittance = exp(-sigma * ds);
                 let absorbed = transmittance * (1.0 - step_transmittance);
-                light += SHAFT_ALBEDO * under_clouds * mix(1.0, SHAFT_CORE_LIGHT, core) * absorbed;
+                light += SHAFT_ALBEDO * under_clouds * lit * absorbed;
                 weighted_distance += ts * absorbed;
                 weight_sum += absorbed;
                 transmittance *= step_transmittance;
@@ -316,12 +375,23 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
         }
     }
 
+    // The layer and the storm clouds above it, nearest first.
+    var stretches = array<vec2<f32>, 2>(segment, towers);
+    if (height_at(eye) > clouds.top) {
+        stretches = array<vec2<f32>, 2>(towers, segment);
+    }
+    for (var stretch = 0u; stretch < 2u; stretch++) {
+    let segment = stretches[stretch];
+    if (segment.x >= segment.y || transmittance <= 0.0) {
+        continue;
+    }
+    let coarse_step = max((segment.y - segment.x) / f32(steps), MIN_STEP);
     var t = segment.x + jitter * coarse_step;
     var last_empty = segment.x;
     var fine = false;
     var empty_run = 0u;
     for (var i = 0u; i < steps * 2u && t < segment.y; i++) {
-        iterations = i + 1u;
+        iterations += 1u;
         let p = eye + ray * t;
         if (!fine) {
             if (coarse_density(p, t * pixel_angle).density <= 0.0) {
@@ -375,10 +445,18 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
         let direct_source = source;
         // Sky light enters from above, bounced light from below; both
         // diffuse through the local column.
-        let tau_above = sigma * min(above, MAX_DEPTH_BELOW);
+        // A storm cloud is far deeper than the layer, and open to the sky
+        // at its sides; the ground under it is dark.
+        let sky_depth = mix(
+            min(above, MAX_DEPTH_BELOW),
+            min(sample.open, MAX_STORM_DEPTH),
+            sample.storm,
+        );
+        let tau_above = sigma * sky_depth;
         let tau_below = sigma * below;
         source += sky_above * diffusion(tau_above, tau_below);
-        source += PI * ground_below * diffusion(tau_below, tau_above);
+        source += PI * ground_below * mix(1.0, STORM_GROUND_LIGHT, sample.storm)
+            * diffusion(tau_below, tau_above);
 
         let step_transmittance = exp(-sigma * ds);
         let absorbed = transmittance * (1.0 - step_transmittance);
@@ -397,6 +475,7 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
             break;
         }
         t += ds;
+    }
     }
 
     out.light = vec4(light * view.exposure, transmittance);

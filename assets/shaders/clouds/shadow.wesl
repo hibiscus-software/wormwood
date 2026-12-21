@@ -12,12 +12,14 @@
 // a few metres, so the detail noise shows as ragged edges). The line enters
 // the layer where it rises through the base and leaves through the top; the
 // far side of the planet's curvature is ignored, and very long grazing
-// paths are cut short. `shadow_blur.wesl` then softens the map to the
+// paths are cut short. Storm cells shade through the layer under their
+// towers and, above it, through their anvils (`storm.wesl`). `shadow_blur.wesl` then softens the map to the
 // light's penumbra.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import super::bindings::clouds;
-import super::medium::{below, density_at};
+import super::medium::{below, density_at, height_at};
+import super::storm::storm_shade;
 
 // Field order matches `sky::clouds::shadows::ShadowLight`.
 struct ShadowLight {
@@ -72,6 +74,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let p = origin + direction * (start + (f32(i) + 0.5) * ds);
         depth += density_at(p, footprint).density;
     }
-    let transmittance = exp(-depth * clouds.extinction * ds);
+    // An anvil above the layer dims the light before it gets there.
+    let leaves = origin + direction * end;
+    let anvils = storm_shade(leaves, height_at(leaves), direction);
+    let transmittance = exp(-depth * clouds.extinction * ds - anvils);
     return vec4(transmittance, 0.0, 0.0, 1.0);
 }

@@ -14,6 +14,7 @@
 // boundaries are then quadratics in the ray parameter, solved exactly.
 
 import super::bindings::{clouds, shape_noise, detail_noise, noise_sampler, weather_map};
+import super::storm::storm_shape;
 
 const PI: f32 = 3.14159265358979;
 const FRAC_1_4PI: f32 = 0.0795774715459477;
@@ -74,6 +75,20 @@ const EDGE_FROM: f32 = 0.35;
 // Voxel sizes, metres, for choosing noise mips from the step length.
 const SHAPE_VOXEL: f32 = 25.0;
 const DETAIL_VOXEL: f32 = 12.5;
+// Storm clouds (`storm.wesl`). Their billows are the shape noise at this
+// share of its frequency (kilometre-sized turrets), with the noise at its
+// own frequency on them.
+const STORM_BILLOWS: f32 = 0.4;
+const STORM_BILLOW_WEIGHT: f32 = 0.65;
+// Contrast of the noise that swells a tower into turrets.
+const STORM_TURRETS: f32 = 3.0;
+// Density deep inside a tower, before the noise's variation.
+const STORM_CORE: f32 = 0.55;
+// The anvil is ice: fewer, larger particles, a fraction of the extinction
+// of the water cloud below, and no sharp rim.
+const ICE_DENSITY: f32 = 0.22;
+// Share of the detail erosion a storm cloud is spared.
+const STORM_FILL: f32 = 0.5;
 
 // Diffusion constant of a conservative slab, 0.75 (1 - g) with the droplet
 // asymmetry g = 0.85: a slab of optical depth tau passes 1 / (1 + K tau).
@@ -254,6 +269,12 @@ struct Sample {
     fraction: f32,
     // The local column's base and top, heights above the ground.
     column: vec2<f32>,
+    // 1 in a storm cell's cloud, 0 in the layer.
+    storm: f32,
+    // In a storm cloud: cloud between the sample and the open sky, metres,
+    // and the share of ice cloud (the anvil).
+    open: f32,
+    ice: f32,
 }
 
 // Density from the weather map and the shape noise only (light march,
@@ -262,7 +283,47 @@ struct Sample {
 // picks the noise mips.
 fn coarse_density(p: vec3<f32>, footprint: f32) -> Sample {
     let h = height_at(p);
-    let empty = Sample(0.0, layer_fraction(h), vec2(clouds.base, clouds.top));
+    var sample = layer_density(p, h, footprint);
+    if (clouds.storm_count > 0u && h > clouds.base && h < clouds.storm_top) {
+        let storm = storm_density(p, h, footprint);
+        if (storm.density > sample.density) {
+            sample = storm;
+        }
+    }
+    return sample;
+}
+
+// A storm cell's cloud: its shape (`storm.wesl`) filled with the shape
+// noise, solid inside and broken into billows towards its surface.
+fn storm_density(p: vec3<f32>, h: f32, footprint: f32) -> Sample {
+    let bound = storm_shape(p.xz, h, 1.0);
+    if (bound.cover <= 0.0) {
+        return Sample(0.0, bound.fraction, bound.column, 1.0, 0.0, 0.0);
+    }
+    let coords = vec3(p.x - clouds.shape_offset.x, h, p.z - clouds.shape_offset.y) / clouds.shape_tile;
+    let lod = max(log2(footprint / SHAPE_VOXEL), 0.0);
+    let big = textureSampleLevel(shape_noise, noise_sampler, coords * STORM_BILLOWS, lod);
+    // Turrets: the low Worley octave has round cells, bright in the middle.
+    let shape = storm_shape(p.xz, h, clamp((big.g - 0.5) * STORM_TURRETS, -1.0, 1.0));
+    if (shape.cover <= 0.0) {
+        return Sample(0.0, shape.fraction, shape.column, 1.0, 0.0, 0.0);
+    }
+    let s = textureSampleLevel(shape_noise, noise_sampler, coords, lod);
+    let fbm = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
+    let billows = clamp(remap(mix(s.r, big.r, STORM_BILLOW_WEIGHT), fbm - 1.0, 1.0, 0.0, 1.0), 0.0, 1.0);
+    // Ice cloud has no cells: the anvil takes the large billows only.
+    let noise = mix(billows, big.r, shape.ice);
+    var density = clamp(remap(noise, 1.0 - shape.cover, 1.0, 0.0, 1.0), 0.0, 1.0);
+    density = mix(density, STORM_CORE + (1.0 - STORM_CORE) * noise, shape.cover * shape.cover);
+    // Water cloud has a sharp surface; the anvil's ice thins out.
+    density += EDGE_DENSITY * smoothstep(0.0, EDGE_WIDTH, density) * (1.0 - shape.ice);
+    density = min(density, 1.0) * mix(1.0, ICE_DENSITY, shape.ice);
+    return Sample(density * COLUMN_GAIN, shape.fraction, shape.column, 1.0, shape.open, shape.ice);
+}
+
+// The layer's density at a point at height `h`.
+fn layer_density(p: vec3<f32>, h: f32, footprint: f32) -> Sample {
+    let empty = Sample(0.0, layer_fraction(h), vec2(clouds.base, clouds.top), 0.0, 0.0, 0.0);
     if (h <= clouds.base || h >= clouds.top) {
         return empty;
     }
@@ -270,12 +331,12 @@ fn coarse_density(p: vec3<f32>, footprint: f32) -> Sample {
     let column = weather.column;
     let fraction = (h - column.x) / max(column.y - column.x, 1.0);
     if (fraction <= 0.0 || fraction >= 1.0) {
-        return Sample(0.0, fraction, column);
+        return Sample(0.0, fraction, column, 0.0, 0.0, 0.0);
     }
     let gradient = height_gradient(fraction, weather.kind);
     let coverage = weather.coverage;
     if (coverage * gradient <= 1e-3) {
-        return Sample(0.0, fraction, column);
+        return Sample(0.0, fraction, column, 0.0, 0.0, 0.0);
     }
     let coords = vec3(p.x - clouds.shape_offset.x, h, p.z - clouds.shape_offset.y) / clouds.shape_tile;
     let lod = max(log2(footprint / SHAPE_VOXEL), 0.0);
@@ -293,14 +354,15 @@ fn coarse_density(p: vec3<f32>, footprint: f32) -> Sample {
     // Soft bases, denser tops, denser thick columns.
     let above_base = (h - column.x) / (clouds.top - clouds.base);
     density *= mix(BASE_DENSITY, 1.0, above_base);
-    return Sample(density * COLUMN_GAIN, fraction, column);
+    return Sample(density * COLUMN_GAIN, fraction, column, 0.0, 0.0, 0.0);
 }
 
 // Full density: the coarse density eroded by the detail noise at its edges
 // (wispy near the base, billowy higher up).
 fn density_at(p: vec3<f32>, footprint: f32) -> Sample {
     var sample = coarse_density(p, footprint);
-    if (sample.density <= 0.0) {
+    // Ice cloud is smooth: the anvil has no billows to carve.
+    if (sample.density <= 0.0 || sample.ice >= 1.0) {
         return sample;
     }
     let h = height_at(p);
@@ -331,7 +393,8 @@ fn density_at(p: vec3<f32>, footprint: f32) -> Sample {
     // A closed deck (fill) is eroded less, so the thin lanes between its
     // cells do not open.
     let coarse = sample.density / COLUMN_GAIN;
-    let erosion = modifier * DETAIL_STRENGTH * (1.0 - FILL_SPARES * clouds.fill);
+    let fill = mix(clouds.fill, STORM_FILL, sample.storm);
+    let erosion = modifier * DETAIL_STRENGTH * (1.0 - FILL_SPARES * fill);
     sample.density = clamp(remap(coarse, erosion, 1.0, 0.0, 1.0), 0.0, 1.0)
         * COLUMN_GAIN;
     return sample;
