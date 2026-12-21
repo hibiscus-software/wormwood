@@ -56,7 +56,7 @@ pub fn budget(tier: GraphicsQuality) -> CloudBudget {
         GraphicsQuality::High => CloudBudget {
             trace_divisor: 2,
             trace_pixels: pixels_at(2),
-            steps: 72,
+            steps: 60,
             light_steps: 6,
             shadow_map_size: 512,
             history_blend: 0.1,

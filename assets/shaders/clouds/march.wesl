@@ -59,7 +59,7 @@ const MIN_STEP: f32 = 15.0;
 // octave (about 3 m voxels) needs steps of a few metres.
 const MIN_FINE_STEP: f32 = 4.0;
 // Fine step as a share of the distance from the eye.
-const FINE_STEP_PER_METRE: f32 = 0.01;
+const FINE_STEP_PER_METRE: f32 = 0.012;
 // Empty fine samples in a row before the march goes back to coarse probes.
 const EMPTY_RUN: u32 = 6u;
 // Optical depth shown as white by the depth debug views (log scale).

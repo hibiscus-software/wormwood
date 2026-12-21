@@ -543,3 +543,45 @@ adjustment and `settings.ron` no new values.
 - *Calibration tool.* The first reading of a run was taken 24 frames after
   startup, before the sky and cloud pipelines had compiled, and read 0 or a
   blue card (the 30° morning row). The first step now waits 300 frames.
+
+### 13. Budgets
+
+Tables for every tier at 1080p, 1440p and 4K are in `0009-clouds.md`.
+
+With the detail, lighting, shadow blur and high layer of steps 7 to 11, High
+measured 2.00 ms at 1440p and 2.14 ms at 4K (broken, 8° up). Two changes
+brought it under the line:
+
+- High's primary steps 72 → 60. Alone this saved only 0.06 ms: most of the
+  march is lit samples, not probes.
+- The fine step 1 % → 1.2 % of the distance from the eye, every tier
+  (0.13 ms on High). 1.4 % saved nothing more: past about 12 km the fine
+  step is already capped by the coarse one.
+
+Against the same view at the old settings the picture differs by 1.7 / 255
+on average from the ground and 0.14 / 255 from above the deck.
+
+| target | measured |
+|---|---|
+| fog, High, 1440p ≤ 1.0 ms | 0.90 |
+| fog, Ultra, 1440p ≤ 1.5 ms | 1.34 |
+| Ultra sky within 0.3 ms of High | 0.99 against 0.84 |
+| clouds, High, 1440p ≤ 2.0 ms | 1.75 (overcast 1.63) |
+| clouds, High, 4K ≤ 2.0 ms | 1.90 (overcast 1.75) |
+| Ultra, no frame above twice the median over 60 s | 4000 frames, 90 s, release, borderless 1080p, clock running: median 22.5 ms, p99 24.6, max 27.6 |
+| overcast card at 30°, grading off | level 0.981, colour spread 0.0 % |
+
+The "after" set is `docs/screenshots/04b/after/`, same sixty views as
+`before/`.
+
+Still visible in the captures:
+
+- From above the deck (`*_above`), faint arcs of constant distance in the
+  near cloud tops (the fine step's rings, not fully hidden by the jitter)
+  and the thin vertical streak where a ray grazes a near top.
+- The overcast zenith is darker and greyer than before but still nearly
+  even: the base's variation in optical depth (4.3 times between the 10th
+  and 90th percentile) shows as broad soft shading, not as the ragged
+  structure of a real stratocumulus base.
+- Fog at 4K is 2.0 ms on High and 3.0 ms on Ultra; the handoff set its
+  target at 1440p only.

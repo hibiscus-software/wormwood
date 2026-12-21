@@ -250,26 +250,55 @@ so a change does not rebuild anything else. Per tier: trace divisor, primary
 steps, light steps, shadow map size, history weight. Target at High: 2 ms or
 less at 2560 × 1440.
 
-The tiers were kept as first set: every one meets its share. Measured
-2026-12-21 at 2560 × 1440, every feature on the same tier, broken preset,
-13:00, looking 8° up into the deck (the costliest view: rays cross the
-whole layer with gaps between cells). GPU means over 1200 frames after
-300 warm-up frames, milliseconds:
+Re-measured 2026-12-21 after handoff 04b (`0014-sky-realism.md`, step 13),
+every feature on the same tier, broken preset, 13:00, looking 8° up into the
+deck (the costliest view: rays cross the whole layer with gaps between
+cells). GPU means over 600 frames after 300 warm-up frames, milliseconds.
+"Clouds" is march + resolve + composite (with the high layer) + shadow maps
+(with their penumbra blur). "Fog" is every fog pass, "sky" the atmosphere
+LUTs, the sky draw and the ambient pass, "scene" the main opaque pass and
+its prepass (mostly grass).
 
-| Tier   | trace | steps | shadow map | march | resolve | composite | shadows | **clouds** | scene (opaque + prepass) | sky (LUTs + sky + fog) | GPU frame |
-|--------|-------|-------|------------|-------|---------|-----------|---------|------------|--------------------------|------------------------|-----------|
-| Low    | ¼     | 40    | 256²       | 0.45  | 0.01    | 0.08      | 0.04    | **0.57**   | 2.59                     | 1.37                   | 5.7       |
-| Medium | ⅓     | 56    | 512²       | 0.73  | 0.02    | 0.08      | 0.06    | **0.88**   | 3.67                     | 2.23                   | 8.0       |
-| High   | ½     | 72    | 512²       | 1.56  | 0.04    | 0.08      | 0.06    | **1.74**   | 6.24                     | 3.35                   | 12.7      |
-| Ultra  | ½     | 112   | 1024²      | 2.10  | 0.04    | 0.08      | 0.17    | **2.38**   | 7.99                     | 8.45                   | 20.2      |
+Budgets: High went from 72 to 60 steps in step 13, and the fine step from
+1 % to 1.2 % of the distance on every tier.
 
-At High the clouds cost 1.0 ms at 1920 × 1080 and 3.1 ms at 3840 × 2160
-(march only), both at 17:00 while panning at 10°/s; neither showed banding,
-ghosting or blocky upsampling. "Scene" is the main opaque pass and its
-prepass: mostly grass, plus the terrain. The march is three-quarters of the clouds'
-cost and scales with pixel count, so 4K on High is over the 2 ms line: a
-quarter-resolution trace there is the first lever. The grass and the height
-fog, not the clouds, dominate the frame at every tier.
+| Tier   | trace | steps | light steps | shadow map |
+|--------|-------|-------|-------------|------------|
+| Low    | ¼     | 40    | 4           | 256²       |
+| Medium | ⅓     | 56    | 5           | 512²       |
+| High   | ½     | 60    | 6           | 512²       |
+| Ultra  | ½     | 112   | 6           | 1024²      |
+
+1920 × 1080:
+
+| Tier   | march | resolve | composite | shadows | **clouds** | fog  | sky  | scene | GPU frame |
+|--------|-------|---------|-----------|---------|------------|------|------|-------|-----------|
+| Low    | 0.29  | 0.00    | 0.06      | 0.05    | **0.40**   | 0.27 | 0.23 | 1.80  | 3.4       |
+| Medium | 0.45  | 0.01    | 0.06      | 0.10    | **0.62**   | 0.39 | 0.45 | 2.86  | 5.1       |
+| High   | 0.85  | 0.02    | 0.06      | 0.10    | **1.04**   | 0.52 | 0.80 | 5.66  | 8.9       |
+| Ultra  | 1.31  | 0.02    | 0.06      | 0.31    | **1.70**   | 0.78 | 0.97 | 7.63  | 11.9      |
+
+2560 × 1440:
+
+| Tier   | march | resolve | composite | shadows | **clouds** | fog  | sky  | scene | GPU frame |
+|--------|-------|---------|-----------|---------|------------|------|------|-------|-----------|
+| Low    | 0.41  | 0.01    | 0.13      | 0.06    | **0.61**   | 0.45 | 0.26 | 2.64  | 4.9       |
+| Medium | 0.72  | 0.02    | 0.10      | 0.10    | **0.94**   | 0.64 | 0.49 | 3.79  | 6.8       |
+| High   | 1.50  | 0.04    | 0.10      | 0.10    | **1.75**   | 0.90 | 0.84 | 6.58  | 11.1      |
+| Ultra  | 2.33  | 0.04    | 0.10      | 0.32    | **2.79**   | 1.34 | 0.99 | 8.46  | 14.6      |
+
+3840 × 2160 (the trace stops growing at the 1440p pixel budget; the
+composite and the fog do not):
+
+| Tier   | march | resolve | composite | shadows | **clouds** | fog  | sky  | scene | GPU frame |
+|--------|-------|---------|-----------|---------|------------|------|------|-------|-----------|
+| Low    | 0.41  | 0.01    | 0.22      | 0.06    | **0.70**   | 1.01 | 0.38 | 4.97  | 8.6       |
+| Medium | 0.72  | 0.02    | 0.22      | 0.11    | **1.07**   | 1.45 | 0.60 | 6.35  | 11.1      |
+| High   | 1.53  | 0.04    | 0.22      | 0.11    | **1.90**   | 1.99 | 0.97 | 8.99  | 15.6      |
+| Ultra  | 2.33  | 0.04    | 0.22      | 0.32    | **2.91**   | 3.01 | 1.11 | 10.79 | 19.6      |
+
+Under the overcast preset High costs 1.63 ms at 1440p and 1.75 ms at 4K.
+The grass, not the sky, dominates the frame at every tier.
 
 Time-lapse (broken, every two game hours): `docs/screenshots/04/`.
 
