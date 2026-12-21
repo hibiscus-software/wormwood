@@ -8,8 +8,10 @@
 //
 // `shape` fills the 128^3 base volume: R is Perlin-Worley (Perlin fBm
 // remapped by Worley fBm, after Schneider 2015), G, B and A are Worley fBm at
-// 4, 8 and 16 cells per tile. `detail` fills the 32^3 volume with Worley fBm
-// at 2, 4 and 8 cells per tile. Both tile in every axis: lattice and cell
+// 4, 8 and 16 cells per tile. `detail` fills the 32^3 volume: R is Worley
+// fBm at 2, 4 and 8 cells per tile, G, B and A a curl-noise vector (the curl
+// of three Perlin fields, two cells per tile, stored as v / 2 + 0.5) that
+// distorts the detail lookup. Both tile in every axis: lattice and cell
 // coordinates are wrapped by the period before hashing. `downsample` builds
 // one mip level from the one above it (2x2x2 box).
 
@@ -132,6 +134,30 @@ fn shape(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(output, id, value);
 }
 
+// Period of the curl noise's potential, lattice cells per tile.
+const CURL_PERIOD: i32 = 2;
+
+// The vector potential of the curl noise: three independent Perlin fields.
+fn potential(p: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        perlin(p, CURL_PERIOD, 81u),
+        perlin(p, CURL_PERIOD, 82u),
+        perlin(p, CURL_PERIOD, 83u),
+    );
+}
+
+// Curl of the potential by central differences over `e`, scaled to about
+// [-1, 1] (a Perlin field's slope is about twice its period per unit) and
+// clamped. Divergence-free, so the lookups it distorts swirl instead of
+// bunching up.
+fn curl(p: vec3<f32>, e: f32) -> vec3<f32> {
+    let dx = potential(p + vec3(e, 0.0, 0.0)) - potential(p - vec3(e, 0.0, 0.0));
+    let dy = potential(p + vec3(0.0, e, 0.0)) - potential(p - vec3(0.0, e, 0.0));
+    let dz = potential(p + vec3(0.0, 0.0, e)) - potential(p - vec3(0.0, 0.0, e));
+    let v = vec3<f32>(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x) / (2.0 * e);
+    return clamp(v / (2.0 * f32(CURL_PERIOD)), vec3(-1.0), vec3(1.0));
+}
+
 @compute @workgroup_size(4, 4, 4)
 fn detail(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(output);
@@ -139,13 +165,9 @@ fn detail(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let p = voxel_position(id, size);
-    let value = vec4<f32>(
-        worley_fbm(p, 2, 51u),
-        worley_fbm(p, 4, 61u),
-        worley_fbm(p, 8, 71u),
-        1.0,
-    );
-    textureStore(output, id, value);
+    let fbm = worley_fbm(p, 2, 51u) * 0.625 + worley_fbm(p, 4, 61u) * 0.25
+        + worley_fbm(p, 8, 71u) * 0.125;
+    textureStore(output, id, vec4<f32>(fbm, curl(p, 1.0 / f32(size.x)) * 0.5 + 0.5));
 }
 
 @compute @workgroup_size(4, 4, 4)

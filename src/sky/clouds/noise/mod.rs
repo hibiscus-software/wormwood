@@ -8,7 +8,8 @@
 //! pipelines are ready (`shaders/clouds/noise.wesl`).
 //!
 //! - Shape, 128³ RGBA8: Perlin-Worley and three Worley fBm octaves.
-//! - Detail, 32³ RGBA8: three Worley fBm octaves.
+//! - Detail, 32³ RGBA8: Worley fBm (R) and a curl-noise vector (GBA) that
+//!   distorts the detail lookup.
 //!
 //! Both tile in every axis and carry full mip chains (2×2×2 box), so
 //! distant samples are filtered instead of aliasing. They live only in the

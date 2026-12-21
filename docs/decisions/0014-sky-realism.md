@@ -347,3 +347,59 @@ High, 2560 × 1440, 10° up: `cloud_march` 1.63 → 1.31 ms (broken) and
 skipped. The cells are still smooth, regular ovals; step 8 breaks them up.
 Captures gain `WORMWOOD_CAPTURE_RAW=1` (neutral grading, no bloom, grain,
 vignette, tonemapping or dither) for reading debug views as numbers.
+
+**8. Fine detail and edges.** The plan's three parts are in, and three more
+came out of Cody's note that cloud edges looked squared off and not puffy.
+
+- *Curl noise* lives in the detail volume instead of a 2D texture: its three
+  Worley octaves are combined into R at generation, and G, B, A hold the curl
+  of three Perlin fields (two cells per tile, swirls of about 100 m). No new
+  binding. The detail lookup is displaced by 0.12 tile (48 m) at a column's
+  base and 0.04 at its top; the displacement fades out as a sample's
+  footprint passes 6 to 10 m (about 4 to 6 km away on High, and all of the
+  light march), where it is under a pixel, and the lookup is skipped.
+- *Near octave.* The detail volume again at four times the frequency
+  (3 m voxels), weight 0.3, fading in as the footprint falls from 5 to 2.5 m
+  (about 3 km to 1.5 km on High at 1440p). Keyed to the footprint, not the
+  distance, so it follows resolution.
+- *Fine step.* The fine march's floor is 4 m (was 15 m); coarse probes keep
+  15 m. It costs nothing measurable from the ground.
+- *Sharp rims.* The transmittance view showed why edges read as blur: the
+  density of thresholded noise climbs over 100 m or more, so a cloud's rim
+  was a wide translucent ramp and the detail erosion had nothing to carve.
+  Density now steps up by 0.35 within 0.06 of zero (not in the lowest third
+  of a column, so bases stay soft), and the noise's variation rides on the
+  step. A first version that lifted thin density to a floor flattened the
+  shape noise inside the cloud and left the column cells as hard ovals.
+- *Erosion acts on the density before the column gain.* Step 7 multiplied
+  the coarse density by its gain before the erosion and the 0-to-1 clamp, so
+  views were clamped and barely eroded while the light march and shadow maps
+  were not clamped. The gain (now 2.5) is applied after the erosion in both.
+  Erosion strength is 0.5 and is reduced by up to 60 % with the preset's
+  fill, so a closed deck's thin lanes do not open to the sky.
+- *Cells.* The weather map's cell field is bent by a domain warp (0.45 cell)
+  and uses a smooth minimum, so cells are irregular with rounded lanes; the
+  thickness contrast drops from 2.0 to 1.4 and the cells and the smooth field
+  weigh the same, because the higher contrast clamped into flat plateaus.
+
+Column optical depth as in step 7 (cloud fraction is the share over 0.5):
+
+| preset   | cloud fraction | median in cloud | p90 / p10 |
+|----------|----------------|-----------------|-----------|
+| overcast, before 04b | 1.00 | 14.9 | 1.5 |
+| overcast, after      | 1.00 | 13.6 | 4.3 |
+| broken, before 04b   | 0.82 | 6.3 | |
+| broken, after        | 0.80 | 5.8 | |
+
+High, 2560 × 1440, 13:00, 10° up, all four cloud passes: broken 1.97 ms
+(march 1.79), overcast 1.77 ms (march 1.59). The near octave and the curl
+lookup cost about 0.12 ms each; the sharp rims save 0.4 ms (rays stop at an
+opaque rim instead of crossing a ramp); the light march reads the detail
+volume on its first step only (the second, 80 m, sees a nearly flat mip).
+At 3840 × 2160 the march is unchanged (1.87 ms before the last two cuts)
+and the composite is 0.17 ms.
+
+Still open for step 9: lobes are evenly lit, so rounded rims read less
+puffy than they are, and the overcast top is featureless from above. A
+vertical streak a few pixels wide shows in the `above` shot where the ray
+grazes the top of a near cloud; it predates this handoff.

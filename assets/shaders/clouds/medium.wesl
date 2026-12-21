@@ -26,7 +26,22 @@ const COVER_RAMP: f32 = 0.18;
 // How far the weather map's type channel moves the preset's type.
 const TYPE_SPREAD: f32 = 0.35;
 // Detail erosion strength (Schneider: 0.2 to 0.4).
-const DETAIL_STRENGTH: f32 = 0.35;
+const DETAIL_STRENGTH: f32 = 0.5;
+// Share of the erosion a fully filled deck is spared.
+const FILL_SPARES: f32 = 0.6;
+// Curl distortion of the detail lookup, in detail tiles: most at the base
+// (wisps torn by the turbulence below the deck), some at the top so billows
+// do not line up.
+const CURL_BASE: f32 = 0.12;
+const CURL_TOP: f32 = 0.04;
+const CURL_FOOTPRINT: f32 = 10.0;
+// The near octave: the detail volume again at FINE_FREQUENCY times its
+// frequency, weighted FINE_WEIGHT, faded in as the footprint falls from
+// FINE_FAR to FINE_NEAR metres (about 3 km to 1.5 km away on High).
+const FINE_FREQUENCY: f32 = 4.0;
+const FINE_WEIGHT: f32 = 0.3;
+const FINE_FAR: f32 = 5.0;
+const FINE_NEAR: f32 = 2.5;
 // Column thickness (weather map B: cells, A: a smooth field). A thin column
 // keeps MIN_THICKNESS of the layer, its base raised by BASE_SHARE of what
 // it loses and its top lowered by the rest.
@@ -34,8 +49,8 @@ const MIN_THICKNESS: f32 = 0.2;
 const BASE_SHARE: f32 = 0.1;
 // Weight of the cells against the smooth field, and the contrast of their
 // sum (above 1 favours thin lanes and thick cores).
-const CELL_WEIGHT: f32 = 0.65;
-const THICKNESS_CONTRAST: f32 = 2.0;
+const CELL_WEIGHT: f32 = 0.5;
+const THICKNESS_CONTRAST: f32 = 1.4;
 // Where a field ends its columns pinch towards this height in them, so a
 // break is lens-shaped instead of a flat slit.
 const PINCH_HEIGHT: f32 = 0.45;
@@ -45,7 +60,17 @@ const PINCH_HEIGHT: f32 = 0.45;
 // is the density at the base relative to the top of a full-depth column,
 // and COLUMN_GAIN keeps the deck's mean optical depth where it was.
 const BASE_DENSITY: f32 = 0.35;
-const COLUMN_GAIN: f32 = 3.3;
+const COLUMN_GAIN: f32 = 2.5;
+// A cloud's boundary is sharp (droplets form at the condensation surface),
+// but a threshold of smooth noise ramps up over a hundred metres or more.
+// Density steps up by EDGE_DENSITY within EDGE_WIDTH of zero, so the rim
+// turns opaque within a few metres and the detail erosion carves crisp
+// billows out of it instead of haze. The noise's own variation rides on top
+// of the step.
+const EDGE_WIDTH: f32 = 0.06;
+const EDGE_DENSITY: f32 = 0.35;
+// Height in the column (0 to 1) by which the sharpening is full.
+const EDGE_FROM: f32 = 0.35;
 // Voxel sizes, metres, for choosing noise mips from the step length.
 const SHAPE_VOXEL: f32 = 25.0;
 const DETAIL_VOXEL: f32 = 12.5;
@@ -185,7 +210,7 @@ fn height_gradient(fraction: f32, kind: f32) -> f32 {
 }
 
 struct Sample {
-    // Density 0 to 1 (times `clouds.extinction` gives 1/m).
+    // Density 0 to COLUMN_GAIN (times `clouds.extinction` gives 1/m).
     density: f32,
     // Height in the local column, 0 at its base and 1 at its top.
     fraction: f32,
@@ -223,10 +248,14 @@ fn coarse_density(p: vec3<f32>, footprint: f32) -> Sample {
     // Fill closes the holes inside covered areas: a closed deck keeps its
     // structure as density variation. Outside coverage it adds nothing.
     density = mix(density, gradient * (0.3 + 0.7 * s.r) * coverage, clouds.fill);
+    // Sharp sides and tops; bases stay soft and ragged.
+    density += EDGE_DENSITY * smoothstep(0.0, EDGE_WIDTH, density)
+        * smoothstep(0.0, EDGE_FROM, fraction);
+    density = min(density, 1.0);
     // Soft bases, denser tops, denser thick columns.
     let above_base = (h - column.x) / (clouds.top - clouds.base);
-    density *= mix(BASE_DENSITY, 1.0, above_base) * COLUMN_GAIN;
-    return Sample(density, fraction, column);
+    density *= mix(BASE_DENSITY, 1.0, above_base);
+    return Sample(density * COLUMN_GAIN, fraction, column);
 }
 
 // Full density: the coarse density eroded by the detail noise at its edges
@@ -243,10 +272,30 @@ fn density_at(p: vec3<f32>, footprint: f32) -> Sample {
         p.z - clouds.detail_offset.z,
     ) / clouds.detail_tile;
     let lod = max(log2(footprint / DETAIL_VOXEL), 0.0);
-    let d = textureSampleLevel(detail_noise, noise_sampler, coords, lod).rgb;
-    let fbm = d.r * 0.625 + d.g * 0.25 + d.b * 0.125;
+    // The curl field (swirls of about a hundred metres), then the
+    // distorted lookup. The distortion is tens of metres, so it fades out
+    // as the sample's footprint nears CURL_FOOTPRINT (far clouds, the light
+    // march's steps) and the lookup is skipped.
+    var warped = coords;
+    let curl_fade = 1.0 - smoothstep(0.6 * CURL_FOOTPRINT, CURL_FOOTPRINT, footprint);
+    if (curl_fade > 0.0) {
+        let curl = textureSampleLevel(detail_noise, noise_sampler, coords, lod).gba * 2.0 - 1.0;
+        warped += curl * mix(CURL_BASE, CURL_TOP, sample.fraction) * curl_fade;
+    }
+    var fbm = textureSampleLevel(detail_noise, noise_sampler, warped, lod).r;
+    let fine = smoothstep(FINE_FAR, FINE_NEAR, footprint);
+    if (fine > 0.0) {
+        let fine_lod = max(log2(footprint * FINE_FREQUENCY / DETAIL_VOXEL), 0.0);
+        let near = textureSampleLevel(detail_noise, noise_sampler, warped * FINE_FREQUENCY, fine_lod).r;
+        fbm = mix(fbm, mix(fbm, near, FINE_WEIGHT), fine);
+    }
     let modifier = mix(fbm, 1.0 - fbm, clamp(sample.fraction * 4.0, 0.0, 1.0));
-    sample.density = clamp(remap(sample.density, modifier * DETAIL_STRENGTH, 1.0, 0.0, 1.0), 0.0, 1.0);
+    // A closed deck (fill) is eroded less, so the thin lanes between its
+    // cells do not open.
+    let coarse = sample.density / COLUMN_GAIN;
+    let erosion = modifier * DETAIL_STRENGTH * (1.0 - FILL_SPARES * clouds.fill);
+    sample.density = clamp(remap(coarse, erosion, 1.0, 0.0, 1.0), 0.0, 1.0)
+        * COLUMN_GAIN;
     return sample;
 }
 

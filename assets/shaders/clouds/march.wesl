@@ -50,8 +50,11 @@ const LIGHT_FIRST_STEP: f32 = 40.0;
 const MAX_DEPTH_BELOW: f32 = 1500.0;
 // Golden ratio conjugate: animates the blue noise per frame.
 const GOLDEN: f32 = 0.618034;
-// Steps never shorter than this, metres.
+// Coarse probes never shorter than this, metres.
 const MIN_STEP: f32 = 15.0;
+// Fine steps never shorter than this, metres: near the eye the near detail
+// octave (about 3 m voxels) needs steps of a few metres.
+const MIN_FINE_STEP: f32 = 4.0;
 // Fine step as a share of the distance from the eye.
 const FINE_STEP_PER_METRE: f32 = 0.01;
 // Empty fine samples in a row before the march goes back to coarse probes.
@@ -102,8 +105,9 @@ fn light_depth(p: vec3<f32>, to_light: vec3<f32>) -> f32 {
             break;
         }
         var sample: Sample;
-        // Detail only matters close to the sample.
-        if (i < 2u) {
+        // Detail only matters close to the sample: from the second step
+        // (80 m) on, the detail volume's mip is nearly flat.
+        if (i < 1u) {
             sample = density_at(q, step);
         } else {
             sample = coarse_density(q, step);
@@ -224,11 +228,11 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
             }
             fine = true;
             empty_run = 0u;
-            let fine_step = clamp(t * FINE_STEP_PER_METRE, MIN_STEP, coarse_step);
+            let fine_step = clamp(t * FINE_STEP_PER_METRE, MIN_FINE_STEP, coarse_step);
             t = max(last_empty, segment.x) + jitter * fine_step;
             continue;
         }
-        let ds = clamp(t * FINE_STEP_PER_METRE, MIN_STEP, coarse_step);
+        let ds = clamp(t * FINE_STEP_PER_METRE, MIN_FINE_STEP, coarse_step);
         let sample = density_at(p, t * pixel_angle);
         if (sample.density <= 0.0) {
             empty_run += 1u;

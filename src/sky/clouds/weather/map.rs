@@ -10,7 +10,8 @@
 //! - R: coverage field. Where it exceeds `1 − cover` there is cloud.
 //! - G: cloud type variation around the preset's type.
 //! - B: convective cells of about [`CELL_METRES`]: high in a cell's middle,
-//!   low along its rim (Worley F1).
+//!   low along its rim (Worley F1), bent by a domain warp so cells are
+//!   irregular.
 //! - A: a smooth thickness field over about 5 km.
 //!
 //! B and A set how thick each column of the deck is (`medium.wesl`), so a
@@ -38,6 +39,11 @@ pub const MAP_SIZE: u32 = 512;
 /// Size of the convective cells in the B channel, metres (stratocumulus
 /// cells are 0.5 to 2 km across).
 pub const CELL_METRES: f32 = 1_024.0;
+/// How far the cell pattern is bent, in cells (domain warp).
+const CELL_WARP: f32 = 0.45;
+/// Sharpness of the smooth minimum in the cell distance, per cell (higher
+/// is closer to the true nearest distance).
+const CELL_SMOOTHING: f32 = 6.0;
 
 /// Builds the weather map. `size` is the edge in texels.
 pub fn weather_map(size: u32, seed: u32) -> Image {
@@ -54,6 +60,10 @@ pub fn weather_map(size: u32, seed: u32) -> Image {
         .set_octaves(2)
         .set_persistence(0.5);
     let cells = Cells::new((MAP_TILE_METRES / CELL_METRES).round() as u32, seed);
+    // Two fields that bend the cell pattern, so cells are not convex ovals.
+    let warp = [seed + 3, seed + 4]
+        .map(|seed| Fbm::<Perlin>::new(seed).set_octaves(3).set_persistence(0.5));
+    let warp_amount = f64::from(CELL_WARP * CELL_METRES / MAP_TILE_METRES);
     let torus = |u: f64, v: f64, radius: f64| {
         let (a, b) = (u * std::f64::consts::TAU, v * std::f64::consts::TAU);
         [
@@ -73,7 +83,10 @@ pub fn weather_map(size: u32, seed: u32) -> Image {
             );
             fields[0].push(coverage.get(torus(u, v, 2.6)) as f32);
             fields[1].push(kind.get(torus(u, v, 0.9)) as f32);
-            fields[2].push(cells.middle(u as f32, v as f32));
+            let bend = warp
+                .each_ref()
+                .map(|field| field.get(torus(u, v, 4.0)) * warp_amount);
+            fields[2].push(cells.middle((u + bend[0]) as f32, (v + bend[1]) as f32));
             fields[3].push(thickness.get(torus(u, v, 1.3)) as f32);
         }
     }
@@ -132,21 +145,24 @@ impl Cells {
 
     /// How near (u, v) lies to its cell's point: 1 at the point, falling
     /// towards the rim shared with the next cell (1 − F1, F1 in cells).
+    /// F1 is a smooth minimum ([`CELL_SMOOTHING`]), so the rims are rounded
+    /// valleys instead of creases.
     fn middle(&self, u: f32, v: f32) -> f32 {
         let n = self.n as i32;
         let p = Vec2::new(u, v) * self.n as f32;
         let (cx, cy) = (p.x.floor() as i32, p.y.floor() as i32);
-        let mut nearest = f32::MAX;
+        let mut sum = 0.0;
         for dy in -1..=1 {
             for dx in -1..=1 {
                 let (x, y) = (cx + dx, cy + dy);
                 let index = (y.rem_euclid(n) * n + x.rem_euclid(n)) as usize;
                 // The point's copy next to this cell (the grid wraps).
                 let offset = Vec2::new((x - x.rem_euclid(n)) as f32, (y - y.rem_euclid(n)) as f32);
-                nearest = nearest.min(p.distance_squared(self.points[index] + offset));
+                let distance = p.distance(self.points[index] + offset);
+                sum += (-CELL_SMOOTHING * distance).exp();
             }
         }
-        1.0 - nearest.sqrt()
+        1.0 + sum.ln() / CELL_SMOOTHING
     }
 }
 
