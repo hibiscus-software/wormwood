@@ -30,8 +30,8 @@ pub const DEFAULT_DRIFT_HOURS: f32 = 6.0;
 /// Real seconds a preset key takes to blend to its sky.
 pub const KEY_BLEND_SECONDS: f32 = 20.0;
 /// World metres per repeat of the shape and detail noise volumes.
-pub const SHAPE_TILE_METRES: f32 = 6_400.0;
-pub const DETAIL_TILE_METRES: f32 = 640.0;
+pub const SHAPE_TILE_METRES: f32 = 3_200.0;
+pub const DETAIL_TILE_METRES: f32 = 400.0;
 /// The shape noise drifts this much faster than the weather map, and the
 /// detail noise faster still, so clouds change shape as they move.
 const SHAPE_SPEEDUP: f32 = 1.12;
@@ -142,7 +142,7 @@ pub struct CloudDrift {
 
 /// The weather map texture.
 #[derive(Resource, Clone, Debug)]
-pub struct WeatherMap(#[expect(dead_code, reason = "sampled by the ray march")] pub Handle<Image>);
+pub struct WeatherMap(pub Handle<Image>);
 
 /// Weather systems: after the wind, before the fog is applied.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 /// matching on the tier themselves, so all budgets live in one table. Each
 /// feature has its own tier ([`QualityLevels`]); a system reads its feature's
 /// resource ([`TextureQuality`], [`ShadowQuality`], [`GrassQuality`],
-/// [`FogQuality`]) and the part of the budget that belongs to it.
+/// [`FogQuality`], [`CloudQuality`]) and the part of the budget that belongs
+/// to it. The cloud budgets live with the clouds (`sky::clouds::settings`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GraphicsQuality {
     Low,
@@ -128,6 +129,8 @@ pub struct QualityLevels {
     pub grass: GraphicsQuality,
     /// Fog ray-march steps and the sky's scattering tables.
     pub fog: GraphicsQuality,
+    /// Cloud ray-march steps, resolution and reprojection.
+    pub clouds: GraphicsQuality,
 }
 
 impl QualityLevels {
@@ -138,6 +141,7 @@ impl QualityLevels {
             shadows: tier,
             grass: tier,
             fog: tier,
+            clouds: tier,
         }
     }
 
@@ -153,8 +157,8 @@ impl fmt::Display for QualityLevels {
             Some(tier) => write!(f, "{tier}"),
             None => write!(
                 f,
-                "Custom (textures {}, shadows {}, grass {}, fog {})",
-                self.textures, self.shadows, self.grass, self.fog
+                "Custom (textures {}, shadows {}, grass {}, fog {}, clouds {})",
+                self.textures, self.shadows, self.grass, self.fog, self.clouds
             ),
         }
     }
@@ -194,6 +198,8 @@ feature_quality! {
     GrassQuality => grass,
     /// The fog and sky tier.
     FogQuality => fog,
+    /// The cloud tier.
+    CloudQuality => clouds,
 }
 
 #[cfg(test)]

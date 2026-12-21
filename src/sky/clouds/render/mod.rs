@@ -1,0 +1,526 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The cloud passes of each view, between the main pass (the sky is
+//! already drawn) and the height fog:
+//!
+//! 1. [`march`]: ray march at trace resolution, writing in-scattered light,
+//!    transmittance and the cloud distance.
+//! 2. [`composite`]: blends the clouds over the scene,
+//!    `scene × transmittance + light`.
+//!
+//! The main world fills [`CloudFrame`] (the medium, the drift, the budget)
+//! and the [`CloudView`] of the main camera (its matrices now and last
+//! frame, its sizes). Both are extracted; the passes bind them with the
+//! noise volumes, the weather map, the blue noise and the atmosphere's sky
+//! cubemap.
+
+mod composite;
+mod march;
+
+use bevy::{
+    camera::{Camera3dDepthTextureUsage, CameraUpdateSystems},
+    light::GeneratedEnvironmentMapLight,
+    pbr::{MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts},
+    prelude::*,
+    render::{
+        Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems,
+        extract_component::{ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin},
+        extract_resource::{ExtractResource, ExtractResourcePlugin},
+        render_resource::{
+            binding_types::{
+                sampler, texture_2d, texture_3d, texture_cube, texture_depth_2d, uniform_buffer,
+            },
+            *,
+        },
+        renderer::{RenderDevice, RenderQueue},
+        sync_world::RenderEntity,
+        texture::{CachedTexture, TextureCache},
+        view::ExtractedView,
+    },
+    transform::TransformSystems,
+};
+
+use super::{
+    noise::blue::{BLUE_NOISE_SIZE, blue_noise_image},
+    settings,
+    weather::{
+        CloudDrift, DETAIL_TILE_METRES, SHAPE_TILE_METRES, WeatherMap, WeatherState,
+        WeatherSystems, map::MAP_TILE_METRES,
+    },
+};
+use crate::{
+    core::CloudQuality,
+    render::MainCamera,
+    sky::{atmosphere::EARTH_RADIUS, atmosphere::GROUND_ALBEDO, exposure::NIGHT_FLOOR_LUX},
+};
+
+/// Format of the traced light and transmittance.
+const COLOR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+/// Format of the traced distances (cloud, end of march), metres.
+const DEPTH_FORMAT: TextureFormat = TextureFormat::Rg32Float;
+
+/// The cloud medium and budget for this frame, as the shaders read it
+/// (`shaders/clouds/types.wesl`). Field order matters.
+#[derive(Resource, Clone, Copy, Debug, Default, ShaderType, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct CloudFrame {
+    /// Planet centre in world space and its radius (the atmosphere's).
+    pub planet_center: Vec3,
+    pub planet_radius: f32,
+    /// Layer base and top above the ground, metres.
+    pub base: f32,
+    pub top: f32,
+    /// Peak extinction, 1/m.
+    pub extinction: f32,
+    /// Sky cover, 0 to 1.
+    pub cover: f32,
+    /// Cloud type: 0 stratus, 0.5 stratocumulus, 1 cumulus.
+    pub kind: f32,
+    /// Hole filling of the deck, 0 to 1.
+    pub fill: f32,
+    /// Metres per repeat of the weather map and the shape noise.
+    pub weather_tile: f32,
+    pub shape_tile: f32,
+    /// Drift of the weather map and the shape noise, metres.
+    pub weather_offset: Vec2,
+    pub shape_offset: Vec2,
+    /// Drift of the detail noise (it also rises), metres.
+    pub detail_offset: Vec3,
+    pub detail_tile: f32,
+    /// Weather drift last frame (the cloud mass's motion).
+    pub previous_weather_offset: Vec2,
+    pub steps: u32,
+    pub light_steps: u32,
+    /// Albedo of the ground under the clouds (light bounced up).
+    pub ground_albedo: f32,
+    /// Radiance of the airglow and starlight floor, cd/m².
+    pub ambient_floor: f32,
+    /// Frame counter for the blue-noise animation.
+    pub frame: u32,
+    /// Weight of the new frame in the temporal accumulation.
+    pub history_blend: f32,
+}
+
+/// What the cloud passes need about the main camera, as the shaders read
+/// it. Field order matters.
+#[derive(Component, Clone, Copy, Debug, Default, ShaderType, ExtractComponent)]
+#[extract_app(RenderApp)]
+pub struct CloudView {
+    /// Unjittered view-projection now, its inverse, and last frame's.
+    pub clip_from_world: Mat4,
+    pub world_from_clip: Mat4,
+    pub previous_clip_from_world: Mat4,
+    /// Render target and trace sizes, pixels.
+    pub target_size: Vec2,
+    pub trace_size: Vec2,
+    /// 0 when last frame's matrices are not this camera's (first frame,
+    /// resize).
+    pub history_valid: u32,
+}
+
+/// The blue-noise tile.
+#[derive(Resource, Clone, Debug, ExtractResource)]
+#[extract_app(RenderApp)]
+struct BlueNoise(Handle<Image>);
+
+/// The weather map, extracted.
+#[derive(Resource, Clone, Debug, ExtractResource)]
+#[extract_app(RenderApp)]
+struct ExtractedWeatherMap(Handle<Image>);
+
+/// The atmosphere's sky cubemap for a view (unfiltered radiance).
+#[derive(Component)]
+struct CloudSkyMap(AssetId<Image>);
+
+/// Per-view trace targets.
+#[derive(Component)]
+struct CloudTargets {
+    color: CachedTexture,
+    depth: CachedTexture,
+}
+
+pub(in crate::sky::clouds) fn build(app: &mut App) {
+    app.init_resource::<CloudFrame>()
+        .add_plugins((
+            ExtractResourcePlugin::<CloudFrame>::default(),
+            ExtractResourcePlugin::<BlueNoise>::default(),
+            ExtractResourcePlugin::<ExtractedWeatherMap>::default(),
+            ExtractComponentPlugin::<CloudView>::default(),
+            UniformComponentPlugin::<CloudView>::default(),
+        ))
+        .add_systems(Startup, make_blue_noise)
+        .add_systems(
+            Update,
+            (follow_weather_map, update_frame)
+                .chain()
+                .after(WeatherSystems),
+        )
+        .add_systems(
+            PostUpdate,
+            update_views
+                .after(CameraUpdateSystems)
+                .after(TransformSystems::Propagate),
+        )
+        .add_observer(add_view);
+
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
+    render_app
+        .init_resource::<SpecializedRenderPipelines<CloudPipelines>>()
+        .init_resource::<CloudFrameBuffer>()
+        .add_systems(RenderStartup, init_pipelines.after(MeshPipelineSystems))
+        .add_systems(ExtractSchedule, extract_sky_map)
+        .add_systems(
+            Render,
+            (
+                write_frame.in_set(RenderSystems::PrepareResources),
+                prepare_targets.in_set(RenderSystems::PrepareResources),
+                prepare_pipelines.in_set(RenderSystems::Prepare),
+            ),
+        );
+    march::build(render_app);
+    composite::build(render_app);
+}
+
+fn make_blue_noise(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    commands.insert_resource(BlueNoise(
+        images.add(blue_noise_image(BLUE_NOISE_SIZE, 0xb10e)),
+    ));
+}
+
+fn follow_weather_map(mut commands: Commands, map: Option<Res<WeatherMap>>) {
+    if let Some(map) = map.filter(|map| map.is_changed()) {
+        commands.insert_resource(ExtractedWeatherMap(map.0.clone()));
+    }
+}
+
+/// Gives the main camera a [`CloudView`] and makes its depth readable.
+fn add_view(add: On<Add<MainCamera>>, mut commands: Commands, mut cameras: Query<&mut Camera3d>) {
+    commands.entity(add.entity).insert(CloudView::default());
+    if let Ok(mut camera) = cameras.get_mut(add.entity) {
+        let usages = TextureUsages::from_bits_retain(camera.depth_texture_usages.0)
+            | TextureUsages::TEXTURE_BINDING;
+        if usages.bits() != camera.depth_texture_usages.0 {
+            camera.depth_texture_usages = Camera3dDepthTextureUsage::from(usages);
+        }
+    }
+}
+
+fn update_frame(
+    weather: Res<WeatherState>,
+    drift: Res<CloudDrift>,
+    quality: Res<CloudQuality>,
+    mut frame: ResMut<CloudFrame>,
+) {
+    let w = &weather.current;
+    let budget = settings::budget(quality.0);
+    *frame = CloudFrame {
+        planet_center: Vec3::new(0.0, -EARTH_RADIUS, 0.0),
+        planet_radius: EARTH_RADIUS,
+        base: w.base,
+        top: w.top.max(w.base + 1.0),
+        extinction: w.extinction,
+        cover: w.cover.clamp(0.0, 1.0),
+        kind: w.kind.clamp(0.0, 1.0),
+        fill: w.fill.clamp(0.0, 1.0),
+        weather_tile: MAP_TILE_METRES,
+        shape_tile: SHAPE_TILE_METRES,
+        weather_offset: drift.weather,
+        shape_offset: drift.shape,
+        detail_offset: drift.detail,
+        detail_tile: DETAIL_TILE_METRES,
+        previous_weather_offset: drift.previous_weather,
+        steps: budget.steps,
+        light_steps: budget.light_steps,
+        ground_albedo: GROUND_ALBEDO.x,
+        ambient_floor: NIGHT_FLOOR_LUX / std::f32::consts::PI,
+        frame: frame.frame.wrapping_add(1),
+        history_blend: budget.history_blend,
+    };
+}
+
+/// Unjittered matrices and sizes of each cloud view, keeping last frame's.
+fn update_views(
+    quality: Res<CloudQuality>,
+    mut views: Query<(&Camera, &GlobalTransform, &mut CloudView)>,
+) {
+    let divisor = settings::budget(quality.0).trace_divisor.max(1);
+    for (camera, transform, mut view) in &mut views {
+        let Some(size) = camera.physical_target_size() else {
+            continue;
+        };
+        let clip_from_world = camera.clip_from_view() * transform.to_matrix().inverse();
+        let trace = UVec2::new(size.x.div_ceil(divisor), size.y.div_ceil(divisor));
+        // History is valid once the view has a frame behind it at this size.
+        let valid = view.target_size == size.as_vec2() && view.trace_size == trace.as_vec2();
+        let previous = if valid {
+            view.clip_from_world
+        } else {
+            clip_from_world
+        };
+        *view = CloudView {
+            clip_from_world,
+            world_from_clip: clip_from_world.inverse(),
+            previous_clip_from_world: previous,
+            target_size: size.as_vec2(),
+            trace_size: trace.as_vec2(),
+            history_valid: u32::from(valid),
+        };
+    }
+}
+
+fn extract_sky_map(
+    mut commands: Commands,
+    cameras: Extract<Query<(RenderEntity, &GeneratedEnvironmentMapLight), With<CloudView>>>,
+) {
+    for (entity, light) in &cameras {
+        commands
+            .entity(entity)
+            .insert(CloudSkyMap(light.environment_map.id()));
+    }
+}
+
+/// [`CloudFrame`] in a uniform buffer.
+#[derive(Resource, Default)]
+struct CloudFrameBuffer(UniformBuffer<CloudFrame>);
+
+fn write_frame(
+    frame: Res<CloudFrame>,
+    mut buffer: ResMut<CloudFrameBuffer>,
+    render_device: Res<RenderDevice>,
+    render_queue: Res<RenderQueue>,
+) {
+    buffer.0.set(*frame);
+    buffer.0.write_buffer(&render_device, &render_queue);
+}
+
+fn prepare_targets(
+    mut commands: Commands,
+    mut texture_cache: ResMut<TextureCache>,
+    render_device: Res<RenderDevice>,
+    views: Query<(Entity, &CloudView)>,
+) {
+    for (entity, view) in &views {
+        let size = view.trace_size.as_uvec2().max(UVec2::ONE);
+        let descriptor = |label: &'static str, format: TextureFormat| TextureDescriptor {
+            label: Some(label),
+            size: Extent3d {
+                width: size.x,
+                height: size.y,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        };
+        commands.entity(entity).insert(CloudTargets {
+            color: texture_cache.get(
+                &render_device,
+                descriptor("cloud_trace_color", COLOR_FORMAT),
+            ),
+            depth: texture_cache.get(
+                &render_device,
+                descriptor("cloud_trace_depth", DEPTH_FORMAT),
+            ),
+        });
+    }
+}
+
+/// The passes, specialised per view layout.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum CloudPass {
+    March,
+    Composite,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CloudPipelineKey {
+    pass: CloudPass,
+    view_key: MeshPipelineViewLayoutKey,
+    target_format: TextureFormat,
+}
+
+/// Layouts and shaders of the cloud passes.
+#[derive(Resource)]
+struct CloudPipelines {
+    mesh_view_layouts: MeshPipelineViewLayouts,
+    march_layout: BindGroupLayoutDescriptor,
+    composite_layout: BindGroupLayoutDescriptor,
+    noise_sampler: Sampler,
+    linear_sampler: Sampler,
+    march_shader: Handle<Shader>,
+    composite_shader: Handle<Shader>,
+    fullscreen: bevy::core_pipeline::FullscreenShader,
+}
+
+fn init_pipelines(
+    mut commands: Commands,
+    render_device: Res<RenderDevice>,
+    mesh_view_layouts: Res<MeshPipelineViewLayouts>,
+    fullscreen: Res<bevy::core_pipeline::FullscreenShader>,
+    asset_server: Res<AssetServer>,
+) {
+    let float = TextureSampleType::Float { filterable: true };
+    let unfilterable = TextureSampleType::Float { filterable: false };
+    let march_layout = BindGroupLayoutDescriptor::new(
+        "cloud_march_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (
+                uniform_buffer::<CloudFrame>(false),
+                texture_3d(float),
+                texture_3d(float),
+                sampler(SamplerBindingType::Filtering),
+                texture_2d(float),
+                uniform_buffer::<CloudView>(true),
+                texture_depth_2d(),
+                texture_2d(unfilterable),
+                texture_cube(float),
+                sampler(SamplerBindingType::Filtering),
+            ),
+        ),
+    );
+    let composite_layout = BindGroupLayoutDescriptor::new(
+        "cloud_composite_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (
+                uniform_buffer::<CloudFrame>(false),
+                uniform_buffer::<CloudView>(true),
+                texture_2d(float),
+                texture_2d(unfilterable),
+                sampler(SamplerBindingType::Filtering),
+            ),
+        ),
+    );
+    let linear = |address: AddressMode| SamplerDescriptor {
+        address_mode_u: address,
+        address_mode_v: address,
+        address_mode_w: address,
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        mipmap_filter: MipmapFilterMode::Linear,
+        ..default()
+    };
+    commands.insert_resource(CloudPipelines {
+        mesh_view_layouts: mesh_view_layouts.clone(),
+        march_layout,
+        composite_layout,
+        noise_sampler: render_device.create_sampler(&linear(AddressMode::Repeat)),
+        linear_sampler: render_device.create_sampler(&linear(AddressMode::ClampToEdge)),
+        march_shader: asset_server.load(march::SHADER),
+        composite_shader: asset_server.load(composite::SHADER),
+        fullscreen: fullscreen.clone(),
+    });
+}
+
+impl SpecializedRenderPipeline for CloudPipelines {
+    type Key = CloudPipelineKey;
+
+    fn specialize(&self, key: Self::Key) -> RenderPipelineDescriptor {
+        let mut shader_defs = Vec::new();
+        if key.view_key.contains(MeshPipelineViewLayoutKey::ATMOSPHERE) {
+            shader_defs.push("ATMOSPHERE".into());
+        }
+        let view_layout = self.mesh_view_layouts.get_view_layout(key.view_key);
+        let (label, layout, shader, targets) = match key.pass {
+            CloudPass::March => (
+                "cloud_march_pipeline",
+                self.march_layout.clone(),
+                self.march_shader.clone(),
+                vec![
+                    Some(ColorTargetState::from(COLOR_FORMAT)),
+                    Some(ColorTargetState::from(DEPTH_FORMAT)),
+                ],
+            ),
+            CloudPass::Composite => (
+                "cloud_composite_pipeline",
+                self.composite_layout.clone(),
+                self.composite_shader.clone(),
+                vec![Some(ColorTargetState {
+                    format: key.target_format,
+                    // scene × transmittance + light.
+                    blend: Some(BlendState {
+                        color: BlendComponent {
+                            src_factor: BlendFactor::One,
+                            dst_factor: BlendFactor::SrcAlpha,
+                            operation: BlendOperation::Add,
+                        },
+                        alpha: BlendComponent {
+                            src_factor: BlendFactor::Zero,
+                            dst_factor: BlendFactor::One,
+                            operation: BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: ColorWrites::ALL,
+                })],
+            ),
+        };
+        RenderPipelineDescriptor {
+            label: Some(label.into()),
+            layout: vec![view_layout.main_layout, layout],
+            vertex: self.fullscreen.to_vertex_state(),
+            fragment: Some(FragmentState {
+                shader,
+                shader_defs,
+                targets,
+                ..default()
+            }),
+            ..default()
+        }
+    }
+}
+
+/// Pipeline ids of a view.
+#[derive(Component)]
+struct CloudPipelineIds {
+    march: CachedRenderPipelineId,
+    composite: CachedRenderPipelineId,
+}
+
+fn prepare_pipelines(
+    mut commands: Commands,
+    pipeline_cache: Res<PipelineCache>,
+    mut pipelines: ResMut<SpecializedRenderPipelines<CloudPipelines>>,
+    pipeline: Option<Res<CloudPipelines>>,
+    views: Query<(Entity, &ExtractedView), With<CloudView>>,
+    view_key_cache: Res<bevy::pbr::ViewKeyCache>,
+) {
+    let Some(pipeline) = pipeline else {
+        return;
+    };
+    for (entity, view) in &views {
+        let Some(mesh_key) = view_key_cache.get(&view.retained_view_entity) else {
+            continue;
+        };
+        let view_key: MeshPipelineViewLayoutKey = (*mesh_key).into();
+        // The cloud passes read single-sampled depth; the game runs MSAA off.
+        if view_key.contains(MeshPipelineViewLayoutKey::MULTISAMPLED) {
+            continue;
+        }
+        let mut specialize = |pass| {
+            pipelines.specialize(
+                &pipeline_cache,
+                &pipeline,
+                CloudPipelineKey {
+                    pass,
+                    view_key,
+                    target_format: view.target_format,
+                },
+            )
+        };
+        let ids = CloudPipelineIds {
+            march: specialize(CloudPass::March),
+            composite: specialize(CloudPass::Composite),
+        };
+        commands.entity(entity).insert(ids);
+    }
+}

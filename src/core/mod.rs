@@ -14,7 +14,8 @@ pub mod time;
 use bevy::prelude::*;
 
 pub use quality::{
-    FogQuality, GraphicsQuality, GrassQuality, QualityLevels, ShadowQuality, TextureQuality,
+    CloudQuality, FogQuality, GraphicsQuality, GrassQuality, QualityLevels, ShadowQuality,
+    TextureQuality,
 };
 pub use settings::{
     ControlSettings, DisplayMode, FogSettings, GradingSettings, GraphicsSettings, KeySettings,

@@ -10,8 +10,12 @@
 //! - [`noise`]: the shape and detail volumes, made on the GPU at startup.
 //! - [`weather`]: presets and their blend, the weather map, the drift with
 //!   the wind aloft and the fog that goes with each sky.
+//! - [`render`]: the per-view passes (ray march, composite).
+//! - [`settings`]: the budget of each quality tier.
 
 mod noise;
+mod render;
+mod settings;
 pub mod weather;
 
 use bevy::prelude::*;
@@ -19,4 +23,5 @@ use bevy::prelude::*;
 pub(super) fn build(app: &mut App) {
     noise::build(app);
     weather::build(app);
+    render::build(app);
 }

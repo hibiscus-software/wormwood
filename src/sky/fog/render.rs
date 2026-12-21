@@ -47,6 +47,11 @@ use bevy::{
 
 const SHADER: &str = "shaders/sky/fog.wesl";
 
+/// The fog pass in the `Core3d` schedule, for passes that must draw before
+/// it (the clouds: mist and haze lie in front of them).
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FogPass;
+
 /// The fog medium and quality on a camera, as the shader reads it. Inserted
 /// and kept up to date by `sky::fog` from [`super::FogState`]; removing it
 /// turns the pass off.
@@ -111,6 +116,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(
             Core3d,
             height_fog
+                .in_set(FogPass)
                 .after(Core3dSystems::MainPass)
                 .before(Core3dSystems::EarlyPostProcess),
         );

@@ -14,7 +14,7 @@
         fov_degrees: 75.0,
     ),
     graphics: (
-        // Low, Medium, High or Ultra for each feature; all four equal is a
+        // Low, Medium, High or Ultra for each feature; all five equal is a
         // preset.
         quality: (
             textures: High,
@@ -22,6 +22,8 @@
             grass: High,
             // Fog ray-march steps and the sky's scattering tables.
             fog: High,
+            // Cloud ray-march steps, resolution and reprojection.
+            clouds: High,
         ),
         // Temporal anti-aliasing; off falls back to SMAA.
         taa: true,

@@ -85,12 +85,21 @@ committed:
 ## Density
 
 Cloud layer on a spherical shell around the atmosphere's planet centre,
-between the blended base and top. Schneider's model:
+between the blended base and top. Heights are taken on the sphere to second
+order, h = y + r²/2R (r the horizontal distance from the planet's axis):
+within 0.1 m of the sphere out to 100 km, and unlike |p − c| − R it never
+subtracts two 6.4e6 m numbers in f32. Layer entry and exit are then exact
+quadratics in the ray parameter. Schneider's model:
 
 - shape = remap(Perlin-Worley, Worley fBm − 1, 1, 0, 1) × height gradient
   (a trapezoid per type in normalised layer height: stratus flat and thin,
   stratocumulus rounded, cumulus tall with a long top),
-- coverage remap with the weather map, raised by the preset's fill,
+- coverage remap with the weather map, raised by the preset's fill. The
+  map's coverage ramp is wide (±0.18 around 1 − cover) so the edge is left
+  to the shape noise; a sharp ramp cut vertical walls. Below full cover the
+  peak local coverage is 0.62, so covered areas keep gaps between cells,
+  and the height gradient is squeezed where coverage is thin, so cells round
+  off at their edges,
 - erosion by the detail fBm near edges (wispy at the base, billowy above),
 - extinction = density × peak extinction. Stratocumulus with 0.3 g/m³ of
   liquid water and 10 µm droplets has σ = 3 LWC / (2 ρ r) ≈ 0.045 /m, so a
@@ -110,15 +119,18 @@ Per sample, in physical units (cd/m², pre-exposed like every other pass):
   one long sample. Absorption is Beer-Lambert with Schneider's powder term
   for the dark edges facing the light.
 - **Phase**: dual-lobe Henyey-Greenstein (forward 0.8, back −0.3, weight
-  0.8), with three multiple-scattering octaves after Wrenninge (a = 0.25,
-  b = 0.5, c = 0.5; Hillaire 2016 uses the same).
-- **Deep diffusion**: in an optically thick deck the octaves still fall off
-  exponentially and the base of an overcast deck went black. Light inside a
+  0.8) on the single-scattered part.
+- **Deep diffusion** instead of multiple-scattering octaves: octaves fall off
+  exponentially, so the base of a thick deck goes black. Light inside a
   thick non-absorbing cloud diffuses; a slab passes
-  `T = 1 / (1 + 0.75 (1 − g) τ)` (two-stream, Bohren 1987), which falls as
-  1/τ. The diffuse part, `T − e^−τ`, is added as an isotropic source. For a
-  30-τ deck that gives 23% of the light through the base, which matches the
-  Kasten–Czeplak overcast ratio used below.
+  `T = 1 / (1 + K τ)` with K = 0.75 (1 − g) (two-stream, Bohren 1987), which
+  falls as 1/τ. The mean diffuse radiance at a sample with optical depth
+  τ_t towards the lit face and τ_a away from it is
+  `(1 + K τ_a) / (1 + K τ) · (1 − e^−τ) / π` per unit irradiance (linear
+  between E/π and E·T/π, times the share the column scatters at all, so thin
+  wisps stay translucent). For a 30-τ deck that gives 23% of the light
+  through the base, matching the Kasten–Czeplak overcast ratio below. The
+  same term carries sky light in from the top and ground bounce from below.
 - **Ambient**: the atmosphere's sky cubemap (the one the fog samples)
   averaged over the upper hemisphere, plus light bounced off the ground,
   mixed by height in the layer and attenuated by the diffusion term over the
@@ -129,8 +141,16 @@ Per sample, in physical units (cd/m², pre-exposed like every other pass):
 - Entry and exit on the shell; the march ends at the scene depth, so terrain
   and grass occlude clouds and the fly camera can rise into and through the
   layer (inside, the ray starts at the eye).
-- Step length grows with distance; a coarse step finds cloud, then the
-  march refines. Blue-noise offset of the first step, every frame different.
+- Adaptive steps: coarse probes of the cheap (shape-only) density cross
+  empty space at segment / steps; on a hit the march steps back to the last
+  empty probe and continues in fine steps of 1% of the distance (at least
+  15 m), handing back to coarse after six empty samples. Iterations are
+  capped at twice the tier's step count. Blue-noise offset of the first
+  step, every frame different (golden-ratio animation). The march stops at
+  1% transmittance and counts the rest as opaque, so the sun disc does not
+  show through a cloud.
+- Noise mips follow the pixel's footprint across the ray (distance × pixel
+  angle), not the step length, which is much longer and blurred the shapes.
 - Output per pixel: in-scattered light, transmittance, and the
   transmittance-weighted cloud distance (for reprojection and aerial
   perspective).

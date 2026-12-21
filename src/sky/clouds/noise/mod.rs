@@ -12,7 +12,10 @@
 //!
 //! Both tile in every axis and carry full mip chains (2×2×2 box), so
 //! distant samples are filtered instead of aliasing. They live only in the
-//! render world ([`CloudNoise`]); nothing is downloaded or stored.
+//! render world ([`CloudNoise`]); nothing is downloaded or stored. The
+//! blue noise for the march jitter is in [`blue`].
+
+pub mod blue;
 
 use std::borrow::Cow;
 
@@ -40,7 +43,6 @@ const WORKGROUP: u32 = 4;
 /// One noise volume: the texture, a view of every mip (for sampling) and a
 /// view of each mip on its own (for writing and downsampling).
 pub struct NoiseVolume {
-    #[expect(dead_code, reason = "sampled by the ray march")]
     pub view: TextureView,
     levels: Vec<TextureView>,
     size: u32,
@@ -83,13 +85,11 @@ impl NoiseVolume {
     }
 }
 
-/// The cloud noise volumes and the sampler for them (trilinear, repeat).
+/// The cloud noise volumes.
 #[derive(Resource)]
 pub struct CloudNoise {
     pub shape: NoiseVolume,
     pub detail: NoiseVolume,
-    #[expect(dead_code, reason = "sampled by the ray march")]
-    pub sampler: Sampler,
     /// True once both volumes and their mips are written.
     pub ready: bool,
 }
@@ -157,16 +157,6 @@ fn init(
     commands.insert_resource(CloudNoise {
         shape: NoiseVolume::new(&render_device, "cloud_shape_noise", SHAPE_SIZE),
         detail: NoiseVolume::new(&render_device, "cloud_detail_noise", DETAIL_SIZE),
-        sampler: render_device.create_sampler(&SamplerDescriptor {
-            label: Some("cloud_noise_sampler"),
-            address_mode_u: AddressMode::Repeat,
-            address_mode_v: AddressMode::Repeat,
-            address_mode_w: AddressMode::Repeat,
-            mag_filter: FilterMode::Linear,
-            min_filter: FilterMode::Linear,
-            mipmap_filter: MipmapFilterMode::Linear,
-            ..default()
-        }),
         ready: false,
     });
 }

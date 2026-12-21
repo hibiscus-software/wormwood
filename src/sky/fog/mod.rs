@@ -23,6 +23,7 @@ use crate::{
     core::{FogQuality, Settings, ShadowQuality, time::WorldClock},
     render::MainCamera,
 };
+pub(in crate::sky) use render::FogPass;
 pub use render::HeightFog;
 
 /// One exponential layer: extinction `extinction × exp(−(y − base) / scale_height)`.

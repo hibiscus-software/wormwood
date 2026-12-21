@@ -1,0 +1,230 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+// The cloud medium: layer geometry, density (Schneider 2015) and the
+// lighting terms shared by the ray march and the shadow maps.
+//
+// Heights are measured on the planet to second order:
+// h = y + r^2 / 2R, with r the horizontal distance from the planet's axis.
+// That is the sphere within 0.1 m out to 100 km, and unlike
+// |p - centre| - R it never subtracts two 6.36e6 m numbers in f32. Layer
+// boundaries are then quadratics in the ray parameter, solved exactly.
+
+import super::bindings::{clouds, shape_noise, detail_noise, noise_sampler, weather_map};
+
+const PI: f32 = 3.14159265358979;
+const FRAC_1_4PI: f32 = 0.0795774715459477;
+const FAR: f32 = 1e30;
+
+// Half width of the coverage ramp in the weather map's (uniform) values.
+// Wide on purpose: the ramp hands the edge to the shape noise, which erodes
+// it, instead of the map cutting vertical walls.
+const COVER_RAMP: f32 = 0.18;
+// How far the weather map's type channel moves the preset's type.
+const TYPE_SPREAD: f32 = 0.35;
+// Detail erosion strength (Schneider: 0.2 to 0.4).
+const DETAIL_STRENGTH: f32 = 0.35;
+// Voxel sizes, metres, for choosing noise mips from the step length.
+const SHAPE_VOXEL: f32 = 25.0;
+const DETAIL_VOXEL: f32 = 12.5;
+
+// Diffusion constant of a conservative slab, 0.75 (1 - g) with the droplet
+// asymmetry g = 0.85: a slab of optical depth tau passes 1 / (1 + K tau).
+const DIFFUSION_K: f32 = 0.1125;
+// Dual-lobe Henyey-Greenstein: forward and back lobes and their mix.
+const PHASE_FORWARD: f32 = 0.8;
+const PHASE_BACK: f32 = -0.3;
+const PHASE_MIX: f32 = 0.8;
+// Schneider's powder, applied more when looking away from the light.
+const POWDER_STRENGTH: f32 = 0.5;
+
+fn remap(value: f32, low: f32, high: f32, new_low: f32, new_high: f32) -> f32 {
+    return new_low + (value - low) / (high - low) * (new_high - new_low);
+}
+
+// Height above the ground (the sphere to second order).
+fn height_at(p: vec3<f32>) -> f32 {
+    let r = p.xz - clouds.planet_center.xz;
+    return p.y + dot(r, r) / (2.0 * clouds.planet_radius);
+}
+
+// Normalised height in the layer, 0 at the base and 1 at the top.
+fn layer_fraction(h: f32) -> f32 {
+    return (h - clouds.base) / (clouds.top - clouds.base);
+}
+
+// The interval of t along origin + t * dir where the height is at most
+// `height`. Height along a ray is a convex quadratic, so this is a single
+// interval (possibly empty: x > y).
+fn below(origin: vec3<f32>, dir: vec3<f32>, height: f32) -> vec2<f32> {
+    let r = origin.xz - clouds.planet_center.xz;
+    let inv_2r = 0.5 / clouds.planet_radius;
+    let a = dot(dir.xz, dir.xz) * inv_2r;
+    let b = dir.y + 2.0 * dot(r, dir.xz) * inv_2r;
+    let c = height_at(origin) - height;
+    if (a < 1e-12) {
+        if (abs(b) < 1e-12) {
+            return select(vec2(FAR, -FAR), vec2(-FAR, FAR), c <= 0.0);
+        }
+        let t = -c / b;
+        return select(vec2(t, FAR), vec2(-FAR, t), b > 0.0);
+    }
+    let disc = b * b - 4.0 * a * c;
+    if (disc < 0.0) {
+        return vec2(FAR, -FAR);
+    }
+    // Numerically stable roots.
+    let q = -0.5 * (b + select(-1.0, 1.0, b >= 0.0) * sqrt(disc));
+    let t0 = q / a;
+    let t1 = c / q;
+    return vec2(min(t0, t1), max(t0, t1));
+}
+
+// The first stretch of the ray inside the layer, within [0, limit].
+// x > y when the ray misses the layer.
+fn layer_segment(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec2<f32> {
+    let under_top = below(origin, dir, clouds.top);
+    let under_base = below(origin, dir, clouds.base);
+    let under_ground = below(origin, dir, 0.0);
+    var end = limit;
+    if (under_ground.x <= under_ground.y && under_ground.x > 0.0) {
+        end = min(end, under_ground.x);
+    }
+    // Before the ray first drops below the base...
+    var segment = vec2(max(under_top.x, 0.0), min(under_top.y, end));
+    if (under_base.x <= under_base.y) {
+        let first = vec2(segment.x, min(segment.y, under_base.x));
+        if (first.x < first.y) {
+            return first;
+        }
+        // ...or after it rises above it again.
+        segment.x = max(segment.x, under_base.y);
+    }
+    return segment;
+}
+
+// Coverage (0 to 1) and cloud type at a point, from the weather map.
+fn weather_at(p: vec3<f32>) -> vec2<f32> {
+    let uv = (p.xz - clouds.weather_offset) / clouds.weather_tile;
+    let w = textureSampleLevel(weather_map, noise_sampler, uv, 0.0);
+    // The map's R is uniform on [0, 1], so 1 - cover is the threshold that
+    // covers a share `cover` of the map.
+    let threshold = 1.0 - clouds.cover;
+    var coverage = smoothstep(threshold - COVER_RAMP, threshold + COVER_RAMP, w.r);
+    coverage *= clamp(clouds.cover * 20.0, 0.0, 1.0);
+    // Inside covered areas a broken or scattered sky keeps gaps between its
+    // cells; only near-full cover closes the deck.
+    coverage *= mix(0.62, 1.0, smoothstep(0.75, 1.0, clouds.cover));
+    let kind = clamp(clouds.kind + (w.g - 0.5) * TYPE_SPREAD, 0.0, 1.0);
+    return vec2(coverage, kind);
+}
+
+// Density profile in the layer by cloud type: rises from the base, holds,
+// then thins to the top. Stratus is flat and low in its layer,
+// stratocumulus rounded, cumulus tall with a long top.
+fn height_gradient(fraction: f32, kind: f32) -> f32 {
+    let stratus = vec4(0.0, 0.12, 0.40, 0.70);
+    let stratocumulus = vec4(0.0, 0.18, 0.45, 0.90);
+    let cumulus = vec4(0.0, 0.10, 0.30, 1.00);
+    var g: vec4<f32>;
+    if (kind < 0.5) {
+        g = mix(stratus, stratocumulus, kind * 2.0);
+    } else {
+        g = mix(stratocumulus, cumulus, kind * 2.0 - 1.0);
+    }
+    return smoothstep(g.x, g.y, fraction) * (1.0 - smoothstep(g.z, g.w, fraction));
+}
+
+struct Sample {
+    // Density 0 to 1 (times `clouds.extinction` gives 1/m).
+    density: f32,
+    fraction: f32,
+}
+
+// Density from the weather map and the shape noise only (light march,
+// empty-space skipping). `footprint` is the size the sample stands for,
+// metres (the pixel's width across the view ray, or the light step), and
+// picks the noise mips.
+fn coarse_density(p: vec3<f32>, footprint: f32) -> Sample {
+    let h = height_at(p);
+    let fraction = layer_fraction(h);
+    if (fraction <= 0.0 || fraction >= 1.0) {
+        return Sample(0.0, fraction);
+    }
+    let weather = weather_at(p);
+    // Thin cover means low tops: cells round off towards their edges
+    // instead of standing as columns.
+    let gradient = height_gradient(fraction / mix(0.45, 1.0, weather.x), weather.y);
+    if (weather.x * gradient <= 1e-3 && clouds.fill <= 0.0) {
+        return Sample(0.0, fraction);
+    }
+    let coords = vec3(p.x - clouds.shape_offset.x, h, p.z - clouds.shape_offset.y) / clouds.shape_tile;
+    let lod = max(log2(footprint / SHAPE_VOXEL), 0.0);
+    let s = textureSampleLevel(shape_noise, noise_sampler, coords, lod);
+    let fbm = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
+    let shape = clamp(remap(s.r, fbm - 1.0, 1.0, 0.0, 1.0), 0.0, 1.0) * gradient;
+    var density = clamp(remap(shape, 1.0 - weather.x, 1.0, 0.0, 1.0), 0.0, 1.0) * weather.x;
+    // Fill closes the holes inside covered areas: a closed deck keeps its
+    // structure as density variation. Outside coverage it adds nothing.
+    density = mix(density, gradient * (0.3 + 0.7 * s.r) * weather.x, clouds.fill);
+    return Sample(density, fraction);
+}
+
+// Full density: the coarse density eroded by the detail noise at its edges
+// (wispy near the base, billowy higher up).
+fn density_at(p: vec3<f32>, footprint: f32) -> Sample {
+    var sample = coarse_density(p, footprint);
+    if (sample.density <= 0.0) {
+        return sample;
+    }
+    let h = height_at(p);
+    let coords = vec3(
+        p.x - clouds.detail_offset.x,
+        h - clouds.detail_offset.y,
+        p.z - clouds.detail_offset.z,
+    ) / clouds.detail_tile;
+    let lod = max(log2(footprint / DETAIL_VOXEL), 0.0);
+    let d = textureSampleLevel(detail_noise, noise_sampler, coords, lod).rgb;
+    let fbm = d.r * 0.625 + d.g * 0.25 + d.b * 0.125;
+    let modifier = mix(fbm, 1.0 - fbm, clamp(sample.fraction * 4.0, 0.0, 1.0));
+    sample.density = clamp(remap(sample.density, modifier * DETAIL_STRENGTH, 1.0, 0.0, 1.0), 0.0, 1.0);
+    return sample;
+}
+
+fn henyey_greenstein(cos_theta: f32, g: f32) -> f32 {
+    let denom = 1.0 + g * g - 2.0 * g * cos_theta;
+    return FRAC_1_4PI * (1.0 - g * g) / (denom * sqrt(denom));
+}
+
+// Dual-lobe phase function: a strong forward lobe (silver lining) and a
+// weak back lobe.
+fn cloud_phase(cos_theta: f32) -> f32 {
+    return mix(
+        henyey_greenstein(cos_theta, PHASE_BACK),
+        henyey_greenstein(cos_theta, PHASE_FORWARD),
+        PHASE_MIX,
+    );
+}
+
+// Beer-Powder (Schneider 2015): Beer-Lambert towards the light, darkened
+// where little cloud lies towards the light, more so when the viewer looks
+// away from it.
+fn beer_powder(depth_to_light: f32, cos_theta: f32) -> f32 {
+    let beer = exp(-depth_to_light);
+    let powder = 1.0 - exp(-2.0 * depth_to_light);
+    return beer * mix(1.0, powder, POWDER_STRENGTH * 0.5 * (1.0 - cos_theta));
+}
+
+// Mean diffuse radiance inside a conservative slab lit by an irradiance E
+// on one face (two-stream diffusion), per unit E: E / pi at the lit face,
+// E T / pi at the far face with T = 1 / (1 + K tau), linear in between.
+// `towards` is the optical depth to the lit face, `away` to the far face.
+// The last factor is the share of light the slab scatters at all, so thin
+// wisps stay translucent instead of glowing.
+fn diffusion(towards: f32, away: f32) -> f32 {
+    let total = towards + away;
+    return (1.0 + DIFFUSION_K * away) / (1.0 + DIFFUSION_K * total) * (1.0 - exp(-total)) / PI;
+}
