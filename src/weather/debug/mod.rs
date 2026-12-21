@@ -16,7 +16,7 @@
 
 use std::fmt::Write;
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{
     WeatherPreset, WeatherState, WeatherSystems,
@@ -27,6 +27,7 @@ use super::{
     wind::{beaufort, beaufort_name, speed_at_10m, wind_aloft},
 };
 use crate::{
+    audio::weather::rain::{RainEar, Shelter},
     core::time::WorldClock,
     input::Actions,
     render::MainCamera,
@@ -300,6 +301,16 @@ fn steer(
     }
 }
 
+/// The rain, the water it leaves and how it is heard.
+#[derive(SystemParam)]
+struct Water<'w> {
+    rain: Res<'w, Rain>,
+    wetness: Res<'w, SurfaceWetness>,
+    puddles: Option<Res<'w, PuddleMap>>,
+    ear: Option<Res<'w, RainEar>>,
+    shelter: Res<'w, Shelter>,
+}
+
 fn show_panel(
     panel: Single<(&Visibility, &Children), With<WeatherPanel>>,
     (state, report, control, climate): (
@@ -309,11 +320,18 @@ fn show_panel(
         Res<ClimateNow>,
     ),
     (clock, wind, gusts): (Res<WorldClock>, Res<Wind>, Res<GustField>),
-    (rain, wetness, puddles): (Res<Rain>, Res<SurfaceWetness>, Option<Res<PuddleMap>>),
+    water: Water,
     cursor: Res<PanelCursor>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut texts: Query<&mut Text>,
 ) {
+    let Water {
+        rain,
+        wetness,
+        puddles,
+        ear,
+        shelter,
+    } = water;
     let (visibility, children) = panel.into_inner();
     if *visibility == Visibility::Hidden {
         return;
@@ -379,6 +397,17 @@ fn show_panel(
             _ => 0.0,
         }
     );
+    if let Some(ear) = ear {
+        let _ = writeln!(
+            out,
+            "rain sound {:.2} mm/h  grass {:.0}%  soil {:.0}%  water {:.0}%  cover {:.0}%",
+            ear.rate,
+            ear.around.grass * 100.0,
+            ear.around.soil * 100.0,
+            ear.around.water * 100.0,
+            shelter.cover * 100.0
+        );
+    }
     let _ = writeln!(out);
     for index in 0..ROWS {
         let marker = if index == cursor.row { '>' } else { ' ' };

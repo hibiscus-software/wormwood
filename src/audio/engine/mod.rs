@@ -29,6 +29,7 @@
 //! full level.
 
 pub mod bank;
+pub mod crossfade;
 
 use bevy::prelude::*;
 use bevy_seedling::{firewheel::dsp::distance_attenuation::DistanceAttenuation, prelude::*};
@@ -36,6 +37,7 @@ use bevy_seedling::{firewheel::dsp::distance_attenuation::DistanceAttenuation, p
 use crate::{core::Settings, render::MainCamera};
 
 pub use bank::{Sound, SoundBank, Take, UsedSounds};
+pub use crossfade::ladder_weights;
 
 /// Seconds a bus takes to follow a volume setting.
 pub const BUS_SMOOTH_SECONDS: f32 = 0.3;

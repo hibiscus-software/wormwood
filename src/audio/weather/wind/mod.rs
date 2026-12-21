@@ -36,8 +36,8 @@ use bevy_seedling::prelude::*;
 
 use crate::{
     audio::engine::{
-        Sound, SoundBank, Take, UsedSounds, WeatherBeds, WeatherSpatial, amplitude, set_volume,
-        spatial_node,
+        self, Sound, SoundBank, Take, UsedSounds, WeatherBeds, WeatherSpatial, amplitude,
+        set_volume, spatial_node,
     },
     render::MainCamera,
     world::{
@@ -261,27 +261,7 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 /// Weights of the ladder's rungs for a wind speed: equal-power between the
 /// two rungs around it on a log scale, fading to silence below light air.
 pub fn ladder_weights(speed: f32) -> [f32; LADDER.len()] {
-    let mut weights = [0.0; LADDER.len()];
-    let first = LADDER[0].1;
-    let last = LADDER[LADDER.len() - 1].1;
-    if speed <= first {
-        weights[0] = smoothstep(CALM, first, speed);
-        return weights;
-    }
-    if speed >= last {
-        weights[LADDER.len() - 1] = 1.0;
-        return weights;
-    }
-    let rung = LADDER
-        .windows(2)
-        .position(|pair| speed < pair[1].1)
-        .unwrap_or(LADDER.len() - 2);
-    let (low, high) = (LADDER[rung].1.ln(), LADDER[rung + 1].1.ln());
-    let t = ((speed.ln() - low) / (high - low)).clamp(0.0, 1.0);
-    let angle = t * std::f32::consts::FRAC_PI_2;
-    weights[rung] = angle.cos();
-    weights[rung + 1] = angle.sin();
-    weights
+    engine::ladder_weights(LADDER.map(|(_, rung)| rung), CALM, speed)
 }
 
 /// Follows the wind at the listener and the grass around it.
