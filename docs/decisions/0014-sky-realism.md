@@ -403,3 +403,43 @@ Still open for step 9: lobes are evenly lit, so rounded rims read less
 puffy than they are, and the overcast top is featureless from above. A
 vertical streak a few pixels wide shows in the `above` shot where the ray
 grazes the top of a near cloud; it predates this handoff.
+
+**9. Lighting.** The debug views put the fault in the sun's diffuse term,
+not in the balance of terms or the tone curve: the direct share carried
+almost all of the image, and every surface got the same light whichever way
+it faced.
+
+- *Cone samples.* The six light samples keep their doubling distances
+  (20 m to 1.9 km) and are spread across a cone of half-width 0.25 per unit
+  distance (fixed kernel, the first on the axis, the far one close to it).
+- *Flux that enters the cloud.* The two-stream term gave the lit face a
+  radiance of E / π for a beam of irradiance E at any elevation. A level
+  deck receives E sin(elevation): at 13:00 in mid-October (30°) the deck was
+  twice too bright, top and base. The diffuse share of each light is now
+  multiplied by the flux that feeds it: the layer's sin(elevation) inside
+  the cloud; the whole beam in the lit skin, where the first light sample
+  finds nothing sunward; less than the layer's share where much denser cloud
+  lies sunward (a face turned away). The measure is the density one light
+  step sunward against the density at the sample, which the light march
+  already has, so it costs no lookups. The skin's optical thickness shrinks
+  with the sun's elevation by itself, so a level top still dims as the sun
+  drops while sun-facing flanks stay bright.
+- *Check against the ground light.* Under the overcast preset at 13:00 the
+  deck's base now works out at about 0.063 of the beam's irradiance per π
+  (sun through the slab 0.039, sky from above 0.015, ground bounce 0.009)
+  against 0.057 from Kasten–Czeplak, which step 6 uses for the ground; the
+  old lighting gave about 0.10. The drawn deck and the light it sheds now
+  agree within about 10 %.
+- *Exposure.* Overcast, green channel, 5th to 95th percentile of the sky:
+  from the ground 32 / 255 at normal exposure, 39 at −1 stop, 40 at −2; from
+  300 m above the deck 10, 16 and 18. From the ground the tone curve costs a
+  fifth of the contrast, and a stop of bias would buy back less than that
+  at full cover while darkening the ground, so no weather-keyed bias was
+  added. Above the deck the top is near white and does lose structure in
+  the shoulder; that view is not reachable in play.
+
+Result: bases under thick cloud are grey against bright thin lanes and
+rims; scattered cumulus has lit lobes and shaded bases; at 17:00 flanks
+towards the sun are bright and the top is modelled from above. High,
+2560 × 1440, 13:00, 10° up, four cloud passes: broken 2.03 ms (march 1.86),
+overcast 1.84 ms. Broken is 0.03 ms over the target; step 13 settles it.

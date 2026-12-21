@@ -9,8 +9,11 @@
 // The view ray crosses the layer between its shell boundaries, ending early
 // at the scene depth (terrain and grass occlude clouds; inside the layer the
 // ray starts at the eye). Each sample adds light from every directional
-// light (sun, moon) through a short light march, and from the sky and the
-// ground through the diffusion term. Integration is energy-conserving per
+// light (sun, moon) through a short light march spread in a cone, and from
+// the sky and the ground through the diffusion term. A light's diffuse
+// share is fed by the flux that enters the cloud (`entering_flux`), so a
+// deck dims with the sun's elevation while faces turned to the sun stay
+// bright. Integration is energy-conserving per
 // step: L += T S (1 - e^(-sigma ds)), T *= e^(-sigma ds).
 //
 // Output 0: in-scattered light (pre-exposed) and transmittance.
@@ -94,13 +97,41 @@ fn sky_constant(texel: u32) -> vec3<f32> {
     return textureLoad(sky_constants, vec2(texel, 0u), 0).rgb;
 }
 
-// Optical depth from `p` towards a light, through the layer.
-fn light_depth(p: vec3<f32>, to_light: vec3<f32>) -> f32 {
-    var depth = 0.0;
+// Where the light samples sit across the cone around the light direction
+// (Schneider 2015, slide 83), as offsets per unit distance: the first on
+// the axis, the last (the far one) close to it. Density beside the straight
+// line softens the shadowing.
+const CONE_KERNEL: array<vec3<f32>, 6> = array<vec3<f32>, 6>(
+    vec3<f32>(0.0, 0.0, 0.0),
+    vec3<f32>(0.5, -0.3, 0.4),
+    vec3<f32>(-0.6, 0.2, 0.5),
+    vec3<f32>(0.2, 0.7, -0.5),
+    vec3<f32>(-0.4, -0.6, -0.5),
+    vec3<f32>(0.1, 0.2, -0.2),
+);
+// Half-width of the cone, per unit distance.
+const CONE_SPREAD: f32 = 0.25;
+// Lowest sine of a light's elevation used for the flux onto the layer.
+const MIN_ELEVATION_SINE: f32 = 0.05;
+
+struct LightPath {
+    // Optical depth from the sample towards the light.
+    depth: f32,
+    // How open the sample is towards the light, from the density one step
+    // sunward against the density here: 1 with nothing sunward (the lit
+    // skin of the cloud), 0 inside it, -1 where much denser cloud lies
+    // sunward (a face turned away).
+    facing: f32,
+}
+
+// Marches from `p` (density `here`) towards a light, through the layer.
+fn light_path(p: vec3<f32>, to_light: vec3<f32>, here: f32) -> LightPath {
+    var path = LightPath(0.0, 1.0);
     var t = 0.0;
     var step = LIGHT_FIRST_STEP;
     for (var i = 0u; i < clouds.light_steps; i++) {
-        let q = p + to_light * (t + 0.5 * step);
+        let mid = t + 0.5 * step;
+        let q = p + (to_light + CONE_KERNEL[i % 6u] * CONE_SPREAD) * mid;
         if (height_at(q) > clouds.top) {
             break;
         }
@@ -109,14 +140,24 @@ fn light_depth(p: vec3<f32>, to_light: vec3<f32>) -> f32 {
         // (80 m) on, the detail volume's mip is nearly flat.
         if (i < 1u) {
             sample = density_at(q, step);
+            path.facing = clamp((here - sample.density) / max(max(here, sample.density), 1e-4), -1.0, 1.0);
         } else {
             sample = coarse_density(q, step);
         }
-        depth += sample.density * clouds.extinction * step;
+        path.depth += sample.density * clouds.extinction * step;
         t += step;
         step *= 2.0;
     }
-    return depth;
+    return path;
+}
+
+// The flux that feeds the diffuse light at a sample, per unit of the
+// light's irradiance. Deep in the cloud it is what entered through the
+// layer's face, the sine of the light's elevation; in the lit skin the beam
+// itself arrives; a face turned away gets less than the layer's share.
+fn entering_flux(facing: f32, to_light: vec3<f32>) -> f32 {
+    let slab = max(abs(to_light.y), MIN_ELEVATION_SINE);
+    return select(slab * (1.0 + facing), mix(slab, 1.0, facing), facing >= 0.0);
 }
 
 struct MarchOutput {
@@ -256,7 +297,8 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
             if (all(lt.color <= vec3(0.0))) {
                 continue;
             }
-            let towards = light_depth(p, lt.direction);
+            let path = light_path(p, lt.direction, sample.density);
+            let towards = path.depth;
             if (l == key_light) {
                 towards_key = towards;
             }
@@ -266,7 +308,7 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
             let away = sigma * min(select(above, below, lt.direction.y >= 0.0) / mu, MAX_DEPTH_BELOW);
             let cos_theta = dot(ray, lt.direction);
             source += lt.color * (cloud_phase(cos_theta) * beer_powder(towards, cos_theta)
-                + diffusion(towards, away));
+                + diffusion(towards, away) * entering_flux(path.facing, lt.direction));
         }
         let direct_source = source;
         // Sky light enters from above, bounced light from below; both
