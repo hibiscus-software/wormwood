@@ -17,11 +17,14 @@ mod moon;
 mod stars;
 mod sun;
 
+pub use ambient::SkyConstants;
+pub use atmosphere::GROUND_ALBEDO;
 pub use atmosphere::calibration::correction as sky_calibration;
 pub use celestial::{SkyState, SkySystems};
 pub use clouds::CloudDebugView;
 pub use exposure::{
-    ExposureBias, clear_sky_fraction, cloudy_global_fraction, ground_illuminance, mesopic,
+    ExposureBias, NIGHT_FLOOR_LUX, clear_sky_fraction, cloudy_global_fraction, ground_illuminance,
+    mesopic,
 };
 pub use fog::{FogState, FogSystems};
 

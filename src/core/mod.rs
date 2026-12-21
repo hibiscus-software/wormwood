@@ -15,7 +15,7 @@ use bevy::prelude::*;
 
 pub use quality::{
     CloudQuality, FogQuality, GraphicsQuality, GrassQuality, QualityLevels, ShadowQuality,
-    TextureQuality,
+    TextureQuality, WeatherQuality,
 };
 pub use settings::{
     AudioSettings, ControlSettings, DisplayMode, FogSettings, GradingSettings, GraphicsSettings,

@@ -34,8 +34,9 @@ const N0: f32 = 8_000.0;
 pub const VISIBLE_DIAMETER: f32 = 0.5;
 /// Typical drizzle drop, mm.
 const DRIZZLE_DIAMETER: f32 = 0.35;
-/// How long the eye integrates a falling drop into a streak, seconds.
-pub const STREAK_SECONDS: f32 = 1.0 / 30.0;
+/// How long the eye holds a falling drop as a streak, seconds (the
+/// persistence of a bright moving point, longer than a video frame).
+pub const STREAK_SECONDS: f32 = 1.0 / 15.0;
 /// The rate at which the particle budget is fully used, mm/h (the start of
 /// "violent").
 pub const FULL_DENSITY_RATE: f32 = 50.0;

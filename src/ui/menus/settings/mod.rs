@@ -271,6 +271,7 @@ fn fill_page(page: &mut ChildSpawnerCommands, ui: &UiAssets, which: SettingsTab)
                     Choice::Grass,
                     Choice::Fog,
                     Choice::Clouds,
+                    Choice::Weather,
                 ],
             );
             choice_column(

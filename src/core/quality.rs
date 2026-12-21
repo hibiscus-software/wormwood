@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 /// matching on the tier themselves, so all budgets live in one table. Each
 /// feature has its own tier ([`QualityLevels`]); a system reads its feature's
 /// resource ([`TextureQuality`], [`ShadowQuality`], [`GrassQuality`],
-/// [`FogQuality`], [`CloudQuality`]) and the part of the budget that belongs
-/// to it. The cloud budgets live with the clouds (`sky::clouds::settings`).
+/// [`FogQuality`], [`CloudQuality`], [`WeatherQuality`]) and the part of the
+/// budget that belongs to it. The cloud budgets live with the clouds (`sky::clouds::settings`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GraphicsQuality {
     Low,
@@ -54,6 +54,11 @@ pub struct QualityBudget {
     pub fog_far_steps: u32,
     /// Fog segments for the ambient light (full resolution, no shadows).
     pub fog_ambient_steps: u32,
+    /// Rain: the most streaks drawn (a downpour uses them all), and the
+    /// edge in texels of the top-down cover depth that stops rain under
+    /// roofs and trees. See `weather::precipitation`.
+    pub rain_streaks: u32,
+    pub rain_cover_size: u32,
 }
 
 impl GraphicsQuality {
@@ -73,6 +78,8 @@ impl GraphicsQuality {
                 fog_near_steps: 10,
                 fog_far_steps: 4,
                 fog_ambient_steps: 4,
+                rain_streaks: 30_000,
+                rain_cover_size: 128,
             },
             Self::Medium => QualityBudget {
                 max_texture_size: 2048,
@@ -86,6 +93,8 @@ impl GraphicsQuality {
                 fog_near_steps: 16,
                 fog_far_steps: 6,
                 fog_ambient_steps: 6,
+                rain_streaks: 60_000,
+                rain_cover_size: 256,
             },
             Self::High => QualityBudget {
                 max_texture_size: 4096,
@@ -99,6 +108,8 @@ impl GraphicsQuality {
                 fog_near_steps: 24,
                 fog_far_steps: 8,
                 fog_ambient_steps: 8,
+                rain_streaks: 120_000,
+                rain_cover_size: 512,
             },
             Self::Ultra => QualityBudget {
                 max_texture_size: u32::MAX,
@@ -112,6 +123,8 @@ impl GraphicsQuality {
                 fog_near_steps: 40,
                 fog_far_steps: 12,
                 fog_ambient_steps: 8,
+                rain_streaks: 200_000,
+                rain_cover_size: 1024,
             },
         }
     }
@@ -137,6 +150,8 @@ pub struct QualityLevels {
     pub fog: GraphicsQuality,
     /// Cloud ray-march steps, resolution and reprojection.
     pub clouds: GraphicsQuality,
+    /// Rain: streak count and the resolution of its maps.
+    pub weather: GraphicsQuality,
 }
 
 impl QualityLevels {
@@ -148,6 +163,7 @@ impl QualityLevels {
             grass: tier,
             fog: tier,
             clouds: tier,
+            weather: tier,
         }
     }
 
@@ -163,8 +179,8 @@ impl fmt::Display for QualityLevels {
             Some(tier) => write!(f, "{tier}"),
             None => write!(
                 f,
-                "Custom (textures {}, shadows {}, grass {}, fog {}, clouds {})",
-                self.textures, self.shadows, self.grass, self.fog, self.clouds
+                "Custom (textures {}, shadows {}, grass {}, fog {}, clouds {}, weather {})",
+                self.textures, self.shadows, self.grass, self.fog, self.clouds, self.weather
             ),
         }
     }
@@ -206,6 +222,8 @@ feature_quality! {
     FogQuality => fog,
     /// The cloud tier.
     CloudQuality => clouds,
+    /// The rain tier.
+    WeatherQuality => weather,
 }
 
 #[cfg(test)]

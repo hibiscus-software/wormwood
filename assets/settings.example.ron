@@ -14,7 +14,7 @@
         fov_degrees: 75.0,
     ),
     graphics: (
-        // Low, Medium, High or Ultra for each feature; all five equal is a
+        // Low, Medium, High or Ultra for each feature; all six equal is a
         // preset.
         quality: (
             textures: High,
@@ -24,6 +24,8 @@
             fog: High,
             // Cloud ray-march steps, resolution and reprojection.
             clouds: High,
+            // Rain: streak count and the resolution of its maps.
+            weather: High,
         ),
         // Temporal anti-aliasing; off falls back to SMAA.
         taa: true,
@@ -103,5 +105,11 @@
         speed: 3.0,
         // 0.0 steady; 1.0 doubles the speed in the strongest gusts.
         gustiness: 0.5,
+    ),
+    weather: (
+        // The same seed and date give the same weather.
+        seed: 1986,
+        // Factor on the opacity of rain streaks.
+        rain_opacity: 1.0,
     ),
 )

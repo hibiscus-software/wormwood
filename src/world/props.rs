@@ -11,7 +11,7 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use super::terrain::Heightmap;
-use crate::{app::AppState, physics::GameLayer};
+use crate::{app::AppState, physics::GameLayer, weather::precipitation::occlusion::RainCover};
 
 /// Density of the crates, kg/m³ (light timber).
 const CRATE_DENSITY: f32 = 200.0;
@@ -60,6 +60,7 @@ fn spawn_crates(
         let y = heightmap.height_at(x, z) + size * 0.5 + 0.3 + stack;
         commands.spawn((
             Crate,
+            RainCover,
             Name::new(format!("Crate {index}")),
             RigidBody::Dynamic,
             Collider::cuboid(size, size, size),

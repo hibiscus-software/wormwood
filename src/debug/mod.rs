@@ -9,6 +9,7 @@
 mod calibrate;
 mod capture;
 mod overlay;
+mod shelter;
 
 use bevy::{diagnostic::FrameTimeDiagnosticsPlugin, prelude::*};
 
@@ -36,5 +37,6 @@ impl Plugin for DebugToolsPlugin {
         overlay::build(app);
         capture::build(app);
         calibrate::build(app);
+        shelter::build(app);
     }
 }

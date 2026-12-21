@@ -31,6 +31,7 @@
 //! low-overcast, fog, rain, showers, thunderstorm) holds that weather
 //! instead of the simulated one. `WORMWOOD_CAPTURE_WIND=<m/s>[,<gustiness>]`
 //! forces the mean wind at 2 m (and its gustiness).
+//! `WORMWOOD_CAPTURE_RAIN=<mm/h>` forces the precipitation rate.
 //! `WORMWOOD_CAPTURE_WEATHER_PANEL=1` opens the weather panel (F4).
 //!
 //! `WORMWOOD_CAPTURE_SIZE=<width>x<height>` renders the game into an
@@ -53,7 +54,7 @@
 //!   darker).
 //! - `WORMWOOD_CAPTURE_QUALITY=<tier>[,<feature>:<tier>…]` sets every
 //!   feature's tier (Low, Medium, High, Ultra), then single features
-//!   (`textures`, `shadows`, `grass`, `fog`, `clouds`), without touching
+//!   (`textures`, `shadows`, `grass`, `fog`, `clouds`, `weather`), without touching
 //!   the settings file.
 //! - `WORMWOOD_CAPTURE_WARMUP=<frames>` and `WORMWOOD_CAPTURE_FRAMES=<frames>`
 //!   change the warm-up (300) and measured (1200) frame counts.
@@ -90,7 +91,7 @@ use crate::{
     app::PauseState,
     core::{
         CloudQuality, DisplayMode, FogQuality, GradingSettings, GraphicsQuality, GrassQuality,
-        Settings, ShadowQuality, TextureQuality,
+        Settings, ShadowQuality, TextureQuality, WeatherQuality,
         time::{TimeSystems, WorldClock},
     },
     input::{Actions, InputActionSystems},
@@ -119,6 +120,7 @@ const WEATHER_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER";
 const PAN_ENV_VAR: &str = "WORMWOOD_CAPTURE_PAN";
 const WIND_ENV_VAR: &str = "WORMWOOD_CAPTURE_WIND";
 const PANEL_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER_PANEL";
+const RAIN_ENV_VAR: &str = "WORMWOOD_CAPTURE_RAIN";
 const SHOT_ENV_VAR: &str = "WORMWOOD_CAPTURE_SHOT";
 const EV_ENV_VAR: &str = "WORMWOOD_CAPTURE_EV";
 const QUALITY_ENV_VAR: &str = "WORMWOOD_CAPTURE_QUALITY";
@@ -195,6 +197,7 @@ fn override_quality(app: &mut App, spec: &str) {
             "grass" => levels.grass = tier,
             "fog" => levels.fog = tier,
             "clouds" => levels.clouds = tier,
+            "weather" => levels.weather = tier,
             other => panic!("{QUALITY_ENV_VAR}: unknown feature {other:?}"),
         }
     }
@@ -204,7 +207,8 @@ fn override_quality(app: &mut App, spec: &str) {
         .insert_resource(ShadowQuality(levels.shadows))
         .insert_resource(GrassQuality(levels.grass))
         .insert_resource(FogQuality(levels.fog))
-        .insert_resource(CloudQuality(levels.clouds));
+        .insert_resource(CloudQuality(levels.clouds))
+        .insert_resource(WeatherQuality(levels.weather));
 }
 
 /// Applies the window variables to the video settings.
@@ -234,6 +238,16 @@ fn override_video(app: &mut App) {
     }
 }
 
+/// A number from an environment variable, if it is set.
+fn env_number(var: &str) -> Option<f32> {
+    std::env::var(var).ok().map(|value| {
+        value
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("{var} must be a number, got {value:?}"))
+    })
+}
+
 fn env_count(var: &str, default: usize) -> usize {
     std::env::var(var).map_or(default, |value| {
         value
@@ -254,6 +268,8 @@ struct CaptureRun {
     weather: Option<WeatherPreset>,
     /// Forced mean wind speed and gustiness.
     wind: Option<(f32, Option<f32>)>,
+    /// Forced precipitation rate, mm/h.
+    rain: Option<f32>,
     /// Open the weather panel.
     weather_panel: bool,
     /// Azimuth and pitch in degrees.
@@ -415,6 +431,7 @@ pub(super) fn build(app: &mut App) {
             time_of_day,
             weather,
             wind,
+            rain: env_number(RAIN_ENV_VAR),
             weather_panel: std::env::var_os(PANEL_ENV_VAR).is_some(),
             view,
             pan,
@@ -565,6 +582,9 @@ fn run_capture(
         if let Some((speed, gustiness)) = run.wind {
             weather.overrides.set(Field::WindSpeed, Some(speed));
             weather.overrides.set(Field::Gustiness, gustiness);
+        }
+        if let Some(rate) = run.rain {
+            weather.overrides.set(Field::Precipitation, Some(rate));
         }
     }
     let (warmup, measured) = (run.warmup, run.measured);

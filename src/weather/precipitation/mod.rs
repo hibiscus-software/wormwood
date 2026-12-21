@@ -8,12 +8,17 @@
 //!
 //! - [`intensity`]: what rain of a given rate is made of (drop size, fall
 //!   speed, density, streak length).
+//! - [`rain`]: the streaks around the camera.
+//! - [`occlusion`]: the top-down cover depth that stops rain under roofs
+//!   and trees.
 //!
 //! [`Rain`] holds the rain falling now. It is derived from
 //! [`WeatherState`] every frame (the liquid share of its precipitation)
 //! and read by everything that shows or sounds rain.
 
 pub mod intensity;
+pub mod occlusion;
+pub mod rain;
 
 use bevy::prelude::*;
 
@@ -36,6 +41,8 @@ impl Rain {
 pub(super) fn build(app: &mut App) {
     app.init_resource::<Rain>()
         .add_systems(Update, derive_rain.in_set(WeatherSystems::Precipitation));
+    occlusion::build(app);
+    rain::build(app);
 }
 
 fn derive_rain(weather: Res<WeatherState>, mut rain: ResMut<Rain>) {

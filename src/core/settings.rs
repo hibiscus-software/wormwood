@@ -337,11 +337,16 @@ impl Default for AudioSettings {
 pub struct WeatherSettings {
     /// Seed of the weather: the same seed and date give the same weather.
     pub seed: u64,
+    /// Factor on the opacity of rain streaks (1 is as tuned).
+    pub rain_opacity: f32,
 }
 
 impl Default for WeatherSettings {
     fn default() -> Self {
-        Self { seed: 1986 }
+        Self {
+            seed: 1986,
+            rain_opacity: 1.0,
+        }
     }
 }
 
