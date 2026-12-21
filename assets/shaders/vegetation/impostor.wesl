@@ -29,6 +29,7 @@ import bevy_pbr::render::pbr_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 
 import super::wind::{plant_wind, trunk_sway};
+import super::water::{surface_water, wet_bark_albedo, wet_bark_roughness, wet_leaf_albedo, wet_leaf_roughness};
 
 struct ImpostorParams {
     // rgb: linear multiplier on the albedo of leaves. w: the share of
@@ -216,13 +217,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     N = normalize(N + V * max(0.0, 0.15 - dot(N, V)));
 
     let leaf = pack.g;
-    let albedo = texel * mix(impostor.bark_colour.rgb, impostor.leaf_colour.rgb, leaf);
+    // Wet as the meshes are (`water.wesl`), by how much of the pixel is
+    // leaf.
+    let water = surface_water(N);
+    let albedo = texel * mix(
+        wet_bark_albedo(impostor.bark_colour.rgb, water),
+        wet_leaf_albedo(impostor.leaf_colour.rgb, water),
+        leaf,
+    );
+    let roughness = mix(wet_bark_roughness(ROUGHNESS, water), wet_leaf_roughness(ROUGHNESS, water), leaf);
     let transmission = impostor.leaf_colour.w * leaf;
     let occlusion = mix(CROWN_FLOOR, 1.0, pack.r);
 
     var pbr = pbr_types::pbr_input_new();
     pbr.material.base_color = vec4<f32>(min(albedo / (1.0 - transmission), vec3<f32>(0.95)), 1.0);
-    pbr.material.perceptual_roughness = ROUGHNESS;
+    pbr.material.perceptual_roughness = roughness;
     pbr.material.metallic = 0.0;
     pbr.material.reflectance = vec3<f32>(0.5);
     pbr.material.diffuse_transmission = transmission;

@@ -203,6 +203,28 @@ pub fn tier_height(width: usize, src_width: usize, src_height: usize) -> usize {
     ((width as f64 * src_height as f64 / src_width as f64).round() as usize).max(1)
 }
 
+/// Edge of a block of the compressed formats (BC5, BC6H, BC7), texels.
+pub const BLOCK: usize = 4;
+
+/// A tier's size for a source of `src_width × src_height`: the aspect is
+/// kept as nearly as whole blocks allow. The GPU refuses a block-compressed
+/// texture whose top level is not a whole number of blocks, and a leaf
+/// atlas is as tall as its leaves make it, so its smaller tiers would come
+/// out at heights such as 1021.
+pub fn tier_size(width: usize, src_width: usize, src_height: usize) -> (usize, usize) {
+    let whole = |v: usize| {
+        if v < BLOCK {
+            v
+        } else {
+            (v + BLOCK / 2) / BLOCK * BLOCK
+        }
+    };
+    (
+        whole(width),
+        whole(tier_height(width, src_width, src_height)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +263,19 @@ mod tests {
         assert_eq!(tier_height(16384, 27360, 13680), 8192);
         assert_eq!(tier_height(1024, 65536, 32768), 512);
         assert_eq!(tier_height(1, 65536, 32768), 1);
+    }
+
+    #[test]
+    fn tiers_are_whole_blocks() {
+        // A leaf atlas 3804 wide and 4084 high, at a quarter of its width.
+        assert_eq!(tier_height(948, 3804, 4084), 1018);
+        assert_eq!(tier_size(948, 3804, 4084), (948, 1020));
+        assert_eq!(tier_size(1024, 65536, 32768), (1024, 512));
+        // Too small for a block: left alone.
+        assert_eq!(tier_size(2, 64, 64), (2, 2));
+        for width in [356, 428, 552, 860, 1104, 1288, 1900, 2212] {
+            let (w, h) = tier_size(width, 4428, 4091);
+            assert_eq!((w % BLOCK, h % BLOCK), (0, 0), "{w}x{h}");
+        }
     }
 }

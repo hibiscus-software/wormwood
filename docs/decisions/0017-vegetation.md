@@ -381,6 +381,42 @@ so a tree does not straighten up when it hands over to its card.
 The wind and the water on the surfaces reach the shaders in one 64-byte
 storage buffer shared by every plant material and rewritten each frame.
 
+## Weather response (`shaders/vegetation/water.wesl`, `render::lod`)
+
+Plants read the same `SurfaceWater` the ground, the grass and the props
+shade with (soak, film, rain), from the per-frame buffer of the wind.
+
+- **Wet bark.** Soaked bark loses half its albedo and the film on it cuts
+  its roughness to 0.6 of dry. Rain is driven by the wind, so the windward
+  side of a trunk and the upper faces of limbs are wettest and the lee side
+  holds 55 % as much. Bark stays dark while the ground is soaked (0.6 of
+  the soak, as on the props' timber) after the film has dried.
+- **Leaf sheen.** Leaves are waxed: they darken by 12 % at most, but their
+  roughness falls to 0.32 under a full film, so a wet crown glints under
+  the sky. (0.22 was tried first and read as frost under overcast light.)
+- **Rain cover.** The leaves of every plant 4 m or taller carry
+  `RainCover`, so stage 06's top-down cover map holds the crowns and rain
+  streaks and splashes stop under them. The leaves are drawn into the map
+  cut to their outlines, so a crown that has dropped its leaves shelters
+  nothing. Checked under an oak with the cover on and off. The map looks
+  straight down, as built in stage 06: wind-driven rain coming in under the
+  edge of a canopy is not modelled.
+- **Lightning.** The flash is a shadow-casting spot light and a lift of the
+  ambient light (stage 07); the plant shaders light through Bevy's PBR
+  functions, so crowns flash and trunks throw the flash's shadows with no
+  code of their own. Checked at night with a ground strike 400 m off.
+- Impostors take the same darkening and sheen, by how much of each pixel
+  is leaf.
+
+Not done: the ground under a crown gets as wet as the open field, and
+drips from the leaves after rain are not drawn.
+
+**A fault found here.** The leaf atlases' Low, Medium and High tiers had
+heights such as 1021, which is not a whole number of BC7 blocks; the GPU
+refuses those and the game quit at any tier but Ultra. `compress_textures`
+now rounds every tier to whole blocks (`job::tier_size`, tested) and the
+54 files were rebuilt.
+
 ## Cody's answers (2026-12-21)
 
 "If there's any CC0 scans or anything else we can use and recolor or

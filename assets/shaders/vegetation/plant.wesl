@@ -25,6 +25,8 @@
 //   pattern, applied here and in the prepass.
 // - The wind moves every vertex (`wind.wesl`), in the main pass, the
 //   depth pass and the shadow passes alike.
+// - Rain soaks the bark dark and leaves a film that makes the leaves
+//   glint (`water.wesl`).
 // - Normal maps are OpenGL (green up the image). The tangent frame comes
 //   from the screen-space derivatives of position and UV, so it is right
 //   on any mesh and on both sides of a card.
@@ -33,6 +35,7 @@ import bevy_pbr::render::mesh_bindings::mesh;
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 import super::wind::{WindVertex, plant_motion};
+import super::water::{surface_water, wet_bark_albedo, wet_bark_roughness, wet_leaf_albedo, wet_leaf_roughness};
 import bevy_pbr::render::pbr_types;
 import bevy_pbr::render::pbr_functions;
 
@@ -188,9 +191,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     var roughness = 1.0;
     var occlusion = mix(CROWN_FLOOR, 1.0, sky);
     var transmission = 0.0;
+    let water = surface_water(face);
     if leaf {
-        albedo *= 1.0 + CARD_VARIATION * (card - 0.5);
-        roughness = max(pack.r * plant.surface.z, LEAF_MIN_ROUGHNESS);
+        albedo = wet_leaf_albedo(albedo * (1.0 + CARD_VARIATION * (card - 0.5)), water);
+        roughness = wet_leaf_roughness(max(pack.r * plant.surface.z, LEAF_MIN_ROUGHNESS), water);
         // Veins and the midrib let less through than the blade.
         transmission = plant.surface.y * mix(1.0, 0.55, pack.g);
         // Keep the normal on the viewer's side, so no leaf turns black.
@@ -198,7 +202,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         N = normalize(N + V0 * max(0.0, 0.15 - dot(N, V0)));
     } else {
         occlusion *= pack.r;
-        roughness = pack.g * plant.surface.z;
+        albedo = wet_bark_albedo(albedo, water);
+        roughness = wet_bark_roughness(pack.g * plant.surface.z, water);
     }
 
     var pbr = pbr_types::pbr_input_new();

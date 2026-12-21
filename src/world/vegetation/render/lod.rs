@@ -32,6 +32,7 @@ use super::{
 };
 use crate::{
     core::{GrassQuality, TextureQuality, tiered_textures::on_disk},
+    weather::precipitation::occlusion::RainCover,
     world::vegetation::{
         species::{SpeciesTable, SurfaceSets},
         wind::PlantFrame,
@@ -45,6 +46,9 @@ const IMPOSTOR_END: f32 = 4000.0;
 /// A plant with no impostor is hidden at this many times its height: it
 /// is then a few pixels tall.
 const HIDE_AT_HEIGHTS: f32 = 60.0;
+
+/// Plants at least this tall keep the rain off what is under them, metres.
+const SHELTER_HEIGHT: f32 = 4.0;
 
 /// What has been made so far for the impostors.
 #[derive(Resource, Default)]
@@ -211,12 +215,18 @@ impl PlantSpawner<'_> {
                         MeshMaterial3d(bark.clone()),
                         range.clone(),
                     ));
-                    plant.spawn((
+                    let mut crown = plant.spawn((
                         Mesh3d(primitive(mesh, 1)),
                         MeshMaterial3d(leaves.clone()),
                         TransmittedShadowReceiver,
                         range,
                     ));
+                    // Rain stops under a crown: its leaves go into the
+                    // cover map, cut to their outlines (so a bare crown
+                    // shelters nothing).
+                    if height >= SHELTER_HEIGHT {
+                        crown.insert(RainCover);
+                    }
                 }
                 if let (Some((extent, material)), Some(card)) = (impostor, card) {
                     // The card turns about the trunk: its bounds are the

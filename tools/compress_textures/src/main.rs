@@ -232,7 +232,7 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
     };
     let sizes: Vec<(usize, usize)> = pending
         .iter()
-        .map(|t| (t.width, job::tier_height(t.width, src_w, src_h)))
+        .map(|t| job::tier_size(t.width, src_w, src_h))
         .collect();
     for (tier, &(w, _)) in pending.iter().zip(&sizes) {
         if w > src_w {
