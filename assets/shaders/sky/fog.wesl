@@ -11,6 +11,12 @@
 // `fog_resolve.wesl`), upsampled against depth. Output is premultiplied: the
 // blend state computes scene * transmittance + inscatter.
 //
+// The atmosphere's aerial perspective (drawn before this pass over the
+// terrain) is the clear sky's, lit by an unshadowed sun. Under cover the air
+// below the deck is lit by the grey sky instead, so its share is replaced
+// here: dimmed to the cloudy global fraction and turned towards the colour
+// of the sky under the clouds as the cover closes.
+//
 // The ambient light is the same everywhere except for how deep in the mist
 // a point lies, so its segments need no jitter and no shadow reads. The
 // optical depth is exact at every segment boundary, so the density never
@@ -22,7 +28,7 @@ import bevy_pbr::render::view_transformations::frag_coord_to_ndc;
 import super::fog_medium::{
     fog, PI, AMBIENT_EXTINCTION, optical_depth, column_above, fog_ray, segment_end,
 };
-import super::ambient_types::{TEXEL_SKY_MEAN, TEXEL_GROUND_IRRADIANCE};
+import super::ambient_types::{TEXEL_SKY_MEAN, TEXEL_GROUND_IRRADIANCE, TEXEL_COVER};
 
 @if(MULTISAMPLED)
 @group(1) @binding(1) var depth_texture: texture_depth_multisampled_2d;
@@ -30,6 +36,8 @@ import super::ambient_types::{TEXEL_SKY_MEAN, TEXEL_GROUND_IRRADIANCE};
 @group(1) @binding(1) var depth_texture: texture_depth_2d;
 @group(1) @binding(2) var sky_constants: texture_2d<f32>;
 @group(1) @binding(3) var direct_light: texture_2d<f32>;
+@group(1) @binding(4) var aerial_view_lut: texture_3d<f32>;
+@group(1) @binding(5) var linear_sampler: sampler;
 
 // How fast a half-resolution sample's weight falls with the relative
 // mismatch of its distance: e^(-40 * 0.05) = 0.14 at 5%.
@@ -68,6 +76,31 @@ fn upsample_direct(frag: vec2<f32>, distance: f32) -> vec3<f32> {
     return select(best, sum / weight_sum, weight_sum > 1e-3);
 }
 
+fn luminance(rgb: vec3<f32>) -> f32 {
+    return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// The atmosphere's in-scatter between the eye and a point `t` metres away
+// at screen position `uv`, as its sky pass reads it (log-encoded slices,
+// each holding the integral to its far edge; linear over the first).
+fn aerial_inscatter(uv: vec2<f32>, t: f32) -> vec3<f32> {
+    let slices = fog.aerial_slices;
+    let uvw = vec3(uv, saturate(t / fog.aerial_max_distance - 0.5 / slices));
+    let sample = textureSampleLevel(aerial_view_lut, linear_sampler, uvw, 0.0);
+    let fade = saturate(t / (fog.aerial_max_distance / slices));
+    return exp(sample.rgb) * fade;
+}
+
+// What to add to the scene so that the atmosphere's haze over the terrain
+// is the one under the clouds (see the header).
+fn aerial_under_clouds(uv: vec2<f32>, t: f32) -> vec3<f32> {
+    let clear = aerial_inscatter(uv, t);
+    let cover = textureLoad(sky_constants, vec2(TEXEL_COVER, 0u), 0).xy;
+    let sky = constant(TEXEL_SKY_MEAN);
+    let grey = luminance(clear) * sky / max(luminance(sky), 1e-12);
+    return mix(clear, grey, cover.x) * cover.y - clear;
+}
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let frag = in.position;
@@ -77,7 +110,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // Isotropic scattering sees the mean radiance over the whole sphere:
     // the sky above, the ground's bounce below, and the night floor.
     let ground_irradiance = constant(TEXEL_GROUND_IRRADIANCE);
-    let ambient = 0.5 * (constant(TEXEL_SKY_MEAN) * fog.sky_light_scale
+    let ambient = 0.5 * (constant(TEXEL_SKY_MEAN)
         + fog.ground_albedo * ground_irradiance / PI) + vec3(fog.ambient_floor);
 
     let steps = max(fog.ambient_steps, 1u);
@@ -97,6 +130,10 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
 
     var color = inscatter * fog.albedo * view.exposure;
+    if (depth > 0.0 && fog.aerial_slices > 0.0) {
+        // Seen through this pass's own fog, like the scene.
+        color += aerial_under_clouds(in.uv, ray.length) * transmittance_a * view.exposure;
+    }
     if (fog.direct_weight > 0.0) {
         color += upsample_direct(frag.xy, ray.length) * fog.direct_weight;
     }

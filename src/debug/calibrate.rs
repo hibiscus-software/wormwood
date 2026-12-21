@@ -19,6 +19,14 @@
 //! `atmosphere::calibration` table (current factor ÷ measured ratio, morning
 //! and evening averaged geometrically). See docs/decisions/0005-sky.md.
 //!
+//! `WORMWOOD_CALIBRATE_WEATHER=<preset>` holds a weather preset instead of
+//! the clear sky. The expected illuminance is then the table's times Kasten
+//! & Czeplak's cloudy global fraction for the preset's cover, so a ratio of
+//! 1 means the light under the clouds has the measured level; the log also
+//! gives the card's colour spread ((max − min) / mean of R, G and B). The
+//! corrected table is only meaningful for the clear sky. See
+//! docs/decisions/0014-sky-realism.md.
+//!
 //! The card's material is chosen so its BRDF is Lambertian to within 4% at
 //! every sun altitude when viewed from above: Bevy's Burley diffuse has
 //! `f90 = 0.5 + 2 α (L·H)²`, which is exactly 1 at grazing light for
@@ -48,12 +56,18 @@ use crate::{
     input::{Actions, InputActionSystems},
     player::{PlayerCamera, PlayerLook},
     render::MainCamera,
-    sky::{FogState, FogSystems, SkyState, SkySystems, clear_sky_fraction, sky_calibration},
+    sky::{
+        FogState, FogSystems, SkyState, SkySystems, clear_sky_fraction, cloudy_global_fraction,
+        sky_calibration,
+    },
+    weather::{WeatherPreset, WeatherState, simulation::WeatherControl},
 };
 
 const ENV_VAR: &str = "WORMWOOD_CALIBRATE";
 /// Optional comma-separated altitudes overriding [`ALTITUDES`].
 const ALTITUDES_ENV_VAR: &str = "WORMWOOD_CALIBRATE_ALTITUDES";
+/// Optional weather preset to hold during the run.
+const WEATHER_ENV_VAR: &str = "WORMWOOD_CALIBRATE_WEATHER";
 /// Readings outside this range of the expected value are retaken with the
 /// exposure moved to bring them to mid-range.
 const RETAKE_RANGE: (f32, f32) = (0.3, 3.0);
@@ -96,6 +110,8 @@ struct CalibrationRun {
     requested: bool,
     /// Filled by the screenshot observer: (step index, mean linear value).
     readings: Arc<Mutex<Vec<(usize, Vec3)>>>,
+    /// Weather held during the run (clear sky if none).
+    weather: Option<WeatherPreset>,
 }
 
 /// Marks the grey card.
@@ -137,6 +153,10 @@ pub(super) fn build(app: &mut App) {
             })
         })
         .collect();
+    let weather = std::env::var(WEATHER_ENV_VAR).ok().map(|name| {
+        WeatherPreset::from_name(&name)
+            .unwrap_or_else(|| panic!("{WEATHER_ENV_VAR} must name a weather preset, got {name:?}"))
+    });
     app.insert_resource(CalibrationRun {
         path: path.into(),
         altitudes,
@@ -145,6 +165,7 @@ pub(super) fn build(app: &mut App) {
         frames_in_step: 0,
         requested: false,
         readings: Arc::default(),
+        weather,
     })
     .add_systems(
         PreUpdate,
@@ -219,13 +240,24 @@ fn setup_view(
 /// compensation, no floor). Grading is bypassed with the tone curve.
 fn meter(
     state: Res<SkyState>,
+    weather: Res<WeatherState>,
     run: Res<CalibrationRun>,
     mut cameras: Query<&mut Exposure, With<MainCamera>>,
 ) {
-    let illuminance = table_illuminance(&state);
+    let illuminance = table_illuminance(&state) * expected_fraction(&run, &weather);
     let offset = run.steps.get(run.index).map_or(0.0, |step| step.ev_offset);
     for mut exposure in &mut cameras {
         exposure.ev100 = (illuminance * 100.0 / 250.0).log2() - offset;
+    }
+}
+
+/// The share of the table's illuminance the card should get: Kasten &
+/// Czeplak's for the held weather's cover, 1 under the clear sky.
+fn expected_fraction(run: &CalibrationRun, weather: &WeatherState) -> f32 {
+    if run.weather.is_some() {
+        cloudy_global_fraction(weather.cloud_cover)
+    } else {
+        1.0
     }
 }
 
@@ -282,9 +314,16 @@ fn run_calibration(
     mut commands: Commands,
     mut run: ResMut<CalibrationRun>,
     mut clock: ResMut<WorldClock>,
+    mut weather: ResMut<WeatherControl>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let run = &mut *run;
+    if run.index == 0
+        && run.frames_in_step == 0
+        && let Some(preset) = run.weather
+    {
+        weather.hold(preset);
+    }
     let reading = run
         .readings
         .lock()
@@ -422,10 +461,16 @@ fn report(run: &CalibrationRun) {
             (false, false) => continue,
         };
         let current = sky_calibration(altitude.to_radians());
+        let spread = |index: usize| {
+            let rgb = relative(index);
+            (rgb.max_element() - rgb.min_element()) / (rgb.element_sum() / 3.0)
+        };
         let _ = writeln!(
             table,
-            "    ({altitude:.1}, {:.3}), // rendered/table {measured:.3} (morning {morning:.3}, evening {evening:.3})",
-            current / measured
+            "    ({altitude:.1}, {:.3}), // rendered/expected {measured:.3} (morning {morning:.3}, evening {evening:.3}), colour spread {:.1}% / {:.1}%",
+            current / measured,
+            100.0 * spread(2 * pair),
+            100.0 * spread(2 * pair + 1),
         );
     }
     if let Err(err) = std::fs::write(&run.path, csv) {

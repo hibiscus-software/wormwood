@@ -9,8 +9,8 @@
 // `sky::ambient::SkyAmbient` and `sky::clouds::shadows::ShadowLight`.
 
 struct SkyAmbient {
-    // Diffuse sky light under the clouds relative to the clear sky.
-    sky_light_scale: f32,
+    // Cloud cover, 0 to 1.
+    cover: f32,
     // Cloud base above the ground, metres.
     cloud_base: f32,
 }
@@ -33,7 +33,7 @@ struct CloudShadows {
 // Directional lights considered (sun and moon, with room to spare).
 const MAX_LIGHTS: u32 = 4u;
 
-// Mean radiance of the clear sky over the upper hemisphere.
+// Mean radiance of the sky under the clouds over the upper hemisphere.
 const TEXEL_SKY_MEAN: u32 = 0u;
 // Irradiance of the clear sky on a horizontal surface at the eye.
 const TEXEL_SKY_IRRADIANCE: u32 = 1u;
@@ -44,5 +44,24 @@ const TEXEL_GROUND_IRRADIANCE: u32 = 2u;
 const TEXEL_LIGHT_AT_EYE: u32 = 4u;
 // The same at the cloud base above the eye.
 const TEXEL_LIGHT_AT_LAYER: u32 = 8u;
+// Radiance of the cloud base seen from below.
+const TEXEL_CLOUD_BASE: u32 = 12u;
+// x: cloud cover; y: the cloudy global fraction (Kasten & Czeplak).
+const TEXEL_COVER: u32 = 13u;
 // Width of the row.
-const TEXEL_COUNT: u32 = 12u;
+const TEXEL_COUNT: u32 = 14u;
+
+// Global horizontal irradiance under cover relative to a clear sky
+// (Kasten & Czeplak 1980): 1 - 0.75 C^3.4.
+fn cloudy_global_fraction(cover: f32) -> f32 {
+    return 1.0 - 0.75 * pow(clamp(cover, 0.0, 1.0), 3.4);
+}
+
+// The share of the sky hidden by cloud at elevation `sin_elevation`, for
+// cover `cover` (the share seen from straight below). A slant line of sight
+// crosses more cells, so the gaps close towards the horizon:
+// 1 - (1 - C)^m with m = 1 / sqrt(sin e), floored at 3° of elevation.
+fn seen_cover(cover: f32, sin_elevation: f32) -> f32 {
+    let m = inverseSqrt(max(sin_elevation, 0.05));
+    return 1.0 - pow(1.0 - clamp(cover, 0.0, 1.0), m);
+}

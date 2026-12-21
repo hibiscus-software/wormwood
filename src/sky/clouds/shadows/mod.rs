@@ -4,9 +4,9 @@
  * root directory of this project.
  */
 
-//! Cloud shadows and the light under the clouds.
+//! Cloud shadows.
 //!
-//! **Shadows.** The sun and the moon each carry a [`DirectionalLightTexture`]:
+//! The sun and the moon each carry a [`DirectionalLightTexture`]:
 //! a map of the clouds' transmittance along the light, which Bevy's PBR
 //! lighting multiplies into the light's direct term on the terrain, the
 //! grass and everything else. Bevy projects the texture orthographically
@@ -19,16 +19,12 @@
 //! height fog samples them too. Outside the map the texture tiles, so far
 //! terrain keeps (repeated) shadows instead of none.
 //!
-//! **Light under the clouds.** Cover takes light out of the direct beam and
-//! puts part of it into diffuse light. The ground's global illuminance falls
-//! by Kasten & Czeplak's `1 - 0.75 C^3.4`; the direct beam passes through
-//! the gaps only (the shadow maps), so the sky's share is what remains:
-//! the environment map (the atmosphere's clear-sky light) is scaled to it,
-//! and the fog's sky light with it.
+//! The diffuse light under the clouds is `sky::ambient`'s sky under the
+//! clouds, which the environment map is filtered from.
 
 use bevy::{
     asset::RenderAssetUsages,
-    light::{DirectionalLightTexture, GeneratedEnvironmentMapLight},
+    light::DirectionalLightTexture,
     prelude::*,
     render::{
         extract_resource::{ExtractResource, ExtractResourcePlugin},
@@ -41,14 +37,7 @@ use super::settings;
 use crate::{
     core::CloudQuality,
     render::MainCamera,
-    sky::{
-        FogState,
-        celestial::SkyState,
-        exposure::{clear_diffuse_share, cloudy_global_fraction},
-        moon::Moon,
-        sun::Sun,
-    },
-    weather::WeatherState,
+    sky::{moon::Moon, sun::Sun},
 };
 
 /// Half the edge of each shadow map, metres: the maps cover 24 km around the
@@ -58,8 +47,6 @@ pub const HALF_EXTENT: f32 = 12_000.0;
 pub const SHADOW_STEPS: u32 = 16;
 /// Format of the maps (one channel, filterable, smooth gradients).
 pub const SHADOW_FORMAT: TextureFormat = TextureFormat::R16Float;
-/// The environment light's scale stays within these bounds.
-const AMBIENT_SCALE_RANGE: (f32, f32) = (0.2, 6.0);
 /// Below this sine of its altitude a light casts no cloud shadow map (its
 /// path through the layer would be hundreds of kilometres long).
 const MIN_LIGHT_SINE: f32 = 0.02;
@@ -106,12 +93,6 @@ pub(in crate::sky::clouds) fn build(app: &mut App) {
                 attach_maps,
             )
                 .chain(),
-        )
-        .add_systems(
-            Update,
-            light_under_clouds
-                .after(crate::sky::FogSystems::Drive)
-                .before(crate::sky::FogSystems::Apply),
         )
         .add_systems(PostUpdate, place_maps.before(TransformSystems::Propagate));
 }
@@ -231,60 +212,9 @@ fn place_maps(
     }
 }
 
-/// Scales the sky light for the cover: the global illuminance falls to the
-/// Kasten–Czeplak fraction, the direct beam to the gaps, and the sky's
-/// diffuse light carries the rest.
-fn light_under_clouds(
-    sky: Res<SkyState>,
-    weather: Res<WeatherState>,
-    mut fog: ResMut<FogState>,
-    mut cameras: Query<&mut GeneratedEnvironmentMapLight, With<MainCamera>>,
-) {
-    let scale = sky_light_scale(weather.cloud_cover, sky.sun_altitude);
-    for mut light in &mut cameras {
-        if light.intensity != scale {
-            light.intensity = scale;
-        }
-    }
-    if fog.sky_light_scale != scale {
-        fog.sky_light_scale = scale;
-    }
-}
-
-/// Diffuse sky light under cover `cover` relative to a clear sky, with the
-/// sun at `altitude` (radians).
-pub fn sky_light_scale(cover: f32, altitude: f32) -> f32 {
-    let cover = cover.clamp(0.0, 1.0);
-    let diffuse = clear_diffuse_share(altitude);
-    // Global = direct through the gaps + diffuse; global and direct known.
-    let direct = (1.0 - cover) * (1.0 - diffuse);
-    ((cloudy_global_fraction(cover) - direct) / diffuse)
-        .clamp(AMBIENT_SCALE_RANGE.0, AMBIENT_SCALE_RANGE.1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn clear_sky_is_unchanged() {
-        for degrees in [-10.0f32, 0.0, 5.0, 30.0, 60.0] {
-            let scale = sky_light_scale(0.0, degrees.to_radians());
-            assert!((scale - 1.0).abs() < 1e-5, "{degrees}: {scale}");
-        }
-    }
-
-    #[test]
-    fn overcast_trades_direct_for_diffuse() {
-        let noon = 45f32.to_radians();
-        // Full overcast at a high sun: a quarter of the clear global, all
-        // of it diffuse, which is more than the clear sky's own diffuse.
-        let overcast = sky_light_scale(1.0, noon);
-        assert!(overcast > 1.0, "{overcast}");
-        // At night there is no direct beam to trade: the sky light only dims.
-        let night = sky_light_scale(1.0, (-20f32).to_radians());
-        assert!((night - 0.25).abs() < 1e-5, "{night}");
-    }
 
     #[test]
     fn half_one_is_one() {

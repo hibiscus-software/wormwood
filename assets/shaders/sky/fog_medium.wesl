@@ -22,12 +22,13 @@ struct HeightFog {
     anisotropy: f32,
     ground_albedo: f32,
     ambient_floor: f32,
-    sky_light_scale: f32,
     shadow_distance: f32,
     near_steps: u32,
     far_steps: u32,
     ambient_steps: u32,
     direct_weight: f32,
+    aerial_max_distance: f32,
+    aerial_slices: f32,
 }
 
 // Field order matches `sky::fog::render::FogView`: the main camera's

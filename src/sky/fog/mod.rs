@@ -17,7 +17,7 @@ pub mod drive;
 mod render;
 mod weather;
 
-use bevy::prelude::*;
+use bevy::{pbr::AtmosphereSettings, prelude::*};
 
 use super::{
     SkyState,
@@ -59,9 +59,6 @@ pub struct FogState {
     pub albedo: f32,
     /// Henyey–Greenstein asymmetry of the droplets' phase function.
     pub anisotropy: f32,
-    /// Sky light on the fog relative to the clear sky (the atmosphere's
-    /// cubemap); clouds raise or lower it (`sky::clouds::shadows`).
-    pub sky_light_scale: f32,
 }
 
 impl Default for FogState {
@@ -73,7 +70,6 @@ impl Default for FogState {
             base_height: 0.0,
             albedo: 0.95,
             anisotropy: 0.75,
-            sky_light_scale: 1.0,
         }
     }
 }
@@ -134,11 +130,17 @@ fn drive_from_time_of_day(
         base_height: fog.base_height,
         albedo: fog.albedo,
         anisotropy: fog.anisotropy,
-        sky_light_scale: fog.sky_light_scale,
         ..next
     };
     fog.set_if_neq(next);
 }
+
+/// The main camera's fog, and its atmosphere for the aerial-view table.
+type FogCamera = (
+    Entity,
+    Option<&'static HeightFog>,
+    Option<&'static AtmosphereSettings>,
+);
 
 /// Hands the fog to the main camera's render settings (removing them when
 /// fog is off, which skips the pass).
@@ -147,10 +149,10 @@ fn apply_to_camera(
     fog: Res<FogState>,
     (sky, weather): (Res<SkyState>, Res<WeatherState>),
     (quality, shadows): (Res<FogQuality>, Res<ShadowQuality>),
-    cameras: Query<(Entity, Option<&HeightFog>), With<MainCamera>>,
+    cameras: Query<FogCamera, With<MainCamera>>,
 ) {
     let budget = quality.budget();
-    for (camera, current) in &cameras {
+    for (camera, current, atmosphere) in &cameras {
         if !fog.enabled {
             if current.is_some() {
                 commands.entity(camera).remove::<HeightFog>();
@@ -166,12 +168,13 @@ fn apply_to_camera(
             ground_albedo: GROUND_ALBEDO.x,
             // Airglow and starlight: a uniform sky of radiance L gives π L.
             ambient_floor: NIGHT_FLOOR_LUX / std::f32::consts::PI,
-            sky_light_scale: fog.sky_light_scale,
             shadow_distance: shadows.budget().shadow_distance,
             near_steps: budget.fog_near_steps,
             far_steps: budget.fog_far_steps,
             ambient_steps: budget.fog_ambient_steps,
             direct_weight: direct_weight(&sky, weather.cloud_cover),
+            aerial_max_distance: atmosphere.map_or(1.0, |a| a.aerial_view_lut_max_distance),
+            aerial_slices: atmosphere.map_or(0.0, |a| a.aerial_view_lut_size.z as f32),
         };
         if current != Some(&next) {
             commands.entity(camera).insert(next);

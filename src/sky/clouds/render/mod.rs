@@ -33,7 +33,6 @@ pub(in crate::sky) use shadow::{CloudShadowGpu, CloudShadowLights};
 use bevy::{
     camera::{Camera3dDepthTextureUsage, CameraUpdateSystems},
     diagnostic::FrameCount,
-    light::GeneratedEnvironmentMapLight,
     pbr::{MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts},
     prelude::*,
     render::{
@@ -71,7 +70,12 @@ use super::{
 use crate::{
     core::CloudQuality,
     render::MainCamera,
-    sky::{atmosphere::EARTH_RADIUS, atmosphere::GROUND_ALBEDO, exposure::NIGHT_FLOOR_LUX},
+    sky::{
+        ambient::{SkyConstants, SkyMaps},
+        atmosphere::EARTH_RADIUS,
+        atmosphere::GROUND_ALBEDO,
+        exposure::NIGHT_FLOOR_LUX,
+    },
     weather::WeatherState,
 };
 
@@ -316,12 +320,11 @@ fn update_views(
 
 fn extract_sky_map(
     mut commands: Commands,
-    cameras: Extract<Query<(RenderEntity, &GeneratedEnvironmentMapLight), With<CloudView>>>,
+    cameras: Extract<Query<(RenderEntity, &SkyMaps), With<CloudView>>>,
 ) {
-    for (entity, light) in &cameras {
-        commands
-            .entity(entity)
-            .insert(CloudSkyMap(light.environment_map.id()));
+    // The clear sky: above and between the clouds the sky is clear.
+    for (entity, maps) in &cameras {
+        commands.entity(entity).insert(CloudSkyMap(maps.clear.id()));
     }
 }
 
@@ -403,6 +406,7 @@ type BindGroupView = (
     &'static CloudTargets,
     &'static ViewDepthStencilTexture,
     &'static CloudSkyMap,
+    &'static SkyConstants,
 );
 
 #[expect(clippy::too_many_arguments, reason = "a render system's inputs")]
@@ -434,7 +438,7 @@ fn prepare_bind_groups(
     if !noise.ready {
         return;
     }
-    for (entity, targets, depth, sky_map) in &views {
+    for (entity, targets, depth, sky_map, constants) in &views {
         let (Some(depth_view), Some(sky)) = (
             depth.attachment.depth_stencil_views().depth_only_view(),
             images.get(sky_map.0),
@@ -453,8 +457,7 @@ fn prepare_bind_groups(
                 view_binding.clone(),
                 depth_view,
                 &blue.texture_view,
-                &sky.texture_view,
-                &pipelines.linear_sampler,
+                &constants.0.default_view,
             )),
         );
         let resolve = render_device.create_bind_group(
@@ -543,8 +546,8 @@ fn init_pipelines(
                 uniform_buffer::<CloudView>(true),
                 texture_depth_2d(),
                 texture_2d(unfilterable),
-                texture_cube(float),
-                sampler(SamplerBindingType::Filtering),
+                // The sky constants row (`sky::ambient`).
+                texture_2d(unfilterable),
             ),
         ),
     );

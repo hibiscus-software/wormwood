@@ -31,7 +31,7 @@ use bevy::{
     diagnostic::FrameCount,
     pbr::{
         MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup,
-        ViewKeyCache,
+        ViewKeyCache, resources::AtmosphereTextures,
     },
     prelude::*,
     render::{
@@ -43,7 +43,7 @@ use bevy::{
         },
         render_resource::{
             binding_types::{
-                sampler, texture_2d, texture_depth_2d, texture_depth_2d_multisampled,
+                sampler, texture_2d, texture_3d, texture_depth_2d, texture_depth_2d_multisampled,
                 uniform_buffer,
             },
             *,
@@ -88,8 +88,6 @@ pub struct HeightFog {
     pub ground_albedo: f32,
     /// Radiance of the airglow and starlight floor, cd/m².
     pub ambient_floor: f32,
-    /// Sky light relative to the atmosphere's clear-sky cubemap.
-    pub sky_light_scale: f32,
     /// Distance covered by shadow cascades; shafts are traced inside it.
     pub shadow_distance: f32,
     /// Direct-light segments inside and beyond the shadow distance.
@@ -101,6 +99,11 @@ pub struct HeightFog {
     /// becomes too weak against the sky to show shafts, and at 0 the
     /// half-resolution passes are skipped.
     pub direct_weight: f32,
+    /// The atmosphere's aerial-view table: its reach (m) and depth slices
+    /// (0: no atmosphere, no correction). Its clear-sky haze over the
+    /// terrain is corrected for the cover in the composite.
+    pub aerial_max_distance: f32,
+    pub aerial_slices: f32,
 }
 
 /// The main camera's unjittered matrices now and last frame, for the
@@ -326,6 +329,8 @@ fn init_pipeline(
                     depth(multisampled),
                     texture_2d(unfilterable),
                     texture_2d(unfilterable),
+                    texture_3d(filterable),
+                    sampler(SamplerBindingType::Filtering),
                 ),
             ),
         )
@@ -477,6 +482,7 @@ type FogViewQuery = (
     &'static MeshViewBindGroup,
     &'static Msaa,
     &'static SkyConstants,
+    &'static AtmosphereTextures,
 );
 
 /// One fullscreen draw into `target` (cleared first, or blended over),
@@ -539,8 +545,19 @@ fn height_fog(
     let (Some(pipeline), Some(cloud_shadows)) = (pipeline, cloud_shadows) else {
         return;
     };
-    let (target, depth, ids, targets, fog, fog_index, view_index, view_bind_group, msaa, constants) =
-        view.into_inner();
+    let (
+        target,
+        depth,
+        ids,
+        targets,
+        fog,
+        fog_index,
+        view_index,
+        view_bind_group,
+        msaa,
+        constants,
+        atmosphere,
+    ) = view.into_inner();
     let (
         Some(direct_pipeline),
         Some(resolve_pipeline),
@@ -619,6 +636,8 @@ fn height_fog(
             depth_view,
             &constants.0.default_view,
             &targets.resolved.default_view,
+            &atmosphere.aerial_view_lut.default_view,
+            &pipeline.linear_sampler,
         )),
     );
     draw(

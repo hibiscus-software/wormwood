@@ -30,6 +30,7 @@ import super::types::{
     VIEW_AMBIENT, VIEW_STEPS, VIEW_VIEW_DEPTH,
 };
 import super::bindings::clouds;
+import package::shaders::sky::ambient_types::{TEXEL_SKY_IRRADIANCE, TEXEL_LIGHT_AT_EYE};
 import super::medium::{
     PI, layer_segment, height_at, coarse_density, density_at, cloud_phase, beer_powder,
     diffusion, Sample,
@@ -38,8 +39,7 @@ import super::medium::{
 @group(1) @binding(5) var<uniform> cloud_view: CloudView;
 @group(1) @binding(6) var depth_texture: texture_depth_2d;
 @group(1) @binding(7) var blue_noise: texture_2d<f32>;
-@group(1) @binding(8) var sky_map: texture_cube<f32>;
-@group(1) @binding(9) var sky_sampler: sampler;
+@group(1) @binding(8) var sky_constants: texture_2d<f32>;
 
 // Most directional lights considered (sun and moon).
 const MAX_LIGHTS: u32 = 2u;
@@ -86,26 +86,9 @@ fn atmosphere_transmittance(position: vec3<f32>, to_light: vec3<f32>, disc_size:
 }
 }
 
-// Sky radiance (not pre-exposed). The atmosphere writes its cubemap with z
-// flipped (cubemaps are left-handed).
-fn sky_radiance(direction: vec3<f32>) -> vec3<f32> {
-    return textureSampleLevel(sky_map, sky_sampler, vec3(direction.xy, -direction.z), 0.0).rgb;
-}
-
-// Irradiance of the clear sky on a horizontal surface: the zenith and two
-// rings (20° and 50° elevation, four samples each) standing for the bands
-// 65-90°, 0-35° and 35-65°, weighted by each band's projected solid angle
-// (0.562, 1.034 / 4 and 1.546 / 4 of pi's total).
-fn sky_irradiance() -> vec3<f32> {
-    var irradiance = sky_radiance(vec3(0.0, 1.0, 0.0)) * 0.562;
-    for (var i = 0u; i < 4u; i++) {
-        let azimuth = f32(i) * 0.5 * PI + 0.25 * PI;
-        let around = vec2(cos(azimuth), sin(azimuth));
-        let low = vec3(around.x * 0.940, 0.342, around.y * 0.940);
-        let high = vec3(around.x * 0.643, 0.766, around.y * 0.643);
-        irradiance += sky_radiance(low) * 0.2585 + sky_radiance(high) * 0.3865;
-    }
-    return irradiance;
+// Per-frame sky light (`sky::ambient`), not pre-exposed.
+fn sky_constant(texel: u32) -> vec3<f32> {
+    return textureLoad(sky_constants, vec2(texel, 0u), 0).rgb;
 }
 
 // Optical depth from `p` towards a light, through the layer.
@@ -182,7 +165,7 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
         var color = (*light).color.rgb;
         if (any(color > vec3(0.0))) {
             let disc = (*light).sun_disk_angular_size;
-            ground_direct += color * atmosphere_transmittance(eye, to_light, disc) * max(to_light.y, 0.0);
+            ground_direct += sky_constant(TEXEL_LIGHT_AT_EYE + i) * max(to_light.y, 0.0);
             color *= atmosphere_transmittance(entry, to_light, disc);
         }
         light_list[i] = Light(to_light, color);
@@ -195,7 +178,7 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     // Sky light on the top of the layer (the sky above it is clear), with
     // the night floor; ground bounce from below. The ground's light is the
     // clear-sky global reduced by cover (Kasten & Czeplak: 1 - 0.75 C^3.4).
-    let clear_sky = sky_irradiance();
+    let clear_sky = sky_constant(TEXEL_SKY_IRRADIANCE);
     let sky_above = clear_sky + vec3(PI * clouds.ambient_floor);
     let clear_global = clear_sky + ground_direct;
     let cover = clouds.cover;

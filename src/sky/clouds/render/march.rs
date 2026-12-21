@@ -21,6 +21,8 @@ use bevy::{
     },
 };
 
+use crate::sky::ambient::AmbientPass;
+
 use super::{
     CloudBindGroups, CloudPipelineIds, CloudTargets, CloudView, fullscreen_pass, overwrite,
     resolve::cloud_resolve,
@@ -33,6 +35,7 @@ pub(super) fn build(render_app: &mut SubApp) {
         Core3d,
         cloud_march
             .after(Core3dSystems::MainPass)
+            .after(AmbientPass)
             .before(cloud_resolve),
     );
 }

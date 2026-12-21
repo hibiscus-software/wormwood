@@ -256,3 +256,59 @@ shadows + resolve):
 
 Under 2.0 ms at 4K without a rotating subset. Cloud edges at 4K, downscaled,
 match the 1440p capture (sky mean difference 1.3 / 255).
+
+**6. Light under the clouds.** Built as planned, with three changes found
+on the way.
+
+- *Cubemap B.* An observer on `Insert<GeneratedEnvironmentMapLight>` keeps
+  the atmosphere's cubemap (A) in `SkyMaps` and points the light at B,
+  which `sky_under_clouds` writes after the constants pass. Bevy filters B on
+  its next refresh, one or two frames later. The clouds, their composite and
+  the constants keep reading A; the old intensity scale
+  (`light_under_clouds`, up to 6×) and the fog's `sky_light_scale` are gone.
+- *Level.* The base radiance is set so that the diffuse light under the
+  deck, plus the beam through the gaps, matches Kasten–Czeplak. Matching it
+  with a beam of `(1 − C)` left the grey card 2 to 10 % low and different
+  morning and evening, because the shadow maps pass more or less than
+  `1 − C` where the deck is thin. The beam is now the shadow maps' mean
+  transmittance over 64 points within 1 km of the eye, so the ground's
+  mean is Kasten–Czeplak's for the clouds actually drawn. A side effect:
+  under the clear preset (6 % cover) a sunlit card reads 1.15 of the table,
+  because the sunlit cloud bases add light while shadowed ground gets less.
+  That is the cloud enhancement pyranometers record; the area mean is
+  unchanged.
+- *Colour.* The model's colour (light on top of the deck: sun through the
+  haze plus clear sky) left the card under overcast 20 % warm, the same as
+  under a clear sky at 30° (26 %, about 5500 K against this renderer's D65
+  white, which is right for sun plus sky). Real overcast light is about
+  6500–7000 K. A per-channel estimate of the light trapped between the deck
+  and the air above it brought it to 13 % and went magenta at low sun, so it
+  was dropped. The colour now moves from the model's towards neutral with
+  the square of the cover: the model sets it for a thin sunlit deck, the
+  measurement for a full one, as Kasten–Czeplak sets the level.
+- *The march* now reads the clear-sky irradiance and each light at the eye
+  from the constants (nine cubemap reads and four transmittance-table reads
+  fewer per trace pixel) and runs after the constants pass.
+- *Haze.* Bevy's `render_sky` lays the clear sky's aerial perspective, lit
+  by an unshadowed sun, over the terrain before our fog runs, and cannot be
+  told about the cover. The fog composite samples the same aerial-view table
+  (`AtmosphereTextures` is public) and replaces that share with one dimmed
+  to the cloudy global fraction and turned towards the colour of the sky
+  under the clouds as the cover closes. The direct fog term already reads
+  the cloud shadow maps.
+
+Grey card (`WORMWOOD_CALIBRATE_WEATHER`, grading off; ratio to the table
+illuminance × Kasten–Czeplak, and (max − min) / mean of R, G, B):
+
+| preset | sun | level | colour spread |
+|--------|-----|-------|---------------|
+| overcast | 30° (13:00) | 0.981 | 0.0 % |
+| overcast | 15° | 0.950 | 2.1 % |
+| low overcast | 30° | 0.981 | 0.0 % |
+| broken | 30° | 0.93 (card in shadow) | 4.4 % |
+| clear | 30° | 1.15 (card in sun) | 26 % |
+
+The level steps are 8-bit readings (about 1 % apart). Costs at 1440p:
+`sky_ambient` 0.05 ms (the shadow-map means), `sky_under_clouds` under
+0.02 ms; fog and clouds unchanged. Grass under overcast and broken cloud is
+olive instead of teal; distant terrain fades into grey.

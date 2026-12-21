@@ -4,17 +4,24 @@
  * root directory of this project.
  */
 
-//! Sky light constants: what is the same for every pixel of a view, once
-//! per frame (`shaders/sky/ambient.wesl`). A one-row target holds the clear
-//! sky's mean radiance and horizontal irradiance, the ground's irradiance
-//! at the eye through the cloud gaps, and each directional light after the
-//! atmosphere at the eye and at the cloud base. The fog and the cloud march
-//! read it with `textureLoad` instead of sampling the sky cubemap and the
-//! transmittance table in every pixel (docs/decisions/0014-sky-realism.md).
+//! The sky light: what is the same for every pixel of a view, once per
+//! frame, and the sky under the clouds that the environment map is
+//! filtered from (docs/decisions/0014-sky-realism.md).
+//!
+//! **Constants** (`shaders/sky/ambient.wesl`). A one-row target holds the
+//! sky's mean radiance under the clouds, the clear sky's horizontal
+//! irradiance, the ground's irradiance at the eye, each directional light
+//! after the atmosphere at the eye and at the cloud base, the cloud base's
+//! radiance and the cover. The fog reads it with `textureLoad` instead of
+//! sampling the sky cubemap and the transmittance table in every pixel.
+//!
+//! **Sky under the clouds** ([`under_clouds`]). The atmosphere writes the
+//! clear sky into a cubemap; the clouds and the constants read that one.
+//! The image-based light is filtered from a second cubemap, written here
+//! from the first with the cloud base where the cover hides the sky.
 
 use bevy::{
     core_pipeline::{Core3dSystems, FullscreenShader, schedule::Core3d},
-    light::GeneratedEnvironmentMapLight,
     pbr::{
         MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup,
         ViewKeyCache,
@@ -36,15 +43,19 @@ use bevy::{
     },
 };
 
+mod under_clouds;
+
+pub use under_clouds::SkyMaps;
+
 use super::{
-    FogState, FogSystems,
+    FogSystems,
     clouds::{CloudShadowGpu, CloudShadowLights},
 };
 use crate::{render::MainCamera, weather::WeatherState};
 
 const SHADER: &str = "shaders/sky/ambient.wesl";
 /// Texels in the row (`shaders/sky/ambient_types.wesl`, `TEXEL_COUNT`).
-const TEXEL_COUNT: u32 = 12;
+const TEXEL_COUNT: u32 = 14;
 /// Radiance and illuminance in physical units: sunlight overflows f16.
 const FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 
@@ -57,7 +68,8 @@ pub struct AmbientPass;
 #[extract_app(RenderApp)]
 pub struct SkyAmbient {
     /// Diffuse sky light under the clouds relative to the clear sky.
-    pub sky_light_scale: f32,
+    /// Cloud cover, 0 to 1.
+    pub cover: f32,
     /// Cloud base above the ground, metres.
     pub cloud_base: f32,
 }
@@ -90,6 +102,7 @@ pub(super) fn build(app: &mut App) {
     app.init_resource::<SkyAmbient>()
         .add_plugins(ExtractResourcePlugin::<SkyAmbient>::default())
         .add_systems(Update, update.after(FogSystems::Apply));
+    under_clouds::build(app);
 
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
@@ -116,9 +129,9 @@ pub(super) fn build(app: &mut App) {
         );
 }
 
-fn update(fog: Res<FogState>, weather: Res<WeatherState>, mut ambient: ResMut<SkyAmbient>) {
+fn update(weather: Res<WeatherState>, mut ambient: ResMut<SkyAmbient>) {
     let next = SkyAmbient {
-        sky_light_scale: fog.sky_light_scale,
+        cover: weather.cloud_cover,
         cloud_base: weather.cloud_base,
     };
     ambient.set_if_neq(next);
@@ -126,12 +139,12 @@ fn update(fog: Res<FogState>, weather: Res<WeatherState>, mut ambient: ResMut<Sk
 
 fn extract_sky_map(
     mut commands: Commands,
-    cameras: Extract<Query<(RenderEntity, &GeneratedEnvironmentMapLight), With<MainCamera>>>,
+    cameras: Extract<Query<(RenderEntity, &SkyMaps), With<MainCamera>>>,
 ) {
-    for (entity, light) in &cameras {
+    for (entity, maps) in &cameras {
         commands
             .entity(entity)
-            .insert(AmbientSkyMap(light.environment_map.id()));
+            .insert(AmbientSkyMap(maps.clear.id()));
     }
 }
 
