@@ -64,14 +64,17 @@
 //!   `WORMWOOD_CAPTURE_VSYNC=<0|1>` set the window for the run.
 //! - `WORMWOOD_CAPTURE_TRACE=<path.csv>` writes every measured frame: CPU
 //!   frame time, GPU total and each top-level pass.
+//! - `WORMWOOD_CAPTURE_RAW=1` turns off tone mapping, bloom, grain, vignette
+//!   and grading, so a debug view's values reach the image unchanged (as
+//!   sRGB-encoded linear values).
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use bevy::platform::time::Instant;
-
 use bevy::{
     camera::RenderTarget,
+    core_pipeline::tonemapping::{DebandDither, Tonemapping},
     diagnostic::{DiagnosticPath, DiagnosticsStore},
+    platform::time::Instant,
     prelude::*,
     render::{
         diagnostic::RenderDiagnosticsPlugin,
@@ -86,8 +89,8 @@ use super::overlay::DebugOverlay;
 use crate::{
     app::PauseState,
     core::{
-        CloudQuality, DisplayMode, FogQuality, GraphicsQuality, GrassQuality, Settings,
-        ShadowQuality, TextureQuality,
+        CloudQuality, DisplayMode, FogQuality, GradingSettings, GraphicsQuality, GrassQuality,
+        Settings, ShadowQuality, TextureQuality,
         time::{TimeSystems, WorldClock},
     },
     input::{Actions, InputActionSystems},
@@ -126,6 +129,7 @@ const DISPLAY_ENV_VAR: &str = "WORMWOOD_CAPTURE_DISPLAY";
 const RESOLUTION_ENV_VAR: &str = "WORMWOOD_CAPTURE_RESOLUTION";
 const VSYNC_ENV_VAR: &str = "WORMWOOD_CAPTURE_VSYNC";
 const TRACE_ENV_VAR: &str = "WORMWOOD_CAPTURE_TRACE";
+const RAW_ENV_VAR: &str = "WORMWOOD_CAPTURE_RAW";
 
 /// Azimuth of the fixed shots, degrees: away from the October sun all day.
 const SHOT_AZIMUTH: f32 = 30.0;
@@ -282,6 +286,16 @@ struct CaptureRun {
     saved_at: Option<usize>,
 }
 
+/// No tone curve or dithering on the main camera (re-applied every frame so
+/// nothing that re-applies render settings undoes it).
+fn raw_camera(mut commands: Commands, cameras: Query<Entity, With<MainCamera>>) {
+    for camera in &cameras {
+        commands
+            .entity(camera)
+            .insert((Tonemapping::None, DebandDither::Disabled));
+    }
+}
+
 /// Passes listed by name in the summary.
 const LISTED_PASSES: usize = 24;
 
@@ -315,6 +329,19 @@ pub(super) fn build(app: &mut App) {
             .parse::<f32>()
             .unwrap_or_else(|_| panic!("{EV_ENV_VAR} must be stops, got {stops:?}"));
         app.insert_resource(ExposureBias { stops });
+    }
+    if std::env::var_os(RAW_ENV_VAR).is_some() {
+        let mut settings = app.world_mut().resource_mut::<Settings>();
+        settings.grading = GradingSettings {
+            saturation: 1.0,
+            temperature: 0.0,
+            contrast: 1.0,
+            ..default()
+        };
+        settings.graphics.bloom = false;
+        settings.graphics.film_grain = false;
+        settings.graphics.vignette = false;
+        app.add_systems(Update, raw_camera);
     }
     if let Ok(spec) = std::env::var(QUALITY_ENV_VAR) {
         override_quality(app, &spec);

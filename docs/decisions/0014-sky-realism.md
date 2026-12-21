@@ -312,3 +312,38 @@ The level steps are 8-bit readings (about 1 % apart). Costs at 1440p:
 `sky_ambient` 0.05 ms (the shadow-map means), `sky_under_clouds` under
 0.02 ms; fog and clouds unchanged. Grass under overcast and broken cloud is
 olive instead of teal; distant terrain fades into grey.
+
+**7. Deck structure.** Built as planned, with two changes found on the way.
+The weather map's B is a periodic Worley field (1 − F1, cells 1024 m) and A
+a two-octave thickness field; both are equalised. Their mix sets each
+column's thickness (20 % of the layer in the thinnest lanes, all of it in the
+thickest cells), and at a field's edge base and top meet at 45 % of the
+column, so breaks are lens-shaped. Liquid water grows with height above the
+*local* base, in metres, as in adiabatic ascent, so a column's optical depth
+goes as its thickness squared, and one gain (3.3) keeps the deck's median
+where it was.
+
+- *Bases stay low.* Raising thin columns' bases by 40 % of what they lose hung
+  the thick cells below the deck as smooth domes (mammatus, not
+  stratocumulus). The condensation level is nearly even across a deck, so the
+  base now takes 10 % of the loss and the top the rest: tops dome, bases stay
+  flat, and from below thick cells read as darker patches between bright
+  thin lanes.
+- *The view-depth view* broke off where transmittance fell under 1 %, which
+  capped it at an optical depth of 4.6. It now marches on in that view
+  only.
+
+Column optical depth, view-depth view from 8 km straight down, 13:00:
+
+| preset   | p10 | p50 | p90 | p90 / p10 |
+|----------|-----|-----|-----|-----------|
+| overcast, before | 11.7 | 14.9 | 18.0 | 1.5 |
+| overcast, after  | 4.8 | 14.5 | 21.9 | 4.6 |
+| broken, before (cloud only, p50 / p90) | | 6.0 | 8.0 | |
+| broken, after | | 6.7 | 15.9 | |
+
+High, 2560 × 1440, 10° up: `cloud_march` 1.63 → 1.31 ms (broken) and
+1.38 → 1.26 ms (overcast), because empty space over thin columns is
+skipped. The cells are still smooth, regular ovals; step 8 breaks them up.
+Captures gain `WORMWOOD_CAPTURE_RAW=1` (neutral grading, no bloom, grain,
+vignette, tonemapping or dither) for reading debug views as numbers.

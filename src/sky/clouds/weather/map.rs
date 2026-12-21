@@ -9,13 +9,19 @@
 //!
 //! - R: coverage field. Where it exceeds `1 − cover` there is cloud.
 //! - G: cloud type variation around the preset's type.
-//! - B, A: unused (precipitation is not modelled yet).
+//! - B: convective cells of about [`CELL_METRES`]: high in a cell's middle,
+//!   low along its rim (Worley F1).
+//! - A: a smooth thickness field over about 5 km.
 //!
-//! Both fields are fBm sampled on a 4D torus, so the map wraps without a
-//! seam, and both are histogram-equalised: their values are spread
-//! uniformly over [0, 1]. A threshold of `1 − c` therefore covers exactly a
-//! fraction `c` of the map, and the presets can state cover the way a
-//! weather observer does (oktas / 8).
+//! B and A set how thick each column of the deck is (`medium.wesl`), so a
+//! closed deck has thick cells and thin lanes instead of an even sheet.
+//!
+//! R, G and A are fBm sampled on a 4D torus and B is a periodic cell
+//! pattern, so the map wraps without a seam. All four are
+//! histogram-equalised: their values are spread uniformly over [0, 1]. A
+//! threshold of `1 − c` therefore covers exactly a fraction `c` of the map,
+//! and the presets can state cover the way a weather observer does
+//! (oktas / 8).
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -29,6 +35,9 @@ use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 pub const MAP_TILE_METRES: f32 = 40_960.0;
 /// Weather map edge, texels (80 m each).
 pub const MAP_SIZE: u32 = 512;
+/// Size of the convective cells in the B channel, metres (stratocumulus
+/// cells are 0.5 to 2 km across).
+pub const CELL_METRES: f32 = 1_024.0;
 
 /// Builds the weather map. `size` is the edge in texels.
 pub fn weather_map(size: u32, seed: u32) -> Image {
@@ -41,6 +50,10 @@ pub fn weather_map(size: u32, seed: u32) -> Image {
     let kind = Fbm::<Perlin>::new(seed + 1)
         .set_octaves(3)
         .set_persistence(0.5);
+    let thickness = Fbm::<Perlin>::new(seed + 2)
+        .set_octaves(2)
+        .set_persistence(0.5);
+    let cells = Cells::new((MAP_TILE_METRES / CELL_METRES).round() as u32, seed);
     let torus = |u: f64, v: f64, radius: f64| {
         let (a, b) = (u * std::f64::consts::TAU, v * std::f64::consts::TAU);
         [
@@ -51,7 +64,7 @@ pub fn weather_map(size: u32, seed: u32) -> Image {
         ]
     };
     let count = (size * size) as usize;
-    let mut fields = [Vec::with_capacity(count), Vec::with_capacity(count)];
+    let mut fields: [Vec<f32>; 4] = std::array::from_fn(|_| Vec::with_capacity(count));
     for y in 0..size {
         for x in 0..size {
             let (u, v) = (
@@ -60,12 +73,19 @@ pub fn weather_map(size: u32, seed: u32) -> Image {
             );
             fields[0].push(coverage.get(torus(u, v, 2.6)) as f32);
             fields[1].push(kind.get(torus(u, v, 0.9)) as f32);
+            fields[2].push(cells.middle(u as f32, v as f32));
+            fields[3].push(thickness.get(torus(u, v, 1.3)) as f32);
         }
     }
-    let [coverage, kind] = fields.map(|field| equalise(&field));
+    let [coverage, kind, cells, thickness] = fields.map(|field| equalise(&field));
     let mut data = Vec::with_capacity(count * 4);
     for i in 0..count {
-        data.extend_from_slice(&[unorm8(coverage[i]), unorm8(kind[i]), 0, 255]);
+        data.extend_from_slice(&[
+            unorm8(coverage[i]),
+            unorm8(kind[i]),
+            unorm8(cells[i]),
+            unorm8(thickness[i]),
+        ]);
     }
     let mut image = Image::new(
         Extent3d {
@@ -87,6 +107,57 @@ pub fn weather_map(size: u32, seed: u32) -> Image {
         ..default()
     });
     image
+}
+
+/// A periodic cell pattern: one jittered point per cell of an `n` × `n`
+/// grid over the unit square, wrapping at its edges.
+struct Cells {
+    n: u32,
+    points: Vec<Vec2>,
+}
+
+impl Cells {
+    fn new(n: u32, seed: u32) -> Self {
+        let n = n.max(1);
+        let points = (0..n * n)
+            .map(|i| {
+                let h = hash(i ^ seed.wrapping_mul(0x9e37_79b9));
+                let jitter = Vec2::new((h & 0xffff) as f32, (h >> 16) as f32) / 65_535.0;
+                // Keep points off the cell rims so cells stay even in size.
+                Vec2::new((i % n) as f32, (i / n) as f32) + 0.15 + 0.7 * jitter
+            })
+            .collect();
+        Self { n, points }
+    }
+
+    /// How near (u, v) lies to its cell's point: 1 at the point, falling
+    /// towards the rim shared with the next cell (1 − F1, F1 in cells).
+    fn middle(&self, u: f32, v: f32) -> f32 {
+        let n = self.n as i32;
+        let p = Vec2::new(u, v) * self.n as f32;
+        let (cx, cy) = (p.x.floor() as i32, p.y.floor() as i32);
+        let mut nearest = f32::MAX;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (x, y) = (cx + dx, cy + dy);
+                let index = (y.rem_euclid(n) * n + x.rem_euclid(n)) as usize;
+                // The point's copy next to this cell (the grid wraps).
+                let offset = Vec2::new((x - x.rem_euclid(n)) as f32, (y - y.rem_euclid(n)) as f32);
+                nearest = nearest.min(p.distance_squared(self.points[index] + offset));
+            }
+        }
+        1.0 - nearest.sqrt()
+    }
+}
+
+/// A 32-bit integer hash (Wellons' lowbias32).
+fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^= x >> 16;
+    x
 }
 
 /// Replaces each value by its rank, so the result is uniform on [0, 1].
@@ -119,7 +190,7 @@ mod tests {
         let mut seam = 0.0f32;
         let mut inside = 0.0f32;
         for i in 0..s {
-            for c in 0..2 {
+            for c in 0..4 {
                 seam = seam.max((at(s - 1, i, c) - at(0, i, c)).abs());
                 seam = seam.max((at(i, s - 1, c) - at(i, 0, c)).abs());
                 inside = inside.max((at(31, i, c) - at(32, i, c)).abs());

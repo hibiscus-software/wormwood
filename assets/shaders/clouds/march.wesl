@@ -242,8 +242,9 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
         empty_run = 0u;
         let sigma = sample.density * clouds.extinction;
         let h = height_at(p);
-        let above = max(clouds.top - h, 0.0);
-        let below = min(max(h - clouds.base, 0.0), MAX_DEPTH_BELOW);
+        // Depth of cloud above and below the sample in its own column.
+        let above = max(sample.column.y - h, 0.0);
+        let below = min(max(h - sample.column.x, 0.0), MAX_DEPTH_BELOW);
         var source = vec3(0.0);
         var towards_key = 0.0;
         for (var l = 0u; l < light_count; l++) {
@@ -282,7 +283,8 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
         transmittance *= step_transmittance;
         // Past this the rest of the cloud is opaque for all purposes;
         // keeping the 1% would still show the sun disc through it.
-        if (transmittance < 0.01) {
+        // (The view-depth debug view measures the whole column.)
+        if (transmittance < 0.01 && clouds.debug_view != VIEW_VIEW_DEPTH) {
             transmittance = 0.0;
             break;
         }

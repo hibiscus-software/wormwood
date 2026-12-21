@@ -27,6 +27,25 @@ const COVER_RAMP: f32 = 0.18;
 const TYPE_SPREAD: f32 = 0.35;
 // Detail erosion strength (Schneider: 0.2 to 0.4).
 const DETAIL_STRENGTH: f32 = 0.35;
+// Column thickness (weather map B: cells, A: a smooth field). A thin column
+// keeps MIN_THICKNESS of the layer, its base raised by BASE_SHARE of what
+// it loses and its top lowered by the rest.
+const MIN_THICKNESS: f32 = 0.2;
+const BASE_SHARE: f32 = 0.1;
+// Weight of the cells against the smooth field, and the contrast of their
+// sum (above 1 favours thin lanes and thick cores).
+const CELL_WEIGHT: f32 = 0.65;
+const THICKNESS_CONTRAST: f32 = 2.0;
+// Where a field ends its columns pinch towards this height in them, so a
+// break is lens-shaped instead of a flat slit.
+const PINCH_HEIGHT: f32 = 0.45;
+// Liquid water grows with height above the local base (adiabatic ascent),
+// so bases are soft, and a column's optical depth grows with the square of
+// its thickness: thick cores are dense, thin lanes translucent. BASE_DENSITY
+// is the density at the base relative to the top of a full-depth column,
+// and COLUMN_GAIN keeps the deck's mean optical depth where it was.
+const BASE_DENSITY: f32 = 0.35;
+const COLUMN_GAIN: f32 = 3.3;
 // Voxel sizes, metres, for choosing noise mips from the step length.
 const SHAPE_VOXEL: f32 = 25.0;
 const DETAIL_VOXEL: f32 = 12.5;
@@ -108,11 +127,13 @@ fn layer_segment(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec2<f32> {
 
 // Coverage at a point, from the weather map: `edge` is the map's ramp
 // (0 outside a cloud field, 1 well inside), `coverage` what the density
-// remap uses, and `kind` the cloud type.
+// remap uses, `kind` the cloud type, and `column` the local base and top
+// (heights above the ground).
 struct Weather {
     edge: f32,
     coverage: f32,
     kind: f32,
+    column: vec2<f32>,
 }
 
 fn weather_at(p: vec3<f32>) -> Weather {
@@ -127,7 +148,24 @@ fn weather_at(p: vec3<f32>) -> Weather {
     // cells; only near-full cover closes the deck.
     let coverage = edge * mix(0.62, 1.0, smoothstep(0.75, 1.0, clouds.cover));
     let kind = clamp(clouds.kind + (w.g - 0.5) * TYPE_SPREAD, 0.0, 1.0);
-    return Weather(edge, coverage, kind);
+    return Weather(edge, coverage, kind, column(w.b, w.a, edge));
+}
+
+// The local base and top of the deck over a column, from the cell field
+// `cells`, the smooth field `field` (both uniform on 0..1) and the field
+// edge ramp `edge`. Thick cells reach the layer's base and top; thin lanes
+// between them keep MIN_THICKNESS of it; at a field's edge base and top
+// meet at PINCH_HEIGHT.
+fn column(cells: f32, field: f32, edge: f32) -> vec2<f32> {
+    let depth = clouds.top - clouds.base;
+    let sum = mix(field, cells, CELL_WEIGHT);
+    let thick = clamp(0.5 + (sum - 0.5) * THICKNESS_CONTRAST, 0.0, 1.0);
+    let lost = (1.0 - mix(MIN_THICKNESS, 1.0, thick)) * depth;
+    let base = clouds.base + lost * BASE_SHARE;
+    let top = clouds.top - lost * (1.0 - BASE_SHARE);
+    let pinch = base + (top - base) * PINCH_HEIGHT;
+    let open = sqrt(edge);
+    return vec2(mix(pinch, base, open), mix(pinch, top, open));
 }
 
 // Density profile in the layer by cloud type: rises from the base, holds,
@@ -149,7 +187,10 @@ fn height_gradient(fraction: f32, kind: f32) -> f32 {
 struct Sample {
     // Density 0 to 1 (times `clouds.extinction` gives 1/m).
     density: f32,
+    // Height in the local column, 0 at its base and 1 at its top.
     fraction: f32,
+    // The local column's base and top, heights above the ground.
+    column: vec2<f32>,
 }
 
 // Density from the weather map and the shape noise only (light march,
@@ -158,17 +199,20 @@ struct Sample {
 // picks the noise mips.
 fn coarse_density(p: vec3<f32>, footprint: f32) -> Sample {
     let h = height_at(p);
-    let fraction = layer_fraction(h);
-    if (fraction <= 0.0 || fraction >= 1.0) {
-        return Sample(0.0, fraction);
+    let empty = Sample(0.0, layer_fraction(h), vec2(clouds.base, clouds.top));
+    if (h <= clouds.base || h >= clouds.top) {
+        return empty;
     }
     let weather = weather_at(p);
-    // Tops fall towards the edge of a cloud field (to a fifth of the layer
-    // at its rim), so fields slope off instead of standing as walls.
-    let gradient = height_gradient(fraction / mix(0.2, 1.0, weather.edge), weather.kind);
+    let column = weather.column;
+    let fraction = (h - column.x) / max(column.y - column.x, 1.0);
+    if (fraction <= 0.0 || fraction >= 1.0) {
+        return Sample(0.0, fraction, column);
+    }
+    let gradient = height_gradient(fraction, weather.kind);
     let coverage = weather.coverage;
     if (coverage * gradient <= 1e-3) {
-        return Sample(0.0, fraction);
+        return Sample(0.0, fraction, column);
     }
     let coords = vec3(p.x - clouds.shape_offset.x, h, p.z - clouds.shape_offset.y) / clouds.shape_tile;
     let lod = max(log2(footprint / SHAPE_VOXEL), 0.0);
@@ -179,7 +223,10 @@ fn coarse_density(p: vec3<f32>, footprint: f32) -> Sample {
     // Fill closes the holes inside covered areas: a closed deck keeps its
     // structure as density variation. Outside coverage it adds nothing.
     density = mix(density, gradient * (0.3 + 0.7 * s.r) * coverage, clouds.fill);
-    return Sample(density, fraction);
+    // Soft bases, denser tops, denser thick columns.
+    let above_base = (h - column.x) / (clouds.top - clouds.base);
+    density *= mix(BASE_DENSITY, 1.0, above_base) * COLUMN_GAIN;
+    return Sample(density, fraction, column);
 }
 
 // Full density: the coarse density eroded by the detail noise at its edges
