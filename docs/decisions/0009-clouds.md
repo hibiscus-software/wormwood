@@ -245,7 +245,30 @@ any terrain height, and no material changes.
 `QualityLevels` gains a clouds tier with its own resource (`CloudQuality`),
 so a change does not rebuild anything else. Per tier: trace divisor, primary
 steps, light steps, shadow map size, history weight. Target at High: 2 ms or
-less at 2560 × 1440. Measured numbers go below once built.
+less at 2560 × 1440.
+
+The tiers were kept as first set: every one meets its share. Measured
+2026-12-21 at 2560 × 1440, every feature on the same tier, broken preset,
+13:00, looking 8° up into the deck (the costliest view: rays cross the
+whole layer with gaps between cells). GPU means over 1200 frames after
+300 warm-up frames, milliseconds:
+
+| Tier   | trace | steps | shadow map | march | resolve | composite | shadows | **clouds** | scene (opaque + prepass) | sky (LUTs + sky + fog) | GPU frame |
+|--------|-------|-------|------------|-------|---------|-----------|---------|------------|--------------------------|------------------------|-----------|
+| Low    | ¼     | 40    | 256²       | 0.45  | 0.01    | 0.08      | 0.04    | **0.57**   | 2.59                     | 1.37                   | 5.7       |
+| Medium | ⅓     | 56    | 512²       | 0.73  | 0.02    | 0.08      | 0.06    | **0.88**   | 3.67                     | 2.23                   | 8.0       |
+| High   | ½     | 72    | 512²       | 1.56  | 0.04    | 0.08      | 0.06    | **1.74**   | 6.24                     | 3.35                   | 12.7      |
+| Ultra  | ½     | 112   | 1024²      | 2.10  | 0.04    | 0.08      | 0.17    | **2.38**   | 7.99                     | 8.45                   | 20.2      |
+
+At High the clouds cost 1.0 ms at 1920 × 1080 and 3.1 ms at 3840 × 2160
+(march only), both at 17:00 while panning at 10°/s; neither showed banding,
+ghosting or blocky upsampling. "Scene" is the main opaque pass and its
+prepass: mostly grass, plus the terrain. The march is three-quarters of the clouds'
+cost and scales with pixel count, so 4K on High is over the 2 ms line: a
+quarter-resolution trace there is the first lever. The grass and the height
+fog, not the clouds, dominate the frame at every tier.
+
+Time-lapse (broken, every two game hours): `docs/screenshots/04/`.
 
 ## Why not
 
