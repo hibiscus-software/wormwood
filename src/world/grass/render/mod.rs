@@ -21,7 +21,7 @@ use crate::core::GraphicsQuality;
 use crate::render::MainCamera;
 use crate::world::terrain::{
     Heightmap, TerrainChunk,
-    ground::{Dampness, GroundMap, GroundMapImage},
+    ground::{Dampness, GroundMap, GroundMapImage, GroundMaterial, GroundMaterialHandle},
 };
 use crate::world::wind::{Wind, WindGusts, WindSystems};
 use material::{GrassMaterial, GrassParams, frame_data};
@@ -50,10 +50,15 @@ pub(super) fn build(app: &mut App) {
         );
 }
 
-/// Range of the grass. Without LOD every blade is drawn at full detail, so
-/// the range is kept short.
+/// Range of the grass.
 fn far(settings: &GrassSettings) -> f32 {
-    settings.near * 2.0
+    settings.distance
+}
+
+/// Where the ground under the grass takes on the canopy colour: from where
+/// the grass starts to thin to where it ends.
+fn ground_fade(settings: &GrassSettings) -> (f32, f32) {
+    (settings.near * 2.0, settings.distance)
 }
 
 fn params(
@@ -96,7 +101,7 @@ fn create(
 ) {
     let blades = textures::load(*quality, &asset_server, &mut images);
     let frame = buffers.add(ShaderBuffer::new(
-        frame_data(Vec3::ZERO, wind.gpu().to_array()),
+        frame_data(Vec3::ZERO, 0.0, wind.gpu().to_array()),
         RenderAssetUsages::RENDER_WORLD,
     ));
     let material = materials.add(GrassMaterial {
@@ -117,7 +122,8 @@ fn create(
     commands.insert_resource(GrassFrameBuffer(frame));
 }
 
-/// A new tier: new slot count and range.
+/// A new tier: new slot count and range, for the grass and for the ground's
+/// canopy colour under it. Also runs once at start.
 #[expect(
     clippy::too_many_arguments,
     reason = "rebuilds the material from its inputs"
@@ -131,9 +137,14 @@ fn follow_settings(
     mut materials: ResMut<Assets<GrassMaterial>>,
     mut meshes: ResMut<PatchMeshes>,
     mut patches: Query<(Entity, &mut GrassPatch, &mut Visibility)>,
+    ground: (Res<GroundMaterialHandle>, ResMut<Assets<GroundMaterial>>),
 ) {
     if let Some(mut material) = materials.get_mut(&handle.0) {
         material.params = params(&field, &map, &settings, dampness.0);
+    }
+    let (ground_handle, mut ground_materials) = ground;
+    if let Some(mut ground) = ground_materials.get_mut(&ground_handle.0) {
+        (ground.params.grass_fade_start, ground.params.grass_fade_end) = ground_fade(&settings);
     }
     meshes.clear();
     patches::reset_meshes(&mut patches);
@@ -145,7 +156,7 @@ fn follow_settings(
 )]
 fn update(
     mut commands: Commands,
-    camera: Query<&GlobalTransform, With<MainCamera>>,
+    camera: Query<(&GlobalTransform, &Camera, &Projection), With<MainCamera>>,
     wind: Res<Wind>,
     settings: Res<GrassSettings>,
     frame: Res<GrassFrameBuffer>,
@@ -154,13 +165,20 @@ fn update(
     mut mesh_assets: ResMut<Assets<Mesh>>,
     mut patches: Query<(Entity, &mut GrassPatch, &mut Visibility)>,
 ) {
-    let Ok(camera) = camera.single() else {
+    let Ok((transform, camera, projection)) = camera.single() else {
         return;
     };
-    let position = camera.translation();
+    let position = transform.translation();
+    // Angle of one pixel, for the shader's minimum blade width.
+    let pixel_angle = match (projection, camera.physical_viewport_size()) {
+        (Projection::Perspective(perspective), Some(size)) if size.y > 0 => {
+            perspective.fov / size.y as f32
+        }
+        _ => 0.0,
+    };
     if let Some(mut buffer) = buffers.get_mut(&frame.0) {
         *buffer = ShaderBuffer::new(
-            frame_data(position, wind.gpu().to_array()),
+            frame_data(position, pixel_angle, wind.gpu().to_array()),
             RenderAssetUsages::RENDER_WORLD,
         );
     }

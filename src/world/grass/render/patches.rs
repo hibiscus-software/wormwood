@@ -9,8 +9,11 @@
 //! against the view by their hand-set bounds and batches them together.
 //!
 //! Each frame every patch is placed against the main camera: out of range
-//! patches are hidden, patches near enough cast shadows, and (with LOD) the
-//! mesh follows the distance.
+//! patches are hidden, patches near enough cast shadows, and the mesh
+//! follows the distance (fewer slots as the grass thins, fewer vertices per
+//! blade as blades get smaller). A patch's distance is that of its nearest
+//! point, where the thinning is least, so every slot that is drawn anywhere
+//! in the patch is in its mesh.
 
 use bevy::{
     camera::visibility::NoAutoAabb,
@@ -106,7 +109,12 @@ pub fn place(
             continue;
         }
 
-        let key = (settings.slots(), 15);
+        // The smallest mesh holding every slot still drawn anywhere in the
+        // patch, with fewer vertices per blade as blades get smaller.
+        let key = (
+            settings.lod_slots(distance),
+            settings.lod_vertices(distance),
+        );
         if key != patch.mesh {
             patch.mesh = key;
             commands

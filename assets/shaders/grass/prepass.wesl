@@ -21,7 +21,10 @@ struct Vertex {
 
 @vertex
 fn vertex(in: Vertex) -> VertexOutput {
-    let v = blade_vertex(in.slot, in.along, in.instance_index, false);
+    var with_previous = false;
+    @if(MOTION_VECTOR_PREPASS)
+    with_previous = true;
+    let v = blade_vertex(in.slot, in.along, in.instance_index, with_previous);
     var out: VertexOutput;
     out.world_position = vec4<f32>(v.position, 1.0);
     out.position = position_world_to_clip(v.position);
@@ -37,10 +40,8 @@ fn vertex(in: Vertex) -> VertexOutput {
     @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS)
     out.world_normal = v.normal;
 
-    @if(MOTION_VECTOR_PREPASS) {
-        let before = blade_vertex(in.slot, in.along, in.instance_index, true);
-        out.previous_world_position = vec4<f32>(before.position, 1.0);
-    }
+    @if(MOTION_VECTOR_PREPASS)
+    out.previous_world_position = vec4<f32>(v.previous_position, 1.0);
 
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = in.instance_index;

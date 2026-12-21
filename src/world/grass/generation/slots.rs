@@ -52,7 +52,6 @@ pub fn place_slot(slot: Vec2, symmetry: u32, offset: Vec2) -> Vec2 {
 
 /// Vertices per blade at each LOD: pairs of vertices across the width at
 /// evenly spaced heights, then a single tip.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the grass LOD"))]
 pub const LOD_VERTICES: [u32; 3] = [15, 7, 3];
 
 /// Builds a patch mesh with `slots` blades of `vertices` vertices each.

@@ -8,7 +8,8 @@
 // `world::grass::generation::recipe` (the Rust side is what the tests run):
 // keep every constant and formula in step with it.
 //
-// 1. `blade_root`: the slot is placed in its patch (per-patch symmetry and
+// 1. `place_blade` then `pull_to_clump` (Rust: `blade_root`): the slot is
+//    placed in its patch (per-patch symmetry and
 //    offset), jittered, then pulled towards its clump (nearest point of a
 //    jittered 0.3 m grid).
 // 2. The caller reads the ground map at the root.
@@ -24,6 +25,9 @@ const JITTER: f32 = 0.6;
 const STALK_SHARE: f32 = 0.05;
 const LEAF_SHARE: f32 = 0.03;
 const COVERAGE_EDGE: f32 = 0.12;
+// Farthest the clump pull moves a root (the nearest clump point is never
+// more than 1.5 cells away).
+const MAX_PULL: f32 = CLUMP_PULL * CLUMP_CELL * 1.5;
 
 const KIND_GRASS: u32 = 0u;
 const KIND_STALK: u32 = 1u;
@@ -71,20 +75,32 @@ fn place_slot(slot: vec2<f32>, symmetry: u32, offset: vec2<f32>) -> vec2<f32> {
     return fract(p + offset);
 }
 
-fn blade_root(
+// A slot placed in its patch and jittered, before the clump pull.
+struct Placed {
+    xz: vec2<f32>,
+    hash: vec3<u32>,
+}
+
+fn place_blade(
     cell_patch: vec2<u32>,
     slot: vec2<f32>,
     index: u32,
     slots: u32,
     origin: vec2<f32>,
     seed: u32,
-) -> Root {
+) -> Placed {
     let ph = pcg3d(vec3<u32>(cell_patch.x, cell_patch.y, seed_word(seed) ^ 0xa5a50001u));
     let placed = place_slot(slot, ph.x & 7u, vec2<f32>(unit(ph.y), unit(ph.z)));
     let hash = pcg3d(vec3<u32>(cell_patch.x, cell_patch.y, index ^ seed_word(seed)));
     let spacing = PATCH_SIZE / sqrt(f32(slots));
     let jitter = (vec2<f32>(unit(hash.x), unit(hash.y)) - 0.5) * JITTER * spacing;
-    let xz = origin + (vec2<f32>(cell_patch) + placed) * PATCH_SIZE + jitter;
+    return Placed(origin + (vec2<f32>(cell_patch) + placed) * PATCH_SIZE + jitter, hash);
+}
+
+// The clump pull (Rust: the second half of `blade_root`).
+fn pull_to_clump(placed: Placed, seed: u32) -> Root {
+    let xz = placed.xz;
+    let hash = placed.hash;
 
     let cell = vec2<i32>(floor(xz / CLUMP_CELL));
     var best_d = 3.0e38;

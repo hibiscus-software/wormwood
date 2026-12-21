@@ -22,11 +22,13 @@
 import bevy_pbr::render::mesh_functions::get_world_from_local;
 import super::bindings::{params, frame, heightfield, ground_map, ground_map_sampler, gusts, gust_sampler};
 import super::super::wind::field::{gust_noise, gust_speed};
-import super::recipe::{blade_root, make_blade, terrain_at, Blade, PATCH_SIZE, KIND_LEAF};
+import super::recipe::{place_blade, pull_to_clump, make_blade, terrain_at, Blade, PATCH_SIZE, KIND_LEAF, MAX_PULL};
+import super::lod::{density_fraction, presence, widen};
 
 struct BladeVertex {
-    // World position of this vertex.
+    // World position of this vertex, now and (when asked for) last frame.
     position: vec3<f32>,
+    previous_position: vec3<f32>,
     // Face normal (one side; the fragment shader turns it towards the
     // viewer), the unit width axis and the unit direction along the blade.
     normal: vec3<f32>,
@@ -84,6 +86,9 @@ fn rest_spine(b: Blade, root: vec3<f32>, facing: vec3<f32>, height: f32) -> Spin
     return Spine(root, control, tip);
 }
 
+// Narrowest blade root, in pixels of the main camera.
+const MIN_PIXELS: f32 = 1.0;
+
 // Speed (m/s) at which a blade of stiffness 1 leans its tip out by its
 // whole height.
 const WIND_FULL_LEAN: f32 = 9.0;
@@ -135,15 +140,34 @@ fn wind_spine(rest: Spine, push: vec2<f32>, height: f32) -> Spine {
 }
 
 // `slot` is the vertex attribute (slot u, slot v, slot index), `along` is
-// (t, side). `previous` evaluates the blade as it was last frame (motion
-// vectors).
-fn blade_vertex(slot: vec3<f32>, along: vec2<f32>, instance_index: u32, previous: bool) -> BladeVertex {
+// (t, side). `with_previous` also places the vertex as it was last frame
+// (motion vectors); only the wind differs, so the recipe runs once.
+fn blade_vertex(slot: vec3<f32>, along: vec2<f32>, instance_index: u32, with_previous: bool) -> BladeVertex {
     let model = get_world_from_local(instance_index);
     let corner = model[3].xz;
     let cell_patch = vec2<u32>(round((corner - params.patch_origin) / PATCH_SIZE));
     let index = u32(slot.z);
+    let rank = (f32(index) + 0.5) / f32(params.slots);
 
-    let root = blade_root(cell_patch, slot.xy, index, params.slots, params.patch_origin, params.seed);
+    let placed = place_blade(cell_patch, slot.xy, index, params.slots, params.patch_origin, params.seed);
+
+    // Most slots of a far patch are thinned out. The clump pull moves a
+    // root by at most MAX_PULL and height only adds distance, so this is a
+    // lower bound on the distance: if the blade is gone even there, skip
+    // the rest of the recipe and collapse it.
+    let nearest = max(length(frame.camera.xz - placed.xz) - MAX_PULL, 0.0);
+    if presence(rank, density_fraction(nearest, params.near, params.far)) <= 0.0 {
+        var gone: BladeVertex;
+        gone.position = vec3<f32>(placed.xz.x, 0.0, placed.xz.y);
+        gone.previous_position = gone.position;
+        gone.normal = vec3<f32>(0.0, 1.0, 0.0);
+        gone.width_axis = vec3<f32>(1.0, 0.0, 0.0);
+        gone.tangent = vec3<f32>(0.0, 1.0, 0.0);
+        gone.terrain_normal = vec3<f32>(0.0, 1.0, 0.0);
+        return gone;
+    }
+
+    let root = pull_to_clump(placed, params.seed);
     let map_uv = (root.xz - params.map_origin) * params.map_inv_size;
     let cell = textureSampleLevel(ground_map, ground_map_sampler, map_uv, 0.0);
     let b = make_blade(root, cell.r, cell.b, cell.a);
@@ -158,23 +182,36 @@ fn blade_vertex(slot: vec3<f32>, along: vec2<f32>, instance_index: u32, previous
     let base = vec3<f32>(root.xz.x, ground.height, root.xz.y);
     let distance = length(frame.camera.xyz - base);
 
-    // Hidden blades (bare ground, out of range) collapse to their root.
-    var size = select(0.0, 1.0, b.presence > 0.0);
-    size *= 1.0 - smoothstep(params.far * 0.9, params.far, distance);
+    // Thinning with distance: a blade is drawn while the share of slots
+    // drawn there exceeds its rank, growing in over a band so nothing pops.
+    // The survivors widen to keep the cover.
+    let fraction = density_fraction(distance, params.near, params.far);
+
+    // Hidden blades (bare ground, thinned out) collapse to their root.
+    let size = select(0.0, 1.0, b.presence > 0.0) * presence(rank, fraction);
 
     let facing = vec3<f32>(cos(b.facing), 0.0, sin(b.facing));
     let width_axis = vec3<f32>(-facing.z, 0.0, facing.x);
     let height = b.height * size;
-    let spine = wind_spine(rest_spine(b, base, facing, height), wind_push(b, root.xz, previous), height);
+    let rest = rest_spine(b, base, facing, height);
+    let spine = wind_spine(rest, wind_push(b, root.xz, false), height);
 
     let t = along.x;
     let side = along.y;
     let tangent = normalize(bezier_tangent(spine, max(t, 0.02)) + vec3<f32>(0.0, 1e-5, 0.0));
-    let width = b.width * size * taper(b.kind, t);
-    let position = bezier(spine, t) + width_axis * (side * 0.5 * width);
+    // Never thinner than about a pixel at the root: sub-pixel blades alias
+    // and crawl as they sway, and TAA cannot settle them.
+    let min_width = MIN_PIXELS * distance * frame.camera.w;
+    let width = max(b.width * widen(fraction), min_width) * size * taper(b.kind, t);
+    let across = width_axis * (side * 0.5 * width);
 
     var out: BladeVertex;
-    out.position = position;
+    out.position = bezier(spine, t) + across;
+    out.previous_position = out.position;
+    if with_previous {
+        let before = wind_spine(rest, wind_push(b, root.xz, true), height);
+        out.previous_position = bezier(before, t) + across;
+    }
     out.normal = normalize(cross(width_axis, tangent));
     out.width_axis = width_axis;
     out.tangent = tangent;

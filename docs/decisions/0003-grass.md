@@ -63,6 +63,28 @@ is stored on the CPU or the GPU.
   chosen so that the slots a coarser mesh drops have already faded to zero.
   No blade appears or vanishes at once.
 
+### Stability and cost (found while building)
+
+- **Minimum width.** Real blades (4 to 8 mm) are under a pixel past a few
+  metres; they aliased and crawled as they swayed, which TAA cannot settle.
+  The root width is never less than one pixel of the main camera (its pixel
+  angle is in the per-frame buffer), as in Ghost of Tsushima.
+- **No normal flip at edge-on.** Turning the face normal towards the viewer
+  jumps when a swaying blade passes edge-on, which showed as dark flicker.
+  Edge-on blades shade with the terrain normal (both sides agree there) and
+  the normal is kept on the viewer's side.
+- **Shadow offset.** Shadow lookups offset along the terrain normal; along
+  the blade's own face a swaying blade shadowed itself on and off.
+- **Specular.** Roughness has a floor that rises with distance, so the
+  cuticle sheen does not sparkle on sub-pixel blades.
+- **Energy.** Bevy takes the diffuse-transmission share out of the front
+  diffuse; the base colour is divided by (1 - transmission) so blades
+  reflect the palette albedo from the front, as a leaf does.
+- **Early out.** Thinned-out slots of a patch are rejected from the slot
+  position before the clump search, ground map and heightfield reads (a
+  lower bound on distance), and the prepass builds the blade once and bends
+  it for both frames. Together they halved the prepass.
+
 ### Why not the alternatives
 
 - **A custom render phase with instance buffers** (Bevy's

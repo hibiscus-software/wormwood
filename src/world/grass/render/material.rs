@@ -47,10 +47,12 @@ pub struct GrassParams {
     pub dampness: f32,
 }
 
-/// Per-frame values, as 16 floats (`GrassFrame` in the shader).
-pub fn frame_data(camera: Vec3, wind: [f32; 12]) -> Vec<f32> {
+/// Per-frame values, as 16 floats (`GrassFrame` in the shader): the main
+/// camera's position and the angle one of its pixels spans (radians), then
+/// the wind.
+pub fn frame_data(camera: Vec3, pixel_angle: f32, wind: [f32; 12]) -> Vec<f32> {
     let mut data = Vec::with_capacity(16);
-    data.extend_from_slice(&[camera.x, camera.y, camera.z, 0.0]);
+    data.extend_from_slice(&[camera.x, camera.y, camera.z, pixel_angle]);
     data.extend_from_slice(&wind);
     data
 }

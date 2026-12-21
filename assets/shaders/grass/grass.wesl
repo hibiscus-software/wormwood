@@ -102,11 +102,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let V = pbr_functions::calculate_view(in.world_position, false);
 
-    // Face normal towards the viewer, then rounded across the blade.
+    // Face normal towards the viewer, then rounded across the blade. Where
+    // a blade turns edge-on the flip would jump, so there the normal goes
+    // over to the sward's (terrain) normal, which both sides share.
     var face = normalize(in.normal);
+    let edge_on = 1.0 - smoothstep(0.0, 0.35, abs(dot(face, V)));
     if dot(face, V) < 0.0 {
         face = -face;
     }
+    let terrain_n = normalize(in.terrain_normal);
     let axis = normalize(in.width_axis);
     let tangent = normalize(in.tangent);
     var N = normalize(face + axis * (side * ROUNDING));
@@ -132,7 +136,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // is a vertical sliver, but light falls on the sward as on a rough
     // surface. Far grass shades fully like the surface it covers.
     let far = smoothstep(8.0, 60.0, distance);
-    N = normalize(mix(N, normalize(in.terrain_normal), mix(SWARD_NORMAL, 1.0, far)));
+    let sward = max(mix(SWARD_NORMAL, 1.0, far), edge_on * 0.85);
+    N = normalize(mix(N, terrain_n, sward));
+    // Keep the normal on the viewer's side, so no sliver turns black.
+    N = normalize(N + V * max(0.0, 0.2 - dot(N, V)));
 
     // Darker towards the root: the base of the sward gets little light.
     let pack = textureSample(blade_pack, blade_sampler, uv);
@@ -142,6 +149,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // matt. Damp makes both glossier.
     var roughness = mix(0.5, 0.75, dead) * mix(0.8, 1.2, pack.r);
     roughness *= mix(1.0, 0.65, params.dampness);
+    // Thin, moving geometry turns sharp highlights into sparkle: no
+    // highlight narrower than the blades can hold, rougher with distance.
+    roughness = max(roughness, mix(0.4, 0.7, far));
     var transmission = mix(0.45, 0.15, dead);
     if in.kind == KIND_STALK {
         transmission *= 0.5;
@@ -161,7 +171,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     pbr.specular_occlusion = occlusion;
     pbr.frag_coord = in.position;
     pbr.world_position = in.world_position;
-    pbr.world_normal = face;
+    // Shadow lookups offset along the terrain normal: offsetting along a
+    // swaying blade's own face makes it shadow itself on and off.
+    pbr.world_normal = terrain_n;
     pbr.N = N;
     pbr.V = V;
     pbr.is_orthographic = false;

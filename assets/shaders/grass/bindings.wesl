@@ -22,9 +22,9 @@ struct GrassParams {
     dampness: f32,
 }
 
-// Rewritten every frame. `camera` is the main camera's position, used for
-// thinning in every pass so the blades that cast shadows are the blades
-// that are drawn.
+// Rewritten every frame. `camera.xyz` is the main camera's position, used
+// for thinning in every pass so the blades that cast shadows are the
+// blades that are drawn; `camera.w` is the angle one of its pixels spans.
 struct GrassFrame {
     camera: vec4<f32>,
     wind: WindField,
