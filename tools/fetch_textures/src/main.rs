@@ -15,6 +15,12 @@
 //! site carries: `Nasa` entries name a NASA public-domain file by direct URL
 //! and store it untouched as `assets/source/<category>/<file name>`.
 //!
+//! A second exception (Cody, stage 08) is cgbookcase.com (CC0), for scans
+//! the two sites lack. Its file server refuses downloads that do not come
+//! from its own pages, so `CgBookcase` entries are downloaded by hand: the
+//! tool names the page and the zip it expects, and unpacks the zip once it
+//! is in place.
+//!
 //! Already-downloaded files are skipped. Downloads stream to a `.part` file
 //! that is renamed into place once complete.
 //!
@@ -59,7 +65,7 @@ struct Entry {
     /// Pin a resolution such as `"8k"`. `None` takes the largest offered.
     #[serde(default)]
     resolution: Option<String>,
-    /// Direct download URL (`Nasa` entries only).
+    /// Direct download URL (`Nasa`), or the asset's page (`CgBookcase`).
     #[serde(default)]
     url: Option<String>,
     /// Poly Haven map keys to take instead of the default PBR set, e.g. for
@@ -75,6 +81,9 @@ enum Source {
     /// NASA file at a direct URL, stored as-is: public-domain astronomical
     /// imagery, and public catalogue data (e.g. the BSC5 from HEASARC).
     Nasa,
+    /// cgbookcase.com (CC0). Downloaded by hand from the page in `url`; the
+    /// tool only unpacks `<id>_<resolution>.zip`.
+    CgBookcase,
 }
 
 /// One file to download.
@@ -113,12 +122,19 @@ fn run(list_only: bool) -> Result<(), String> {
         let dir = match entry.source {
             // A single file: no per-asset folder.
             Source::Nasa => category_dir,
-            Source::PolyHaven | Source::AmbientCg => category_dir.join(&entry.id),
+            Source::PolyHaven | Source::AmbientCg | Source::CgBookcase => {
+                category_dir.join(&entry.id)
+            }
         };
+        if matches!(entry.source, Source::CgBookcase) {
+            unpack_manual(entry, &dir, list_only)?;
+            continue;
+        }
         let (resolution, downloads) = match entry.source {
             Source::PolyHaven => polyhaven_downloads(entry)?,
             Source::AmbientCg => ambientcg_downloads(entry)?,
             Source::Nasa => nasa_downloads(entry)?,
+            Source::CgBookcase => unreachable!("handled above"),
         };
         println!(
             "{} [{}] {} -> {}",
@@ -146,7 +162,51 @@ fn source_name(source: Source) -> &'static str {
         Source::PolyHaven => "Poly Haven",
         Source::AmbientCg => "ambientCG",
         Source::Nasa => "NASA",
+        Source::CgBookcase => "cgbookcase",
     }
+}
+
+/// Zip name a `CgBookcase` entry is downloaded as, e.g. `BirchBark01_6K.zip`.
+fn manual_zip_name(entry: &Entry) -> Result<String, String> {
+    let resolution = entry
+        .resolution
+        .as_deref()
+        .ok_or_else(|| format!("{}: CgBookcase entries need a `resolution`", entry.id))?;
+    Ok(format!("{}_{}.zip", entry.id, resolution.to_uppercase()))
+}
+
+/// Unpacks a hand-downloaded zip, or says where to get it. A missing zip is
+/// not an error: the rest of the set still fetches.
+fn unpack_manual(entry: &Entry, dir: &Path, list_only: bool) -> Result<(), String> {
+    let page = entry
+        .url
+        .as_deref()
+        .ok_or_else(|| format!("{}: CgBookcase entries need a `url`", entry.id))?;
+    let zip_name = manual_zip_name(entry)?;
+    let target = dir.join(&zip_name);
+    let marker = dir.join(format!(".{zip_name}.extracted"));
+    println!(
+        "{} [{}] {} -> {}",
+        entry.id,
+        source_name(entry.source),
+        entry.resolution.as_deref().unwrap_or("?"),
+        dir.display()
+    );
+    if marker.exists() {
+        println!("    already extracted, skipping");
+    } else if !target.exists() {
+        println!("    manual download: get {zip_name} from {page}");
+        println!("    and put it in {}", dir.display());
+    } else if !list_only {
+        let file = fs::File::open(&target).map_err(|e| e.to_string())?;
+        let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+        archive
+            .extract(dir)
+            .map_err(|e| format!("extract {}: {e}", target.display()))?;
+        fs::write(&marker, b"").map_err(|e| e.to_string())?;
+        println!("    extracted {zip_name}");
+    }
+    Ok(())
 }
 
 fn get_json(url: &str) -> Result<serde_json::Value, String> {
@@ -448,6 +508,11 @@ mod tests {
                 let url = entry.url.as_deref().expect("Nasa entries have a url");
                 assert!(url.starts_with("https://"));
                 assert!(file_name_from_url(url).is_some());
+            }
+            if matches!(entry.source, Source::CgBookcase) {
+                let url = entry.url.as_deref().expect("CgBookcase entries have a url");
+                assert!(url.starts_with("https://www.cgbookcase.com/textures/"));
+                assert!(manual_zip_name(entry).unwrap().ends_with(".zip"));
             }
         }
     }

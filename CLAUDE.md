@@ -60,6 +60,11 @@ stage and take precedence over any tool default.
   `assets/ui/textures/` (made by `tools/ui/gen_ui_textures.py`, MIT) are
   committed through LFS; credits in `assets/ui/CREDITS.md`. See
   `docs/decisions/0007-ui-pack.md`.
+- Exception (Cody, stage 08): for vegetation surfaces neither site has, other
+  genuinely CC0 scans are allowed (first use: cgbookcase.com birch bark), and
+  CC0 scans may be recoloured, re-outlined or remodelled by our own tools.
+  Each such source is recorded in `docs/decisions/0017-vegetation.md`; sites
+  with "CC0 with restrictions" terms do not qualify.
 - `tools/fetch_textures` downloads the assets listed in
   `assets/textures/manifest.ron` by ID so the set is reproducible. Cody runs
   it; do not download assets unprompted.

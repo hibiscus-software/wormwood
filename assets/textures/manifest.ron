@@ -10,6 +10,10 @@
 // `assets/source/<category>/<file name>`.
 // `tools/compress_textures` turns them into the shipped KTX2 tiers.
 //
+// Second exception (Cody, stage 08): `CgBookcase` entries are CC0 scans from
+// cgbookcase.com, for surfaces neither site has. Downloaded by hand from the
+// page in `url` as `<id>_<resolution>.zip` into `assets/source/<category>/<id>/`.
+//
 // Example entry:
 //   (source: PolyHaven, id: "aerial_grass_rock", category: "terrain"),
 // Poly Haven entries take Diffuse, nor_gl, Rough, AO and Displacement unless
@@ -31,6 +35,49 @@
             id: "grass_medium_01",
             category: "grass",
             maps: Some(["Diffuse", "dry_diff", "nor_gl", "Rough", "AO", "Alpha"]),
+        ),
+        // Stage 08 vegetation (`tools/gen_trees`, `world::vegetation`). Bark
+        // per species; see `docs/decisions/0017-vegetation.md` for the picks.
+        // Scots pine, lower trunk: red-brown plates, dark fissures.
+        (source: PolyHaven, id: "pine_bark", category: "vegetation"),
+        // Pedunculate oak.
+        (source: AmbientCg, id: "Bark012", category: "vegetation"),
+        // Black alder (stand-in: dark, plated, mossy). 8K x 16K.
+        (source: PolyHaven, id: "jolcham_oak_bark_01", category: "vegetation"),
+        // Aspen: smooth grey-green upper trunk, furrowed old base.
+        (source: AmbientCg, id: "Bark005", category: "vegetation"),
+        (source: PolyHaven, id: "tree_bark_03", category: "vegetation"),
+        // Willow.
+        (source: PolyHaven, id: "bark_willow_02", category: "vegetation"),
+        // Silver birch: white bark scan, the only one found under CC0. 6K is
+        // the largest offered. Hand download (see the tool's header).
+        (
+            source: CgBookcase,
+            id: "BirchBark01",
+            category: "vegetation",
+            resolution: Some("6K"),
+            url: Some("https://www.cgbookcase.com/textures/birch-bark-01"),
+        ),
+        // Leaf scans (atlases with opacity). The generator cuts each species'
+        // true outline from these surfaces and recolours them.
+        // Oak, green and brown (16K).
+        (source: AmbientCg, id: "LeafSet016", category: "vegetation"),
+        (source: AmbientCg, id: "LeafSet012", category: "vegetation"),
+        // Serrate, pinnately veined: birch surface, green and yellow.
+        (source: AmbientCg, id: "LeafSet014", category: "vegetation"),
+        (source: AmbientCg, id: "LeafSet007", category: "vegetation"),
+        // Round, finely toothed: aspen surface.
+        (source: AmbientCg, id: "LeafSet009", category: "vegetation"),
+        // Round, serrate, dull green: alder and hazel surface.
+        (source: AmbientCg, id: "LeafSet024", category: "vegetation"),
+        // Lanceolate with a scattering map: willow surface.
+        (source: AmbientCg, id: "LeafSet022", category: "vegetation"),
+        // Scots pine needles: the twig atlas of the Pine Tree 01 model.
+        (
+            source: PolyHaven,
+            id: "pine_tree_01",
+            category: "vegetation",
+            maps: Some(["twig_diff", "twig_nor_gl", "twig_rough", "twig_ao", "twig_alpha", "twig_mask"]),
         ),
         // NASA SVS CGI Moon Kit (SVS 4720), LROC WAC colour mosaic.
         // 27360 x 13680, 16-bit sRGB RGB TIFF (LZW), 2.6 GB. Largest offered.

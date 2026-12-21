@@ -3,7 +3,9 @@
 Every texture shipped in this repository is listed here. Sources are limited
 to CC0 assets from [Poly Haven](https://polyhaven.com) and
 [ambientCG](https://ambientcg.com); the only exception is astronomical imagery
-(moon, star map) from NASA, which is public domain and marked as such.
+(moon, star map) from NASA, which is public domain and marked as such, and
+one CC0 scan from [cgbookcase](https://www.cgbookcase.com) (birch bark, which
+neither site has; allowed by Cody for stage 08).
 
 Untouched downloads live in `assets/source/`, are fetched with
 `tools/fetch_textures` from `assets/textures/manifest.ron`. Neither they nor
@@ -16,6 +18,21 @@ the tools (see `docs/decisions/0006-textures-local.md`).
 | Brown Mud 02 (`brown_mud_02`), Poly Haven, by Rob Tuytel; 1.30 m scan. Damp soil, thin cover and bare ground | https://polyhaven.com/a/brown_mud_02 | CC0 | 8k (8192 × 8192) PNG: Diffuse, nor_gl, Rough, AO, Displacement (largest offered) |
 | Brown Mud 03 (`brown_mud_03`), Poly Haven, by Rob Tuytel; 1.30 m scan. Wet mud in hollows | https://polyhaven.com/a/brown_mud_03 | CC0 | 8k (8192 × 8192) PNG: Diffuse, nor_gl, Rough, AO, Displacement (largest offered) |
 | Grass Medium 01 (`grass_medium_01`), Poly Haven, photography Rob Tuytel, modelling Rico Cilliers. Texture atlas only (no geometry): grass blade surface | https://polyhaven.com/a/grass_medium_01 | CC0 | 8k (8192 × 8192) PNG: Diffuse, dry_diff, nor_gl, Rough, AO, Alpha (largest offered) |
+| Pine Bark (`pine_bark`), Poly Haven; 2.0 m scan. Scots pine lower trunk | https://polyhaven.com/a/pine_bark | CC0 | 8k PNG: Diffuse, nor_gl, Rough, AO, Displacement (largest offered) |
+| Jolcham Oak Bark 01 (`jolcham_oak_bark_01`), Poly Haven. Black alder trunk (stand-in) | https://polyhaven.com/a/jolcham_oak_bark_01 | CC0 | 8k (8192 × 16384) PNG: Diffuse, nor_gl, Rough, AO, Displacement (largest offered) |
+| Tree Bark 03 (`tree_bark_03`), Poly Haven; 1.0 m scan. Old aspen base | https://polyhaven.com/a/tree_bark_03 | CC0 | 8k PNG: Diffuse, nor_gl, Rough, AO, Displacement (largest offered) |
+| Bark Willow 02 (`bark_willow_02`), Poly Haven; 2.15 m scan. Willow trunk | https://polyhaven.com/a/bark_willow_02 | CC0 | 8k PNG: Diffuse, nor_gl, Rough, AO, Displacement (largest offered) |
+| Pine Tree 01 (`pine_tree_01`), Poly Haven. Twig texture atlas only (no geometry): Scots pine needles | https://polyhaven.com/a/pine_tree_01 | CC0 | 8k PNG: twig_diff, twig_nor_gl, twig_rough, twig_ao, twig_alpha, twig_mask (largest offered) |
+| Bark 012 (`Bark012`), ambientCG. Pedunculate oak trunk | https://ambientcg.com/a/Bark012 | CC0 | 8K-PNG (largest offered) |
+| Bark 005 (`Bark005`), ambientCG. Aspen upper trunk | https://ambientcg.com/a/Bark005 | CC0 | 8K-PNG (largest offered) |
+| Leaf Set 016 (`LeafSet016`), ambientCG. Oak leaves, green | https://ambientcg.com/a/LeafSet016 | CC0 | 8K-PNG (largest offered) |
+| Leaf Set 012 (`LeafSet012`), ambientCG. Oak leaves, brown | https://ambientcg.com/a/LeafSet012 | CC0 | 16K-PNG (largest offered) |
+| Leaf Set 014 (`LeafSet014`), ambientCG. Leaf surface for birch, green; re-outlined by `gen_trees` | https://ambientcg.com/a/LeafSet014 | CC0 | 8K-PNG (largest offered) |
+| Leaf Set 007 (`LeafSet007`), ambientCG. Leaf surface for birch, yellow; re-outlined | https://ambientcg.com/a/LeafSet007 | CC0 | 8K-PNG (largest offered) |
+| Leaf Set 009 (`LeafSet009`), ambientCG. Leaf surface for aspen; re-outlined | https://ambientcg.com/a/LeafSet009 | CC0 | 8K-PNG (largest offered) |
+| Leaf Set 024 (`LeafSet024`), ambientCG. Leaf surface for alder and hazel; re-outlined | https://ambientcg.com/a/LeafSet024 | CC0 | 8K-PNG (largest offered) |
+| Leaf Set 022 (`LeafSet022`), ambientCG. Leaf surface for willow; re-outlined | https://ambientcg.com/a/LeafSet022 | CC0 | 8K-PNG (largest offered) |
+| Birch Bark 01 (`BirchBark01`), cgbookcase; scanned. Silver birch trunk. Downloaded by hand | https://www.cgbookcase.com/textures/birch-bark-01 | CC0 | 6K (largest offered): Base Color, Normal, Roughness, Height, AO |
 | CGI Moon Kit: LROC colour mosaic (`lroc_color_16bit_srgb.tif`), NASA SVS 4720 | https://svs.gsfc.nasa.gov/4720 (file: https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/lroc_color_16bit_srgb.tif) | Public domain (NASA) | 27360 × 13680, 16-bit sRGB TIFF (largest offered) |
 | CGI Moon Kit: LOLA displacement map (`ldem_64.tif`), NASA SVS 4720 | https://svs.gsfc.nasa.gov/4720 (file: https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/ldem_64.tif) | Public domain (NASA) | 23040 × 11520 (64 px/deg), float32 km TIFF (largest offered) |
 | Deep Star Maps 2020: Milky Way without Hipparcos/Tycho stars (`milkyway_2020_64k.exr`), NASA SVS 4851 | https://svs.gsfc.nasa.gov/4851 (file: https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004800/a004851/milkyway_2020_64k.exr) | Public domain (NASA) | 65536 × 32768, half-float EXR (largest offered), 3,951,844,673 bytes |

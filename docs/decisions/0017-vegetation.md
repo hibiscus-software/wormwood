@@ -3,8 +3,9 @@
 Stage 08, step 1. Handoff 08 names this file `0008-vegetation.md`; 0008 was
 already taken by the settings menu, so it takes the next free number.
 
-Status: **plan, waiting for Cody.** Nothing has been downloaded. The open
-questions are at the end.
+Status: **decided** (see "Cody's answers" at the end). The picks are in
+`assets/textures/manifest.ron`; nothing is downloaded until Cody runs
+`fetch_textures`.
 
 ## How the inventory was made
 
@@ -140,7 +141,46 @@ Rough download size for the picks above: about 4.5 GB for the eight
 ambientCG sets at their largest PNG size. The six Poly Haven bark sets and
 the props were not sized.
 
-## Open questions for Cody
+## Cody's answers (2026-12-21)
+
+"If there's any CC0 scans or anything else we can use and recolor or
+retexture or remodel ourselves that would be great, otherwise generate our
+own but use any high res photorealistic CC0 open source or whatever you can
+find." Read as:
+
+- CC0 stays the rule. Sources beyond the two sites are allowed where they
+  have a gap (recorded as an exception in `CLAUDE.md`).
+- Scans may be recoloured, re-outlined and remodelled by our tools.
+- Everything without a scan is generated (`tools/gen_trees`), the pine
+  included, textured from the scans.
+
+What a wider search found:
+
+- **Birch bark: cgbookcase "Birch Bark 01"**, scanned, CC0, 6K (the largest
+  offered), released 2026-10-23. Taken. Its file server refuses requests
+  that do not come from its own pages, so it is a hand download and
+  `fetch_textures` only unpacks it.
+- Rejected: ShareTextures ("Custom CC0 ... with specific restrictions", no
+  automated downloads, 4K), TextureCan birch bark (procedural, 4K), FreePBR
+  (2K, own licence), AI-generated texture sites, Sketchfab and CGTrader
+  scans (CC BY, CC BY-NC or royalty-free, not CC0).
+- No CC0 leaf scans of birch, aspen, alder, hazel or willow turned up, and
+  no CC0 tree model of any of the five broadleaf species.
+
+So the leaf plan is **re-outlining**: `gen_trees` builds each species' leaf
+outline itself (birch: triangular-ovate, doubly serrate, 4 to 6 cm; aspen:
+round with blunt teeth on a long flat stalk; alder: obovate with a notched
+tip; hazel: round, doubly serrate, pointed; white willow: narrow
+lanceolate, 7 to 10 cm) and fills it with the vein and surface detail of
+the nearest scan, warped to the outline, with colour set per species and
+season. Oak uses its scans as they are.
+
+Download total for the stage 08 picks, from `fetch_textures --list`: about
+9.7 GiB (Poly Haven bark 4.7, ambientCG 4.5, pine twig atlas 0.25, birch
+0.07). Props (stumps, logs, roots, nettle) are left for the placement step;
+they need model files, which the fetch tool does not take yet.
+
+## Questions as asked
 
 1. **Birch bark.** No CC0 scan of white birch bark exists on either site,
    and birch is the signature tree of the region. Options: (a) Cody
