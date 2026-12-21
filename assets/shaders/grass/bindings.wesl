@@ -25,9 +25,13 @@ struct GrassParams {
 // Rewritten every frame. `camera.xyz` is the main camera's position, used
 // for thinning in every pass so the blades that cast shadows are the
 // blades that are drawn; `camera.w` is the angle one of its pixels spans.
+// `body` is the player's feet (xyz) and push radius (w), now and last
+// frame; a radius of zero pushes nothing.
 struct GrassFrame {
     camera: vec4<f32>,
     wind: WindField,
+    body: vec4<f32>,
+    previous_body: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> params: GrassParams;

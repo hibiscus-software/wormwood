@@ -53,11 +53,21 @@ pub struct GrassParams {
 /// Per-frame values, as 16 floats (`GrassFrame` in the shader): the main
 /// camera's position and the angle one of its pixels spans (radians), then
 /// the wind.
-pub fn frame_data(camera: Vec3, pixel_angle: f32, wind: [f32; 12]) -> Vec<f32> {
-    let mut data = Vec::with_capacity(16);
+pub fn frame_data(camera: Vec3, pixel_angle: f32, wind: [f32; 12], body: BodyPush) -> Vec<f32> {
+    let mut data = Vec::with_capacity(24);
     data.extend_from_slice(&[camera.x, camera.y, camera.z, pixel_angle]);
     data.extend_from_slice(&wind);
+    data.extend_from_slice(&body.now.to_array());
+    data.extend_from_slice(&body.previous.to_array());
     data
+}
+
+/// The player's feet (xyz) and push radius (w), now and last frame. A
+/// radius of zero pushes nothing.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BodyPush {
+    pub now: Vec4,
+    pub previous: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]

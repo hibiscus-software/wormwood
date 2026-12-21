@@ -19,13 +19,14 @@ use bevy::{
 use super::generation::{GRASS_SEED, GrassField, PatchMeshes};
 use super::settings::GrassSettings;
 use crate::core::GraphicsQuality;
+use crate::player::{PLAYER_HEIGHT, Player};
 use crate::render::MainCamera;
 use crate::world::terrain::{
     Heightmap, TerrainChunk,
     ground::{Dampness, GroundMap, GroundMapImage, GroundMaterial, GroundMaterialHandle},
 };
 use crate::world::wind::{Wind, WindGusts, WindSystems};
-use material::{GrassMaterial, GrassParams, frame_data};
+use material::{BodyPush, GrassMaterial, GrassParams, frame_data};
 use patches::GrassPatch;
 
 /// The one grass material.
@@ -56,6 +57,9 @@ pub(super) fn build(app: &mut App) {
                 .run_if(resource_exists::<stats::GrassReport>),
         );
 }
+
+/// How far from the player's feet blades lean away, metres.
+const PUSH_RADIUS: f32 = 0.55;
 
 /// Range of the grass.
 fn far(settings: &GrassSettings) -> f32 {
@@ -108,7 +112,7 @@ fn create(
 ) {
     let blades = textures::load(*quality, &asset_server, &mut images);
     let frame = buffers.add(ShaderBuffer::new(
-        frame_data(Vec3::ZERO, 0.0, wind.gpu().to_array()),
+        frame_data(Vec3::ZERO, 0.0, wind.gpu().to_array(), BodyPush::default()),
         RenderAssetUsages::RENDER_WORLD,
     ));
     let material = materials.add(GrassMaterial {
@@ -164,6 +168,8 @@ fn follow_settings(
 fn update(
     mut commands: Commands,
     camera: Query<(&GlobalTransform, &Camera, &Projection), With<MainCamera>>,
+    player: Query<&GlobalTransform, With<Player>>,
+    mut last_body: Local<Vec4>,
     wind: Res<Wind>,
     settings: Res<GrassSettings>,
     frame: Res<GrassFrameBuffer>,
@@ -183,9 +189,18 @@ fn update(
         }
         _ => 0.0,
     };
+    let body = player.single().map_or(Vec4::ZERO, |transform| {
+        let feet = transform.translation() - Vec3::Y * (PLAYER_HEIGHT * 0.5);
+        feet.extend(PUSH_RADIUS)
+    });
+    let push = BodyPush {
+        now: body,
+        previous: if last_body.w > 0.0 { *last_body } else { body },
+    };
+    *last_body = body;
     if let Some(mut buffer) = buffers.get_mut(&frame.0) {
         *buffer = ShaderBuffer::new(
-            frame_data(position, pixel_angle, wind.gpu().to_array()),
+            frame_data(position, pixel_angle, wind.gpu().to_array(), push),
             RenderAssetUsages::RENDER_WORLD,
         );
     }

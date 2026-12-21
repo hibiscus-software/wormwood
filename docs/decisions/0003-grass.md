@@ -210,6 +210,16 @@ without stretching and the root never swims. The prepass evaluates the
 same blade at the previous frame's wind time and offset for TAA motion
 vectors.
 
+## Player push
+
+- Blades within 0.55 m of the player's feet lean away from them (full lean
+  inside a third of that). The push is added to the wind push before the
+  blade is bent, so it keeps the blade length like the wind does.
+- The feet go into the per-frame buffer with last frame's position too, so
+  motion vectors (TAA) stay right while walking. The push fades out once the
+  feet are more than about half a metre off the ground, so jumping lets the
+  grass stand back up; the fly camera does not push anything.
+
 ## Textures
 
 Cody approved running `fetch_textures` and `compress_textures` for this

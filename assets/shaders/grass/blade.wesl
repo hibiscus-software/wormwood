@@ -124,6 +124,20 @@ fn wind_push(b: Blade, xz: vec2<f32>, previous: bool) -> vec2<f32> {
     return wind.direction * (push + swing) + across * sway;
 }
 
+// Horizontal tip displacement away from the player's feet, as a share of
+// the blade's height: full inside a third of the radius, none outside it,
+// and none once the feet are well off the ground (jumping, flying).
+fn body_push(xz: vec2<f32>, ground_height: f32, body: vec4<f32>) -> vec2<f32> {
+    if body.w <= 0.0 {
+        return vec2<f32>(0.0);
+    }
+    let away = xz - body.xz;
+    let reach = length(away);
+    let near = 1.0 - smoothstep(body.w * 0.3, body.w, reach);
+    let low = 1.0 - smoothstep(0.15, 0.6, abs(body.y - ground_height));
+    return away / max(reach, 1e-3) * (0.9 * near * low);
+}
+
 // Moves `point` horizontally by `push` (metres) and puts it back at its
 // distance from the root, above the root.
 fn bend_point(root: vec3<f32>, point: vec3<f32>, push: vec2<f32>) -> vec3<f32> {
@@ -194,7 +208,8 @@ fn blade_vertex(slot: vec3<f32>, along: vec2<f32>, instance_index: u32, with_pre
     let width_axis = vec3<f32>(-facing.z, 0.0, facing.x);
     let height = b.height * size;
     let rest = rest_spine(b, base, facing, height);
-    let spine = wind_spine(rest, wind_push(b, root.xz, false), height);
+    let pushed = body_push(root.xz, ground.height, frame.body);
+    let spine = wind_spine(rest, wind_push(b, root.xz, false) + pushed, height);
 
     let t = along.x;
     let side = along.y;
@@ -209,7 +224,8 @@ fn blade_vertex(slot: vec3<f32>, along: vec2<f32>, instance_index: u32, with_pre
     out.position = bezier(spine, t) + across;
     out.previous_position = out.position;
     if with_previous {
-        let before = wind_spine(rest, wind_push(b, root.xz, true), height);
+        let pushed_before = body_push(root.xz, ground.height, frame.previous_body);
+        let before = wind_spine(rest, wind_push(b, root.xz, true) + pushed_before, height);
         out.previous_position = bezier(before, t) + across;
     }
     out.normal = normalize(cross(width_axis, tangent));
