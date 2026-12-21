@@ -4,8 +4,9 @@
  * root directory of this project.
  */
 
-//! Palette, metrics and asset handles. Keep in sync with `docs/ui/UI_STYLE.md`
-//! and `tools/ui/preview_menus.py`.
+//! Palette, metrics and asset handles. Keep in sync with `docs/ui/UI_STYLE.md`,
+//! `docs/ui/HUD_STYLE.md`, `tools/ui/preview_menus.py` and
+//! `tools/ui/preview_hud.py`.
 
 use bevy::prelude::*;
 
@@ -46,6 +47,15 @@ pub mod metric {
     pub const TEXT_ACTION: f32 = 13.0;
     pub const TEXT_HINT: f32 = 11.0;
     pub const TEXT_KEYCAP: f32 = 10.0;
+    /// Gap between a HUD element and the screen edge.
+    pub const HUD_MARGIN: f32 = 16.0;
+    /// Fill opacity for HUD panels: a tint, not a backing.
+    pub const HUD_FILL_ALPHA: f32 = 0.20;
+    /// Opacity of HUD hairlines (`STEEL`).
+    pub const HUD_LINE_ALPHA: f32 = 0.6;
+    /// Opacity and offset of the drop shadow under HUD text and ticks (`VOID`).
+    pub const HUD_SHADOW_ALPHA: f32 = 0.75;
+    pub const HUD_SHADOW_OFFSET: f32 = 1.0;
 }
 
 #[derive(Resource)]
@@ -57,6 +67,13 @@ pub struct UiAssets {
     pub chevron_right: Handle<Image>,
     pub vignette: Handle<Image>,
     pub grain: Handle<Image>,
+    pub caret_down: Handle<Image>,
+    pub weather_clear: Handle<Image>,
+    pub weather_overcast: Handle<Image>,
+    pub weather_fog: Handle<Image>,
+    pub weather_rain: Handle<Image>,
+    pub weather_storm: Handle<Image>,
+    pub weather_snow: Handle<Image>,
 }
 
 impl FromWorld for UiAssets {
@@ -70,6 +87,13 @@ impl FromWorld for UiAssets {
             chevron_right: assets.load("ui/textures/decals/chevron_right.png"),
             vignette: assets.load("ui/textures/overlays/vignette.png"),
             grain: assets.load("ui/textures/overlays/grain.png"),
+            caret_down: assets.load("ui/textures/decals/caret_down.png"),
+            weather_clear: assets.load("ui/textures/icons/weather_clear.png"),
+            weather_overcast: assets.load("ui/textures/icons/weather_overcast.png"),
+            weather_fog: assets.load("ui/textures/icons/weather_fog.png"),
+            weather_rain: assets.load("ui/textures/icons/weather_rain.png"),
+            weather_storm: assets.load("ui/textures/icons/weather_storm.png"),
+            weather_snow: assets.load("ui/textures/icons/weather_snow.png"),
         }
     }
 }
@@ -89,5 +113,13 @@ impl UiAssets {
             font_size: FontSize::Px(size),
             ..default()
         }
+    }
+}
+
+/// Drop shadow that keeps HUD text readable over any part of the world.
+pub fn hud_shadow() -> TextShadow {
+    TextShadow {
+        offset: Vec2::splat(metric::HUD_SHADOW_OFFSET),
+        color: color::VOID.with_alpha(metric::HUD_SHADOW_ALPHA),
     }
 }

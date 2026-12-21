@@ -4,8 +4,10 @@
  * root directory of this project.
  */
 
-//! Game UI. Style rules live in `docs/ui/UI_STYLE.md`.
+//! Game UI: menus and the in-game HUD. Style rules live in
+//! `docs/ui/UI_STYLE.md` (menus) and `docs/ui/HUD_STYLE.md` (HUD).
 
+pub mod hud;
 pub mod menus;
 pub mod theme;
 pub mod widgets;
@@ -20,7 +22,7 @@ impl Plugin for GameUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<theme::UiAssets>()
             .add_systems(Update, fit_ui_scale)
-            .add_plugins((widgets::WidgetsPlugin, menus::MenusPlugin));
+            .add_plugins((widgets::WidgetsPlugin, menus::MenusPlugin, hud::HudPlugin));
     }
 }
 
