@@ -31,6 +31,7 @@
 //! low-overcast, fog, rain, showers, thunderstorm) holds that weather
 //! instead of the simulated one. `WORMWOOD_CAPTURE_WIND=<m/s>[,<gustiness>]`
 //! forces the mean wind at 2 m (and its gustiness).
+//! `WORMWOOD_CAPTURE_WEATHER_PANEL=1` opens the weather panel (F4).
 //!
 //! `WORMWOOD_CAPTURE_SIZE=<width>x<height>` renders the game into an
 //! offscreen image of that size and saves that instead of the window, so
@@ -84,6 +85,7 @@ const SIZE_ENV_VAR: &str = "WORMWOOD_CAPTURE_SIZE";
 const WEATHER_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER";
 const PAN_ENV_VAR: &str = "WORMWOOD_CAPTURE_PAN";
 const WIND_ENV_VAR: &str = "WORMWOOD_CAPTURE_WIND";
+const PANEL_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER_PANEL";
 
 /// Which menu a capture opens.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +108,8 @@ struct CaptureRun {
     weather: Option<WeatherPreset>,
     /// Forced mean wind speed and gustiness.
     wind: Option<(f32, Option<f32>)>,
+    /// Open the weather panel.
+    weather_panel: bool,
     /// Azimuth and pitch in degrees.
     view: Option<(f32, f32)>,
     /// Azimuth turn, degrees per real second.
@@ -215,6 +219,7 @@ pub(super) fn build(app: &mut App) {
             time_of_day,
             weather,
             wind,
+            weather_panel: std::env::var_os(PANEL_ENV_VAR).is_some(),
             view,
             pan,
             position,
@@ -309,6 +314,8 @@ fn hold_input(
     mut look: ResMut<PlayerLook>,
 ) {
     *actions = Actions::default();
+    // Opens the weather panel once (frame 0 here, the run counts in Last).
+    actions.toggle_weather_panel = run.weather_panel && run.frame == 1;
     if let Some((azimuth, pitch)) = run.view {
         let azimuth = azimuth + run.pan * time.elapsed_secs();
         // Yaw turns -Z (north) towards -X (west); azimuth turns it east.

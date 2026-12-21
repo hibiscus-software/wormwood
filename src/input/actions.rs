@@ -28,6 +28,15 @@ pub struct KeyBindings {
     pub toggle_free_fly: KeyCode,
     pub toggle_physics_debug: KeyCode,
     pub toggle_overlay: KeyCode,
+    pub toggle_weather_panel: KeyCode,
+    /// Weather panel: select a row, change it, clear its override, clear
+    /// every override.
+    pub panel_up: KeyCode,
+    pub panel_down: KeyCode,
+    pub panel_left: KeyCode,
+    pub panel_right: KeyCode,
+    pub panel_clear: KeyCode,
+    pub panel_clear_all: KeyCode,
     pub time_back: KeyCode,
     pub time_forward: KeyCode,
     pub time_pause: KeyCode,
@@ -54,6 +63,13 @@ impl Default for KeyBindings {
             toggle_free_fly: KeyCode::F1,
             toggle_physics_debug: KeyCode::F2,
             toggle_overlay: KeyCode::F3,
+            toggle_weather_panel: KeyCode::F4,
+            panel_up: KeyCode::ArrowUp,
+            panel_down: KeyCode::ArrowDown,
+            panel_left: KeyCode::ArrowLeft,
+            panel_right: KeyCode::ArrowRight,
+            panel_clear: KeyCode::Delete,
+            panel_clear_all: KeyCode::Backspace,
             time_back: KeyCode::BracketLeft,
             time_forward: KeyCode::BracketRight,
             time_pause: KeyCode::KeyP,
@@ -91,6 +107,12 @@ pub struct Actions {
     pub toggle_free_fly: bool,
     pub toggle_physics_debug: bool,
     pub toggle_overlay: bool,
+    pub toggle_weather_panel: bool,
+    /// Weather panel arrows held: x left (-1) / right (1), y down (-1) /
+    /// up (1). The panel repeats held keys itself.
+    pub panel_axis: IVec2,
+    pub panel_clear: bool,
+    pub panel_clear_all: bool,
     /// -1, 0 or 1 while `[` or `]` is held.
     pub time_scrub: f32,
     pub toggle_time_pause: bool,
@@ -106,13 +128,16 @@ pub struct Actions {
 
 impl KeyBindings {
     /// True if `key` drives one of the fixed actions (free-fly descend,
-    /// debug and time keys), so it cannot be rebound to another.
+    /// debug and time keys), so it cannot be rebound to another. The
+    /// weather panel's keys are left out: they act only while the panel is
+    /// open, and movement may well be bound to the arrows.
     pub fn is_fixed(&self, key: KeyCode) -> bool {
         [
             self.descend,
             self.toggle_free_fly,
             self.toggle_physics_debug,
             self.toggle_overlay,
+            self.toggle_weather_panel,
             self.time_back,
             self.time_forward,
             self.time_pause,
@@ -188,6 +213,13 @@ pub(super) fn collect_actions(
     actions.toggle_free_fly = keys.just_pressed(bindings.toggle_free_fly);
     actions.toggle_physics_debug = keys.just_pressed(bindings.toggle_physics_debug);
     actions.toggle_overlay = keys.just_pressed(bindings.toggle_overlay);
+    actions.toggle_weather_panel = keys.just_pressed(bindings.toggle_weather_panel);
+    actions.panel_axis = IVec2::new(
+        axis(bindings.panel_right, bindings.panel_left) as i32,
+        axis(bindings.panel_up, bindings.panel_down) as i32,
+    );
+    actions.panel_clear = keys.just_pressed(bindings.panel_clear);
+    actions.panel_clear_all = keys.just_pressed(bindings.panel_clear_all);
     actions.time_scrub = axis(bindings.time_forward, bindings.time_back);
     actions.toggle_time_pause = keys.just_pressed(bindings.time_pause);
     actions.time_slower = keys.just_pressed(bindings.time_slower);

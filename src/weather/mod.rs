@@ -11,11 +11,14 @@
 //!   named regimes it blends between.
 //! - [`climate`]: monthly normals from a published station record, read
 //!   for any date, and the season.
-//! - [`simulation`]: moves the state on (regime blends).
+//! - [`simulation`]: moves the state on: seeded regimes weighted by the
+//!   climate, the daily cycle, forced regimes and values.
 //! - [`wind`]: turns the state's wind into the moving wind field
 //!   (`world::wind`) and the wind aloft that carries the clouds.
+//! - [`debug`]: the weather panel (`F4`).
 
 pub mod climate;
+pub mod debug;
 pub mod simulation;
 pub mod state;
 pub mod wind;
@@ -43,5 +46,6 @@ impl Plugin for WeatherPlugin {
         climate::build(app);
         simulation::build(app);
         wind::build(app);
+        debug::build(app);
     }
 }

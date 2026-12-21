@@ -175,7 +175,6 @@ impl Field {
             .expect("field is listed")
     }
 
-    #[expect(dead_code, reason = "the weather debug panel shows values")]
     pub fn get(self, w: &WeatherState) -> f32 {
         match self {
             Self::CloudCover => w.cloud_cover,
