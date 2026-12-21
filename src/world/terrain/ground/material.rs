@@ -28,9 +28,6 @@ pub struct GroundParams {
     pub map_origin: Vec2,
     /// One over the ground map's edge length, 1/m.
     pub map_inv_size: f32,
-    /// Surface dampness, 0 (dry) to 1 (soaked). Darkens porous ground and
-    /// lowers its roughness.
-    pub dampness: f32,
     /// Distance in metres beyond which parallax is off.
     pub parallax_distance: f32,
     /// Grass canopy match: distance where the grass starts to thin, and
@@ -38,6 +35,10 @@ pub struct GroundParams {
     /// grass moves towards the canopy colour in between.
     pub grass_fade_start: f32,
     pub grass_fade_end: f32,
+    /// The water on the surface (`SurfaceWater`): x the soak, 0 (dry) to 1
+    /// (soaked), which darkens porous ground; y the film on top, which
+    /// makes it shine.
+    pub water: Vec4,
 }
 
 /// The ground's textures, per set: albedo (sRGB), normal (BC5, X and Y) and

@@ -22,14 +22,46 @@ use crate::core::TextureQuality;
 /// Seed of the ground map (coverage, wetness, paths, dead share).
 pub const GROUND_SEED: u32 = 0x5e7;
 
-/// How damp the surface is, 0 (dry) to 1 (soaked). Mid-October in Polesia
-/// the ground rarely dries; stage 04 weather drives this.
-#[derive(Resource, Clone, Copy, Debug)]
-pub struct Dampness(pub f32);
+/// The water on the surfaces, written by `weather::wetness`: what the
+/// ground and the grass shade with. Shares, 0 to 1.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceWater {
+    /// Water in the top of the ground, 0 (dry) to 1 (soaked): darkens it.
+    pub soak: f32,
+    /// The film of water on top of things, 0 (none) to 1: makes them
+    /// shine, and weighs the blades down.
+    pub film: f32,
+}
 
-impl Default for Dampness {
+impl Default for SurfaceWater {
+    /// Mid-October in Polesia the ground rarely dries.
     fn default() -> Self {
-        Self(0.35)
+        Self {
+            soak: 0.28,
+            film: 0.0,
+        }
+    }
+}
+
+impl SurfaceWater {
+    /// Steps smaller than this are not worth new material uniforms.
+    const STEP: f32 = 0.002;
+
+    /// Whether `other` looks different.
+    pub fn differs(&self, other: &Self) -> bool {
+        (self.soak - other.soak).abs() > Self::STEP
+            || (self.film - other.film).abs() > Self::STEP
+            || (self.soak == 0.0) != (other.soak == 0.0)
+            || (self.film == 0.0) != (other.film == 0.0)
+    }
+
+    fn gpu(&self) -> Vec4 {
+        Vec4::new(
+            self.soak.clamp(0.0, 1.0),
+            self.film.clamp(0.0, 1.0),
+            0.0,
+            0.0,
+        )
     }
 }
 
@@ -43,13 +75,13 @@ pub struct GroundMapImage(pub Handle<Image>);
 
 pub(super) fn build(app: &mut App) {
     material::build(app);
-    app.init_resource::<Dampness>()
+    app.init_resource::<SurfaceWater>()
         .init_resource::<textures::GroundFallbacks>()
         .add_systems(
             Update,
             (
                 textures::select_textures.run_if(resource_changed::<TextureQuality>),
-                update_params.run_if(resource_changed::<Dampness>),
+                update_params.run_if(resource_changed::<SurfaceWater>),
             )
                 .run_if(resource_exists::<GroundMaterialHandle>),
         );
@@ -85,10 +117,10 @@ pub(super) fn create(
             ),
             map_origin: map.origin(),
             map_inv_size: 1.0 / map.size(),
-            dampness: Dampness::default().0,
             parallax_distance: 15.0,
             grass_fade_start: 1.0e6,
             grass_fade_end: 2.0e6,
+            water: SurfaceWater::default().gpu(),
         },
         ground_map: map_image.clone(),
         turf_albedo: turf.albedo,
@@ -118,11 +150,11 @@ fn fallbacks_set(
 }
 
 fn update_params(
-    dampness: Res<Dampness>,
+    water: Res<SurfaceWater>,
     handle: Res<GroundMaterialHandle>,
     mut materials: ResMut<Assets<GroundMaterial>>,
 ) {
     if let Some(mut material) = materials.get_mut(&handle.0) {
-        material.params.dampness = dampness.0.clamp(0.0, 1.0);
+        material.params.water = water.gpu();
     }
 }

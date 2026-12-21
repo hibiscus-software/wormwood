@@ -19,19 +19,21 @@ struct GrassParams {
     seed: u32,
     near: f32,
     far: f32,
-    dampness: f32,
 }
 
 // Rewritten every frame. `camera.xyz` is the main camera's position, used
 // for thinning in every pass so the blades that cast shadows are the
 // blades that are drawn; `camera.w` is the angle one of its pixels spans.
 // `body` is the player's feet (xyz) and push radius (w), now and last
-// frame; a radius of zero pushes nothing.
+// frame; a radius of zero pushes nothing. `water` is the water on the
+// surfaces (`world::terrain::SurfaceWater`): x the soak of the ground, y
+// the film on the blades, both 0 to 1.
 struct GrassFrame {
     camera: vec4<f32>,
     wind: WindField,
     body: vec4<f32>,
     previous_body: vec4<f32>,
+    water: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> params: GrassParams;

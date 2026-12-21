@@ -23,6 +23,7 @@ use super::{
     climate::ClimateNow,
     precipitation::Rain,
     simulation::{FORCE_BLEND_SECONDS, Field, WeatherControl, WeatherReport, WeatherSimulation},
+    wetness::SurfaceWetness,
     wind::{beaufort, beaufort_name, speed_at_10m, wind_aloft},
 };
 use crate::{
@@ -304,7 +305,8 @@ fn show_panel(
         Res<WeatherControl>,
         Res<ClimateNow>,
     ),
-    (clock, wind, gusts, rain): (Res<WorldClock>, Res<Wind>, Res<GustField>, Res<Rain>),
+    (clock, wind, gusts): (Res<WorldClock>, Res<Wind>, Res<GustField>),
+    (rain, wetness): (Res<Rain>, Res<SurfaceWetness>),
     cursor: Res<PanelCursor>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut texts: Query<&mut Text>,
@@ -359,6 +361,11 @@ fn show_panel(
         rain.density,
         rain.density_fraction() * 100.0,
         rain.streak_length * 100.0
+    );
+    let _ = writeln!(
+        out,
+        "surfaces   film {:.2} mm  soak {:.2} mm",
+        wetness.film, wetness.soak
     );
     let _ = writeln!(out);
     for index in 0..ROWS {

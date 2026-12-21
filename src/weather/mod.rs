@@ -23,6 +23,7 @@ pub mod debug;
 pub mod precipitation;
 pub mod simulation;
 pub mod state;
+pub mod wetness;
 pub mod wind;
 
 use bevy::prelude::*;
@@ -55,6 +56,7 @@ impl Plugin for WeatherPlugin {
         simulation::build(app);
         wind::build(app);
         precipitation::build(app);
+        wetness::build(app);
         debug::build(app);
     }
 }

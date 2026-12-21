@@ -23,7 +23,7 @@ use crate::player::{PLAYER_HEIGHT, Player};
 use crate::render::MainCamera;
 use crate::world::terrain::{
     Heightmap, TerrainChunk,
-    ground::{Dampness, GroundMap, GroundMapImage, GroundMaterial, GroundMaterialHandle},
+    ground::{GroundMap, GroundMapImage, GroundMaterial, GroundMaterialHandle, SurfaceWater},
 };
 use crate::world::wind::{Wind, WindGusts, WindSystems};
 use material::{BodyPush, GrassMaterial, GrassParams, frame_data};
@@ -78,12 +78,7 @@ fn ground_fade(settings: &GrassSettings) -> (f32, f32) {
     (settings.near * 2.0, settings.distance)
 }
 
-fn params(
-    field: &GrassField,
-    map: &GroundMap,
-    settings: &GrassSettings,
-    dampness: f32,
-) -> GrassParams {
+fn params(field: &GrassField, map: &GroundMap, settings: &GrassSettings) -> GrassParams {
     GrassParams {
         patch_origin: field.grid.origin,
         map_origin: map.origin(),
@@ -94,7 +89,6 @@ fn params(
         seed: GRASS_SEED,
         near: settings.near,
         far: far(settings),
-        dampness,
     }
 }
 
@@ -107,7 +101,6 @@ fn create(
     map_image: Res<GroundMapImage>,
     gusts: Res<WindGusts>,
     wind: Res<Wind>,
-    dampness: Res<Dampness>,
     settings: Res<GrassSettings>,
     quality: Res<TextureQuality>,
     asset_server: Res<AssetServer>,
@@ -118,11 +111,17 @@ fn create(
 ) {
     let blades = textures::load(quality.0, &asset_server, &mut images);
     let frame = buffers.add(ShaderBuffer::new(
-        frame_data(Vec3::ZERO, 0.0, wind.gpu().to_array(), BodyPush::default()),
+        frame_data(
+            Vec3::ZERO,
+            0.0,
+            wind.gpu().to_array(),
+            BodyPush::default(),
+            Vec4::ZERO,
+        ),
         RenderAssetUsages::RENDER_WORLD,
     ));
     let material = materials.add(GrassMaterial {
-        params: params(&field, &map, &settings, dampness.0),
+        params: params(&field, &map, &settings),
         frame: frame.clone(),
         heightfield: field.heightfield.clone(),
         ground_map: map_image.0.clone(),
@@ -166,7 +165,6 @@ fn follow_settings(
     settings: Res<GrassSettings>,
     field: Res<GrassField>,
     map: Res<GroundMap>,
-    dampness: Res<Dampness>,
     handle: Res<GrassMaterialHandle>,
     mut materials: ResMut<Assets<GrassMaterial>>,
     mut meshes: ResMut<PatchMeshes>,
@@ -174,7 +172,7 @@ fn follow_settings(
     ground: (Res<GroundMaterialHandle>, ResMut<Assets<GroundMaterial>>),
 ) {
     if let Some(mut material) = materials.get_mut(&handle.0) {
-        material.params = params(&field, &map, &settings, dampness.0);
+        material.params = params(&field, &map, &settings);
     }
     let (ground_handle, mut ground_materials) = ground;
     if let Some(mut ground) = ground_materials.get_mut(&ground_handle.0) {
@@ -193,7 +191,7 @@ fn update(
     camera: Query<(&GlobalTransform, &Camera, &Projection), With<MainCamera>>,
     player: Query<&GlobalTransform, With<Player>>,
     mut last_body: Local<Vec4>,
-    wind: Res<Wind>,
+    (wind, water): (Res<Wind>, Res<SurfaceWater>),
     settings: Res<GrassSettings>,
     frame: Res<GrassFrameBuffer>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
@@ -223,7 +221,13 @@ fn update(
     *last_body = body;
     if let Some(mut buffer) = buffers.get_mut(&frame.0) {
         *buffer = ShaderBuffer::new(
-            frame_data(position, pixel_angle, wind.gpu().to_array(), push),
+            frame_data(
+                position,
+                pixel_angle,
+                wind.gpu().to_array(),
+                push,
+                Vec4::new(water.soak, water.film, 0.0, 0.0),
+            ),
             RenderAssetUsages::RENDER_WORLD,
         );
     }

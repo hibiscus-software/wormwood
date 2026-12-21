@@ -46,19 +46,25 @@ pub struct GrassParams {
     /// Thinning: full density out to `near`, nothing past `far`.
     pub near: f32,
     pub far: f32,
-    /// How wet the ground is (0 dry, 1 soaked); blades get glossier.
-    pub dampness: f32,
 }
 
-/// Per-frame values, as 16 floats (`GrassFrame` in the shader): the main
-/// camera's position and the angle one of its pixels spans (radians), then
-/// the wind.
-pub fn frame_data(camera: Vec3, pixel_angle: f32, wind: [f32; 12], body: BodyPush) -> Vec<f32> {
-    let mut data = Vec::with_capacity(24);
+/// Per-frame values, as floats (`GrassFrame` in the shader): the main
+/// camera's position and the angle one of its pixels spans (radians), the
+/// wind, the player's push and the water on the blades (x the soak, y the
+/// film).
+pub fn frame_data(
+    camera: Vec3,
+    pixel_angle: f32,
+    wind: [f32; 12],
+    body: BodyPush,
+    water: Vec4,
+) -> Vec<f32> {
+    let mut data = Vec::with_capacity(28);
     data.extend_from_slice(&[camera.x, camera.y, camera.z, pixel_angle]);
     data.extend_from_slice(&wind);
     data.extend_from_slice(&body.now.to_array());
     data.extend_from_slice(&body.previous.to_array());
+    data.extend_from_slice(&water.to_array());
     data
 }
 

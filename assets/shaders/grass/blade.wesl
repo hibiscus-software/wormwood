@@ -84,14 +84,22 @@ fn taper(kind: u32, t: f32) -> f32 {
     return 1.0 - t * t;
 }
 
-// The blade's spine at rest.
+// How far a blade of stiffness 1 sags under a full film of water, as a
+// share of the way from its own lean to lying flat.
+const WET_DROOP: f32 = 0.2;
+
+// The blade's spine at rest. Water on the blade weighs it down: it leans
+// further and bends from lower, the limp ones most.
 fn rest_spine(b: Blade, root: vec3<f32>, facing: vec3<f32>, height: f32) -> Spine {
     let up = vec3<f32>(0.0, 1.0, 0.0);
-    let rise = height * sqrt(max(1.0 - b.lean * b.lean, 0.0));
-    let tip = root + facing * (b.lean * height) + up * rise;
+    let droop = min(WET_DROOP * frame.water.y / max(b.stiffness, 0.4), 0.6);
+    let lean = mix(b.lean, MAX_LEAN, droop);
+    let rise = height * sqrt(max(1.0 - lean * lean, 0.0));
+    let tip = root + facing * (lean * height) + up * rise;
     // A high control point bends the blade over near the tip; a low one
     // curves it from the base.
-    let control = root + up * (rise * mix(0.5, 1.05, b.bend)) + facing * (b.lean * height * 0.15);
+    let bend = b.bend * (1.0 - droop);
+    let control = root + up * (rise * mix(0.5, 1.05, bend)) + facing * (lean * height * 0.15);
     return Spine(root, control, tip);
 }
 

@@ -21,7 +21,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::pbr_types;
 import bevy_pbr::render::pbr_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
-import super::bindings::{params, blade_albedo, blade_dry, blade_normal, blade_pack, blade_sampler};
+import super::bindings::{params, frame, blade_albedo, blade_dry, blade_normal, blade_pack, blade_sampler};
 import super::blade::{blade_vertex, BladeVertex};
 import super::canopy::{LIVING_MEAN, DEAD_MEAN};
 import super::recipe::KIND_STALK;
@@ -145,13 +145,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let pack = textureSample(blade_pack, blade_sampler, uv);
     let occlusion = mix(0.5, 1.0, smoothstep(0.0, 0.8, t)) * mix(1.0, pack.g, 0.4);
 
+    // Wet straw darkens (it soaks the water up); living blades shed it.
+    let film = frame.water.y;
+    let soaked = max(film, 0.6 * frame.water.x);
+    albedo *= mix(1.0, mix(0.94, 0.74, dead), soaked);
+
     // Living blades have a waxy cuticle with a soft sheen; dry ones are
-    // matt. Damp makes both glossier.
+    // matt. A film of water makes both shine.
     var roughness = mix(0.5, 0.75, dead) * mix(0.8, 1.2, pack.r);
-    roughness *= mix(1.0, 0.65, params.dampness);
+    roughness *= mix(1.0, 0.65, film);
     // Thin, moving geometry turns sharp highlights into sparkle: no
     // highlight narrower than the blades can hold, rougher with distance.
-    roughness = max(roughness, mix(0.4, 0.7, far));
+    roughness = max(roughness, mix(0.4, 0.7, far) - 0.07 * film);
     var transmission = mix(0.45, 0.15, dead);
     if in.kind == KIND_STALK {
         transmission *= 0.5;

@@ -16,8 +16,10 @@
 //   `parallax_distance`.
 // - A macro variation of brightness and hue over tens of metres breaks up
 //   large areas.
-// - Dampness darkens porous ground and makes it glossier, so it picks up
-//   the sky.
+// - Water (`world::terrain::SurfaceWater`, from `weather::wetness`): the
+//   soak darkens the ground by how porous each set is, most in the
+//   hollows, and the film that stands on soaked ground makes it shine, so
+//   it picks up the sky.
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_bindings::mesh;
@@ -31,10 +33,11 @@ struct GroundParams {
     relief_metres: vec4<f32>,
     map_origin: vec2<f32>,
     map_inv_size: f32,
-    dampness: f32,
     parallax_distance: f32,
     grass_fade_start: f32,
     grass_fade_end: f32,
+    // x: the soak, 0 (dry) to 1 (soaked). y: the film on top, 0 to 1.
+    water: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> ground: GroundParams;
@@ -59,6 +62,11 @@ const HEX_SHARPNESS: f32 = 5.0;
 const HEIGHT_BLEND: f32 = 0.6;
 const HEIGHT_BAND: f32 = 0.3;
 const PARALLAX_MAX_STEPS: f32 = 12.0;
+// Albedo of each set (turf litter, soil, mud) soaked, against dry: water
+// in the pores of a surface keeps light in it. Mud is wet to begin with.
+const SOAKED_ALBEDO: vec3<f32> = vec3<f32>(0.64, 0.55, 0.85);
+// Roughness of ground under a film of water.
+const FILM_ROUGHNESS: f32 = 0.45;
 
 // Integer hash (PCG-style) of a 2D lattice point, to [0, 1)^2.
 fn hash2(p: vec2<f32>) -> vec2<f32> {
@@ -288,10 +296,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         * smoothstep(0.05, 0.6, cell.r);
     albedo = mix(albedo, canopy_albedo(cell), canopy);
 
-    // Damp ground: porous surfaces darken, and water films make them glossy.
-    let wet = clamp(ground.dampness + 0.6 * cell.g, 0.0, 1.0);
-    albedo *= mix(1.0, 0.7, wet * (1.0 - w.z));
-    roughness = mix(roughness, roughness * 0.55, wet * wet);
+    // Wet ground. The hollows hold water when the rest has dried; even
+    // dry weather leaves the ground a little damp.
+    let wet = clamp(mix(0.1, 1.0, ground.water.x) + 0.6 * cell.g, 0.0, 1.0);
+    albedo *= mix(1.0, dot(w, SOAKED_ALBEDO), wet);
+    roughness = mix(roughness, roughness * 0.85, wet * wet);
+    // The film stands on ground that cannot take it in, least on turf,
+    // whose litter holds it between the stalks.
+    let film = ground.water.y * smoothstep(0.35, 0.9, wet) * (1.0 - 0.5 * w.x);
+    roughness = mix(roughness, FILM_ROUGHNESS, 0.2 * film);
 
     // Tangent frame of the world-aligned UVs: U along +X, image up (+Y of the
     // OpenGL normal maps) along -Z.

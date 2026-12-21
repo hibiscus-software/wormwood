@@ -31,7 +31,8 @@
 //! low-overcast, fog, rain, showers, thunderstorm) holds that weather
 //! instead of the simulated one. `WORMWOOD_CAPTURE_WIND=<m/s>[,<gustiness>]`
 //! forces the mean wind at 2 m (and its gustiness).
-//! `WORMWOOD_CAPTURE_RAIN=<mm/h>` forces the precipitation rate.
+//! `WORMWOOD_CAPTURE_RAIN=<mm/h>` forces the precipitation rate and
+//! `WORMWOOD_CAPTURE_WETNESS=<0..1>` how wet the ground is.
 //! `WORMWOOD_CAPTURE_WEATHER_PANEL=1` opens the weather panel (F4).
 //!
 //! `WORMWOOD_CAPTURE_SIZE=<width>x<height>` renders the game into an
@@ -121,6 +122,7 @@ const PAN_ENV_VAR: &str = "WORMWOOD_CAPTURE_PAN";
 const WIND_ENV_VAR: &str = "WORMWOOD_CAPTURE_WIND";
 const PANEL_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER_PANEL";
 const RAIN_ENV_VAR: &str = "WORMWOOD_CAPTURE_RAIN";
+const WETNESS_ENV_VAR: &str = "WORMWOOD_CAPTURE_WETNESS";
 const SHOT_ENV_VAR: &str = "WORMWOOD_CAPTURE_SHOT";
 const EV_ENV_VAR: &str = "WORMWOOD_CAPTURE_EV";
 const QUALITY_ENV_VAR: &str = "WORMWOOD_CAPTURE_QUALITY";
@@ -270,6 +272,8 @@ struct CaptureRun {
     wind: Option<(f32, Option<f32>)>,
     /// Forced precipitation rate, mm/h.
     rain: Option<f32>,
+    /// Forced wetness of the ground, 0 to 1.
+    wetness: Option<f32>,
     /// Open the weather panel.
     weather_panel: bool,
     /// Azimuth and pitch in degrees.
@@ -432,6 +436,7 @@ pub(super) fn build(app: &mut App) {
             weather,
             wind,
             rain: env_number(RAIN_ENV_VAR),
+            wetness: env_number(WETNESS_ENV_VAR),
             weather_panel: std::env::var_os(PANEL_ENV_VAR).is_some(),
             view,
             pan,
@@ -585,6 +590,9 @@ fn run_capture(
         }
         if let Some(rate) = run.rain {
             weather.overrides.set(Field::Precipitation, Some(rate));
+        }
+        if let Some(wetness) = run.wetness {
+            weather.overrides.set(Field::Wetness, Some(wetness));
         }
     }
     let (warmup, measured) = (run.warmup, run.measured);
