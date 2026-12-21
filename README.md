@@ -28,10 +28,32 @@ without them, using procedural stand-ins).
 | F1                | Toggle free-fly camera              |
 | F2                | Toggle physics debug rendering      |
 | F3                | Toggle debug overlay                |
+| F12               | Screenshot to Pictures/Wormwood     |
 | [ / ]             | Scrub time backward / forward       |
 | P                 | Pause or resume the world clock     |
 | - / =             | Halve / double the time scale       |
 | PageDown / PageUp | Previous / next day                 |
+
+### Weather (temporary debug controls)
+
+| Input             | Action                                                   |
+| ----------------- | -------------------------------------------------------- |
+| 1 2 3 4 5         | Force clear, scattered, broken, overcast, low overcast   |
+| 0                 | Hand the weather back to the simulation                  |
+| F4                | Toggle the weather panel                                 |
+| Up / Down         | Panel: pick a row                                        |
+| Left / Right      | Panel: change the row (hold to repeat)                   |
+| Delete            | Panel: hand the row back to the simulation               |
+| Backspace         | Panel: hand every value back to the simulation           |
+| F6                | Bring a storm cell in from upwind                        |
+| F7                | Strike lightning in front of the camera                  |
+
+The panel's first row steps through every regime, including fog, rain,
+showers and thunderstorm. The rows below force single values: rain is
+`precipitation` (mm/h), and there are rows for wind speed and direction,
+gustiness, cloud, fog, temperature, humidity, ground wetness and storm
+energy. A forced value is marked with `*`. A regime blends in over about
+20 seconds.
 
 ## Settings
 

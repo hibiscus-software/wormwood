@@ -7,6 +7,7 @@
 //! Plugin wiring, app states and window setup.
 
 mod asset_root;
+mod screenshot;
 mod states;
 mod window;
 
@@ -55,6 +56,7 @@ impl Plugin for AppPlugin {
             GameUiPlugin,
         ));
         states::build(app);
+        screenshot::build(app);
         window::build(app);
     }
 }

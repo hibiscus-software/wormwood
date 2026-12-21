@@ -29,6 +29,10 @@ pub struct KeyBindings {
     pub toggle_physics_debug: KeyCode,
     pub toggle_overlay: KeyCode,
     pub toggle_weather_panel: KeyCode,
+    /// Saves a picture of the window (`app::screenshot`). Works in the
+    /// menus too, so it is read straight from the keyboard, not through
+    /// [`Actions`].
+    pub screenshot: KeyCode,
     /// Brings a storm cell in from upwind.
     pub summon_storm: KeyCode,
     /// Strikes lightning in front of the camera.
@@ -68,6 +72,7 @@ impl Default for KeyBindings {
             toggle_physics_debug: KeyCode::F2,
             toggle_overlay: KeyCode::F3,
             toggle_weather_panel: KeyCode::F4,
+            screenshot: KeyCode::F12,
             summon_storm: KeyCode::F6,
             strike_lightning: KeyCode::F7,
             panel_up: KeyCode::ArrowUp,
@@ -146,6 +151,7 @@ impl KeyBindings {
             self.toggle_physics_debug,
             self.toggle_overlay,
             self.toggle_weather_panel,
+            self.screenshot,
             self.summon_storm,
             self.strike_lightning,
             self.time_back,
