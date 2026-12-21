@@ -227,6 +227,15 @@ impl Flash {
         self.energy(age - seconds, age) / seconds
     }
 
+    /// The same for the first stroke alone (the one that lights the
+    /// branches of a ground flash).
+    pub fn first_candela_at(&self, age: f32, seconds: f32) -> f32 {
+        let seconds = seconds.max(1e-4);
+        self.strokes.first().map_or(0.0, |stroke| {
+            stroke.energy * stroke.share(age - seconds, age)
+        }) / seconds
+    }
+
     /// All its light, cd·s.
     #[cfg(test)]
     pub fn total_energy(&self) -> f32 {

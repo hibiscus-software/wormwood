@@ -15,8 +15,10 @@
 //! in-cloud ones in the tower or out along the anvil, ground strikes
 //! under the rain.
 //!
-//! [`Lightning`] holds the flashes whose light is still there.
+//! [`Lightning`] holds the flashes whose light is still there; [`bolt`]
+//! draws the channels of those that reach the ground.
 
+pub mod bolt;
 pub mod flash;
 
 use std::collections::HashMap;
@@ -224,6 +226,7 @@ pub(super) fn build(app: &mut App) {
             .after(super::cells::CellSystems)
             .in_set(WeatherSystems::Storm),
     );
+    bolt::build(app);
 }
 
 fn eye(camera: &Query<&GlobalTransform, With<MainCamera>>) -> Vec3 {

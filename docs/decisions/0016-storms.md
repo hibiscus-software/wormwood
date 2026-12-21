@@ -145,3 +145,39 @@ with the same noise as the layer:
 - **Debug.** `F7` strikes 900 m in front of the camera. The weather
   panel shows the flash rate and the latest flash (kind, distance,
   bearing, strokes, lux at the player, time to its thunder).
+
+## Bolts (`weather::storm::lightning::bolt`)
+
+- **Shape** (`channel.rs`). A stepped leader walked from the cloud base
+  to the strike point: steps of 28 to 75 m, each keeping some of the last
+  step's direction, some chance, and a pull towards the strike point that
+  grows as it nears the ground; each step broken into three pieces with a
+  smaller zigzag. That gives a mean turn of about 16° between pieces,
+  which is what photographs of channels show at every scale (Hill 1968).
+  One step in five of the main channel forks: a branch leaves at 17° to
+  57°, wanders more than the channel, sinks, fades to its tip and stops
+  in the air; branches fork again, less often. All from the flash's
+  seed.
+- **Light.** The frame's share of the flash's energy is spread along the
+  main channel as cd per metre. Every return stroke lights the main
+  channel; only the first lights the branches, because later strokes run
+  down the one path that reached the ground. So the flicker of a flash
+  and the brief show of its branches come from the stroke list, not from
+  a curve.
+- **Drawing.** Camera-facing quads, one per piece, in a pass after TAA
+  and before bloom, added to the scene and depth-tested against it. The
+  luminous sheath (0.3 m) is under a pixel at any distance, so a quad is
+  at least 2.2 pixels wide and its luminance is the light per metre over
+  the width drawn: a channel carries the same light at any distance or
+  resolution. The fog's extinction (haze and rain) to the middle of the
+  channel dims it, and its top fades into the cloud base.
+- **Limits.** By day a channel a kilometre off is some tens of times
+  over white. At night it is a million times over, and so is every
+  branch; written as they are, bloom would fill the screen and the
+  branches would be as bright as the channel. The value written is
+  limited to 48 times white on the axis (bloom makes the glare from
+  that), for a branch lower by its relative light to the power 0.6, and
+  branches are drawn narrower. This is the one place the flash is not
+  photometric, and it is on the display side.
+- **Captures.** `WORMWOOD_CAPTURE_LIGHTNING=ground,<metres>[,<age>[,<seed>]]`
+  holds a strike at an instant of its life.

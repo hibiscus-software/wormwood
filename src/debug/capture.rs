@@ -42,6 +42,11 @@
 //! kilometres short of its nearest point to the camera (negative: past
 //! it), `across` kilometres to the right of its track, at a phase of its
 //! life (0 to 1, default 0.5) and an intensity (0 to 1, default 0.9).
+//! `WORMWOOD_CAPTURE_LIGHTNING=<ground|cloud>,<metres>[,<age>[,<seed>]]`
+//! holds one flash that far in front of the camera at `age` seconds after
+//! it began (default: the frame of its first stroke), and stops the cells
+//! from flashing: a ground strike, or a flash inside the cloud above that
+//! place.
 //!
 //! `WORMWOOD_CAPTURE_SIZE=<width>x<height>` renders the game into an
 //! offscreen image of that size and saves that instead of the window, so
@@ -114,7 +119,10 @@ use crate::{
     weather::{
         WeatherPreset, WeatherState,
         simulation::{Field, WeatherControl},
-        storm::StormCells,
+        storm::{
+            Lightning, StormCells,
+            lightning::{Flash, debug_strike},
+        },
         wetness::DriedFor,
     },
     world::grass::render::stats::GrassReport,
@@ -135,6 +143,7 @@ const RAIN_ENV_VAR: &str = "WORMWOOD_CAPTURE_RAIN";
 const WETNESS_ENV_VAR: &str = "WORMWOOD_CAPTURE_WETNESS";
 const DRYING_ENV_VAR: &str = "WORMWOOD_CAPTURE_DRYING";
 const STORM_ENV_VAR: &str = "WORMWOOD_CAPTURE_STORM";
+const LIGHTNING_ENV_VAR: &str = "WORMWOOD_CAPTURE_LIGHTNING";
 const SHOT_ENV_VAR: &str = "WORMWOOD_CAPTURE_SHOT";
 const EV_ENV_VAR: &str = "WORMWOOD_CAPTURE_EV";
 const QUALITY_ENV_VAR: &str = "WORMWOOD_CAPTURE_QUALITY";
@@ -289,6 +298,8 @@ struct CaptureRun {
     /// A storm cell to place: kilometres along and across its track, its
     /// phase and its intensity.
     storm: Option<[f32; 4]>,
+    /// A flash to hold.
+    lightning: Option<HeldFlash>,
     /// Open the weather panel.
     weather_panel: bool,
     /// Azimuth and pitch in degrees.
@@ -459,6 +470,27 @@ pub(super) fn build(app: &mut App) {
             ),
         }
     });
+    let lightning = std::env::var(LIGHTNING_ENV_VAR).ok().map(|flash| {
+        let mut parts = flash.split(',').map(str::trim);
+        let in_cloud = match parts.next() {
+            Some("ground") => false,
+            Some("cloud") => true,
+            _ => panic!("{LIGHTNING_ENV_VAR} must start with ground or cloud, got {flash:?}"),
+        };
+        let mut number = |default: Option<f32>| {
+            parts
+                .next()
+                .map(|part| part.parse::<f32>().ok())
+                .unwrap_or(default)
+                .unwrap_or_else(|| panic!("{LIGHTNING_ENV_VAR}: bad number in {flash:?}"))
+        };
+        HeldFlash {
+            in_cloud,
+            distance: number(None),
+            age: number(Some(1.0 / 60.0)),
+            seed: number(Some(1.0)) as u32,
+        }
+    });
     if let Some(hours) = env_number(DRYING_ENV_VAR) {
         app.insert_resource(DriedFor(hours));
     }
@@ -471,6 +503,7 @@ pub(super) fn build(app: &mut App) {
             rain: env_number(RAIN_ENV_VAR),
             wetness: env_number(WETNESS_ENV_VAR),
             storm,
+            lightning,
             weather_panel: std::env::var_os(PANEL_ENV_VAR).is_some(),
             view,
             pan,
@@ -497,7 +530,10 @@ pub(super) fn build(app: &mut App) {
                 .before(TimeSystems::Advance),
         )
         .add_systems(Last, run_capture)
-        .add_systems(Update, (place_camera, offscreen_target, place_storm));
+        .add_systems(
+            Update,
+            (place_camera, offscreen_target, place_storm, hold_flash),
+        );
 }
 
 /// Moves the camera to the requested free-fly position once the terrain
@@ -566,6 +602,60 @@ fn place_storm(
         );
         info!("capture: storm cell {along} km along, {across} km across, phase {phase}");
     }
+}
+
+/// A flash held for the screenshot.
+#[derive(Clone, Copy, Debug)]
+struct HeldFlash {
+    in_cloud: bool,
+    /// Metres in front of the camera.
+    distance: f32,
+    /// Seconds after it began.
+    age: f32,
+    seed: u32,
+}
+
+/// How high above the cloud base a held in-cloud flash is, metres.
+const HELD_FLASH_HEIGHT: f32 = 2_500.0;
+
+/// Holds the requested flash from the frame after the storm is placed.
+fn hold_flash(
+    run: Res<CaptureRun>,
+    weather: Res<WeatherState>,
+    heightmap: Option<Res<Heightmap>>,
+    camera: Single<&Transform, With<PlayerCamera>>,
+    mut lightning: ResMut<Lightning>,
+) {
+    let Some(held) = run.lightning else {
+        return;
+    };
+    if lightning.held.is_none() {
+        lightning.held = Some(held.age);
+    }
+    if run.frame != STORM_FRAME + 1 {
+        return;
+    }
+    let eye = camera.translation;
+    let mut flash = debug_strike(
+        eye,
+        camera.forward().as_vec3(),
+        held.distance,
+        &weather,
+        heightmap.as_deref(),
+        held.seed,
+    );
+    if held.in_cloud {
+        let source = flash.ground + Vec3::Y * (weather.cloud_base + HELD_FLASH_HEIGHT);
+        flash = Flash::in_cloud(source, flash.ground, 4_000.0, 1.0, held.seed);
+    }
+    info!(
+        "capture: {:?} flash {:.0} m ahead, {} strokes, held at {:.3} s",
+        flash.kind,
+        held.distance,
+        flash.strokes.len(),
+        held.age
+    );
+    lightning.strike(flash, eye);
 }
 
 /// Points the main camera at an offscreen image of the requested size.
