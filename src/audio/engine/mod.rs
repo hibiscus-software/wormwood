@@ -10,11 +10,18 @@
 //! Routing:
 //!
 //! ```text
-//! AmbienceBeds  ─┐                 WeatherBeds  ─┐
-//! AmbienceSpatial┴► AmbienceBus ─┐ WeatherSpatial┴► WeatherBus ─┐
-//!                                │ EffectsSpatial ─► EffectsBus ┤
-//!                                └──────────────► MainBus ◄─────┘
+//! AmbienceBeds  ─┐
+//! AmbienceSpatial┴► AmbienceUnder ─► AmbienceBus ─┐
+//! WeatherBeds   ─┐                                │
+//! WeatherSpatial ┴► WeatherUnder ─┬► WeatherBus ──┼► MainBus
+//! WeatherThunder ─────────────────┘               │
+//! EffectsSpatial ──────────────────► EffectsBus ──┘
 //! ```
+//!
+//! The two "under" nodes hold everything but the thunder down by
+//! [`Ducking`] while a peal is loud: thunder is far louder than rain and
+//! wind, but its recordings already peak at full scale, so the room is
+//! made below it.
 //!
 //! Beds are non-spatial loops (a stereo field around the listener); their
 //! pools give every sample a volume node so it can be faded. Spatial pools
@@ -62,6 +69,30 @@ pub struct WeatherBus;
 #[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
 pub struct EffectsBus;
 
+/// What the ambience, and the weather but for thunder, pass through on
+/// the way to their buses: held down under loud thunder.
+#[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct AmbienceUnder;
+
+#[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct WeatherUnder;
+
+/// Marks the nodes that follow [`Ducking`].
+#[derive(Component, Clone, Copy, Debug)]
+struct Ducked;
+
+/// How far the sounds under the thunder are held down now, dB (0 or
+/// more). Written by whatever is loud (`audio::weather::thunder`).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ducking {
+    pub decibels: f32,
+}
+
+/// Seconds the ducked nodes take to follow a change, and the change (dB)
+/// below which they are left alone.
+const DUCK_SMOOTH_SECONDS: f32 = 0.12;
+const DUCK_STEP: f32 = 0.1;
+
 /// Non-spatial ambience loops.
 #[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
 pub struct AmbienceBeds;
@@ -77,6 +108,10 @@ pub struct WeatherBeds;
 /// Placed weather sounds (wind from upwind, gusts arriving).
 #[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
 pub struct WeatherSpatial;
+
+/// Thunder, placed in the direction of its flash.
+#[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct WeatherThunder;
 
 /// Placed effects (footsteps and the like, later stages).
 #[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
@@ -94,8 +129,9 @@ pub(super) fn build(app: &mut App) {
     app.add_plugins(SeedlingPlugins)
         .insert_resource(SoundBank::load())
         .init_resource::<UsedSounds>()
+        .init_resource::<Ducking>()
         .add_systems(Startup, (spawn_buses, bank::report_missing))
-        .add_systems(Update, (attach_listener, follow_volumes));
+        .add_systems(Update, (attach_listener, follow_volumes, duck));
 }
 
 /// A volume from a raw amplitude factor (1 is unity gain).
@@ -148,27 +184,44 @@ fn spawn_buses(mut commands: Commands, settings: Res<Settings>) {
         .spawn((bus_node(audio.effects), EffectsBus, Bus::Effects))
         .connect(MainBus);
 
+    let under = || VolumeNode {
+        smooth_seconds: DUCK_SMOOTH_SECONDS,
+        ..default()
+    };
+    commands
+        .spawn((under(), AmbienceUnder, Ducked))
+        .connect(AmbienceBus);
+    commands
+        .spawn((under(), WeatherUnder, Ducked))
+        .connect(WeatherBus);
+
     commands
         .spawn((
             SamplerPool(AmbienceBeds),
             sample_effects![VolumeNode::default()],
         ))
-        .connect(AmbienceBus);
+        .connect(AmbienceUnder);
     commands
         .spawn((
             SamplerPool(AmbienceSpatial),
             sample_effects![VolumeNode::default(), spatial_node()],
         ))
-        .connect(AmbienceBus);
+        .connect(AmbienceUnder);
     commands
         .spawn((
             SamplerPool(WeatherBeds),
             sample_effects![VolumeNode::default()],
         ))
-        .connect(WeatherBus);
+        .connect(WeatherUnder);
     commands
         .spawn((
             SamplerPool(WeatherSpatial),
+            sample_effects![VolumeNode::default(), spatial_node()],
+        ))
+        .connect(WeatherUnder);
+    commands
+        .spawn((
+            SamplerPool(WeatherThunder),
             sample_effects![VolumeNode::default(), spatial_node()],
         ))
         .connect(WeatherBus);
@@ -187,6 +240,18 @@ fn attach_listener(
 ) {
     for camera in &cameras {
         commands.entity(camera).insert(SpatialListener3D);
+    }
+}
+
+/// Holds the sounds under the thunder down by [`Ducking`].
+fn duck(ducking: Res<Ducking>, mut nodes: Query<&mut VolumeNode, With<Ducked>>) {
+    let decibels = -ducking.decibels.max(0.0);
+    for mut node in &mut nodes {
+        if (node.volume.decibels() - decibels).abs() >= DUCK_STEP
+            || (decibels == 0.0 && node.volume.decibels() != 0.0)
+        {
+            node.volume = Volume::Decibels(decibels);
+        }
     }
 }
 

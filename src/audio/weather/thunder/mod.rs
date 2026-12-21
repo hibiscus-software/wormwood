@@ -19,6 +19,10 @@
 //! discharge is heard later as a second, more distant rumble, so the
 //! length of the thunder follows the length of the flash.
 //!
+//! While a peal is loud everything else is held down under it
+//! ([`duck`]): the recordings peak at full scale already, so thunder is
+//! made the loudest thing there is from below, without clipping.
+//!
 //! Level and tone follow the distance too ([`level`], [`cutoff`]). The
 //! spatial node only pans and filters here: its own inverse-distance law
 //! from 1 m suits a sound source the size of a bush, not a channel
@@ -31,7 +35,9 @@ use bevy::prelude::*;
 use bevy_seedling::prelude::*;
 
 use crate::{
-    audio::engine::{Sound, SoundBank, Take, UsedSounds, WeatherSpatial, amplitude, spatial_node},
+    audio::engine::{
+        Ducking, Sound, SoundBank, Take, UsedSounds, WeatherThunder, amplitude, spatial_node,
+    },
     render::MainCamera,
     weather::{
         WeatherSystems,
@@ -71,7 +77,10 @@ const SIZZLE_REACH: (f32, f32) = (80.0, 350.0);
 /// The roll starts this long after the crack reaches the listener,
 /// seconds, and is this loud beside it.
 const ROLL_AFTER: f32 = 0.35;
-const ROLL_LEVEL: f32 = 0.8;
+const ROLL_LEVEL: f32 = 0.7;
+/// The boom that goes with the overhead recording of an in-cloud flash,
+/// beside it.
+const CLOUD_BOOM: f32 = 0.7;
 /// A discharge at least this long (m) has a tail: its far end, taken to
 /// be this share of its length farther away, at this level.
 const TAIL_MIN_REACH: f32 = 1_500.0;
@@ -80,12 +89,25 @@ const TAIL_LEVEL: f32 = 0.6;
 /// Thunder is at its full level within [`LEVEL_NEAR`] metres and falls
 /// with distance to the power [`LEVEL_FALL`] beyond. Outdoors it falls
 /// with the distance itself (40 dB from 250 m to 25 km), more than a mix
-/// can hold; this keeps the order and about half the range in decibels,
-/// and the recordings do the rest (a far rumble has no attack).
+/// can hold; this and the gains of the recordings keep the order and
+/// about half the range in decibels, and the recordings do the rest (a
+/// far rumble has no attack).
 const LEVEL_NEAR: f32 = 300.0;
-const LEVEL_FALL: f32 = 0.4;
-/// More return strokes make louder thunder, within these bounds.
-const STROKE_LEVEL: (f32, f32) = (0.8, 1.25);
+const LEVEL_FALL: f32 = 0.3;
+/// Fewer return strokes make quieter thunder, down to this; three or
+/// more are at the full level (which is as loud as the output goes).
+const FEW_STROKES: f32 = 0.7;
+/// The most the other sounds are held down under thunder, dB: under a
+/// strike within [`LEVEL_NEAR`]. Two thirds of it are left at
+/// [`DUCK_MID`] metres and none at [`DUCK_FAR`], where thunder is one
+/// sound among the others.
+const DUCK_DECIBELS: f32 = 12.0;
+const DUCK_MID: f32 = 6_000.0;
+const DUCK_FAR: f32 = 12_000.0;
+/// The hold lets go with this time constant, seconds (a peal's own
+/// decay), and is gone below this many dB.
+const DUCK_RELEASE: f32 = 4.0;
+const DUCK_GONE: f32 = 0.05;
 /// Air absorption: thunder's highs are gone above this many hertz times
 /// metres travelled (6 kHz at a kilometre), down to [`CUTOFF_FLOOR`] Hz.
 const CUTOFF_REACH: f32 = 6.0e6;
@@ -112,6 +134,15 @@ pub fn delay(distance: f32) -> f32 {
 /// Level of thunder from `distance` metres, 1 nearby.
 pub fn level(distance: f32) -> f32 {
     (LEVEL_NEAR / distance.max(LEVEL_NEAR)).powf(LEVEL_FALL)
+}
+
+/// How far the other sounds are held down under thunder from `distance`
+/// metres as it arrives, dB.
+pub fn duck(distance: f32) -> f32 {
+    let left = 1.0
+        - smoothstep(LEVEL_NEAR, DUCK_MID, distance) / 3.0
+        - smoothstep(DUCK_MID, DUCK_FAR, distance) * 2.0 / 3.0;
+    DUCK_DECIBELS * left.max(0.0)
 }
 
 /// Low-pass (Hz) the air between has put on thunder from `distance`.
@@ -169,7 +200,7 @@ fn peal(flash: &Flash, ear: Vec3) -> Vec<Part> {
     let mut rolls = Rolls::new(u64::from(flash.seed) ^ 0x7417_DE12);
     let strokes = (flash.strokes.len() as f32 / 3.0)
         .powf(0.25)
-        .clamp(STROKE_LEVEL.0, STROKE_LEVEL.1);
+        .clamp(FEW_STROKES, 1.0);
     let loudness = level(distance) * strokes;
     let from = flash.nearest(ear);
     let part = |sound, weight: f32| Part {
@@ -205,6 +236,7 @@ fn peal(flash: &Flash, ear: Vec3) -> Vec<Part> {
             // (about as long as the recording is).
             parts[0].from = flash.source - along * (flash.reach * 0.5);
             parts[0].drift = along * (flash.reach / OVERHEAD_SECONDS);
+            parts.push(part(MID, layers[0].1 * CLOUD_BOOM));
         }
     }
     if flash.reach >= TAIL_MIN_REACH {
@@ -275,6 +307,10 @@ struct OnTheWay(Vec<Waiting>);
 struct Peal {
     from: Vec3,
     drift: Vec3,
+    /// Seconds until its sound begins (the take's lead-in), and how far
+    /// it then holds the other sounds down, dB.
+    sounds_in: f32,
+    duck: f32,
 }
 
 pub(super) fn build(app: &mut App) {
@@ -287,7 +323,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Startup, load_takes)
         .add_systems(
             Update,
-            (hear_flashes, start_peals, follow_sources)
+            (hear_flashes, start_peals, follow_sources, hold_down)
                 .chain()
                 .after(WeatherSystems::Storm),
         );
@@ -377,13 +413,18 @@ fn start_peals(
             // A strike so close that the sound is here before the take's
             // silence has played: skip into the take.
             let skip = (-waiting.starts_in).max(0.0) * *speed;
+            let sounds_in = waiting.starts_in.max(0.0) + (take.onset_seconds - skip) / *speed;
             commands.spawn((
                 Peal {
                     from: part.from,
                     drift: part.drift,
+                    sounds_in: sounds_in.max(1e-3),
+                    // The far end of a discharge holds less, by its
+                    // level.
+                    duck: duck(part.distance) * (part.level / level(part.distance)).min(1.0),
                 },
                 Transform::from_translation(placed(part.from, ear)),
-                WeatherSpatial,
+                WeatherThunder,
                 SamplePlayer::new(take.sample.clone())
                     .with_volume(amplitude(part.level * bank.gain(part.sound).amp())),
                 PlaybackSettings {
@@ -417,6 +458,28 @@ fn follow_sources(
         let drift = peal.drift * time.delta_secs();
         peal.from += drift;
         transform.translation = placed(peal.from, ear);
+    }
+}
+
+/// Holds the other sounds down as each peal's sound begins, and lets
+/// them back up as it dies away.
+fn hold_down(time: Res<Time>, mut ducking: ResMut<Ducking>, mut peals: Query<&mut Peal>) {
+    let dt = time.delta_secs();
+    let mut held = ducking.decibels * (-dt / DUCK_RELEASE).exp();
+    if held < DUCK_GONE {
+        held = 0.0;
+    }
+    for mut peal in &mut peals {
+        if peal.sounds_in <= 0.0 {
+            continue;
+        }
+        peal.sounds_in -= dt;
+        if peal.sounds_in <= 0.0 {
+            held = held.max(peal.duck);
+        }
+    }
+    if ducking.decibels != held {
+        ducking.decibels = held;
     }
 }
 
@@ -502,7 +565,13 @@ mod tests {
         }
         assert_eq!(level(100.0), 1.0);
         assert_eq!(cutoff(100.0), CUTOFF_OPEN);
-        assert!(level(12_000.0) < 0.3 && cutoff(12_000.0) < 600.0);
+        assert!(level(12_000.0) < 0.4 && cutoff(12_000.0) < 600.0);
+        for pair in distances.windows(2) {
+            assert!(duck(pair[1]) <= duck(pair[0]));
+        }
+        assert_eq!(duck(100.0), DUCK_DECIBELS);
+        assert!((duck(DUCK_MID) - DUCK_DECIBELS * 2.0 / 3.0).abs() < 1e-4);
+        assert!((0.0..1e-4).contains(&duck(20_000.0)));
     }
 
     #[test]

@@ -58,7 +58,7 @@ pub use shelter::Shelter;
 const RAIN: &str = "weather/rain";
 
 /// The ladder: each sound and the rain rate (mm/h) it stands for.
-const LADDER: [(Sound, f32); 5] = [
+pub(super) const LADDER: [(Sound, f32); 5] = [
     (Sound::new(RAIN, "R01"), 0.3),
     (Sound::new(RAIN, "R02"), 1.5),
     (Sound::new(RAIN, "R03"), 5.0),

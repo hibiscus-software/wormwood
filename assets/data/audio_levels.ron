@@ -47,15 +47,19 @@
         // After the rain: dripping, and drips into puddles (one-shots).
         "R12": -14.0,
         "R13": -20.0,
-        // Thunder (one-shots). The close strike is the loudest thing in
-        // the game; its parts play together, so each sits below full
-        // scale. Distance is applied in code (audio::weather::thunder).
-        "T01": -3.0,
+        // Thunder (one-shots). Distance is applied in code
+        // (audio::weather::thunder), 0 dB within 300 m and -5.5, -8 and
+        // -10 dB at 2.5, 7 and 14 km, so these place each recording where
+        // it is heard: the close strike's parts play together and share
+        // full scale; the mid boom is near full scale at 2.5 km; the far
+        // rumbles sit 6 and 12 dB under it. Everything else is held down
+        // under a peal, which is what makes thunder the loudest sound.
+        "T01": -5.0,
         "T02": -6.0,
-        "T03": -3.0,
-        "T04": -3.0,
-        "T05": -5.0,
-        "T06": -3.0,
-        "T07": -9.0,
+        "T03": 3.5,
+        "T04": 2.0,
+        "T05": -2.0,
+        "T06": 5.0,
+        "T07": -14.0,
     },
 )

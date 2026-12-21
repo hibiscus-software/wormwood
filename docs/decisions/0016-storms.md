@@ -277,12 +277,13 @@ and read by everything they light.
   therefore rolls for many seconds more than a short flash. Takes never
   repeat back to back, and each peal plays up to 6 % faster or slower,
   which moves its pitch and length together.
-- **Level.** Full within 300 m, then distance to the power −0.4 (−7 dB
-  at 2.5 km, −13 dB at 14 km), fading to nothing by 25 km. Outdoors the
-  fall is the distance itself, 40 dB over the audible range, which no
-  playback system holds next to rain; this keeps the order and about half
-  the range, and the recordings carry the rest. More return strokes are a
-  little louder (±2 dB). Gains per ID are in `audio_levels.ron`.
+- **Level.** Full within 300 m, then distance to the power −0.3 (−5.5 dB
+  at 2.5 km, −10 dB at 14 km), fading to nothing by 25 km; the gains per
+  ID in `audio_levels.ron` do the rest of the staging (see the mix
+  below). Outdoors the fall is the distance itself, 40 dB over the
+  audible range, which no playback system holds next to rain; this keeps
+  the order and about half the range. A flash of one or two strokes is up
+  to 3 dB quieter than one of three or more.
 - **Tone.** On top of the recordings' own character, a low-pass at
   6 kHz·km over the distance (6 kHz at 1 km, 600 Hz at 10 km, floor
   250 Hz), which is the spatial node's own one-pole filter.
@@ -292,3 +293,50 @@ and read by everything they light.
   listener towards its source and follows as the listener turns. Close
   strikes pan firmly (0.6), far thunder arrives from a wide part of the
   sky (0.3), and the stereo takes keep their width.
+
+## Storm mix
+
+- **Rain and wind follow the cell by themselves.** The rain sound reads
+  the rain rate at the player and the wind sound the wind field, and the
+  cell's passage writes both (the core's rate; the lull, the gust front
+  and the squall into the mean wind and its gustiness). A strong cell
+  takes the rain ladder to its fourth and fifth rungs and the wind to its
+  top one, with buffeting and howl; a test in `audio::weather` holds that.
+  Nothing was added for it.
+- **Thunder against the rest.** Measured on the prepared files (400 ms
+  windows, both channels): under a strong core the rain and wind beds
+  together run at −21 dB RMS and peak at −5 dBFS. The thunder takes are
+  peak-normalised transients with 11 to 18 dB between their loudest
+  400 ms and their peak, so at full scale a close crack is only 5 dB over
+  that rain and thunder from 5 km is level with it. Turning thunder up
+  clips; turning the storm down makes the storm small. So the room is
+  made underneath: while a peal is loud everything but thunder is held
+  down (`engine::Ducking`, two volume nodes the ambience and weather
+  pools pass through; thunder has its own pool past them). 12 dB under a
+  strike within 300 m, 8 dB at 6 km, nothing beyond 12 km, where thunder
+  is one sound among others and a dip would be heard as pumping. It
+  comes on in 0.12 s as the sound arrives (not when the take's lead-in
+  starts) and lets go with a 4 s time constant, about a peal's own decay.
+  It is also what the ear does after a crack.
+- **Result**, simulated from the recordings with the game's weights and
+  gains, twelve random take combinations each:
+
+  | Thunder | Loudest 400 ms | Held down | Over the beds | Peak with beds |
+  | --- | --- | --- | --- | --- |
+  | ground strike, 150 m | −16 dB | 12 dB | +17 dB | −5 dBFS |
+  | ground, 1 km | −18 dB | 12 dB | +15 dB | −5 dBFS |
+  | ground, 2.5 km | −20 dB | 11 dB | +12 dB | −5 dBFS |
+  | in-cloud, 5.5 km (overhead) | −21 dB | 8 dB | +8 dB | −7 dBFS |
+  | in-cloud, 8 km | −22 dB | 6 dB | +5 dB | −7 dBFS |
+  | ground, 10 km (fair weather here) | −25 dB | 2 dB | +11 dB | −11 dBFS |
+  | ground, 20 km | −32 dB | 0 | +2 dB | −19 dBFS |
+
+  The first five rows are against the core's beds; the last two against
+  a moderate wind bed (−34 dB), which is what plays while a storm is
+  still far off. The 5 dB left under full scale is for peals that
+  overlap: a strong cell flashes every eight seconds and a peal lasts
+  ten to twenty.
+- **Not checked by ear.** These numbers come from the files and the
+  code's arithmetic; nobody has listened to it yet. The dip's depth and
+  release (`DUCK_DECIBELS`, `DUCK_RELEASE` in `audio::weather::thunder`)
+  and the seven thunder gains are the things to tune by ear.

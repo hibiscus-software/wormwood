@@ -50,7 +50,7 @@ const WIND: &str = "weather/wind";
 const GRASS: &str = "weather/grass";
 
 /// The ladder: each sound and the wind speed (m/s at 2 m) it stands for.
-const LADDER: [(Sound, f32); 5] = [
+pub(super) const LADDER: [(Sound, f32); 5] = [
     (Sound::new(WIND, "W01"), 1.0),
     (Sound::new(WIND, "W02"), 2.5),
     (Sound::new(WIND, "W03"), 4.5),
