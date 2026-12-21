@@ -289,13 +289,13 @@ fn update_views(
     quality: Res<CloudQuality>,
     mut views: Query<(&Camera, &GlobalTransform, &mut CloudView)>,
 ) {
-    let divisor = settings::budget(quality.0).trace_divisor.max(1);
+    let budget = settings::budget(quality.0);
     for (camera, transform, mut view) in &mut views {
         let Some(size) = camera.physical_target_size() else {
             continue;
         };
         let clip_from_world = camera.clip_from_view() * transform.to_matrix().inverse();
-        let trace = UVec2::new(size.x.div_ceil(divisor), size.y.div_ceil(divisor));
+        let trace = budget.trace_size(size);
         // History is valid once the view has a frame behind it at this size.
         let valid = view.target_size == size.as_vec2() && view.trace_size == trace.as_vec2();
         let previous = if valid {

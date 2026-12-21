@@ -239,3 +239,20 @@ the GPU cells empty elsewhere. Means taken before this change are still
 fair (stale values sample the same distribution), but the per-frame GPU
 column of the step 2 traces repeated values, so only its CPU column is
 evidence there.
+
+**5. Trace budget.** Each tier keeps its divisor for windows up to
+2560 × 1440 and gains `trace_pixels`, the pixels that divisor traces there
+(High and Ultra 1280 × 720). Above it the trace is scaled down by area to
+the budget, aspect ratio kept (`CloudBudget::trace_size`, tested at 4K and
+5120 × 1440). The march reads depth at one point per trace pixel and the
+resolve and composite sample in normalised coordinates, so non-whole ratios
+need no other change. High, 13:00, broken, 10° up (march + composite +
+shadows + resolve):
+
+| window | before | after |
+|--------|--------|-------|
+| 2560 × 1440 | 1.84 ms | 1.82 ms |
+| 3840 × 2160 | 3.43 ms | 1.93 ms |
+
+Under 2.0 ms at 4K without a rotating subset. Cloud edges at 4K, downscaled,
+match the 1440p capture (sky mean difference 1.3 / 255).
