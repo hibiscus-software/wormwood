@@ -22,6 +22,7 @@ mod settings;
 mod shadows;
 pub mod weather;
 
+pub use render::CloudDebugView;
 pub(in crate::sky) use render::{CloudShadowGpu, CloudShadowLights};
 
 use bevy::prelude::*;

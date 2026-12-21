@@ -11,6 +11,21 @@
 // metres. Also the distance of sky pixels in the cloud targets.
 const MAX_DISTANCE: f32 = 60000.0;
 
+// Debug views (`sky::clouds::CloudDebugView`). The grey ones replace the
+// clouds with an opaque value and skip the composite's aerial perspective.
+const VIEW_OFF: u32 = 0u;
+const VIEW_TRANSMITTANCE: u32 = 1u;
+const VIEW_SUN_DEPTH: u32 = 2u;
+const VIEW_DIRECT: u32 = 3u;
+const VIEW_AMBIENT: u32 = 4u;
+const VIEW_STEPS: u32 = 5u;
+const VIEW_VIEW_DEPTH: u32 = 6u;
+
+fn is_grey_view(view: u32) -> bool {
+    return view == VIEW_TRANSMITTANCE || view == VIEW_SUN_DEPTH || view == VIEW_STEPS
+        || view == VIEW_VIEW_DEPTH;
+}
+
 struct CloudFrame {
     planet_center: vec3<f32>,
     planet_radius: f32,
@@ -33,6 +48,7 @@ struct CloudFrame {
     ambient_floor: f32,
     frame: u32,
     history_blend: f32,
+    debug_view: u32,
 }
 
 struct CloudView {

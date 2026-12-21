@@ -41,6 +41,29 @@
 //! The summary also gives GPU time per frame from render-pass timestamp
 //! queries, which unlike wall-clock frame time is immune to the compositor
 //! pacing an unfocused window, plus the most expensive passes.
+//!
+//! For judging the sky (docs/decisions/0014-sky-realism.md):
+//!
+//! - `WORMWOOD_CAPTURE_SHOT=<shot>` picks a fixed view: `ground10` and
+//!   `ground45` (from the ground, 10° and 45° up), `zenith` (straight up),
+//!   `above` (300 m above the deck top, 20° down) and `bench` (8° up, the
+//!   budget view). All face azimuth 30° (away from the sun at 08:00 to
+//!   17:00 in October); `WORMWOOD_CAPTURE_VIEW` overrides the direction.
+//! - `WORMWOOD_CAPTURE_EV=<stops>` offsets the exposure (−1 is a stop
+//!   darker).
+//! - `WORMWOOD_CAPTURE_QUALITY=<tier>[,<feature>:<tier>…]` sets every
+//!   feature's tier (Low, Medium, High, Ultra), then single features
+//!   (`textures`, `shadows`, `grass`, `fog`, `clouds`), without touching
+//!   the settings file.
+//! - `WORMWOOD_CAPTURE_WARMUP=<frames>` and `WORMWOOD_CAPTURE_FRAMES=<frames>`
+//!   change the warm-up (300) and measured (1200) frame counts.
+//! - `WORMWOOD_CAPTURE_CLOCK=run` keeps the clock running at the settings'
+//!   speed after `WORMWOOD_CAPTURE_TIME` sets it.
+//! - `WORMWOOD_CAPTURE_DISPLAY=<windowed|borderless|fullscreen>`,
+//!   `WORMWOOD_CAPTURE_RESOLUTION=<width>x<height>` and
+//!   `WORMWOOD_CAPTURE_VSYNC=<0|1>` set the window for the run.
+//! - `WORMWOOD_CAPTURE_TRACE=<path.csv>` writes every measured frame: CPU
+//!   frame time, GPU total and each top-level pass.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -60,16 +83,21 @@ use bevy_seedling::diagnostics::AudioDiagnosticsPlugin;
 use super::overlay::DebugOverlay;
 use crate::{
     app::PauseState,
-    core::time::{TimeSystems, WorldClock},
+    core::{
+        CloudQuality, DisplayMode, FogQuality, GraphicsQuality, GrassQuality, Settings,
+        ShadowQuality, TextureQuality,
+        time::{TimeSystems, WorldClock},
+    },
     input::{Actions, InputActionSystems},
     player::{CameraMode, PlayerCamera, PlayerLook},
     render::MainCamera,
+    sky::ExposureBias,
     ui::{
         PauseScreen,
         menus::settings::{ActiveSettingsTab, SettingsTab},
     },
     weather::{
-        WeatherPreset,
+        WeatherPreset, WeatherState,
         simulation::{Field, WeatherControl},
     },
     world::grass::render::stats::GrassReport,
@@ -86,6 +114,21 @@ const WEATHER_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER";
 const PAN_ENV_VAR: &str = "WORMWOOD_CAPTURE_PAN";
 const WIND_ENV_VAR: &str = "WORMWOOD_CAPTURE_WIND";
 const PANEL_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER_PANEL";
+const SHOT_ENV_VAR: &str = "WORMWOOD_CAPTURE_SHOT";
+const EV_ENV_VAR: &str = "WORMWOOD_CAPTURE_EV";
+const QUALITY_ENV_VAR: &str = "WORMWOOD_CAPTURE_QUALITY";
+const WARMUP_ENV_VAR: &str = "WORMWOOD_CAPTURE_WARMUP";
+const FRAMES_ENV_VAR: &str = "WORMWOOD_CAPTURE_FRAMES";
+const CLOCK_ENV_VAR: &str = "WORMWOOD_CAPTURE_CLOCK";
+const DISPLAY_ENV_VAR: &str = "WORMWOOD_CAPTURE_DISPLAY";
+const RESOLUTION_ENV_VAR: &str = "WORMWOOD_CAPTURE_RESOLUTION";
+const VSYNC_ENV_VAR: &str = "WORMWOOD_CAPTURE_VSYNC";
+const TRACE_ENV_VAR: &str = "WORMWOOD_CAPTURE_TRACE";
+
+/// Azimuth of the fixed shots, degrees: away from the October sun all day.
+const SHOT_AZIMUTH: f32 = 30.0;
+/// Height of the `above` shot over the deck top, metres.
+const ABOVE_DECK: f32 = 300.0;
 
 /// Which menu a capture opens.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +139,103 @@ enum CaptureMenu {
 /// Frames ignored while shaders compile and TAA history fills.
 const WARMUP_FRAMES: usize = 300;
 const MEASURED_FRAMES: usize = 1200;
+
+/// A fixed view: direction, and for `above` a height over the deck top.
+struct Shot {
+    view: (f32, f32),
+    above_deck: Option<f32>,
+}
+
+fn shot(name: &str) -> Shot {
+    let ground = |pitch| Shot {
+        view: (SHOT_AZIMUTH, pitch),
+        above_deck: None,
+    };
+    match name.trim() {
+        "ground10" => ground(10.0),
+        "ground45" => ground(45.0),
+        "zenith" => ground(90.0),
+        "bench" => ground(8.0),
+        "above" => Shot {
+            view: (SHOT_AZIMUTH, -20.0),
+            above_deck: Some(ABOVE_DECK),
+        },
+        _ => panic!(
+            "{SHOT_ENV_VAR} must be ground10, ground45, zenith, above or bench, got {name:?}"
+        ),
+    }
+}
+
+fn parse_tier(name: &str) -> GraphicsQuality {
+    GraphicsQuality::ALL
+        .into_iter()
+        .find(|tier| tier.to_string().eq_ignore_ascii_case(name.trim()))
+        .unwrap_or_else(|| panic!("{QUALITY_ENV_VAR}: unknown tier {name:?}"))
+}
+
+/// Applies `WORMWOOD_CAPTURE_QUALITY` to the settings and the feature tiers
+/// (the core plugin has already inserted them from the file).
+fn override_quality(app: &mut App, spec: &str) {
+    let mut parts = spec.split(',');
+    let mut levels = crate::core::QualityLevels::uniform(parse_tier(parts.next().unwrap_or("")));
+    for part in parts {
+        let (feature, tier) = part.split_once(':').unwrap_or_else(|| {
+            panic!("{QUALITY_ENV_VAR}: expected <feature>:<tier>, got {part:?}")
+        });
+        let tier = parse_tier(tier);
+        match feature.trim() {
+            "textures" => levels.textures = tier,
+            "shadows" => levels.shadows = tier,
+            "grass" => levels.grass = tier,
+            "fog" => levels.fog = tier,
+            "clouds" => levels.clouds = tier,
+            other => panic!("{QUALITY_ENV_VAR}: unknown feature {other:?}"),
+        }
+    }
+    info!("capture: quality {levels}");
+    app.world_mut().resource_mut::<Settings>().graphics.quality = levels;
+    app.insert_resource(TextureQuality(levels.textures))
+        .insert_resource(ShadowQuality(levels.shadows))
+        .insert_resource(GrassQuality(levels.grass))
+        .insert_resource(FogQuality(levels.fog))
+        .insert_resource(CloudQuality(levels.clouds));
+}
+
+/// Applies the window variables to the video settings.
+fn override_video(app: &mut App) {
+    let mut settings = app.world_mut().resource_mut::<Settings>();
+    if let Ok(mode) = std::env::var(DISPLAY_ENV_VAR) {
+        settings.video.display_mode = match mode.trim() {
+            "windowed" => DisplayMode::Windowed,
+            "borderless" => DisplayMode::Borderless,
+            "fullscreen" => DisplayMode::Fullscreen,
+            _ => panic!("{DISPLAY_ENV_VAR} must be windowed, borderless or fullscreen"),
+        };
+    }
+    if let Ok(size) = std::env::var(RESOLUTION_ENV_VAR) {
+        let parsed: Vec<u32> = size
+            .split('x')
+            .map(|part| {
+                part.trim()
+                    .parse()
+                    .expect("resolution must be <width>x<height>")
+            })
+            .collect();
+        settings.video.resolution = UVec2::new(parsed[0], parsed[1]);
+    }
+    if let Ok(vsync) = std::env::var(VSYNC_ENV_VAR) {
+        settings.video.vsync = vsync.trim() == "1";
+    }
+}
+
+fn env_count(var: &str, default: usize) -> usize {
+    std::env::var(var).map_or(default, |value| {
+        value
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("{var} must be a frame count, got {value:?}"))
+    })
+}
 /// Frames to wait after the screenshot is saved before exiting, and the
 /// most to wait for it (an offscreen readback can take many frames).
 const EXIT_DELAY_FRAMES: usize = 5;
@@ -116,6 +256,15 @@ struct CaptureRun {
     pan: f32,
     /// Free-fly camera at world X, Z and height above the terrain.
     position: Option<Vec3>,
+    /// Free-fly camera this far above the deck top instead.
+    above_deck: Option<f32>,
+    /// Keep the clock running after setting the time.
+    run_clock: bool,
+    warmup: usize,
+    measured: usize,
+    /// Per-frame trace: path, and each frame's CPU ms, GPU ms and passes.
+    trace: Option<PathBuf>,
+    trace_rows: Vec<(f64, f64, BTreeMap<String, f64>)>,
     /// Offscreen render size, and the image once created.
     size: Option<UVec2>,
     target: Option<Handle<Image>>,
@@ -142,6 +291,7 @@ pub(super) fn build(app: &mut App) {
             .parse::<f64>()
             .unwrap_or_else(|_| panic!("{TIME_ENV_VAR} must be hours, got {hours:?}"))
     });
+    let shot = std::env::var(SHOT_ENV_VAR).ok().map(|name| shot(&name));
     let view = std::env::var(VIEW_ENV_VAR).ok().map(|view| {
         let parsed: Vec<f32> = view
             .split(',')
@@ -153,6 +303,21 @@ pub(super) fn build(app: &mut App) {
             _ => panic!("{VIEW_ENV_VAR} must be <azimuth>,<pitch>, got {view:?}"),
         }
     });
+    let view = view.or(shot.as_ref().map(|shot| shot.view));
+    let above_deck = shot.and_then(|shot| shot.above_deck);
+    if let Ok(stops) = std::env::var(EV_ENV_VAR) {
+        let stops = stops
+            .trim()
+            .parse::<f32>()
+            .unwrap_or_else(|_| panic!("{EV_ENV_VAR} must be stops, got {stops:?}"));
+        app.insert_resource(ExposureBias { stops });
+    }
+    if let Ok(spec) = std::env::var(QUALITY_ENV_VAR) {
+        override_quality(app, &spec);
+    }
+    override_video(app);
+    let warmup = env_count(WARMUP_ENV_VAR, WARMUP_FRAMES);
+    let measured = env_count(FRAMES_ENV_VAR, MEASURED_FRAMES).max(1);
     let position = std::env::var(POS_ENV_VAR).ok().map(|pos| {
         let parsed: Vec<f32> = pos
             .split(',')
@@ -223,11 +388,17 @@ pub(super) fn build(app: &mut App) {
             view,
             pan,
             position,
+            above_deck,
+            run_clock: std::env::var(CLOCK_ENV_VAR).is_ok_and(|clock| clock.trim() == "run"),
+            warmup,
+            measured,
+            trace: std::env::var_os(TRACE_ENV_VAR).map(PathBuf::from),
+            trace_rows: Vec::new(),
             size,
             target: None,
             frame: 0,
-            samples_ms: Vec::with_capacity(MEASURED_FRAMES),
-            gpu_samples_ms: Vec::with_capacity(MEASURED_FRAMES),
+            samples_ms: Vec::with_capacity(measured),
+            gpu_samples_ms: Vec::with_capacity(measured),
             gpu_passes_ms: BTreeMap::new(),
             saved_at: None,
         })
@@ -247,19 +418,32 @@ fn place_camera(
     mut commands: Commands,
     run: Res<CaptureRun>,
     heightmap: Option<Res<Heightmap>>,
+    weather: Res<WeatherState>,
     mut mode: ResMut<CameraMode>,
     camera: Single<(Entity, &mut Transform), With<PlayerCamera>>,
 ) {
-    let (Some(position), Some(heightmap)) = (run.position, heightmap) else {
+    let Some(heightmap) = heightmap else {
         return;
+    };
+    // World height of the camera: over the terrain, or over the deck top
+    // (deck heights are above the planet's surface, world y = 0).
+    let translation = match (run.above_deck, run.position) {
+        (Some(above), position) => {
+            let xz = position.map_or(Vec2::ZERO, |p| p.xz());
+            Vec3::new(xz.x, weather.cloud_top + above, xz.y)
+        }
+        (None, Some(position)) => {
+            let ground = heightmap.height_at(position.x, position.z);
+            Vec3::new(position.x, ground + position.y, position.z)
+        }
+        (None, None) => return,
     };
     let (entity, mut transform) = camera.into_inner();
     if *mode != CameraMode::FreeFly {
         commands.entity(entity).remove::<ChildOf>();
         *mode = CameraMode::FreeFly;
     }
-    let ground = heightmap.height_at(position.x, position.z);
-    transform.translation = Vec3::new(position.x, ground + position.y, position.z);
+    transform.translation = translation;
 }
 
 /// Points the main camera at an offscreen image of the requested size.
@@ -341,7 +525,7 @@ fn run_capture(
         }
         if let Some(hours) = run.time_of_day {
             clock.set_time_of_day(hours);
-            clock.paused = true;
+            clock.paused = !run.run_clock;
         }
         if let Some(preset) = run.weather {
             weather.hold(preset);
@@ -351,11 +535,14 @@ fn run_capture(
             weather.overrides.set(Field::Gustiness, gustiness);
         }
     }
-    if frame > WARMUP_FRAMES && frame <= WARMUP_FRAMES + MEASURED_FRAMES {
-        run.samples_ms.push(time.delta_secs_f64() * 1000.0);
+    let (warmup, measured) = (run.warmup, run.measured);
+    if frame > warmup && frame <= warmup + measured {
+        let cpu_ms = time.delta_secs_f64() * 1000.0;
+        run.samples_ms.push(cpu_ms);
         // Top-level passes only (`render/<pass>/elapsed_gpu`): nested spans
         // are already inside their parent's time.
         let mut total = 0.0;
+        let mut passes = BTreeMap::new();
         for diagnostic in diagnostics.iter() {
             let components: Vec<&str> = diagnostic.path().components().collect();
             if let (["render", pass, "elapsed_gpu"], Some(value)) =
@@ -363,11 +550,20 @@ fn run_capture(
             {
                 total += value;
                 *run.gpu_passes_ms.entry((*pass).to_owned()).or_default() += value;
+                if run.trace.is_some() {
+                    passes.insert((*pass).to_owned(), value);
+                }
             }
         }
         run.gpu_samples_ms.push(total);
+        if run.trace.is_some() {
+            run.trace_rows.push((cpu_ms, total, passes));
+        }
     }
-    if frame == WARMUP_FRAMES + MEASURED_FRAMES {
+    if frame == warmup + measured {
+        if let Some(path) = &run.trace {
+            write_trace(path, &run.trace_rows);
+        }
         let mut sorted = run.samples_ms.clone();
         sorted.sort_by(f64::total_cmp);
         let percentile = |p: f64| sorted[((sorted.len() - 1) as f64 * p) as usize];
@@ -416,7 +612,7 @@ fn run_capture(
                 run.saved_at = Some(run.frame);
             });
     }
-    let measured = WARMUP_FRAMES + MEASURED_FRAMES;
+    let measured = warmup + measured;
     let saved = run
         .saved_at
         .is_some_and(|at| frame >= at + EXIT_DELAY_FRAMES);
@@ -425,5 +621,36 @@ fn run_capture(
             error!("capture: screenshot not saved after {SCREENSHOT_TIMEOUT_FRAMES} frames");
         }
         exit.write(AppExit::Success);
+    }
+}
+
+/// Writes the per-frame trace: one row per measured frame, one column per
+/// top-level pass seen in any frame (empty where a pass did not report).
+fn write_trace(path: &std::path::Path, rows: &[(f64, f64, BTreeMap<String, f64>)]) {
+    use std::fmt::Write as _;
+
+    let mut names: Vec<&String> = rows.iter().flat_map(|(.., passes)| passes.keys()).collect();
+    names.sort();
+    names.dedup();
+    let mut csv = String::from("frame,cpu_ms,gpu_ms");
+    for name in &names {
+        let _ = write!(csv, ",{name}");
+    }
+    csv.push('\n');
+    for (frame, (cpu, gpu, passes)) in rows.iter().enumerate() {
+        let _ = write!(csv, "{frame},{cpu:.3},{gpu:.3}");
+        for name in &names {
+            match passes.get(*name) {
+                Some(ms) => {
+                    let _ = write!(csv, ",{ms:.4}");
+                }
+                None => csv.push(','),
+            }
+        }
+        csv.push('\n');
+    }
+    match std::fs::write(path, csv) {
+        Ok(()) => info!("capture: trace written to {}", path.display()),
+        Err(err) => error!("capture: cannot write {}: {err}", path.display()),
     }
 }

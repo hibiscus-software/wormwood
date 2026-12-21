@@ -30,7 +30,7 @@ import bevy_pbr::atmosphere::{
     functions::clamp_to_surface,
     bruneton_functions::transmittance_lut_r_mu_to_uv,
 };
-import super::types::{CloudFrame, CloudView, MAX_DISTANCE};
+import super::types::{CloudFrame, CloudView, MAX_DISTANCE, is_grey_view};
 
 @group(1) @binding(0) var<uniform> clouds: CloudFrame;
 @group(1) @binding(1) var<uniform> cloud_view: CloudView;
@@ -127,6 +127,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let clouds_here = select(best, sum / weight_sum, weight_sum > 1e-4);
     if (clouds_here.a >= 0.999) {
         return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    if (is_grey_view(clouds.debug_view)) {
+        return clouds_here;
     }
 
     // The cloud distance, from the nearest trace pixel (it is smooth inside

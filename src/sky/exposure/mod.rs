@@ -64,8 +64,17 @@ const MIN_EV100: f32 = -4.5;
 /// Mesopic range (log10 lux): photopic above, fully mesopic below.
 const MESOPIC_RANGE: (f32, f32) = (1.0, -1.5);
 
+/// Exposure offset in stops on top of the metered exposure: positive is
+/// brighter. Debug captures set it to judge highlights and shadows; it is 0
+/// in normal play.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct ExposureBias {
+    pub stops: f32,
+}
+
 pub(super) fn build(app: &mut App) {
-    app.add_systems(Update, apply_exposure.in_set(SkySystems::Apply));
+    app.init_resource::<ExposureBias>()
+        .add_systems(Update, apply_exposure.in_set(SkySystems::Apply));
 }
 
 /// Ground illuminance from a body at `altitude` (radians) relative to its
@@ -127,6 +136,7 @@ pub fn mesopic(illuminance: f32) -> f32 {
 
 fn apply_exposure(
     state: Res<SkyState>,
+    bias: Res<ExposureBias>,
     weather: Option<Res<WeatherState>>,
     mut cameras: Query<&mut Exposure, With<MainCamera>>,
 ) {
@@ -135,7 +145,8 @@ fn apply_exposure(
     let cover = weather.map_or(0.0, |weather| weather.cloud_cover);
     let illuminance = ground_illuminance(&state) * cloudy_global_fraction(cover);
     for mut exposure in &mut cameras {
-        exposure.ev100 = ev100(illuminance);
+        // A higher EV100 is a darker image.
+        exposure.ev100 = ev100(illuminance) - bias.stops;
     }
 }
 

@@ -22,10 +22,12 @@
 //! cubemap.
 
 mod composite;
+mod debug_view;
 mod march;
 mod resolve;
 mod shadow;
 
+pub use debug_view::CloudDebugView;
 pub(in crate::sky) use shadow::{CloudShadowGpu, CloudShadowLights};
 
 use bevy::{
@@ -118,6 +120,8 @@ pub struct CloudFrame {
     pub frame: u32,
     /// Weight of the new frame in the temporal accumulation.
     pub history_blend: f32,
+    /// [`CloudDebugView::code`]: 0 draws the lit clouds.
+    pub debug_view: u32,
 }
 
 /// What the cloud passes need about the main camera, as the shaders read
@@ -175,6 +179,7 @@ struct CloudBindGroups {
 
 pub(in crate::sky::clouds) fn build(app: &mut App) {
     app.init_resource::<CloudFrame>()
+        .init_resource::<CloudDebugView>()
         .add_plugins((
             ExtractResourcePlugin::<CloudFrame>::default(),
             ExtractResourcePlugin::<BlueNoise>::default(),
@@ -248,6 +253,7 @@ fn update_frame(
     weather: Res<WeatherState>,
     drift: Res<CloudDrift>,
     quality: Res<CloudQuality>,
+    debug_view: Res<CloudDebugView>,
     mut frame: ResMut<CloudFrame>,
 ) {
     let w = &*weather;
@@ -274,6 +280,7 @@ fn update_frame(
         ambient_floor: NIGHT_FLOOR_LUX / std::f32::consts::PI,
         frame: frame.frame.wrapping_add(1),
         history_blend: budget.history_blend,
+        debug_view: debug_view.code(),
     };
 }
 

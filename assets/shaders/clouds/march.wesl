@@ -25,7 +25,10 @@ import bevy_pbr::render::mesh_view_bindings::{
     view, lights,
     atmosphere, atmosphere_transmittance_texture, atmosphere_transmittance_sampler
 };
-import super::types::{CloudView, MAX_DISTANCE};
+import super::types::{
+    CloudView, MAX_DISTANCE, VIEW_TRANSMITTANCE, VIEW_SUN_DEPTH, VIEW_DIRECT,
+    VIEW_AMBIENT, VIEW_STEPS, VIEW_VIEW_DEPTH,
+};
 import super::bindings::clouds;
 import super::medium::{
     PI, layer_segment, height_at, coarse_density, density_at, cloud_phase, beer_powder,
@@ -53,6 +56,12 @@ const MIN_STEP: f32 = 15.0;
 const FINE_STEP_PER_METRE: f32 = 0.01;
 // Empty fine samples in a row before the march goes back to coarse probes.
 const EMPTY_RUN: u32 = 6u;
+// Optical depth shown as white by the depth debug views (log scale).
+const DEBUG_DEPTH_WHITE: f32 = 64.0;
+
+fn debug_depth(tau: f32) -> f32 {
+    return log2(1.0 + tau) / log2(1.0 + DEBUG_DEPTH_WHITE);
+}
 
 struct Light {
     direction: vec3<f32>,
@@ -164,6 +173,9 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     var light_list: array<Light, MAX_LIGHTS>;
     let light_count = min(lights.n_directional_lights, MAX_LIGHTS);
     var ground_direct = vec3(0.0);
+    // The brightest light at the layer, for the sun-depth debug view.
+    var key_light = 0u;
+    var key_brightness = 0.0;
     for (var i = 0u; i < light_count; i++) {
         let light = &lights.directional_lights[i];
         let to_light = (*light).direction_to_light.xyz;
@@ -174,6 +186,11 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
             color *= atmosphere_transmittance(entry, to_light, disc);
         }
         light_list[i] = Light(to_light, color);
+        let brightness = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        if (brightness > key_brightness) {
+            key_light = i;
+            key_brightness = brightness;
+        }
     }
     // Sky light on the top of the layer (the sky above it is clear), with
     // the night floor; ground bounce from below. The ground's light is the
@@ -201,6 +218,12 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
 
     var transmittance = 1.0;
     var light = vec3(0.0);
+    // Debug views: the direct and ambient shares, the iterations, the
+    // optical depth along the ray and towards the key light.
+    var direct_light = vec3(0.0);
+    var iterations = 0u;
+    var view_depth = 0.0;
+    var key_depth = 0.0;
     var weighted_distance = 0.0;
     var weight_sum = 0.0;
     var t = segment.x + jitter * coarse_step;
@@ -208,6 +231,7 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     var fine = false;
     var empty_run = 0u;
     for (var i = 0u; i < steps * 2u && t < segment.y; i++) {
+        iterations = i + 1u;
         let p = eye + ray * t;
         if (!fine) {
             if (coarse_density(p, t * pixel_angle).density <= 0.0) {
@@ -238,12 +262,16 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
         let above = max(clouds.top - h, 0.0);
         let below = min(max(h - clouds.base, 0.0), MAX_DEPTH_BELOW);
         var source = vec3(0.0);
+        var towards_key = 0.0;
         for (var l = 0u; l < light_count; l++) {
             let lt = light_list[l];
             if (all(lt.color <= vec3(0.0))) {
                 continue;
             }
             let towards = light_depth(p, lt.direction);
+            if (l == key_light) {
+                towards_key = towards;
+            }
             // Optical depth away from the light: the local density over
             // the rest of the layer behind the sample.
             let mu = max(abs(lt.direction.y), 0.15);
@@ -252,6 +280,7 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
             source += lt.color * (cloud_phase(cos_theta) * beer_powder(towards, cos_theta)
                 + diffusion(towards, away));
         }
+        let direct_source = source;
         // Sky light enters from above, bounced light from below; both
         // diffuse through the local column.
         let tau_above = sigma * min(above, MAX_DEPTH_BELOW);
@@ -262,6 +291,9 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
         let step_transmittance = exp(-sigma * ds);
         let absorbed = transmittance * (1.0 - step_transmittance);
         light += source * absorbed;
+        direct_light += direct_source * absorbed;
+        key_depth += towards_key * absorbed;
+        view_depth += sigma * ds;
         weighted_distance += t * absorbed;
         weight_sum += absorbed;
         transmittance *= step_transmittance;
@@ -275,6 +307,27 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     }
 
     out.light = vec4(light * view.exposure, transmittance);
+    switch clouds.debug_view {
+        case VIEW_TRANSMITTANCE: {
+            out.light = vec4(vec3(transmittance), 0.0);
+        }
+        case VIEW_SUN_DEPTH: {
+            out.light = vec4(vec3(debug_depth(key_depth / max(weight_sum, 1e-6))), 0.0);
+        }
+        case VIEW_DIRECT: {
+            out.light = vec4(direct_light * view.exposure, transmittance);
+        }
+        case VIEW_AMBIENT: {
+            out.light = vec4((light - direct_light) * view.exposure, transmittance);
+        }
+        case VIEW_STEPS: {
+            out.light = vec4(vec3(f32(iterations) / f32(steps * 2u)), 0.0);
+        }
+        case VIEW_VIEW_DEPTH: {
+            out.light = vec4(vec3(debug_depth(view_depth)), 0.0);
+        }
+        default: {}
+    }
     let cloud_distance = select(limit, weighted_distance / max(weight_sum, 1e-6), weight_sum > 1e-6);
     out.depth = vec2(cloud_distance, limit);
     return out;

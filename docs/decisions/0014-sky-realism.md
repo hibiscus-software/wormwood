@@ -1,0 +1,151 @@
+# 0014 — Sky, fog and cloud cost and realism
+
+Stage 04b (handoff `docs/handoffs/04b-sky-realism.md`). The handoff names
+this note `0011-sky-realism.md`; 0011 is the weather simulation, so it is
+0014. It also says the stage runs before stage 05; stage 05 is already in, so
+the cloud state now comes from `weather::WeatherState` and the presets live
+in `weather::state::presets`.
+
+Written before the code, from the code at `bc39353`, Schneider 2015 and
+2017, and the Bevy 0.20.1 sources (`bevy_pbr/src/atmosphere/environment.rs`,
+`bevy_pbr/src/light_probe/generate.rs`, `bevy_render/src/lib.rs`,
+`bevy_pbr/src/render/pbr_lighting.wesl`). Measurements and outcomes are added
+per step as the work lands.
+
+## Constraints of the dev machine
+
+- The monitor is 1920 × 1080 at 60 Hz. 1440p and 4K budgets are measured
+  offscreen (`WORMWOOD_CAPTURE_SIZE`), as stage 04 did. The fullscreen
+  stutter test runs at 1080p in a focused window; its GPU side is checked
+  offscreen at 1440p as well.
+- No reference photographs: `docs/reference/sky/` does not exist. Comparisons
+  are against the art direction and the published measurements cited below.
+
+## What Bevy 0.20 allows (read, not assumed)
+
+- **Environment map order.** `AtmosphereEnvironmentMapLight` inserts an
+  `AtmosphereEnvironmentMap` (the compute pass `atmosphere_environment`,
+  inside `Core3d` after the prepass) and a `GeneratedEnvironmentMapLight`
+  over the same cubemap. The filter (`downsampling_system`,
+  `filtering_system`) runs in `Render` after `PrepareBindGroups` and before
+  `RenderSystems::Render`, so before `Core3d`. The filtered light has always
+  been one frame behind the sky.
+- **Skipping the refresh.** Both passes run for every entity that has their
+  bind-group component (`AtmosphereProbeBindGroups`, `GeneratorBindGroups`),
+  re-inserted each frame in `PrepareBindGroups`. A render-world system
+  ordered after that set and before `downsampling_system` can remove them on
+  frames that should not refresh. The outputs are persistent images, so the
+  last result stays bound. No fork.
+- **A cloud-aware source.** `GeneratedEnvironmentMapLight::environment_map`
+  is a plain handle. Pointing it at a second cubemap B, written by our own
+  pass from the atmosphere's cubemap A, changes what the PBR ambient sees
+  while A stays the clear sky the clouds and composite need.
+- **Light textures.** Outside a non-tiled `DirectionalLightTexture` the light
+  is zero, so the cloud shadow maps stay tiled; they are centred on the
+  camera and the terrain never leaves them.
+- **Aerial perspective.** The mesh view bind group carries only the
+  transmittance LUT. `AtmosphereTextures` (public fields) holds the
+  aerial-view LUT, which our passes can bind themselves. Bevy has no input
+  that tells its aerial perspective about cloud cover.
+
+## Step plans
+
+**1. Judging tools.** `CloudFrame` gains `debug_view`; the march writes, in
+place of the lit result: transmittance, optical depth towards the sun
+(transmittance-weighted, log scale), direct light only, ambient only, step
+count and (added for step 7) the view ray's optical depth. Grey views are
+written opaque and bypass the composite's aerial perspective. Selected by
+`WORMWOOD_CLOUD_VIEW` (any run). Captures gain an exposure offset in stops
+(`WORMWOOD_CAPTURE_EV`, through a public `ExposureBias` in `sky::exposure`,
+which step 9 can reuse), a quality override (`WORMWOOD_CAPTURE_QUALITY`) so
+Cody's own `settings.ron` stays untouched, a frame count, and named shots
+(`WORMWOOD_CAPTURE_SHOT`: `ground10`, `ground45`, `zenith`, `above`; `above`
+holds the camera 300 m over the current deck top).
+
+**2. Stutter.** A per-frame trace (`WORMWOOD_CAPTURE_TRACE=<csv>`: CPU frame
+time, GPU total and every top-level pass) with the clock running. Then the
+handoff's checklist in its order. Nothing is fixed until the spike is found.
+
+**3. Fog.** A one-pixel-row "sky constants" pass, once per frame before the
+clouds, computes what is the same for every pixel: the sky's mean radiance
+and horizontal irradiance, each light's colour after the atmosphere, the
+ground irradiance through the cloud gaps at the eye. The fog and the cloud
+march read it with `textureLoad`. The phase lobes depend only on the view
+ray, so they move out of the segment loop. The pass then splits: full
+resolution keeps the closed-form transmittance and the ambient in-scatter
+(a few segments, no shadow reads); the direct term (cascade and cloud shadow
+reads) runs at half resolution, jittered, accumulated with reprojection
+through its depth and a neighbourhood clip, and is upsampled against depth as
+the cloud composite does. Light shafts need a beam: the direct term fades out
+with the beam-to-diffuse ratio from the Kasten–Czeplak model, and its passes
+are skipped once the fade reaches zero, so overcast pays nothing for it.
+
+**4. Sky.** Ultra moves to the lookup-table sky with a larger sky-view table.
+Ray marching stays only if the noon, sunset and twilight captures differ. The
+environment map is generated on one frame and filtered on another (the
+removal trick above), so neither cost lands every frame.
+
+**5. Trace budget.** Each tier gets a pixel budget equal to its trace at
+2560 × 1440; the trace scale is `min(1 / divisor, sqrt(budget / pixels))`,
+so it never grows past that size and is independent of aspect ratio. The
+passes already work in normalised coordinates; integer assumptions are
+checked.
+
+**6. Light under the clouds.** A small compute pass writes cubemap B from
+the atmosphere's A: above the horizon `(1 − c(e)) A + c(e) L_base`, below it
+A scaled by the cloudy global fraction. `c(e)` is the cover seen at
+elevation e (gaps close towards the horizon). `L_base` is the deck's base
+radiance from the march's diffusion model: sun and moon after the atmosphere
+at the layer plus clear sky from above, through a slab of the deck's optical
+depth (`T = 1 / (1 + K τ)`), with the ground–base bounce. Its level is then
+normalised so the diffuse horizontal irradiance plus the beam through the
+gaps equals Kasten–Czeplak's global; the model sets the colour and the
+distribution, the measurement sets the level. The fog's sky light reads B
+(the scale factor goes); the clouds' ambient reads the same constants. The
+haze: Bevy's aerial perspective stays sun-lit under cloud, so the fog pass
+carries the difference using the aerial-view LUT. Verified with the grey card
+under overcast at 13:00 (`debug::calibrate` gains a weather and time).
+
+**7. Deck structure.** The weather map's B channel becomes a 2D cell field
+at about 1 km (Worley-like, equalised) and A a smoother thickness field.
+Together they move each column's base down and top up in thick cells and
+pinch thin ones, aiming at a factor of five in column optical depth. Density
+rises with height and is reduced at the bottom (paper, slides 35 to 36). The
+edge squeeze (tops falling to a fifth of the layer at field edges) gives way
+to the local base and top meeting in the middle, so breaks are lens-shaped,
+not flat slits.
+
+**8. Fine detail.** A generated 128² curl-noise texture distorts the detail
+lookup, more at the base. A second detail octave at four times the frequency
+fades in within 3 km. The minimum fine step drops from 15 m to a few metres
+near the eye.
+
+**9. Lighting.** Cone-spread light samples (six offsets, the last far),
+then a retune with the debug views, then the exposure check at −1 and −2
+stops; a weather-keyed bias (at most −0.7 stop at full cover, through
+`ExposureBias`) only if structure is lost in the tone curve.
+
+**10. Shadows.** Maps 4 km across (7.8 m texels on High). The shadow march
+uses the full density. A separable blur sized to the solar penumbra
+(0.0093 × path length from the deck to the ground) softens it. Beyond the map
+the fog falls back to the mean transmittance for the cover.
+
+**11. High cloud.** A procedural 2D layer (cirrus streaks along the wind
+aloft, altostratus sheets) at 7 km, drawn in the cloud composite at full
+resolution behind the volumetric layer's transmittance, lit through the
+atmosphere at its height, scrolled by the wind at its height. Cover per
+preset: a new `WeatherState` field.
+
+**12. Grass.** After step 6, recheck the blades' ambient transmission and AO
+under fully diffuse light; any remaining correction is a small weather-keyed
+grade in `settings.ron`.
+
+## Outcomes
+
+**1. Judging tools.** Built as planned. Captures for comparison render
+offscreen at 1920 × 1080 on High and are stored as JPEG (quality 92, no
+chroma subsampling, about 0.25 MB each against 1.5 MB as PNG), sixty per
+set. The "before" set is `docs/screenshots/04b/before/`
+(`<preset>_<hhmm>_<shot>.jpg`). It shows what the review said: an even white
+overcast at the zenith, smooth blobs from above the deck, blue-grey grass
+under cloud. The view-depth view is nearly uniform across a broken deck.

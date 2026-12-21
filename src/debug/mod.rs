@@ -12,11 +12,27 @@ mod overlay;
 
 use bevy::{diagnostic::FrameTimeDiagnosticsPlugin, prelude::*};
 
+use crate::sky::CloudDebugView;
+
+/// Selects the cloud march's debug view for any run (off by default).
+const CLOUD_VIEW_ENV_VAR: &str = "WORMWOOD_CLOUD_VIEW";
+
 pub struct DebugToolsPlugin;
 
 impl Plugin for DebugToolsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(FrameTimeDiagnosticsPlugin::default());
+        if let Ok(name) = std::env::var(CLOUD_VIEW_ENV_VAR) {
+            let view = CloudDebugView::from_name(&name).unwrap_or_else(|| {
+                let names: Vec<_> = CloudDebugView::ALL.iter().map(|v| v.name()).collect();
+                panic!(
+                    "{CLOUD_VIEW_ENV_VAR} must be one of {}, got {name:?}",
+                    names.join(", ")
+                )
+            });
+            info!("cloud debug view: {}", view.name());
+            app.insert_resource(view);
+        }
         overlay::build(app);
         capture::build(app);
         calibrate::build(app);
