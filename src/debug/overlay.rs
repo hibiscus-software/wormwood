@@ -17,7 +17,7 @@ use crate::{
     core::{Settings, time::WorldClock},
     input::Actions,
     render::MainCamera,
-    sky::{FogState, SkyState},
+    sky::{FogState, SkyState, WeatherState},
 };
 
 #[derive(Component, Debug)]
@@ -64,7 +64,7 @@ fn update_overlay(
     diagnostics: Res<DiagnosticsStore>,
     settings: Res<Settings>,
     clock: Res<WorldClock>,
-    (sky, fog): (Res<SkyState>, Res<FogState>),
+    (sky, fog, weather): (Res<SkyState>, Res<FogState>, Res<WeatherState>),
     overlay: Single<(&Visibility, &Children), With<DebugOverlay>>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut texts: Query<&mut Text>,
@@ -116,6 +116,20 @@ fn update_overlay(
         sky.sun_altitude.to_degrees(),
         sky.moon_altitude.to_degrees(),
         sky.moon_illuminated_fraction * 100.0
+    );
+    let (target, progress) = weather.target();
+    let w = &weather.current;
+    let _ = writeln!(
+        out,
+        "Weather    {target}{}  cover {:.2}  base {:.0} m  top {:.0} m",
+        if progress < 1.0 {
+            format!(" ({:.0}%)", progress * 100.0)
+        } else {
+            String::new()
+        },
+        w.cover,
+        w.base,
+        w.top
     );
     if fog.enabled {
         let height = eye.map_or(fog.base_height, |p| p.y);

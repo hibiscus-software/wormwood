@@ -35,6 +35,8 @@ pub struct KeyBindings {
     pub time_faster: KeyCode,
     pub day_back: KeyCode,
     pub day_forward: KeyCode,
+    /// Weather presets: clear, scattered, broken, overcast, low overcast.
+    pub weather_presets: [KeyCode; 5],
 }
 
 impl Default for KeyBindings {
@@ -57,6 +59,13 @@ impl Default for KeyBindings {
             time_faster: KeyCode::Equal,
             day_back: KeyCode::PageDown,
             day_forward: KeyCode::PageUp,
+            weather_presets: [
+                KeyCode::Digit1,
+                KeyCode::Digit2,
+                KeyCode::Digit3,
+                KeyCode::Digit4,
+                KeyCode::Digit5,
+            ],
         }
     }
 }
@@ -86,6 +95,8 @@ pub struct Actions {
     pub time_faster: bool,
     /// Whole days to jump this frame (PageUp / PageDown).
     pub day_step: i32,
+    /// Weather preset key pressed this frame (index into the presets).
+    pub weather_preset: Option<usize>,
 }
 
 impl KeyBindings {
@@ -106,6 +117,7 @@ impl KeyBindings {
             self.day_forward,
         ]
         .contains(&key)
+            || self.weather_presets.contains(&key)
     }
 }
 
@@ -176,4 +188,8 @@ pub(super) fn collect_actions(
     actions.time_faster = keys.just_pressed(bindings.time_faster);
     actions.day_step = keys.just_pressed(bindings.day_forward) as i32
         - keys.just_pressed(bindings.day_back) as i32;
+    actions.weather_preset = bindings
+        .weather_presets
+        .iter()
+        .position(|&key| keys.just_pressed(key));
 }

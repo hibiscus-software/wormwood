@@ -8,11 +8,15 @@
 //! is, is in docs/decisions/0009-clouds.md.
 //!
 //! - [`noise`]: the shape and detail volumes, made on the GPU at startup.
+//! - [`weather`]: presets and their blend, the weather map, the drift with
+//!   the wind aloft and the fog that goes with each sky.
 
 mod noise;
+pub mod weather;
 
 use bevy::prelude::*;
 
 pub(super) fn build(app: &mut App) {
     noise::build(app);
+    weather::build(app);
 }

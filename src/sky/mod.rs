@@ -18,6 +18,7 @@ mod sun;
 
 pub use atmosphere::calibration::correction as sky_calibration;
 pub use celestial::{SkyState, SkySystems};
+pub use clouds::weather::{WeatherPreset, WeatherState};
 pub use exposure::{clear_sky_fraction, ground_illuminance, mesopic};
 pub use fog::{FogState, FogSystems};
 

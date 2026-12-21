@@ -25,6 +25,9 @@
 //! at world X, Z (metres) and that height above the terrain, for fly-camera
 //! shots.
 //!
+//! `WORMWOOD_CAPTURE_WEATHER=<preset>` (clear, scattered, broken, overcast,
+//! low-overcast) holds that weather instead of the default drift.
+//!
 //! `WORMWOOD_CAPTURE_SIZE=<width>x<height>` renders the game into an
 //! offscreen image of that size and saves that instead of the window, so
 //! budgets can be measured at resolutions larger than the monitor (the
@@ -54,6 +57,7 @@ use crate::{
     input::{Actions, InputActionSystems},
     player::{CameraMode, PlayerCamera, PlayerLook},
     render::MainCamera,
+    sky::{WeatherPreset, WeatherState},
     ui::{
         PauseScreen,
         menus::settings::{ActiveSettingsTab, SettingsTab},
@@ -68,6 +72,7 @@ const VIEW_ENV_VAR: &str = "WORMWOOD_CAPTURE_VIEW";
 const MENU_ENV_VAR: &str = "WORMWOOD_CAPTURE_MENU";
 const POS_ENV_VAR: &str = "WORMWOOD_CAPTURE_POS";
 const SIZE_ENV_VAR: &str = "WORMWOOD_CAPTURE_SIZE";
+const WEATHER_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER";
 
 /// Which menu a capture opens.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +92,7 @@ const SCREENSHOT_TIMEOUT_FRAMES: usize = 600;
 struct CaptureRun {
     path: PathBuf,
     time_of_day: Option<f64>,
+    weather: Option<WeatherPreset>,
     /// Azimuth and pitch in degrees.
     view: Option<(f32, f32)>,
     /// Free-fly camera at world X, Z and height above the terrain.
@@ -150,6 +156,10 @@ pub(super) fn build(app: &mut App) {
             _ => panic!("{SIZE_ENV_VAR} must be <width>x<height>, got {size:?}"),
         }
     });
+    let weather = std::env::var(WEATHER_ENV_VAR).ok().map(|name| {
+        WeatherPreset::from_name(&name)
+            .unwrap_or_else(|| panic!("{WEATHER_ENV_VAR} must name a weather preset, got {name:?}"))
+    });
     let menu = std::env::var(MENU_ENV_VAR)
         .ok()
         .map(|menu| match menu.trim() {
@@ -170,6 +180,7 @@ pub(super) fn build(app: &mut App) {
         .insert_resource(CaptureRun {
             path: path.into(),
             time_of_day,
+            weather,
             view,
             position,
             size,
@@ -271,7 +282,7 @@ fn run_capture(
     mut run: ResMut<CaptureRun>,
     mut exit: MessageWriter<AppExit>,
     mut overlay: Query<&mut Visibility, With<DebugOverlay>>,
-    mut clock: ResMut<WorldClock>,
+    (mut clock, mut weather): (ResMut<WorldClock>, ResMut<WeatherState>),
     diagnostics: Res<DiagnosticsStore>,
 ) {
     run.frame += 1;
@@ -283,6 +294,9 @@ fn run_capture(
         if let Some(hours) = run.time_of_day {
             clock.set_time_of_day(hours);
             clock.paused = true;
+        }
+        if let Some(preset) = run.weather {
+            weather.hold(preset);
         }
     }
     if frame > WARMUP_FRAMES && frame <= WARMUP_FRAMES + MEASURED_FRAMES {
