@@ -188,8 +188,19 @@ Per sample, in physical units (cd/m², pre-exposed like every other pass):
 - **Aerial perspective**: the cloud's light is attenuated by the
   atmosphere's transmittance to the cloud distance (transmittance LUT ratio)
   and the lost part is filled with the sky's own radiance in that direction
-  (sky cubemap): `L = L_c T_ap + (1 − T_c)(1 − T_ap) S`. Clouds near the
-  horizon fade into the haze like distant terrain does.
+  (sky cubemap): `L = L_c T_ap + (1 − T_c) S (1 − T_ap) / (1 − T_sky)`,
+  where T_sky is the transmittance of the whole path to space (S is the
+  in-scattering of the whole path; only the part in front of the cloud
+  counts). Rays below the horizon use the reversed path (cloud towards
+  space through the eye). The LUT ratio is ill-conditioned for short,
+  near-horizontal paths (it drew a bright line along the horizon from
+  inside the layer), and the true effect over the first kilometres is a few
+  percent, so it fades in between 1 and 4 km. Clouds near the horizon fade
+  into the haze like distant terrain does. The height fog runs after the
+  composite and covers sky pixels too, so low bases sink into the mist.
+- **Sun, moon and stars** are drawn at depth 0 before the clouds; the
+  composite multiplies the scene by the cloud transmittance, so they dim
+  through thin cloud and vanish behind thick cloud with no extra pass.
 
 ## Cloud shadows (`shadows`)
 

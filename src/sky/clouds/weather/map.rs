@@ -34,10 +34,10 @@ pub const MAP_SIZE: u32 = 512;
 pub fn weather_map(size: u32, seed: u32) -> Image {
     // Torus radius sets the feature count per tile: coverage cells of about
     // 2.5 km (stratocumulus fields, cumulus clusters), type variations over
-    // about 8 km.
-    let coverage = Fbm::<Perlin>::new(seed)
-        .set_octaves(5)
-        .set_persistence(0.55);
+    // about 8 km. Three octaves only (finest about 600 m): the map is 2D, so
+    // any finer detail would stand up through the layer as vertical columns
+    // at the coverage edge. Smaller structure comes from the 3D noise.
+    let coverage = Fbm::<Perlin>::new(seed).set_octaves(3).set_persistence(0.5);
     let kind = Fbm::<Perlin>::new(seed + 1)
         .set_octaves(3)
         .set_persistence(0.5);

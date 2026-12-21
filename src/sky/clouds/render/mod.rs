@@ -468,6 +468,7 @@ fn prepare_bind_groups(
                 &targets.resolved_depth.default_view,
                 &pipelines.linear_sampler,
                 depth_view,
+                &sky.texture_view,
             )),
         );
         commands.entity(entity).insert(CloudBindGroups {
@@ -561,6 +562,7 @@ fn init_pipelines(
                 texture_2d(unfilterable),
                 sampler(SamplerBindingType::Filtering),
                 texture_depth_2d(),
+                texture_cube(float),
             ),
         ),
     );

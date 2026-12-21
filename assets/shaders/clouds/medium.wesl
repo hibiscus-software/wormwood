@@ -106,20 +106,28 @@ fn layer_segment(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec2<f32> {
     return segment;
 }
 
-// Coverage (0 to 1) and cloud type at a point, from the weather map.
-fn weather_at(p: vec3<f32>) -> vec2<f32> {
+// Coverage at a point, from the weather map: `edge` is the map's ramp
+// (0 outside a cloud field, 1 well inside), `coverage` what the density
+// remap uses, and `kind` the cloud type.
+struct Weather {
+    edge: f32,
+    coverage: f32,
+    kind: f32,
+}
+
+fn weather_at(p: vec3<f32>) -> Weather {
     let uv = (p.xz - clouds.weather_offset) / clouds.weather_tile;
     let w = textureSampleLevel(weather_map, noise_sampler, uv, 0.0);
     // The map's R is uniform on [0, 1], so 1 - cover is the threshold that
     // covers a share `cover` of the map.
     let threshold = 1.0 - clouds.cover;
-    var coverage = smoothstep(threshold - COVER_RAMP, threshold + COVER_RAMP, w.r);
-    coverage *= clamp(clouds.cover * 20.0, 0.0, 1.0);
+    let edge = smoothstep(threshold - COVER_RAMP, threshold + COVER_RAMP, w.r)
+        * clamp(clouds.cover * 20.0, 0.0, 1.0);
     // Inside covered areas a broken or scattered sky keeps gaps between its
     // cells; only near-full cover closes the deck.
-    coverage *= mix(0.62, 1.0, smoothstep(0.75, 1.0, clouds.cover));
+    let coverage = edge * mix(0.62, 1.0, smoothstep(0.75, 1.0, clouds.cover));
     let kind = clamp(clouds.kind + (w.g - 0.5) * TYPE_SPREAD, 0.0, 1.0);
-    return vec2(coverage, kind);
+    return Weather(edge, coverage, kind);
 }
 
 // Density profile in the layer by cloud type: rises from the base, holds,
@@ -155,10 +163,11 @@ fn coarse_density(p: vec3<f32>, footprint: f32) -> Sample {
         return Sample(0.0, fraction);
     }
     let weather = weather_at(p);
-    // Thin cover means low tops: cells round off towards their edges
-    // instead of standing as columns.
-    let gradient = height_gradient(fraction / mix(0.45, 1.0, weather.x), weather.y);
-    if (weather.x * gradient <= 1e-3 && clouds.fill <= 0.0) {
+    // Tops fall towards the edge of a cloud field (to a fifth of the layer
+    // at its rim), so fields slope off instead of standing as walls.
+    let gradient = height_gradient(fraction / mix(0.2, 1.0, weather.edge), weather.kind);
+    let coverage = weather.coverage;
+    if (coverage * gradient <= 1e-3) {
         return Sample(0.0, fraction);
     }
     let coords = vec3(p.x - clouds.shape_offset.x, h, p.z - clouds.shape_offset.y) / clouds.shape_tile;
@@ -166,10 +175,10 @@ fn coarse_density(p: vec3<f32>, footprint: f32) -> Sample {
     let s = textureSampleLevel(shape_noise, noise_sampler, coords, lod);
     let fbm = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
     let shape = clamp(remap(s.r, fbm - 1.0, 1.0, 0.0, 1.0), 0.0, 1.0) * gradient;
-    var density = clamp(remap(shape, 1.0 - weather.x, 1.0, 0.0, 1.0), 0.0, 1.0) * weather.x;
+    var density = clamp(remap(shape, 1.0 - coverage, 1.0, 0.0, 1.0), 0.0, 1.0) * coverage;
     // Fill closes the holes inside covered areas: a closed deck keeps its
     // structure as density variation. Outside coverage it adds nothing.
-    density = mix(density, gradient * (0.3 + 0.7 * s.r) * weather.x, clouds.fill);
+    density = mix(density, gradient * (0.3 + 0.7 * s.r) * coverage, clouds.fill);
     return Sample(density, fraction);
 }
 
