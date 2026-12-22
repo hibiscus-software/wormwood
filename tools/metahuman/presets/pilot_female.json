@@ -97,5 +97,8 @@
         "groom": 4
       }
     ]
-  }
+  },
+  "outfits": [
+    "/MetaHumanCharacter/Optional/Clothing/WI_DefaultGarment"
+  ]
 }

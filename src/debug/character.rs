@@ -4,87 +4,56 @@
  * root directory of this project.
  */
 
-//! Test characters: `WORMWOOD_CHARACTER=<name>,<x>,<z>` loads
-//! `models/character/<name>/<name>.glb` (made by `tools/metahuman`) and
-//! stands it at that place, facing south; the first one gets a plain
-//! capsule the size of the player's beside it. More characters follow
-//! after `;` (`a,<x>,<z>;b,<x>,<z>`). Only the first level of detail is
-//! shown. Once everything a character needs has loaded, a summary goes to
-//! the log: triangles by level of detail, joints, morph targets, texture
-//! memory, and anything the loader turned down.
+//! Test characters: `WORMWOOD_CHARACTER=<id>,<x>,<z>` stands the character
+//! `<id>` of `assets/data/characters.ron` at that place, facing south. More
+//! follow after `;` (`a,<x>,<z>;b,<x>,<z>`); `<id>:far` loads a character
+//! the way a distant one is loaded, without its first level of detail.
 //!
-//! This is the load test of the MetaHuman pilot
-//! (docs/decisions/0009c-metahuman.md): the file is shown with Bevy's
-//! standard material as the loader builds it. The file links no image:
-//! each material names its maps in its glTF `extras`, and the texture
-//! quality tier picks the KTX2 files under `textures/character/<name>/`.
-//! Character shading, level-of-detail switching and animation come in
-//! later stages. The textures are bound by `character::materials`.
+//! Every character, these and the player's, gets a summary in the log once
+//! it and its textures have loaded: triangles by level of detail, joints,
+//! morph targets and their memory, texture memory. Anything the loader
+//! turns down is logged too.
+//!
+//! The characters themselves are `crate::character`'s; this is only the
+//! view on them (docs/decisions/0009c-metahuman.md, "Load test").
 
 use std::collections::{BTreeMap, HashSet};
 
 use bevy::{
     asset::{AssetLoadFailedEvent, UntypedAssetId},
-    gltf::{Gltf, GltfAssetLabel},
+    gltf::Gltf,
     mesh::skinning::SkinnedMesh,
     prelude::*,
-    world_serialization::WorldInstanceReady,
 };
 
 use crate::{
     app::AppState,
-    character::materials::{BoundTextures, TextureFolders},
-    player::{PLAYER_HEIGHT, PLAYER_RADIUS},
+    character::{
+        materials::BoundTextures,
+        model::{Assembled, Character, CharacterPart, Detail, MeshNode},
+    },
     world::terrain::Heightmap,
 };
 
 const ENV_VAR: &str = "WORMWOOD_CHARACTER";
-/// How far to the side of the character the reference capsule stands, metres.
-const CAPSULE_OFFSET: f32 = 0.9;
 
 #[derive(Clone, Debug)]
 struct CharacterAt {
-    name: String,
+    id: String,
+    detail: Detail,
     place: Vec2,
 }
 
 /// The characters asked for, in the order given.
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, Default)]
 struct Characters(Vec<CharacterAt>);
 
-/// The loaded character, until its summary has been logged.
+/// The summary of this character has been logged.
 #[derive(Component)]
-struct TestCharacter {
-    name: String,
-    scene: Handle<WorldAsset>,
-    reported: bool,
-}
+struct Reported;
 
 pub(super) fn build(app: &mut App) {
-    let Ok(spec) = std::env::var(ENV_VAR) else {
-        return;
-    };
-    let characters: Vec<CharacterAt> = spec
-        .split(';')
-        .map(|one| {
-            let parts: Vec<&str> = one.split(',').map(str::trim).collect();
-            let parsed = match parts[..] {
-                [name, x, z] => x
-                    .parse::<f32>()
-                    .ok()
-                    .zip(z.parse::<f32>().ok())
-                    .map(|(x, z)| (name, x, z)),
-                _ => None,
-            };
-            let Some((name, x, z)) = parsed else {
-                panic!("{ENV_VAR} must be <name>,<x>,<z>[;<name>,<x>,<z>...], got {spec:?}");
-            };
-            CharacterAt {
-                name: name.to_owned(),
-                place: Vec2::new(x, z),
-            }
-        })
-        .collect();
+    let characters = std::env::var(ENV_VAR).map_or_else(|_| Vec::new(), |spec| parse(&spec));
     app.insert_resource(Characters(characters))
         .add_systems(OnEnter(AppState::InGame), spawn)
         .add_systems(
@@ -99,84 +68,47 @@ pub(super) fn build(app: &mut App) {
         );
 }
 
-fn spawn(
-    mut commands: Commands,
-    characters: Res<Characters>,
-    heightmap: Res<Heightmap>,
-    asset_server: Res<AssetServer>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
+fn parse(spec: &str) -> Vec<CharacterAt> {
+    spec.split(';')
+        .map(|one| {
+            let parts: Vec<&str> = one.split(',').map(str::trim).collect();
+            let parsed = match parts[..] {
+                [id, x, z] => x
+                    .parse::<f32>()
+                    .ok()
+                    .zip(z.parse::<f32>().ok())
+                    .map(|(x, z)| (id, x, z)),
+                _ => None,
+            };
+            let Some((id, x, z)) = parsed else {
+                panic!("{ENV_VAR} must be <id>[:far],<x>,<z>[;...], got {spec:?}");
+            };
+            let (id, detail) = match id.strip_suffix(":far") {
+                Some(id) => (id, Detail::Far),
+                None => (id, Detail::Near),
+            };
+            CharacterAt {
+                id: id.to_owned(),
+                detail,
+                place: Vec2::new(x, z),
+            }
+        })
+        .collect()
+}
+
+fn spawn(mut commands: Commands, characters: Res<Characters>, heightmap: Res<Heightmap>) {
     let _span = crate::core::profile::span("debug::character::spawn");
     for at in &characters.0 {
         let ground = heightmap.height_at(at.place.x, at.place.y);
-        let feet = Vec3::new(at.place.x, ground, at.place.y);
-        let path = format!("models/character/{0}/{0}.glb", at.name);
-        let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(path));
-        commands
-            .spawn((
-                Name::new(format!("Test character {}", at.name)),
-                TestCharacter {
-                    name: at.name.clone(),
-                    scene: scene.clone(),
-                    reported: false,
-                },
-                TextureFolders(vec![format!("textures/character/{}", at.name)]),
-                WorldAssetRoot(scene),
-                // glTF characters face +Z, which is south here.
-                Transform::from_translation(feet),
-            ))
-            .observe(show_first_level);
-    }
-
-    let Some(first) = characters.0.first() else {
-        return;
-    };
-    let feet = Vec3::new(
-        first.place.x,
-        heightmap.height_at(first.place.x, first.place.y),
-        first.place.y,
-    );
-    let capsule_ground = heightmap.height_at(feet.x + CAPSULE_OFFSET, feet.z);
-    commands.spawn((
-        Name::new("Player-sized capsule"),
-        Mesh3d(meshes.add(Capsule3d::new(
-            PLAYER_RADIUS,
-            PLAYER_HEIGHT - 2.0 * PLAYER_RADIUS,
-        ))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.45, 0.45, 0.45),
-            perceptual_roughness: 0.8,
-            ..default()
-        })),
-        Transform::from_xyz(
-            feet.x + CAPSULE_OFFSET,
-            capsule_ground + 0.5 * PLAYER_HEIGHT,
-            feet.z,
-        ),
-    ));
-}
-
-/// The level of detail a node belongs to, from its `_LOD<n>` suffix.
-fn level_of(name: &str) -> Option<u32> {
-    let (_, level) = name.rsplit_once("_LOD")?;
-    level.parse().ok()
-}
-
-/// The file holds every level of detail as its own nodes; nothing switches
-/// them yet, so all but the first are hidden.
-fn show_first_level(
-    ready: On<WorldInstanceReady>,
-    mut commands: Commands,
-    children: Query<&Children>,
-    names: Query<&Name>,
-) {
-    for entity in children.iter_descendants(ready.entity) {
-        if let Ok(name) = names.get(entity)
-            && level_of(name.as_str()).is_some_and(|level| level > 0)
-        {
-            commands.entity(entity).insert(Visibility::Hidden);
-        }
+        commands.spawn((
+            Name::new(format!("Test character {}", at.id)),
+            Character {
+                id: at.id.clone(),
+                detail: at.detail,
+            },
+            // Characters face +Z, which is south here.
+            Transform::from_xyz(at.place.x, ground, at.place.y),
+        ));
     }
 }
 
@@ -196,56 +128,47 @@ fn image_bytes(image: &Image) -> u64 {
         .sum()
 }
 
-/// What the summary reads from every drawn primitive.
-type Drawn = (
-    &'static Mesh3d,
-    Option<&'static MeshMaterial3d<StandardMaterial>>,
-    Option<&'static SkinnedMesh>,
-);
+const MIB: f64 = 1_048_576.0;
 
-/// Logs what was loaded, once the file and everything it points at are in.
+/// A character that is whole and has no summary yet.
+type Unreported = (With<Assembled>, Without<Reported>);
+
+/// Logs what was loaded, once a character and its textures are in.
 #[allow(clippy::too_many_arguments)]
 fn report(
+    mut commands: Commands,
     asset_server: Res<AssetServer>,
-    mut characters: Query<(Entity, &mut TestCharacter, Option<&BoundTextures>)>,
+    characters: Query<(Entity, &Character, &Children), Unreported>,
+    parts: Query<&BoundTextures, With<CharacterPart>>,
     children: Query<&Children>,
-    names: Query<&Name>,
-    drawn: Query<Drawn>,
+    nodes: Query<&MeshNode>,
+    drawn: Query<(&Mesh3d, Option<&SkinnedMesh>)>,
     meshes: Res<Assets<Mesh>>,
-    materials: Res<Assets<StandardMaterial>>,
     images: Res<Assets<Image>>,
 ) {
-    for (root, mut character, bound) in &mut characters {
-        if character.reported || !asset_server.is_loaded_with_dependencies(&character.scene) {
+    for (root, character, part_entities) in &characters {
+        let bound: Vec<&BoundTextures> = part_entities
+            .iter()
+            .filter_map(|part| parts.get(part).ok())
+            .collect();
+        let loaded = bound
+            .iter()
+            .flat_map(|bound| &bound.0)
+            .all(|handle| asset_server.is_loaded(handle));
+        if bound.is_empty() || !loaded {
             continue;
         }
-        let bound =
-            bound.is_some_and(|bound| bound.0.iter().all(|handle| asset_server.is_loaded(handle)));
-        if !bound {
-            continue;
-        }
-        let mut triangles: BTreeMap<u32, BTreeMap<String, usize>> = BTreeMap::new();
-        let mut textures: HashSet<UntypedAssetId> = HashSet::new();
-        let mut texture_bytes = 0u64;
-        let mut texture_rows = Vec::new();
-        let mut morph_bytes = 0u64;
+        let mut triangles: BTreeMap<u8, BTreeMap<String, usize>> = BTreeMap::new();
+        let mut morph_bytes: BTreeMap<u8, u64> = BTreeMap::new();
         let mut morph_targets = 0usize;
         let mut joints = 0usize;
         let mut primitives = 0usize;
-        // Walk down from each named level-of-detail node to its primitives.
         for node in children.iter_descendants(root) {
-            let Ok(name) = names.get(node) else {
+            let Ok(MeshNode { part, lod, .. }) = nodes.get(node) else {
                 continue;
             };
-            let Some(level) = level_of(name.as_str()) else {
-                continue;
-            };
-            let part = name
-                .as_str()
-                .rsplit_once("_LOD")
-                .map_or("", |(part, _)| part);
-            for entity in std::iter::once(node).chain(children.iter_descendants(node)) {
-                let Ok((mesh, material, skin)) = drawn.get(entity) else {
+            for entity in children.iter_descendants(node) {
+                let Ok((mesh, skin)) = drawn.get(entity) else {
                     continue;
                 };
                 let Some(mesh) = meshes.get(&mesh.0) else {
@@ -254,9 +177,9 @@ fn report(
                 primitives += 1;
                 let count = mesh.indices().map_or(0, |indices| indices.len() / 3);
                 *triangles
-                    .entry(level)
+                    .entry(*lod)
                     .or_default()
-                    .entry(part.to_owned())
+                    .entry(part.clone())
                     .or_default() += count;
                 if let Some(skin) = skin {
                     joints = joints.max(skin.joints.len());
@@ -267,46 +190,39 @@ fn report(
                 // One position, normal and tangent offset for every vertex
                 // of every target, as the renderer uploads them.
                 if let Ok(targets) = mesh.try_morph_targets() {
-                    morph_bytes += std::mem::size_of_val(targets.as_slice()) as u64;
-                }
-                let Some(material) = material.and_then(|m| materials.get(&m.0)) else {
-                    continue;
-                };
-                for handle in [
-                    &material.base_color_texture,
-                    &material.normal_map_texture,
-                    &material.metallic_roughness_texture,
-                    &material.occlusion_texture,
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    if !textures.insert(handle.id().untyped()) {
-                        continue;
-                    }
-                    let Some(image) = images.get(handle) else {
-                        continue;
-                    };
-                    let bytes = image_bytes(image);
-                    texture_bytes += bytes;
-                    let size = image.texture_descriptor.size;
-                    texture_rows.push(format!(
-                        "    {} {}x{} {:?} {} mips, {:.1} MiB",
-                        asset_server
-                            .get_path(handle.id())
-                            .map_or_else(|| "?".to_owned(), |path| path.to_string()),
-                        size.width,
-                        size.height,
-                        image.texture_descriptor.format,
-                        image.texture_descriptor.mip_level_count,
-                        bytes as f64 / 1_048_576.0
-                    ));
+                    *morph_bytes.entry(*lod).or_default() +=
+                        std::mem::size_of_val(targets.as_slice()) as u64;
                 }
             }
         }
+        let mut seen: HashSet<UntypedAssetId> = HashSet::new();
+        let mut texture_bytes = 0u64;
+        let mut rows = Vec::new();
+        for handle in bound.iter().flat_map(|bound| &bound.0) {
+            if !seen.insert(handle.id().untyped()) {
+                continue;
+            }
+            let Some(image) = images.get(handle) else {
+                continue;
+            };
+            let bytes = image_bytes(image);
+            texture_bytes += bytes;
+            let size = image.texture_descriptor.size;
+            rows.push(format!(
+                "    {} {}x{} {:?} {} mips, {:.1} MiB",
+                asset_server
+                    .get_path(handle.id())
+                    .map_or_else(|| "?".to_owned(), |path| path.to_string()),
+                size.width,
+                size.height,
+                image.texture_descriptor.format,
+                image.texture_descriptor.mip_level_count,
+                bytes as f64 / MIB
+            ));
+        }
         info!(
-            "character {} loaded: {primitives} primitives, {joints} joints, {morph_targets} morph targets",
-            character.name
+            "character {} ({:?}) loaded: {primitives} primitives, {joints} joints, up to {morph_targets} morph targets",
+            character.id, character.detail
         );
         for (level, parts) in &triangles {
             let total: usize = parts.values().sum();
@@ -318,24 +234,29 @@ fn report(
         }
         info!(
             "  textures: {} images, {:.1} MiB on the GPU",
-            textures.len(),
-            texture_bytes as f64 / 1_048_576.0
+            seen.len(),
+            texture_bytes as f64 / MIB
         );
-        texture_rows.sort();
-        for row in &texture_rows {
+        rows.sort();
+        for row in &rows {
             info!("{row}");
         }
+        let by_level: Vec<String> = morph_bytes
+            .iter()
+            .map(|(level, bytes)| format!("LOD{level} {:.1}", *bytes as f64 / MIB))
+            .collect();
         info!(
-            "  morph target data: {:.1} MiB on the GPU",
-            morph_bytes as f64 / 1_048_576.0
+            "  morph target data: {:.1} MiB on the GPU ({})",
+            morph_bytes.values().sum::<u64>() as f64 / MIB,
+            by_level.join(", ")
         );
-        character.reported = true;
+        commands.entity(root).insert(Reported);
     }
 }
 
-/// Says so when the loader turns part of the character down.
+/// Says so when the loader turns part of a character down.
 fn rejected<A: Asset>(mut failures: MessageReader<AssetLoadFailedEvent<A>>) {
     for failure in failures.read() {
-        error!("character: {} rejected: {}", failure.path, failure.error);
+        error!("asset {} rejected: {}", failure.path, failure.error);
     }
 }

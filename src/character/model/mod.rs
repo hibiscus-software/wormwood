@@ -1,0 +1,309 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Loading and putting together a character.
+//!
+//! Spawn an entity with [`Character`]. Its parts (body, head, hair, brows,
+//! beard, moustache, garment: `characters.ron`) are loaded as scenes under
+//! it. Every part file carries the whole skeleton; once all are there the
+//! parts are bound to the body's skeleton, joint by joint name, and their
+//! own copies are removed. [`CharacterReady`] is then triggered on the
+//! entity. Changing a [`Character`]'s `id` or `detail` loads it anew.
+//!
+//! The first level of detail of each part is a file of its own
+//! (`<part>.near.glb`), the other two share one (`<part>.far.glb`). A
+//! [`Detail::Far`] character loads only the second: nearly all the morph
+//! data is in the first.
+
+mod library;
+
+use std::collections::{HashMap, HashSet};
+
+use bevy::{
+    gltf::GltfAssetLabel, mesh::skinning::SkinnedMesh, prelude::*,
+    world_serialization::WorldInstanceReady,
+};
+
+pub use library::{CharacterLibrary, PartKind};
+
+use super::materials::TextureFolders;
+
+/// A character: `id` is its entry in `characters.ron`.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+#[require(Transform, Visibility)]
+pub struct Character {
+    pub id: String,
+    pub detail: Detail,
+}
+
+/// How much of a character is loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Detail {
+    /// All three levels of detail, with every morph target.
+    Near,
+    /// The second and third level only.
+    Far,
+}
+
+/// Which of a part's two files a scene came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    Near,
+    Far,
+}
+
+/// One part file of a character, as a scene under it.
+#[derive(Component, Clone, Debug)]
+pub struct CharacterPart {
+    pub kind: PartKind,
+    pub reach: Reach,
+    /// The file, as an asset path.
+    #[expect(dead_code, reason = "read by the standing pose")]
+    pub path: String,
+}
+
+/// What a character's parts were loaded for.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+struct Loaded(Character);
+
+/// The scene of a part has been spawned.
+#[derive(Component, Debug)]
+struct PartReady;
+
+/// The character is whole: its parts are bound to one skeleton.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Assembled {
+    /// The part (a body file) whose skeleton everything is bound to.
+    #[expect(dead_code, reason = "read by the skeleton map")]
+    pub skeleton: Entity,
+}
+
+/// A mesh of a character: the node `<part>_LOD<lod>` of a part file. Its
+/// children are the primitives, one a material.
+#[derive(Component, Clone, Debug)]
+pub struct MeshNode {
+    #[expect(dead_code, reason = "read by the first-person view")]
+    pub kind: PartKind,
+    /// The node's name without the level: `Torso`, `Torso_under`, `Head`.
+    pub part: String,
+    pub lod: u8,
+}
+
+/// Triggered on a [`Character`] when its parts start loading: at first,
+/// and again whenever it becomes another character.
+#[derive(EntityEvent, Clone, Copy, Debug)]
+pub struct CharacterChosen {
+    pub entity: Entity,
+}
+
+/// Triggered on a [`Character`] once it is [`Assembled`].
+#[derive(EntityEvent, Clone, Copy, Debug)]
+pub struct CharacterReady {
+    pub entity: Entity,
+}
+
+/// Loading and putting characters together (`Update`).
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AssembleSystems;
+
+pub(super) fn build(app: &mut App) {
+    app.insert_resource(CharacterLibrary::load())
+        .add_observer(part_ready)
+        .add_systems(
+            Update,
+            (load_parts, assemble).chain().in_set(AssembleSystems),
+        );
+}
+
+/// The part and the level of detail a node belongs to, from its name.
+fn part_and_level(name: &str) -> Option<(&str, u8)> {
+    let (part, level) = name.rsplit_once("_LOD")?;
+    Some((part, level.parse().ok()?))
+}
+
+/// The part files a character is made of: kind, which of the two files,
+/// its path and its texture folder.
+pub fn part_files(
+    library: &CharacterLibrary,
+    character: &Character,
+) -> Option<Vec<(PartKind, Reach, String, String)>> {
+    let mut files = Vec::new();
+    for (kind, part) in library.parts(&character.id)? {
+        if character.detail == Detail::Near {
+            files.push((kind, Reach::Near, part.near.clone(), part.textures.clone()));
+        }
+        files.push((kind, Reach::Far, part.far.clone(), part.textures.clone()));
+    }
+    Some(files)
+}
+
+/// A character whose `id` or `detail` may have changed.
+type Chosen<'a> = (
+    Entity,
+    &'a Character,
+    Option<&'a Loaded>,
+    Option<&'a Children>,
+);
+
+/// Starts loading the parts of a new character, or of one that has become
+/// another, in place of the parts it had.
+fn load_parts(
+    mut commands: Commands,
+    characters: Query<Chosen, Changed<Character>>,
+    parts: Query<(), With<CharacterPart>>,
+    library: Res<CharacterLibrary>,
+    asset_server: Res<AssetServer>,
+) {
+    for (root, character, loaded, children) in &characters {
+        if loaded.is_some_and(|loaded| loaded.0 == *character) {
+            continue;
+        }
+        let Some(files) = part_files(&library, character) else {
+            error!("character: no {:?} in characters.ron", character.id);
+            continue;
+        };
+        for old in children.into_iter().flatten() {
+            if parts.contains(*old) {
+                commands.entity(*old).despawn();
+            }
+        }
+        commands
+            .entity(root)
+            .remove::<Assembled>()
+            .insert(Loaded(character.clone()));
+        for (kind, reach, path, textures) in files {
+            let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(path.clone()));
+            commands.spawn((
+                Name::new(format!("{kind:?} {reach:?}")),
+                WorldAssetRoot(scene),
+                CharacterPart { kind, reach, path },
+                TextureFolders(vec![textures, library.shared_textures.clone()]),
+                Transform::default(),
+                Visibility::default(),
+                ChildOf(root),
+            ));
+        }
+        commands.trigger(CharacterChosen { entity: root });
+    }
+}
+
+fn part_ready(
+    ready: On<WorldInstanceReady>,
+    mut commands: Commands,
+    parts: Query<(), With<CharacterPart>>,
+) {
+    if parts.contains(ready.entity) {
+        commands.entity(ready.entity).insert(PartReady);
+    }
+}
+
+/// Binds every part to the body's skeleton once all parts are there.
+#[allow(clippy::too_many_arguments)]
+fn assemble(
+    mut commands: Commands,
+    characters: Query<(Entity, &Character, &Children), Without<Assembled>>,
+    parts: Query<(&CharacterPart, Has<PartReady>)>,
+    children: Query<&Children>,
+    parents: Query<&ChildOf>,
+    names: Query<&Name>,
+    meshes: Query<(), With<Mesh3d>>,
+    mut skins: Query<&mut SkinnedMesh>,
+) {
+    for (root, character, part_entities) in &characters {
+        let found: Vec<(Entity, &CharacterPart, bool)> = part_entities
+            .iter()
+            .filter_map(|entity| {
+                let (part, ready) = parts.get(entity).ok()?;
+                Some((entity, part, ready))
+            })
+            .collect();
+        if found.is_empty() || found.iter().any(|&(_, _, ready)| !ready) {
+            continue;
+        }
+        let (wanted, shown) = match character.detail {
+            Detail::Near => (Reach::Near, 0),
+            Detail::Far => (Reach::Far, 1),
+        };
+        let Some(&(skeleton, _, _)) = found
+            .iter()
+            .find(|(_, part, _)| part.kind == PartKind::Body && part.reach == wanted)
+        else {
+            continue;
+        };
+        // The body's joints by name, from the skin of any of its meshes.
+        let Some(joints) = children
+            .iter_descendants(skeleton)
+            .find_map(|entity| skins.get(entity).ok())
+            .map(|skin| {
+                skin.joints
+                    .iter()
+                    .filter_map(|&joint| Some((names.get(joint).ok()?.to_string(), joint)))
+                    .collect::<HashMap<String, Entity>>()
+            })
+        else {
+            error!("character {}: the body has no skin", character.id);
+            continue;
+        };
+
+        for &(part_entity, part, _) in &found {
+            let descendants: Vec<Entity> = children.iter_descendants(part_entity).collect();
+            let mut own_joints = HashSet::new();
+            for &entity in &descendants {
+                if let Ok(name) = names.get(entity)
+                    && !meshes.contains(entity)
+                    && let Some((name, lod)) = part_and_level(name.as_str())
+                {
+                    commands.entity(entity).insert((
+                        MeshNode {
+                            kind: part.kind,
+                            part: name.to_owned(),
+                            lod,
+                        },
+                        // Until the levels of detail switch by distance,
+                        // the nearest one loaded is the one shown.
+                        if lod == shown {
+                            Visibility::Inherited
+                        } else {
+                            Visibility::Hidden
+                        },
+                    ));
+                }
+                if part_entity == skeleton {
+                    continue;
+                }
+                let Ok(mut skin) = skins.get_mut(entity) else {
+                    continue;
+                };
+                for joint in &mut skin.joints {
+                    own_joints.insert(*joint);
+                    match names
+                        .get(*joint)
+                        .ok()
+                        .and_then(|name| joints.get(name.as_str()))
+                    {
+                        Some(&shared) => *joint = shared,
+                        None => error!(
+                            "character {}: {:?} has a joint the body lacks",
+                            character.id, part.kind
+                        ),
+                    }
+                }
+            }
+            // The part's own copy of the skeleton is of no use any more:
+            // remove it from its topmost joint down.
+            for &joint in &own_joints {
+                let below_joint = parents
+                    .get(joint)
+                    .is_ok_and(|parent| own_joints.contains(&parent.parent()));
+                if !below_joint {
+                    commands.entity(joint).despawn();
+                }
+            }
+        }
+        commands.entity(root).insert(Assembled { skeleton });
+        commands.trigger(CharacterReady { entity: root });
+    }
+}

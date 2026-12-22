@@ -22,9 +22,11 @@ use super::quality::QualityLevels;
 const SETTINGS_FILE: &str = "settings.ron";
 
 /// User-facing settings. Every field is optional in the file.
-#[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// The character the player is: an id in `assets/data/characters.ron`.
+    pub player_character: String,
     pub video: VideoSettings,
     pub graphics: GraphicsSettings,
     pub audio: AudioSettings,
@@ -35,6 +37,24 @@ pub struct Settings {
     pub grading: GradingSettings,
     pub wind: WindSettings,
     pub weather: WeatherSettings,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            player_character: "pilot_male".to_owned(),
+            video: default(),
+            graphics: default(),
+            audio: default(),
+            controls: default(),
+            time: default(),
+            sky: default(),
+            fog: default(),
+            grading: default(),
+            wind: default(),
+            weather: default(),
+        }
+    }
 }
 
 /// How the game window covers the screen.

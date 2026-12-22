@@ -17,7 +17,8 @@ export, convert, compress.
   export    writes the raw exports to assets/source/metahuman/<preset>/
   convert   turns the exports into a .glb and PNG texture sources with Blender
   compress  turns the PNG sources into tiered KTX2 textures
-            (tools/compress_textures, jobs `character_<preset>_*`)
+            (tools/compress_textures, jobs `character_<preset>_*`, and
+            `character_shared_*` with pilot_male)
   review    renders the review pictures of the .glb to
             docs/screenshots/<stage>/<name>/
             (only when named; not part of a rebuild)
@@ -164,8 +165,17 @@ def run_blender(local, script, arguments):
     return subprocess.run(command).returncode
 
 
+# The character whose PNG sources the shared maps are compressed from
+# (`character_shared_*` in assets/textures/compress.ron): the teeth maps and
+# the eye normal are byte for byte the same for every character.
+SHARED_FROM = "pilot_male"
+
+
 def run_compress(name):
-    """Builds the character's KTX2 tiers from the PNG sources."""
+    """Builds the character's KTX2 tiers from the PNG sources.
+
+    `name` is a character, or `shared` for the maps every character shares.
+    """
     command = [
         "cargo",
         "run",
@@ -243,6 +253,8 @@ def run_stages(local, name, stages):
         elif stage == "compress":
             # Test characters have no compress jobs: Blender reads their PNG.
             code = 0 if is_test(name) else run_compress(name)
+            if code == 0 and name == SHARED_FROM:
+                code = run_compress("shared")
         else:
             pictures = ROOT / "docs/screenshots" / REVIEW_FOLDER / name
             code = run_blender(local, "review.py", [preset, ROOT, pictures])

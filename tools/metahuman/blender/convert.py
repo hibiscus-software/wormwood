@@ -13,9 +13,17 @@ Run by `tools/metahuman/run.py convert`, headless:
 Reads `assets/source/metahuman/<name>/` (written by the export stage) and
 writes
 
-    assets/models/character/<name>/<name>.glb
+    assets/models/character/<name>/<part>.near.glb   (first level of detail)
+    assets/models/character/<name>/<part>.far.glb    (second and third)
     assets/source/metahuman/<name>/textures/*.png
     tools/metahuman/manifest.ron
+
+A character is several files so that the engine can put one together from
+data (`assets/data/characters.ron`): `body`, `head`, `hair`, `brows`,
+`beard`, `moustache` and `garment`. Each carries the whole skeleton; the
+engine binds every part to the body's. The first level of detail is a file
+of its own because it holds nearly all the morph data, which a character
+far away must not load.
 
 The PNG textures are the sources of the shipped ones: `tools/compress_textures`
 turns them into `assets/textures/character/<name>/<map>.<tier>.ktx2`
@@ -435,6 +443,30 @@ def copy_expressions(source, skin_mask, target, expressions):
         key.data.foreach_set("co", moved.astype(np.float32).ravel())
 
 
+# A morph target that moves no point of a mesh further than this is left
+# out of that mesh. The renderer stores every target for every vertex, moved
+# or not, so a beard that carries the brow targets pays for them in full.
+MORPH_NEGLIGIBLE_M = 0.0005
+
+
+def prune_morphs(obj):
+    """Drops the morph targets that do not move `obj`; returns the rest."""
+    keys = obj.data.shape_keys
+    if keys is None:
+        return []
+    base = key_positions(keys.key_blocks[0])
+    kept = []
+    for key in list(keys.key_blocks[1:]):
+        reach = float(np.linalg.norm(key_positions(key) - base, axis=1).max())
+        if reach < MORPH_NEGLIGIBLE_M:
+            obj.shape_key_remove(key)
+        else:
+            kept.append(key.name)
+    if not kept:
+        obj.shape_key_clear()
+    return kept
+
+
 # --------------------------------------------------------------------------
 # Skeleton
 
@@ -500,6 +532,83 @@ def bind(obj, armature):
     obj.matrix_parent_inverse = Matrix.Identity(4)
 
 
+# The bind pose is an A-pose. Until the engine animates the body it stands
+# in this one: arms hanging, elbows a little bent, fingers a little curled.
+# Directions are in the scene's axes (Z up, the character faces -Y, its left
+# is +X), for the left side; the right side mirrors X.
+STAND_UPPERARM = (0.13, 0.03, -1.0)
+STAND_LOWERARM = (0.09, -0.2, -1.0)
+STAND_FINGER_CURL_DEG = {"01": 12.0, "02": 16.0, "03": 10.0}
+STAND_ACTION = "stand"
+
+
+def standing_pose(armature):
+    """Keys a one-pose action, `stand`, on the skeleton.
+
+    Each arm joint is turned by the shortest way that points it along the
+    direction above, so the twist of the bind pose is kept. Fingers curl
+    towards the palm, found from the hand's own joints.
+    """
+    bpy.context.view_layer.objects.active = armature
+    bpy.ops.object.mode_set(mode="POSE")
+    pose = armature.pose.bones
+
+    def refresh():
+        bpy.context.view_layer.update()
+
+    def turn(bone, rotation):
+        head = bone.matrix.translation.copy()
+        bone.matrix = (
+            Matrix.Translation(head) @ rotation.to_matrix().to_4x4() @ Matrix.Translation(-head)
+        ) @ bone.matrix
+        refresh()
+
+    def aim(name, child, direction):
+        bone = pose[name]
+        current = (pose[child].matrix.translation - bone.matrix.translation).normalized()
+        turn(bone, current.rotation_difference(Vector(direction).normalized()))
+
+    refresh()
+    for side, sign in (("l", 1.0), ("r", -1.0)):
+        # Fingers first, while the hand is where the bind pose has it: the
+        # palm faces down there, which tells its two sides apart.
+        hand = pose[f"hand_{side}"].matrix.translation
+        across = pose[f"index_01_{side}"].matrix.translation - hand
+        along = pose[f"pinky_01_{side}"].matrix.translation - hand
+        palm = across.cross(along).normalized()
+        if palm.z > 0.0:
+            palm = -palm
+        for finger in ("index", "middle", "ring", "pinky"):
+            for segment, following in (("01", "02"), ("02", "03"), ("03", None)):
+                bone = pose[f"{finger}_{segment}_{side}"]
+                if following:
+                    tip = pose[f"{finger}_{following}_{side}"].matrix.translation
+                    direction = (tip - bone.matrix.translation).normalized()
+                else:
+                    before = pose[f"{finger}_02_{side}"].matrix.translation
+                    direction = (bone.matrix.translation - before).normalized()
+                axis = direction.cross(palm)
+                if axis.length < 1e-6:
+                    continue
+                angle = math.radians(STAND_FINGER_CURL_DEG[segment])
+                turn(bone, Matrix.Rotation(angle, 4, axis.normalized()).to_quaternion())
+        mirror = Vector((sign, 1.0, 1.0))
+        aim(f"upperarm_{side}", f"lowerarm_{side}", Vector(STAND_UPPERARM) * mirror)
+        aim(f"lowerarm_{side}", f"hand_{side}", Vector(STAND_LOWERARM) * mirror)
+
+    scene = bpy.context.scene
+    scene.frame_start, scene.frame_end = 1, 2
+    for bone in pose:
+        bone.rotation_mode = "QUATERNION"
+        for frame in (1, 2):
+            bone.keyframe_insert("rotation_quaternion", frame=frame)
+            bone.keyframe_insert("location", frame=frame)
+    armature.animation_data.action.name = STAND_ACTION
+    scene.frame_set(1)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    refresh()
+
+
 # --------------------------------------------------------------------------
 # Body parts and sockets
 
@@ -559,7 +668,7 @@ def split_body(obj, dominant, lod, hidden=None):
 
 
 # --------------------------------------------------------------------------
-# Garments (test presets only: see docs/decisions/0009d)
+# Garments (docs/decisions/0009d, "Clothing")
 
 # Unreal colours its garment by material parameter; no colour map is baked.
 OUTFIT_COLOURS = {"outfit_shirt": (0.2, 0.22, 0.2), "outfit_shorts": (0.05, 0.055, 0.07)}
@@ -932,6 +1041,103 @@ def scalp_under_colour(head, hair, path, colour, look):
     return float((covered > 0.5).sum()) / max(len(chosen), 1)
 
 
+# The iris in the eye colour map: radii from the map's centre, in texture
+# space (measured in 0009d). The engine's eye material knows the same two.
+IRIS_PUPIL, IRIS_EDGE = 0.04, 0.155
+
+
+def linear(stored):
+    stored = np.clip(np.asarray(stored, dtype=np.float64), 0.0, 1.0)
+    return np.where(stored <= 0.04045, stored / 12.92, ((stored + 0.055) / 1.055) ** 2.4)
+
+
+def grey_iris(path):
+    """Takes the colour out of the iris of an eye colour map, in place.
+
+    Eye colour is a parameter of the eye material: one grey iris pattern,
+    shared by every character, times a colour that runs from the pupil's
+    edge to the rim. Returns that colour for this character's own iris
+    (linear, the mean of each half of the iris over its grey), so the
+    material can give back what Unreal baked.
+    """
+    pixels = read_pixels(path)
+    height, width, _ = pixels.shape
+    rows, columns = np.mgrid[0:height, 0:width]
+    radius = np.hypot((rows + 0.5) / height - 0.5, (columns + 0.5) / width - 0.5)
+    colour = linear(pixels[..., :3])
+    grey = colour.mean(axis=-1)
+    middle = 0.5 * (IRIS_PUPIL + IRIS_EDGE)
+    found = {}
+    for zone, low, high in (("inner", IRIS_PUPIL, middle), ("outer", middle, IRIS_EDGE)):
+        ring = (radius > low) & (radius < high)
+        found[zone] = [
+            round(float(colour[..., c][ring].sum() / max(grey[ring].sum(), 1e-9)), 4)
+            for c in range(3)
+        ]
+    # Grey inside the rim, fading back to the map's own colour just past it.
+    share = np.clip((IRIS_EDGE * 1.06 - radius) / (IRIS_EDGE * 0.06), 0.0, 1.0)[..., None]
+    mixed = colour * (1.0 - share) + grey[..., None] * share
+    pixels[..., :3] = srgb(mixed)
+    write_pixels(pixels, path)
+    return found
+
+
+def tint_mask(body, dominant, armature, path, size=1024):
+    """Where a skin tint must not reach: palms, soles and nails.
+
+    A body is tinted to go with a head's skin tone (0009d); these stay
+    lighter than a tint of the rest makes them. There is no such map in the
+    export, so the faces are found on the mesh: hand faces that look the
+    way the palm does, foot faces that look down, and the far half of the
+    back of each last finger and toe joint. The layout is shared by every
+    body, so one mask serves them all.
+    """
+    mesh = body.data
+    bones = armature.data.bones
+    at = {name: np.array(bones[name].head_local) for name in bones.keys()}
+    normals = np.empty(len(mesh.polygons) * 3, dtype=np.float32)
+    mesh.polygons.foreach_get("normal", normals)
+    normals = normals.reshape(-1, 3)
+    centres = face_centres(mesh)
+    joint = np.array(
+        [
+            max(set(dominant[list(p.vertices)]), key=list(dominant[list(p.vertices)]).count)
+            for p in mesh.polygons
+        ],
+        dtype=object,
+    )
+    marked = np.zeros(len(mesh.polygons), dtype=bool)
+
+    foot = np.isin(joint, contract.BODY_PARTS["Feet"])
+    marked |= foot & (normals[:, 2] < -0.6)
+    for side in ("l", "r"):
+        hand = at[f"hand_{side}"]
+        palm = np.cross(at[f"index_01_{side}"] - hand, at[f"pinky_01_{side}"] - hand)
+        palm /= np.linalg.norm(palm)
+        if palm[2] > 0.0:
+            palm = -palm
+        of_hand = np.isin(joint, [j for j in contract.BODY_PARTS["Hands"] if j.endswith(f"_{side}")])
+        facing = normals @ palm
+        marked |= of_hand & (facing > 0.35)
+        for finger in ("index", "middle", "ring", "pinky", "thumb"):
+            last, before = at[f"{finger}_03_{side}"], at[f"{finger}_02_{side}"]
+            length = np.linalg.norm(last - before)
+            along = (centres - last) @ ((last - before) / length)
+            nail = (joint == f"{finger}_03_{side}") & (facing < -0.5) & (along > 0.35 * length)
+            marked |= nail
+        for toe in ("big", "index", "middle", "ring", "little"):
+            last, before = at[f"{toe}toe_02_{side}"], at[f"{toe}toe_01_{side}"]
+            length = np.linalg.norm(last - before)
+            along = (centres - last) @ ((last - before) / length)
+            nail = (joint == f"{toe}toe_02_{side}") & (normals[:, 2] > 0.5) & (along > 0.2 * length)
+            marked |= nail
+    mask = np.clip(blur(paint_faces(body, marked, size), 2), 0.0, 1.0)
+    picture = np.repeat(mask[..., None], 4, axis=2)
+    picture[..., 3] = 1.0
+    write_pixels(picture, path)
+    return float(marked.mean())
+
+
 def hair_colour(melanin, redness):
     """A hair base colour for Unreal's melanin and redness values.
 
@@ -1009,7 +1215,7 @@ def make_material(name, base=None, normal=None, orm=None, factor=None, roughness
 
 
 def model_folder(root, preset):
-    """Where a character's .glb goes.
+    """Where a character's .glb files go.
 
     A game character goes to `assets/models/character/<name>/`. A preset
     marked `"test": true` answers a question about the pipeline and is not
@@ -1088,6 +1294,7 @@ def build_textures(preset, source, out_dir):
         },
     }
     soften_lips(textures["head"]["base"], look_of(preset))
+    textures["eye"]["iris"] = grey_iris(textures["eye"]["base"])
     for slot, part in groom_parts(preset).items():
         folder = os.path.join(source, "grooms", slot)
         atlas = [f for f in os.listdir(folder) if f.endswith("CardsAtlas_Attribute.png")]
@@ -1191,8 +1398,11 @@ def import_groom(source, name, slot, lod):
 # Export
 
 
-def export_glb(objects, path, texture_stems):
+def export_glb(objects, path, texture_stems, pose=False):
     """Exports to .gltf beside the target, then packs a .glb around it.
+
+    With `pose` the skeleton's `stand` action goes into the file as its one
+    animation (two equal keys: a clip needs a length).
 
     The shipped textures are tiered KTX2 files the engine picks from by
     quality, so the file must not link any image: a glTF loader would load
@@ -1225,7 +1435,13 @@ def export_glb(objects, path, texture_stems):
         export_morph=True,
         export_morph_normal=True,
         export_morph_tangent=False,
-        export_animations=False,
+        export_animations=pose,
+        export_animation_mode="ACTIONS",
+        export_force_sampling=True,
+        export_frame_range=True,
+        export_anim_single_armature=True,
+        export_optimize_animation_size=False,
+        export_morph_animation=False,
         export_cameras=False,
         export_lights=False,
         export_extras=False,
@@ -1360,6 +1576,9 @@ def main():
     lods = preset["convert"]["lods"]
     model_dir = model_folder(root, preset)
     texture_dir = os.path.join(source, "textures")
+    # What a garment hides, as a mask and as numbers: local, beside the
+    # raw exports.
+    garment_dir = os.path.join(source, "garment")
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
@@ -1392,8 +1611,9 @@ def main():
     if rig.fit_error > 0.002:
         raise RuntimeError("the DNA joints do not line up with the exported skeleton")
 
-    report = {"lods": [], "morph_reach_m": {}}
-    exported = []
+    report = {"lods": [], "morph_reach_m": {}, "morphs": []}
+    # What goes into each file: (part file, "near" or "far") -> objects.
+    files_of = {}
     skeleton = None
     target_of = None
     sockets = None
@@ -1410,11 +1630,13 @@ def main():
         skin_mask = skin_vertices(head_source)
 
         grooms = {}
+        morphs = {}
         for slot, part in groom_parts(preset).items():
             groom = import_groom(source, name, slot, choice["groom"])
             groom.name = groom.data.name = f"{part}_LOD{lod}"
             if part in contract.GROOMS_WITH_MORPHS and kept:
                 copy_expressions(head_source, skin_mask, groom, kept)
+            morphs[part] = prune_morphs(groom)
             assign(groom, materials[part.lower()])
             grooms[part] = groom
         if lod == 0:
@@ -1433,21 +1655,27 @@ def main():
         names, index, weight = weights_of(head_source)
         set_weights(head_source, names, index, weight, target_of, "head")
         head = build_head(head_source, materials, lod)
+        morphs["Head"] = prune_morphs(head)
+        report["morphs"].append({part: names for part, names in morphs.items() if names})
 
         names, index, weight = weights_of(body_source)
         dominant = set_weights(body_source, names, index, weight, target_of, contract.ROOT_JOINT)
         assign(body_source, materials["skin_body"])
         if sockets is None:
             sockets = add_sockets(skeleton, body_source, head)
+            share = tint_mask(
+                body_source, dominant, skeleton, os.path.join(texture_dir, "body_TintMask.png")
+            )
+            log(f"  tint mask keeps {share * 100:.1f}% of the body's faces out of the tint")
         hidden = None
         if worn:
             hidden = hidden_faces(body_source, lod_of(cut_meshes, choice["body"]))
             if lod == 0:
-                os.makedirs(model_dir, exist_ok=True)
+                os.makedirs(garment_dir, exist_ok=True)
                 mask = paint_faces(body_source, hidden, 1024)
                 picture = np.repeat(mask[..., None], 4, axis=2)
                 picture[..., 3] = 1.0
-                write_pixels(picture, os.path.join(model_dir, "outfit_hidden.png"))
+                write_pixels(picture, os.path.join(garment_dir, "outfit_hidden.png"))
         parts = split_body(body_source, dominant, lod, hidden)
         if worn:
             outfit, found = import_outfit(source, name, choice["body"], target_of, materials)
@@ -1473,30 +1701,54 @@ def main():
             group.add(list(range(len(groom.data.vertices))), 1.0, "REPLACE")
 
         level = {"Head": head, **parts, **grooms}
-        for obj in level.values():
+        for part, obj in level.items():
             bind(obj, skeleton)
             # Unreal's vertex colours are masks for its own materials.
             for attribute in list(obj.data.color_attributes):
                 obj.data.color_attributes.remove(attribute)
-        exported.extend(level.values())
+            if part == "Outfit":
+                file = "garment"
+            elif part in grooms or part == "Head":
+                file = part.lower()
+            else:
+                file = "body"
+            files_of.setdefault((file, "near" if lod == 0 else "far"), []).append(obj)
         report["lods"].append(
             {"lod": lod, "triangles": {part: triangle_count(obj) for part, obj in level.items()}}
         )
 
     remove_objects(body_meshes + head_meshes + cut_meshes + [head_armature])
-    exported = [skeleton, *exported, *(bpy.data.objects[s] for s in sockets)]
+    lowest = min(v.co.z for objs in files_of.values() for obj in objs for v in obj.data.vertices)
+    standing_pose(skeleton)
 
     log("export")
-    path = os.path.join(model_dir, f"{name}.glb")
     files = sorted(os.listdir(texture_dir))
-    document = export_glb(exported, path, {os.path.splitext(f)[0] for f in files})
-
-    lowest = min(v.co.z for obj in exported if obj.type == "MESH" for v in obj.data.vertices)
+    stems = {os.path.splitext(f)[0] for f in files}
+    shown_dir = (
+        f"assets/source/metahuman/{name}/model"
+        if preset.get("test")
+        else f"assets/models/character/{name}"
+    )
+    models, documents, total_bytes = {}, {}, 0
+    for (file, reach), objects in files_of.items():
+        path = os.path.join(model_dir, f"{file}.{reach}.glb")
+        # The body files carry the sockets and the standing pose.
+        body = file == "body"
+        extra = [bpy.data.objects[s] for s in sockets] if body else []
+        documents[(file, reach)] = export_glb([skeleton, *objects, *extra], path, stems, pose=body)
+        models.setdefault(file, {})[reach] = f"{shown_dir}/{file}.{reach}.glb"
+        total_bytes += os.path.getsize(path)
+        log(f"  {file}.{reach}.glb {os.path.getsize(path) / 1e6:.1f} MB")
+    document = documents[("body", "near")]
+    materials_used = {}
+    for found in documents.values():
+        for material in found.get("materials", []):
+            materials_used[material["name"]] = material["extras"]
     manifest = {
         "name": name,
         "preset": f"tools/metahuman/presets/{name}.json",
-        "model": f"assets/models/character/{name}/{name}.glb",
-        "model_bytes": os.path.getsize(path),
+        "models": models,
+        "model_bytes": total_bytes,
         "engine": engine_version(source),
         "blender": bpy.app.version_string,
         "joints": [j for j in contract.JOINTS],
@@ -1504,6 +1756,11 @@ def main():
         "lod_morph_targets": [
             list(expressions) if kept is None else list(kept) for kept in contract.LOD_MORPHS
         ],
+        # What each part keeps of them at each level: a target that does not
+        # move a part is left out of it.
+        "part_morph_targets": report["morphs"],
+        "standing_pose": STAND_ACTION,
+        "iris": textures["eye"]["iris"],
         "sockets": sockets,
         "lods": report["lods"],
         "lowest_point_m": round(float(lowest), 4),
@@ -1512,17 +1769,23 @@ def main():
         "gltf": {
             "skins": len(document.get("skins", [])),
             "skin_joints": len(document["skins"][0]["joints"]) if document.get("skins") else 0,
-            "meshes": len(document.get("meshes", [])),
-            "materials": {m["name"]: m["extras"] for m in document.get("materials", [])},
+            "meshes": sum(len(found.get("meshes", [])) for found in documents.values()),
+            "animations": [a.get("name", "") for a in document.get("animations", [])],
+            "materials": materials_used,
         },
         "morph_reach_m": report["morph_reach_m"],
     }
     if worn:
-        with open(os.path.join(model_dir, "outfit.json"), "w", encoding="utf-8") as handle:
+        manifest["garment"] = {
+            # The body parts the garment hides (`<Part>_under_LOD<n>` nodes).
+            "hides": sorted({part for found in outfit_report["lods"] for part in found["body_triangles_hidden"]}),
+            "colours": {key: list(value) for key, value in OUTFIT_COLOURS.items()},
+        }
+        with open(os.path.join(garment_dir, "outfit.json"), "w", encoding="utf-8") as handle:
             json.dump(outfit_report, handle, indent=2)
     if not preset.get("test"):
         write_manifest(os.path.join(root, "tools", "metahuman", "manifest.ron"), name, manifest)
-    log(f"wrote {path} ({os.path.getsize(path) / 1e6:.1f} MB)")
+    log(f"wrote {len(documents)} files to {model_dir} ({total_bytes / 1e6:.1f} MB)")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,109 @@
+// Which files and which parameters make up each character
+// (`src/character/model`). The files are written by `tools/metahuman`; the
+// numbers marked "manifest" are copied from `tools/metahuman/manifest.ron`.
+//
+// A part is two files and a texture folder: `near` holds its first level of
+// detail (and nearly all the morph data), `far` the other two. Textures a
+// part does not have in its own folder are looked for in `shared_textures`:
+// the teeth maps and the eye normal are the same files for everyone.
+//
+// A new head, hair style or garment is a new entry here. Colours are linear
+// RGB.
+(
+    shared_textures: "textures/character/shared",
+    // Where the levels of detail hand over, metres from the camera, and the
+    // width of the dither between two levels.
+    lod: (near: 8.0, far: 25.0, margin: 1.5),
+    // One body and hands set per sex, tinted to each head (`skin_tint`).
+    bodies: {
+        "male": (
+            near: "models/character/pilot_male/body.near.glb",
+            far: "models/character/pilot_male/body.far.glb",
+            textures: "textures/character/pilot_male",
+        ),
+        "female": (
+            near: "models/character/pilot_female/body.near.glb",
+            far: "models/character/pilot_female/body.far.glb",
+            textures: "textures/character/pilot_female",
+        ),
+    },
+    garments: {},
+    characters: {
+        "pilot_male": (
+            body: "male",
+            head: (
+                near: "models/character/pilot_male/head.near.glb",
+                far: "models/character/pilot_male/head.far.glb",
+                textures: "textures/character/pilot_male",
+            ),
+            hair: Some((
+                files: (
+                    near: "models/character/pilot_male/hair.near.glb",
+                    far: "models/character/pilot_male/hair.far.glb",
+                    textures: "textures/character/pilot_male",
+                ),
+                colour: (0.09906, 0.04712, 0.01188),
+            )),
+            brows: Some((
+                files: (
+                    near: "models/character/pilot_male/brows.near.glb",
+                    far: "models/character/pilot_male/brows.far.glb",
+                    textures: "textures/character/pilot_male",
+                ),
+                colour: (0.09075, 0.04221, 0.01023),
+            )),
+            beard: Some((
+                files: (
+                    near: "models/character/pilot_male/beard.near.glb",
+                    far: "models/character/pilot_male/beard.far.glb",
+                    textures: "textures/character/pilot_male",
+                ),
+                colour: (0.10221, 0.04857, 0.01215),
+            )),
+            moustache: Some((
+                files: (
+                    near: "models/character/pilot_male/moustache.near.glb",
+                    far: "models/character/pilot_male/moustache.far.glb",
+                    textures: "textures/character/pilot_male",
+                ),
+                colour: (0.10221, 0.04857, 0.01215),
+            )),
+            // Hair colours and iris: manifest.
+            skin_tint: (1.0, 1.0, 1.0),
+            eyes: (
+                iris_inner: (0.8507, 1.1086, 1.0407),
+                iris_outer: (0.8649, 1.1042, 1.0309),
+            ),
+        ),
+        "pilot_female": (
+            body: "female",
+            head: (
+                near: "models/character/pilot_female/head.near.glb",
+                far: "models/character/pilot_female/head.far.glb",
+                textures: "textures/character/pilot_female",
+            ),
+            hair: Some((
+                files: (
+                    near: "models/character/pilot_female/hair.near.glb",
+                    far: "models/character/pilot_female/hair.far.glb",
+                    textures: "textures/character/pilot_female",
+                ),
+                colour: (0.05668, 0.02269, 0.00417),
+            )),
+            brows: Some((
+                files: (
+                    near: "models/character/pilot_female/brows.near.glb",
+                    far: "models/character/pilot_female/brows.far.glb",
+                    textures: "textures/character/pilot_female",
+                ),
+                colour: (0.04575, 0.0171, 0.00277),
+            )),
+            // Hair colours and iris: manifest.
+            skin_tint: (1.0, 1.0, 1.0),
+            eyes: (
+                iris_inner: (2.1298, 0.7901, 0.0801),
+                iris_outer: (2.0855, 0.8013, 0.1133),
+            ),
+        ),
+    },
+)

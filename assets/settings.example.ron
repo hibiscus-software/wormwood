@@ -3,6 +3,9 @@
 // default value. `video`, `graphics` and `controls` are the menu's tabs; the
 // sections after them are development tuning, set here only.
 (
+    // The character the player is: an id in `assets/data/characters.ron`
+    // (pilot_male, pilot_female).
+    player_character: "pilot_male",
     video: (
         // Fullscreen, Borderless or Windowed.
         display_mode: Windowed,

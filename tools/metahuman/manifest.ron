@@ -3,8 +3,29 @@
     "pilot_female": {
         "name": "pilot_female",
         "preset": "tools/metahuman/presets/pilot_female.json",
-        "model": "assets/models/character/pilot_female/pilot_female.glb",
-        "model_bytes": 34649340,
+        "models": {
+            "head": {
+                "near": "assets/models/character/pilot_female/head.near.glb",
+                "far": "assets/models/character/pilot_female/head.far.glb",
+            },
+            "body": {
+                "near": "assets/models/character/pilot_female/body.near.glb",
+                "far": "assets/models/character/pilot_female/body.far.glb",
+            },
+            "garment": {
+                "near": "assets/models/character/pilot_female/garment.near.glb",
+                "far": "assets/models/character/pilot_female/garment.far.glb",
+            },
+            "hair": {
+                "near": "assets/models/character/pilot_female/hair.near.glb",
+                "far": "assets/models/character/pilot_female/hair.far.glb",
+            },
+            "brows": {
+                "near": "assets/models/character/pilot_female/brows.near.glb",
+                "far": "assets/models/character/pilot_female/brows.far.glb",
+            },
+        },
+        "model_bytes": 34603632,
         "engine": "5.8.4-58902052+++UE5+Release-5.8",
         "blender": "4.4.3",
         "joints": ["pelvis", "spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "neck_01", "neck_02", "head", "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l", "clavicle_r", "upperarm_r", "lowerarm_r", "hand_r", "upperarm_twist_01_l", "upperarm_twist_02_l", "upperarm_twist_01_r", "upperarm_twist_02_r", "lowerarm_twist_01_l", "lowerarm_twist_02_l", "lowerarm_twist_01_r", "lowerarm_twist_02_r", "index_metacarpal_l", "index_01_l", "index_02_l", "index_03_l", "middle_metacarpal_l", "middle_01_l", "middle_02_l", "middle_03_l", "ring_metacarpal_l", "ring_01_l", "ring_02_l", "ring_03_l", "pinky_metacarpal_l", "pinky_01_l", "pinky_02_l", "pinky_03_l", "thumb_01_l", "thumb_02_l", "thumb_03_l", "index_metacarpal_r", "index_01_r", "index_02_r", "index_03_r", "middle_metacarpal_r", "middle_01_r", "middle_02_r", "middle_03_r", "ring_metacarpal_r", "ring_01_r", "ring_02_r", "ring_03_r", "pinky_metacarpal_r", "pinky_01_r", "pinky_02_r", "pinky_03_r", "thumb_01_r", "thumb_02_r", "thumb_03_r", "thigh_l", "calf_l", "foot_l", "ball_l", "thigh_r", "calf_r", "foot_r", "ball_r", "thigh_twist_01_l", "thigh_twist_02_l", "calf_twist_01_l", "calf_twist_02_l", "thigh_twist_01_r", "thigh_twist_02_r", "calf_twist_01_r", "calf_twist_02_r", "bigtoe_01_l", "bigtoe_02_l", "indextoe_01_l", "indextoe_02_l", "middletoe_01_l", "middletoe_02_l", "ringtoe_01_l", "ringtoe_02_l", "littletoe_01_l", "littletoe_02_l", "bigtoe_01_r", "bigtoe_02_r", "indextoe_01_r", "indextoe_02_r", "middletoe_01_r", "middletoe_02_r", "ringtoe_01_r", "ringtoe_02_r", "littletoe_01_r", "littletoe_02_r", "eye_l", "eye_r"],
@@ -14,6 +35,22 @@
             ["blink_l", "blink_r", "jaw_open"],
             [],
         ],
+        "part_morph_targets": [
+            {
+                "Brows": ["blink_l", "blink_r", "squint_l", "squint_r", "brow_down_l", "brow_down_r", "brow_inner_up", "brow_outer_up_l", "brow_outer_up_r", "jaw_open"],
+                "Head": ["blink_l", "blink_r", "squint_l", "squint_r", "eye_wide_l", "eye_wide_r", "brow_down_l", "brow_down_r", "brow_inner_up", "brow_outer_up_l", "brow_outer_up_r", "jaw_open", "jaw_left", "jaw_right", "jaw_forward", "smile_l", "smile_r", "frown_l", "frown_r", "mouth_stretch_l", "mouth_stretch_r", "nose_wrinkle", "upper_lip_raise", "lower_lip_depress", "lips_press", "lips_pucker", "lips_funnel", "cheek_puff", "viseme_aa", "viseme_ee", "viseme_ih", "viseme_oh", "viseme_ou", "viseme_fv", "viseme_mbp", "viseme_th", "viseme_dd", "viseme_ss", "viseme_ch", "viseme_rr"],
+            },
+            {
+                "Brows": ["blink_l", "blink_r", "jaw_open"],
+                "Head": ["blink_l", "blink_r", "jaw_open"],
+            },
+            {},
+        ],
+        "standing_pose": "stand",
+        "iris": {
+            "inner": [2.1298, 0.7901, 0.0801],
+            "outer": [2.0855, 0.8013, 0.1133],
+        },
         "sockets": {
             "socket_head": {
                 "joint": "head",
@@ -57,11 +94,14 @@
                 "lod": 0,
                 "triangles": {
                     "Head": 61148,
-                    "Torso": 7764,
-                    "Arms": 10198,
+                    "Torso_under": 7764,
+                    "Arms_under": 2468,
+                    "Arms": 7730,
                     "Hands": 19342,
-                    "Legs": 11514,
+                    "Legs_under": 3192,
+                    "Legs": 8322,
                     "Feet": 11998,
+                    "Outfit": 24989,
                     "Hair": 30100,
                     "Brows": 2570,
                 },
@@ -70,11 +110,14 @@
                 "lod": 1,
                 "triangles": {
                     "Head": 6406,
-                    "Torso": 1958,
-                    "Arms": 2562,
+                    "Torso_under": 1958,
+                    "Arms_under": 612,
+                    "Arms": 1950,
                     "Hands": 4818,
-                    "Legs": 2846,
+                    "Legs_under": 783,
+                    "Legs": 2063,
                     "Feet": 3012,
+                    "Outfit": 8072,
                     "Hair": 10758,
                     "Brows": 764,
                 },
@@ -83,11 +126,14 @@
                 "lod": 2,
                 "triangles": {
                     "Head": 1444,
-                    "Torso": 744,
-                    "Arms": 801,
+                    "Torso_under": 744,
+                    "Arms_under": 144,
+                    "Arms": 657,
                     "Hands": 2207,
-                    "Legs": 1148,
+                    "Legs_under": 276,
+                    "Legs": 872,
                     "Feet": 1732,
+                    "Outfit": 2086,
                     "Hair": 1718,
                     "Brows": 254,
                 },
@@ -98,24 +144,13 @@
             "hair": [0.05668, 0.02269, 0.00417],
             "brows": [0.04575, 0.0171, 0.00277],
         },
-        "textures": ["body_BaseColor", "body_Normal", "body_ORM", "body_Scatter", "brows_BaseColor", "eye_BaseColor", "eye_Normal", "hair_BaseColor", "head_BaseColor", "head_Normal", "head_ORM", "head_Scatter", "lashes_BaseColor", "teeth_BaseColor", "teeth_Normal"],
+        "textures": ["body_BaseColor", "body_Normal", "body_ORM", "body_Scatter", "body_TintMask", "brows_BaseColor", "eye_BaseColor", "eye_Normal", "hair_BaseColor", "head_BaseColor", "head_Normal", "head_ORM", "head_Scatter", "lashes_BaseColor", "teeth_BaseColor", "teeth_Normal"],
         "gltf": {
             "skins": 1,
             "skin_joints": 101,
-            "meshes": 24,
+            "meshes": 33,
+            "animations": ["stand"],
             "materials": {
-                "skin_body": {
-                    "base_color": "body_BaseColor",
-                    "orm": "body_ORM",
-                    "normal": "body_Normal",
-                    "scatter": "body_Scatter",
-                },
-                "brows": {
-                    "base_color": "brows_BaseColor",
-                },
-                "hair": {
-                    "base_color": "hair_BaseColor",
-                },
                 "skin_head": {
                     "base_color": "head_BaseColor",
                     "orm": "head_ORM",
@@ -132,6 +167,20 @@
                 },
                 "lashes": {
                     "base_color": "lashes_BaseColor",
+                },
+                "skin_body": {
+                    "base_color": "body_BaseColor",
+                    "orm": "body_ORM",
+                    "normal": "body_Normal",
+                    "scatter": "body_Scatter",
+                },
+                "outfit_shirt": {},
+                "outfit_shorts": {},
+                "hair": {
+                    "base_color": "hair_BaseColor",
+                },
+                "brows": {
+                    "base_color": "brows_BaseColor",
                 },
             },
         },
@@ -177,12 +226,48 @@
             "viseme_ch": 0.0086,
             "viseme_rr": 0.0065,
         },
+        "garment": {
+            "hides": ["Arms", "Legs", "Torso"],
+            "colours": {
+                "outfit_shirt": [0.2, 0.22, 0.2],
+                "outfit_shorts": [0.05, 0.055, 0.07],
+            },
+        },
     },
     "pilot_male": {
         "name": "pilot_male",
         "preset": "tools/metahuman/presets/pilot_male.json",
-        "model": "assets/models/character/pilot_male/pilot_male.glb",
-        "model_bytes": 61414368,
+        "models": {
+            "head": {
+                "near": "assets/models/character/pilot_male/head.near.glb",
+                "far": "assets/models/character/pilot_male/head.far.glb",
+            },
+            "body": {
+                "near": "assets/models/character/pilot_male/body.near.glb",
+                "far": "assets/models/character/pilot_male/body.far.glb",
+            },
+            "garment": {
+                "near": "assets/models/character/pilot_male/garment.near.glb",
+                "far": "assets/models/character/pilot_male/garment.far.glb",
+            },
+            "hair": {
+                "near": "assets/models/character/pilot_male/hair.near.glb",
+                "far": "assets/models/character/pilot_male/hair.far.glb",
+            },
+            "beard": {
+                "near": "assets/models/character/pilot_male/beard.near.glb",
+                "far": "assets/models/character/pilot_male/beard.far.glb",
+            },
+            "moustache": {
+                "near": "assets/models/character/pilot_male/moustache.near.glb",
+                "far": "assets/models/character/pilot_male/moustache.far.glb",
+            },
+            "brows": {
+                "near": "assets/models/character/pilot_male/brows.near.glb",
+                "far": "assets/models/character/pilot_male/brows.far.glb",
+            },
+        },
+        "model_bytes": 59249160,
         "engine": "5.8.4-58902052+++UE5+Release-5.8",
         "blender": "4.4.3",
         "joints": ["pelvis", "spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "neck_01", "neck_02", "head", "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l", "clavicle_r", "upperarm_r", "lowerarm_r", "hand_r", "upperarm_twist_01_l", "upperarm_twist_02_l", "upperarm_twist_01_r", "upperarm_twist_02_r", "lowerarm_twist_01_l", "lowerarm_twist_02_l", "lowerarm_twist_01_r", "lowerarm_twist_02_r", "index_metacarpal_l", "index_01_l", "index_02_l", "index_03_l", "middle_metacarpal_l", "middle_01_l", "middle_02_l", "middle_03_l", "ring_metacarpal_l", "ring_01_l", "ring_02_l", "ring_03_l", "pinky_metacarpal_l", "pinky_01_l", "pinky_02_l", "pinky_03_l", "thumb_01_l", "thumb_02_l", "thumb_03_l", "index_metacarpal_r", "index_01_r", "index_02_r", "index_03_r", "middle_metacarpal_r", "middle_01_r", "middle_02_r", "middle_03_r", "ring_metacarpal_r", "ring_01_r", "ring_02_r", "ring_03_r", "pinky_metacarpal_r", "pinky_01_r", "pinky_02_r", "pinky_03_r", "thumb_01_r", "thumb_02_r", "thumb_03_r", "thigh_l", "calf_l", "foot_l", "ball_l", "thigh_r", "calf_r", "foot_r", "ball_r", "thigh_twist_01_l", "thigh_twist_02_l", "calf_twist_01_l", "calf_twist_02_l", "thigh_twist_01_r", "thigh_twist_02_r", "calf_twist_01_r", "calf_twist_02_r", "bigtoe_01_l", "bigtoe_02_l", "indextoe_01_l", "indextoe_02_l", "middletoe_01_l", "middletoe_02_l", "ringtoe_01_l", "ringtoe_02_l", "littletoe_01_l", "littletoe_02_l", "bigtoe_01_r", "bigtoe_02_r", "indextoe_01_r", "indextoe_02_r", "middletoe_01_r", "middletoe_02_r", "ringtoe_01_r", "ringtoe_02_r", "littletoe_01_r", "littletoe_02_r", "eye_l", "eye_r"],
@@ -192,6 +277,26 @@
             ["blink_l", "blink_r", "jaw_open"],
             [],
         ],
+        "part_morph_targets": [
+            {
+                "Beard": ["squint_l", "squint_r", "jaw_open", "jaw_left", "jaw_right", "jaw_forward", "smile_l", "smile_r", "frown_l", "frown_r", "mouth_stretch_l", "mouth_stretch_r", "nose_wrinkle", "upper_lip_raise", "lower_lip_depress", "lips_press", "lips_pucker", "lips_funnel", "cheek_puff", "viseme_aa", "viseme_ee", "viseme_ih", "viseme_oh", "viseme_ou", "viseme_fv", "viseme_mbp", "viseme_th", "viseme_dd", "viseme_ss", "viseme_ch", "viseme_rr"],
+                "Moustache": ["squint_l", "squint_r", "jaw_open", "jaw_left", "jaw_right", "jaw_forward", "smile_l", "smile_r", "frown_l", "frown_r", "mouth_stretch_l", "mouth_stretch_r", "nose_wrinkle", "upper_lip_raise", "lower_lip_depress", "lips_press", "lips_pucker", "lips_funnel", "cheek_puff", "viseme_aa", "viseme_ee", "viseme_ih", "viseme_oh", "viseme_ou", "viseme_fv", "viseme_mbp", "viseme_th", "viseme_dd", "viseme_ss", "viseme_ch", "viseme_rr"],
+                "Brows": ["blink_l", "blink_r", "squint_l", "squint_r", "brow_down_l", "brow_down_r", "brow_inner_up", "brow_outer_up_l", "brow_outer_up_r", "jaw_open", "jaw_right", "smile_l", "smile_r", "viseme_aa", "viseme_oh"],
+                "Head": ["blink_l", "blink_r", "squint_l", "squint_r", "eye_wide_l", "eye_wide_r", "brow_down_l", "brow_down_r", "brow_inner_up", "brow_outer_up_l", "brow_outer_up_r", "jaw_open", "jaw_left", "jaw_right", "jaw_forward", "smile_l", "smile_r", "frown_l", "frown_r", "mouth_stretch_l", "mouth_stretch_r", "nose_wrinkle", "upper_lip_raise", "lower_lip_depress", "lips_press", "lips_pucker", "lips_funnel", "cheek_puff", "viseme_aa", "viseme_ee", "viseme_ih", "viseme_oh", "viseme_ou", "viseme_fv", "viseme_mbp", "viseme_th", "viseme_dd", "viseme_ss", "viseme_ch", "viseme_rr"],
+            },
+            {
+                "Beard": ["jaw_open"],
+                "Moustache": ["jaw_open"],
+                "Brows": ["blink_l", "blink_r", "jaw_open"],
+                "Head": ["blink_l", "blink_r", "jaw_open"],
+            },
+            {},
+        ],
+        "standing_pose": "stand",
+        "iris": {
+            "inner": [0.8507, 1.1086, 1.0407],
+            "outer": [0.8649, 1.1042, 1.0309],
+        },
         "sockets": {
             "socket_head": {
                 "joint": "head",
@@ -235,11 +340,14 @@
                 "lod": 0,
                 "triangles": {
                     "Head": 61148,
-                    "Torso": 7772,
-                    "Arms": 10190,
+                    "Torso_under": 7772,
+                    "Arms_under": 2470,
+                    "Arms": 7720,
                     "Hands": 19352,
-                    "Legs": 11510,
+                    "Legs_under": 3182,
+                    "Legs": 8328,
                     "Feet": 11992,
+                    "Outfit": 25258,
                     "Hair": 31488,
                     "Beard": 9962,
                     "Moustache": 9573,
@@ -250,13 +358,17 @@
                 "lod": 1,
                 "triangles": {
                     "Head": 6406,
-                    "Torso": 1954,
-                    "Arms": 2560,
+                    "Torso_under": 1954,
+                    "Arms_under": 616,
+                    "Arms": 1944,
                     "Hands": 4824,
-                    "Legs": 2846,
-                    "Feet": 3012,
+                    "Legs_under": 783,
+                    "Legs": 2063,
+                    "Feet_under": 1,
+                    "Feet": 3011,
+                    "Outfit": 7632,
                     "Hair": 11342,
-                    "Beard": 3068,
+                    "Beard": 3067,
                     "Moustache": 2392,
                     "Brows": 764,
                 },
@@ -265,11 +377,14 @@
                 "lod": 2,
                 "triangles": {
                     "Head": 1444,
-                    "Torso": 732,
-                    "Arms": 810,
+                    "Torso_under": 732,
+                    "Arms_under": 156,
+                    "Arms": 654,
                     "Hands": 2210,
-                    "Legs": 1148,
+                    "Legs_under": 276,
+                    "Legs": 872,
                     "Feet": 1732,
+                    "Outfit": 2082,
                     "Hair": 3694,
                     "Beard": 868,
                     "Moustache": 574,
@@ -284,27 +399,13 @@
             "moustache": [0.10221, 0.04857, 0.01215],
             "brows": [0.09075, 0.04221, 0.01023],
         },
-        "textures": ["beard_BaseColor", "body_BaseColor", "body_Normal", "body_ORM", "body_Scatter", "brows_BaseColor", "eye_BaseColor", "eye_Normal", "hair_BaseColor", "head_BaseColor", "head_Normal", "head_ORM", "head_Scatter", "lashes_BaseColor", "moustache_BaseColor", "teeth_BaseColor", "teeth_Normal"],
+        "textures": ["beard_BaseColor", "body_BaseColor", "body_Normal", "body_ORM", "body_Scatter", "body_TintMask", "brows_BaseColor", "eye_BaseColor", "eye_Normal", "hair_BaseColor", "head_BaseColor", "head_Normal", "head_ORM", "head_Scatter", "lashes_BaseColor", "moustache_BaseColor", "teeth_BaseColor", "teeth_Normal"],
         "gltf": {
             "skins": 1,
             "skin_joints": 101,
-            "meshes": 30,
+            "meshes": 40,
+            "animations": ["stand"],
             "materials": {
-                "skin_body": {
-                    "base_color": "body_BaseColor",
-                    "orm": "body_ORM",
-                    "normal": "body_Normal",
-                    "scatter": "body_Scatter",
-                },
-                "beard": {
-                    "base_color": "beard_BaseColor",
-                },
-                "brows": {
-                    "base_color": "brows_BaseColor",
-                },
-                "hair": {
-                    "base_color": "hair_BaseColor",
-                },
                 "skin_head": {
                     "base_color": "head_BaseColor",
                     "orm": "head_ORM",
@@ -322,8 +423,25 @@
                 "lashes": {
                     "base_color": "lashes_BaseColor",
                 },
+                "skin_body": {
+                    "base_color": "body_BaseColor",
+                    "orm": "body_ORM",
+                    "normal": "body_Normal",
+                    "scatter": "body_Scatter",
+                },
+                "outfit_shirt": {},
+                "outfit_shorts": {},
+                "hair": {
+                    "base_color": "hair_BaseColor",
+                },
+                "beard": {
+                    "base_color": "beard_BaseColor",
+                },
                 "moustache": {
                     "base_color": "moustache_BaseColor",
+                },
+                "brows": {
+                    "base_color": "brows_BaseColor",
                 },
             },
         },
@@ -368,6 +486,13 @@
             "viseme_ss": 0.0077,
             "viseme_ch": 0.0108,
             "viseme_rr": 0.0084,
+        },
+        "garment": {
+            "hides": ["Arms", "Feet", "Legs", "Torso"],
+            "colours": {
+                "outfit_shirt": [0.2, 0.22, 0.2],
+                "outfit_shorts": [0.05, 0.055, 0.07],
+            },
         },
     },
 }

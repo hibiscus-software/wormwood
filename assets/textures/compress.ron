@@ -1470,7 +1470,11 @@
         // already in the OpenGL convention; `_ORM` is occlusion, roughness,
         // metallic; hair cards and lashes keep their alpha (cutoff 0.3 in
         // `tools/metahuman/blender/contract.py`). A new character is added to
-        // the `each` lists of the maps it has.
+        // the `each` lists of the maps it has. The `character_shared_*` maps
+        // (teeth, eye normal) are byte for byte the same for every character
+        // and are built once, from `pilot_male`. The iris in `eye_BaseColor`
+        // is grey (its colour is a material parameter); `body_TintMask` keeps
+        // palms, soles and nails out of the skin tint (R, the body's layout).
         (
             name: "character_{}_body_basecolor",
             source: "assets/source/metahuman/{}/textures/body_BaseColor.png",
@@ -1602,12 +1606,11 @@
             ],
         ),
         (
-            name: "character_{}_eye_normal",
-            source: "assets/source/metahuman/{}/textures/eye_Normal.png",
+            name: "character_shared_eye_normal",
+            source: "assets/source/metahuman/pilot_male/textures/eye_Normal.png",
             transfer: Linear,
             rgb_normal: true,
-            each: Some(["pilot_male", "pilot_female"]),
-            output: "assets/textures/character/{}/eye_Normal",
+            output: "assets/textures/character/shared/eye_Normal",
             format: Bc5Unorm,
             tiers: [
                 (name: "low", width: 256),
@@ -1617,11 +1620,10 @@
             ],
         ),
         (
-            name: "character_{}_teeth_basecolor",
-            source: "assets/source/metahuman/{}/textures/teeth_BaseColor.png",
+            name: "character_shared_teeth_basecolor",
+            source: "assets/source/metahuman/pilot_male/textures/teeth_BaseColor.png",
             transfer: Srgb,
-            each: Some(["pilot_male", "pilot_female"]),
-            output: "assets/textures/character/{}/teeth_BaseColor",
+            output: "assets/textures/character/shared/teeth_BaseColor",
             format: Bc7Srgb,
             tiers: [
                 (name: "low", width: 128),
@@ -1631,12 +1633,11 @@
             ],
         ),
         (
-            name: "character_{}_teeth_normal",
-            source: "assets/source/metahuman/{}/textures/teeth_Normal.png",
+            name: "character_shared_teeth_normal",
+            source: "assets/source/metahuman/pilot_male/textures/teeth_Normal.png",
             transfer: Linear,
             rgb_normal: true,
-            each: Some(["pilot_male", "pilot_female"]),
-            output: "assets/textures/character/{}/teeth_Normal",
+            output: "assets/textures/character/shared/teeth_Normal",
             format: Bc5Unorm,
             tiers: [
                 (name: "low", width: 256),
@@ -1718,6 +1719,21 @@
                 (name: "medium", width: 512),
                 (name: "high", width: 1024),
                 (name: "ultra", width: 2048),
+            ],
+        ),
+        (
+            name: "character_{}_body_tintmask",
+            source: "assets/source/metahuman/{}/textures/body_TintMask.png",
+            transfer: Linear,
+            data: true,
+            each: Some(["pilot_male", "pilot_female"]),
+            output: "assets/textures/character/{}/body_TintMask",
+            format: Bc7Unorm,
+            tiers: [
+                (name: "low", width: 128),
+                (name: "medium", width: 256),
+                (name: "high", width: 512),
+                (name: "ultra", width: 1024),
             ],
         ),
     ],

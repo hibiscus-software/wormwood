@@ -145,8 +145,10 @@ def attach_textures(path, texture_dir, swap=None):
     for entry in read_materials(path):
         material = bpy.data.materials.get(entry["name"])
         maps = entry.get("extras", {})
-        if material is None or not maps:
+        # Linked once: a material that several files share is done already.
+        if material is None or not maps or material.get("textures_linked"):
             continue
+        material["textures_linked"] = True
         nodes, links = material.node_tree.nodes, material.node_tree.links
         shader = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
 
@@ -236,10 +238,14 @@ def stage(root, preset, swap=None):
     """
     name = preset["name"]
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    path = os.path.join(convert.model_folder(root, preset), f"{name}.glb")
-    bpy.ops.import_scene.gltf(filepath=path)
+    # A character is one file a part; the first level of detail is enough.
+    folder = convert.model_folder(root, preset)
     textures = os.path.join(root, "assets", "source", "metahuman", name, "textures")
-    attach_textures(path, textures, swap)
+    for file in sorted(os.listdir(folder)):
+        if file.endswith(".near.glb"):
+            path = os.path.join(folder, file)
+            bpy.ops.import_scene.gltf(filepath=path)
+            attach_textures(path, textures, swap)
     for obj in bpy.data.objects:
         base = obj.name.split(".")[0]
         if base.endswith(("_LOD1", "_LOD2")):
