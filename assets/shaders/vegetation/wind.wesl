@@ -56,10 +56,14 @@ const TRUNK_LEAN: f32 = 0.00025;
 const TRUNK_LIMIT: f32 = 0.1;
 // How much more than a tree a plant under about a metre bends.
 const HERB_FLEX: f32 = 15.0;
-// Limbs: swing in radians per (m/s)^2 for a limb with no stiffness, and
-// the angle it levels off at.
-const LIMB_SWING: f32 = 0.0035;
-const LIMB_LIMIT: f32 = 0.5;
+// Limbs: bend in radians per (m/s)^2 for a limb with no stiffness, and
+// the angle it levels off at. A limb is a beam held at the trunk: it
+// bends most at its tip and not at all where it is thickest, it leans
+// downwind more than it swings, and it swings slowly. (As a stiff arm
+// turning about the trunk at 1 Hz, large limbs moved by a metre in a
+// gale; real ones move by a hand's width.)
+const LIMB_SWING: f32 = 0.0018;
+const LIMB_LIMIT: f32 = 0.22;
 // Flutter: metres at full weight, slow sway and fast tremble.
 const FLUTTER_SLOW: f32 = 0.022;
 const FLUTTER_FAST: f32 = 0.013;
@@ -161,9 +165,11 @@ fn plant_motion(v: WindVertex, previous: bool) -> vec3<f32> {
         let loose = 1.0 - 0.75 * clamp(v.stiffness, 0.0, 1.0);
         let push = LIMB_SWING * speed2 * loose;
         let angle = push / (1.0 + push / LIMB_LIMIT);
-        let b = TAU * ((0.7 + 0.9 * v.wind.w) * w.time + v.wind.w + w.phase);
+        let b = TAU * ((0.3 + 0.4 * v.wind.w) * w.time + v.wind.w + w.phase);
         let swing = sin(b) + 0.4 * sin(2.3 * b + 1.0);
-        moved += reach * angle * (dir * (0.4 + 0.45 * swing) + up * (0.35 * sin(0.9 * b + 2.0)));
+        // The share of the tip's bend this far along the limb.
+        let along = clamp(v.wind.y, 0.0, 1.0);
+        moved += reach * angle * along * (dir * (0.55 + 0.25 * swing) + up * (0.15 * sin(0.9 * b + 2.0)));
     }
 
     // Leaves and thin twigs shake.
