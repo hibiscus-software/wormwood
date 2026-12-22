@@ -1,9 +1,12 @@
 # 0011 — Animation sources (stage 11)
 
-Where the locomotion clips come from. This is a plan waiting for Cody's
-approval: nothing has been downloaded or bought, and no clip is in the
-repository yet. (The number follows the handoff; `0011-weather-simulation.md`
-is a different note.)
+Where the locomotion clips come from. (The number follows the handoff;
+`0011-weather-simulation.md` is a different note.)
+
+**Decided by Cody on 2026-12-22:** Quaternius is the base set. Sources need
+not be CC0: whatever is best may be used, within what each licence allows.
+What was done with that is under "What was built" at the end; the survey
+below is as it was written before the decision.
 
 ## What decides it
 
@@ -192,3 +195,50 @@ Nothing needs recording by Cody under any of the plans.
 - VanillaLoop's contents beyond its listing text; whether its FBX files
   carry anything of Epic's besides joint names.
 - CMU's wording on the live site; Mixamo's terms from Adobe itself.
+
+## What was built
+
+**Sources.** `tools/retarget_animation/fetch.py` downloads the two full
+libraries (in place and with travel) into
+`assets/source/animations/quaternius/`, which stays local and gitignored
+like every other source; the script and its checksums are what is
+committed. The full libraries are sold on itch.io and could not be bought
+from the tool, so they come from a public mirror of the CC0 files
+(github.com/tilakpatell/tilakverse-assets, pinned to a commit). The mirror
+was checked against the author's own free downloads from itch.io: all 86
+clips the two share are byte for byte the same, from the same exporter,
+with the same licence file. Buying the packs from the author is still the
+decent thing to do.
+
+**Tool.** `tools/retarget_animation/retarget.py` is plain Python with
+numpy and reads and writes glTF itself. It runs under Blender's Python as
+the handoff asks (`blender --background --python retarget.py -- <root>`)
+or any other, with the same bytes out: nothing in it needs Blender, and
+doing the arithmetic on the files directly is what makes it repeatable.
+
+**One set for both bodies.** Rotations for all 101 joints and a
+translation for the pelvis only, written for the male body. The female
+body plays the same clips with the pelvis's travel about its rest place
+scaled by leg length (0.817 / 0.841); its ground contact is then within
+2.7 cm of the male body's on every clip, so no second set was built.
+Stage 12's IK takes up what is left.
+
+**What the files showed.**
+
+- The jog is a bounding run: 6.0 m/s with the feet down for 5 frames of
+  28, a stride of 5.6 m. The walk is 1.0 m/s. Nothing lies between.
+- Several strafes slide in the source itself (the jog to the side travels
+  3.2 m/s over feet that move 2.0 m/s). The speed written for each clip
+  is the one measured from the planted feet, so the engine can keep them
+  still.
+- `Crouch_Bwd_R_Loop` is broken in the library (it does not loop and
+  hardly travels). Ours is the mirror of the clip to the back and left.
+- `Jump_Start` opens on a crouch before the feet leave the ground.
+
+**Made in the tool** (no source has them): `crouch_to_prone`,
+`prone_to_crouch` (the first played backwards) and `land_heavy`. See
+`assets/animations/CREDITS.md`.
+
+**Still to judge:** the motion on the real bodies in the engine. Stick
+figures of every clip on both bodies look right (poses, contact, arm
+swing); that is not the same as watching it.
