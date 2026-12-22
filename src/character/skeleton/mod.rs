@@ -150,7 +150,6 @@ pub const NECK_JOINTS: u8 = 2;
 pub const TWIST_JOINTS: u8 = 2;
 
 impl Bone {
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the skeleton view"))]
     pub const ROOT: Self = Self::Pelvis;
 
     /// The name of the bone's node in a character file.

@@ -319,7 +319,9 @@ assets/source/metahuman/      raw Unreal exports (ignored)
 ## The glTF contract (step 4)
 
 `python tools/metahuman/run.py convert` runs `blender/convert.py` headless
-(about 35 s) and writes `assets/models/character/<name>/<name>.glb`, the
+(about 35 s) and writes the character's part files under
+`assets/models/character/<name>/` (`<part>.near.glb` and `<part>.far.glb`
+since stage 10, see `0020-character-body.md`; one `<name>.glb` before), the
 textures beside it under `assets/textures/character/<name>/`, and
 `tools/metahuman/manifest.ron`, which lists the joints, morph targets,
 sockets, triangle counts and files of the last conversion. The names live in

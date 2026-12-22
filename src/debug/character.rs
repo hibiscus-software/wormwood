@@ -39,6 +39,10 @@
 //! at (the player's body) that character a little into the run, the way
 //! the panel's first row does, to try a change while the game runs.
 //!
+//! `WORMWOOD_CHARACTER_NONE=1` removes every character, the player's body
+//! included, as soon as the game starts: the run to compare a frame time
+//! against.
+//!
 //! Every character, these and the player's, gets a summary in the log once
 //! it and its textures have loaded: triangles by level of detail, joints,
 //! morph targets and their memory, texture memory. Anything the loader
@@ -82,6 +86,7 @@ const PANEL_ENV_VAR: &str = "WORMWOOD_CHARACTER_PANEL";
 const SKELETON_ENV_VAR: &str = "WORMWOOD_CHARACTER_SKELETON";
 const HEAD_ENV_VAR: &str = "WORMWOOD_CHARACTER_HEAD";
 const SWITCH_ENV_VAR: &str = "WORMWOOD_CHARACTER_SWITCH";
+const NONE_ENV_VAR: &str = "WORMWOOD_CHARACTER_NONE";
 /// Frames into the game at which the switch is made.
 const SWITCH_FRAME: u32 = 90;
 
@@ -117,6 +122,7 @@ pub(super) fn build(app: &mut App) {
                 report,
                 check_pack,
                 switch,
+                remove_all.run_if(|| switched_on(NONE_ENV_VAR)),
                 force_morphs,
                 undress.run_if(|| switched_on(BARE_ENV_VAR)),
                 force_colours,
@@ -389,6 +395,14 @@ fn open_views(
     }
 }
 
+/// Removes every character there is.
+fn remove_all(mut commands: Commands, characters: Query<Entity, With<Character>>) {
+    for character in &characters {
+        info!("character: removed for the run");
+        commands.entity(character).despawn();
+    }
+}
+
 /// Changes the inspected character once, some frames into the game.
 fn switch(mut inspected: Query<&mut Character, With<Inspected>>, mut frame: Local<u32>) {
     let Ok(id) = std::env::var(SWITCH_ENV_VAR) else {
@@ -448,7 +462,7 @@ fn check_pack(
         };
         let (Some(socket), Some(spine)) = (
             joint(Bone::Socket(Socket::Pack)),
-            joint(Bone::Socket(Socket::Pack).parent().unwrap_or(Bone::Pelvis)),
+            joint(Bone::Socket(Socket::Pack).parent().unwrap_or(Bone::ROOT)),
         ) else {
             warn!("character {}: no pack socket", character.id);
             continue;

@@ -8,11 +8,6 @@
 //! each character. A new head, hair style or garment is a new entry there
 //! and needs no code.
 
-#![expect(
-    dead_code,
-    reason = "colours, garments and levels of detail are read by the steps that follow"
-)]
-
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;

@@ -5,6 +5,11 @@ Handoff 09d. Closes the gaps the 09c pilot reported
 glTF contract; where 09d changes the contract, that note is corrected and
 the change is described here).
 
+Stage 10 changed the contract again: one file per part and reach instead
+of one `.glb` a character, a grey iris, a tint mask, a standing pose and
+fewer morph targets on the far levels. That is in `0020-character-body.md`;
+the sizes and counts below are those of 09d.
+
 ## Textures (step 1)
 
 The converter now writes its PNG maps to
