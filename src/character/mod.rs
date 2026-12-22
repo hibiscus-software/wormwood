@@ -17,7 +17,9 @@
 //! - [`morphs`]: morph targets by name.
 //! - [`wearables`]: the garment a character has on, and the skin it hides.
 //! - [`materials`]: the tiered textures a character's materials name.
+//! - [`debug`]: the character panel (F5) and the skeleton view.
 
+pub mod debug;
 pub mod materials;
 pub mod model;
 pub mod morphs;
@@ -35,5 +37,6 @@ impl Plugin for CharacterPlugin {
         morphs::build(app);
         wearables::build(app);
         materials::build(app);
+        debug::build(app);
     }
 }

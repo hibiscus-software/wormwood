@@ -36,6 +36,7 @@ pub struct KeyBindings {
     pub toggle_physics_debug: KeyCode,
     pub toggle_overlay: KeyCode,
     pub toggle_weather_panel: KeyCode,
+    pub toggle_character_panel: KeyCode,
     /// The map key. Held, the scroll wheel zooms the minimap; on its own
     /// it will open the full map once there is one.
     pub map: KeyCode,
@@ -47,8 +48,8 @@ pub struct KeyBindings {
     pub summon_storm: KeyCode,
     /// Strikes lightning in front of the camera.
     pub strike_lightning: KeyCode,
-    /// Weather panel: select a row, change it, clear its override, clear
-    /// every override.
+    /// The open debug panel: select a row, change it, clear its override,
+    /// clear every override.
     pub panel_up: KeyCode,
     pub panel_down: KeyCode,
     pub panel_left: KeyCode,
@@ -82,6 +83,7 @@ impl Default for KeyBindings {
             toggle_physics_debug: KeyCode::F2,
             toggle_overlay: KeyCode::F3,
             toggle_weather_panel: KeyCode::F4,
+            toggle_character_panel: KeyCode::F5,
             map: KeyCode::KeyM,
             screenshot: KeyCode::F12,
             summon_storm: KeyCode::F6,
@@ -111,6 +113,18 @@ impl Default for KeyBindings {
     }
 }
 
+/// The debug panel that is open. The panels share the arrow keys, so
+/// opening one closes the other.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpenPanel {
+    #[default]
+    None,
+    /// `weather::debug` (F4).
+    Weather,
+    /// `character::debug` (F5).
+    Character,
+}
+
 /// Action state for the current frame. Updated in `PreUpdate`.
 #[derive(Resource, Default, Debug)]
 pub struct Actions {
@@ -130,12 +144,13 @@ pub struct Actions {
     pub toggle_physics_debug: bool,
     pub toggle_overlay: bool,
     pub toggle_weather_panel: bool,
+    pub toggle_character_panel: bool,
     /// Scroll wheel notches turned while the map key is held: up is
     /// positive. Zero while the key is up.
     pub map_zoom: f32,
     pub summon_storm: bool,
     pub strike_lightning: bool,
-    /// Weather panel arrows held: x left (-1) / right (1), y down (-1) /
+    /// Debug panel arrows held: x left (-1) / right (1), y down (-1) /
     /// up (1). The panel repeats held keys itself.
     pub panel_axis: IVec2,
     pub panel_clear: bool,
@@ -165,6 +180,7 @@ impl KeyBindings {
             self.toggle_physics_debug,
             self.toggle_overlay,
             self.toggle_weather_panel,
+            self.toggle_character_panel,
             self.map,
             self.screenshot,
             self.summon_storm,
@@ -245,6 +261,7 @@ pub(super) fn collect_actions(
     actions.toggle_physics_debug = keys.just_pressed(bindings.toggle_physics_debug);
     actions.toggle_overlay = keys.just_pressed(bindings.toggle_overlay);
     actions.toggle_weather_panel = keys.just_pressed(bindings.toggle_weather_panel);
+    actions.toggle_character_panel = keys.just_pressed(bindings.toggle_character_panel);
     actions.map_zoom = if keys.pressed(bindings.map) {
         match mouse_scroll.unit {
             MouseScrollUnit::Line => mouse_scroll.delta.y,

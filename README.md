@@ -55,6 +55,23 @@ gustiness, cloud, fog, temperature, humidity, ground wetness and storm
 energy. A forced value is marked with `*`. A regime blends in over about
 20 seconds.
 
+### Character (temporary debug controls)
+
+| Input             | Action                                                   |
+| ----------------- | -------------------------------------------------------- |
+| F5                | Toggle the character panel (closes the weather panel)    |
+| Up / Down         | Panel: pick a row                                        |
+| Left / Right      | Panel: change the row (hold to repeat)                   |
+| Delete            | Panel: put a colour row back to the character's own      |
+
+The panel looks at the player's body. Its rows switch the character
+(every entry of `assets/data/characters.ron`), take the garment off and
+put it on, hold a level of detail or leave it to the distance, draw the
+head for the first-person camera too, draw the skeleton and its sockets,
+and set the skin tint and the eye colour. Below them it lists what was
+measured from the body: height, eyes, shoulders, hips, knees, and the
+capsule and step height made from them.
+
 ## Settings
 
 The in-game settings menu (Esc, Settings) covers the video, graphics and

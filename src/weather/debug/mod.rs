@@ -34,7 +34,7 @@ use super::{
 use crate::{
     audio::weather::rain::{RainEar, Shelter},
     core::time::WorldClock,
-    input::Actions,
+    input::{Actions, OpenPanel},
     render::MainCamera,
     world::{
         terrain::ground::PuddleMap,
@@ -216,9 +216,24 @@ fn spawn_panel(mut commands: Commands) {
         ));
 }
 
-fn toggle_panel(actions: Res<Actions>, mut panel: Single<&mut Visibility, With<WeatherPanel>>) {
+/// The panels share the arrow keys, so only one is open at a time.
+fn toggle_panel(
+    actions: Res<Actions>,
+    mut open: ResMut<OpenPanel>,
+    mut panel: Single<&mut Visibility, With<WeatherPanel>>,
+) {
     if actions.toggle_weather_panel {
-        panel.toggle_visible_hidden();
+        *open = match *open {
+            OpenPanel::Weather => OpenPanel::None,
+            _ => OpenPanel::Weather,
+        };
+    }
+    let wanted = match *open {
+        OpenPanel::Weather => Visibility::Visible,
+        _ => Visibility::Hidden,
+    };
+    if **panel != wanted {
+        **panel = wanted;
     }
 }
 

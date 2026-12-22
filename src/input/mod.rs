@@ -14,7 +14,7 @@ use bevy::{input::InputSystems, prelude::*};
 
 use crate::core::Settings;
 
-pub use actions::{Actions, KeyBindings};
+pub use actions::{Actions, KeyBindings, OpenPanel};
 pub use cursor::CursorGrab;
 
 /// Systems that fill [`Actions`]. Readers in `PreUpdate` order after it.
@@ -27,6 +27,7 @@ impl Plugin for ActionInputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<KeyBindings>()
             .init_resource::<Actions>()
+            .init_resource::<OpenPanel>()
             .init_resource::<CursorGrab>()
             .add_systems(
                 PreUpdate,

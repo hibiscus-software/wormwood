@@ -19,7 +19,7 @@ use bevy::{camera::visibility::RenderLayers, prelude::*};
 
 use super::{Player, body};
 use crate::{
-    character::skeleton::BodyMeasurements,
+    character::{debug::DrawHead, skeleton::BodyMeasurements},
     core::Settings,
     input::Actions,
     render::{MainCamera, OWN_HEAD_LAYER},
@@ -95,6 +95,7 @@ type ThePlayer = (With<Player>, Without<PlayerCamera>);
 pub(super) fn see_own_head(
     mode: Res<CameraMode>,
     look: Res<PlayerLook>,
+    draw_head: Res<DrawHead>,
     player: Single<(&Transform, &BodyMeasurements), ThePlayer>,
     camera: Single<(&Transform, &mut RenderLayers), With<PlayerCamera>>,
 ) {
@@ -103,6 +104,8 @@ pub(super) fn see_own_head(
     let eye = player.translation + eye_offset(measurements, *look);
     let inside = transform.translation.distance(eye) < OWN_HEAD_CLEARANCE;
     let wanted = match *mode {
+        // The character panel asks for the head whatever the camera.
+        _ if draw_head.0 => layers(CameraMode::FreeFly),
         CameraMode::FreeFly if inside => layers(CameraMode::FirstPerson),
         mode => layers(mode),
     };

@@ -275,7 +275,6 @@ impl Bone {
         bones
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the skeleton view"))]
     pub fn is_socket(self) -> bool {
         matches!(self, Self::Socket(_))
     }

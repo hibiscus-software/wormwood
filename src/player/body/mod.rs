@@ -28,6 +28,7 @@ use super::{CameraMode, CharacterMotor, Player, PlayerLook, controller};
 use crate::{
     app::AppState,
     character::{
+        debug::Inspected,
         model::{
             AssembleSystems, Assembled, Character, CharacterLibrary, CharacterLod, Detail,
             MeshNode, part_files,
@@ -65,7 +66,13 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Update, preload.run_if(in_state(AppState::Loading)))
         .add_systems(
             Update,
-            (follow_settings, change_character, refit, face_the_view)
+            (
+                follow_settings,
+                adopt_character,
+                change_character,
+                refit,
+                face_the_view,
+            )
                 .chain()
                 .run_if(in_state(AppState::InGame)),
         )
@@ -166,6 +173,8 @@ pub(super) fn player_character(
 ) -> impl Bundle {
     (
         PlayerBody,
+        // The character panel (F5) looks at the player's own body.
+        Inspected,
         Name::new("Player body"),
         Character {
             id: id.to_owned(),
@@ -189,6 +198,17 @@ pub(super) fn feet_offset(measurements: &BodyMeasurements) -> Vec3 {
 /// Characters face +Z; a yaw of 0 looks down -Z.
 pub(super) fn facing(look: PlayerLook) -> Quat {
     Quat::from_rotation_y(look.yaw + PI)
+}
+
+/// The body was made another character directly (the character panel):
+/// the player is that character now.
+fn adopt_character(
+    body: Single<&Character, (With<PlayerBody>, Changed<Character>)>,
+    mut wanted: ResMut<PlayerCharacter>,
+) {
+    if !wanted.is_changed() && wanted.0 != body.id {
+        wanted.0.clone_from(&body.id);
+    }
 }
 
 fn change_character(

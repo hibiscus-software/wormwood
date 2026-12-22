@@ -141,6 +141,17 @@ stage and take precedence over any tool default.
 - Every stage follows it. Read it before any work on lighting, sky, weather,
   materials, ground cover or post-processing.
 
+## Debug keys
+
+- Function keys in use: F1 free-fly camera, F2 physics debug, F3 overlay,
+  F4 weather panel, F5 character panel, F6 summon a storm cell, F7 strike
+  lightning, F12 screenshot. The next free one is F8.
+- A new debug view takes the next free key, is bound in
+  `src/input/actions.rs` and is recorded here and in `README.md`.
+- The debug panels (F4, F5) share the arrow keys, Delete and Backspace;
+  only one is open at a time (`input::OpenPanel`).
+- The bare scroll wheel is reserved for the stage 13 orbit camera.
+
 ## Engineering
 
 - Bevy's API changes every release. Before writing against any Bevy or Avian

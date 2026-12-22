@@ -30,6 +30,15 @@
 //! fitting. With or without it, the log says where the pack socket of each
 //! character lies once it stands, which is what a pack has to be fitted to.
 //!
+//! `WORMWOOD_CHARACTER_PANEL=1` opens the character panel (F5),
+//! `WORMWOOD_CHARACTER_SKELETON=1` draws the skeleton of the character it
+//! looks at and `WORMWOOD_CHARACTER_HEAD=1` draws that character's head
+//! for its own camera too.
+//!
+//! `WORMWOOD_CHARACTER_SWITCH=<id>` makes the character the panel looks
+//! at (the player's body) that character a little into the run, the way
+//! the panel's first row does, to try a change while the game runs.
+//!
 //! Every character, these and the player's, gets a summary in the log once
 //! it and its textures have loaded: triangles by level of detail, joints,
 //! morph targets and their memory, texture memory. Anything the loader
@@ -50,12 +59,14 @@ use bevy::{
 use crate::{
     app::AppState,
     character::{
+        debug::{DrawHead, Inspected, SkeletonGizmos},
         materials::{BoundTextures, CharacterColours},
         model::{Assembled, Character, CharacterLod, CharacterPart, Detail, MeshNode},
         morphs::CharacterMorphs,
         skeleton::{BodyMeasurements, Bone, CharacterSkeleton, Socket},
         wearables::Wearing,
     },
+    input::OpenPanel,
     player::PlayerCharacter,
     world::terrain::Heightmap,
 };
@@ -67,6 +78,12 @@ const BARE_ENV_VAR: &str = "WORMWOOD_CHARACTER_BARE";
 const MORPH_ENV_VAR: &str = "WORMWOOD_CHARACTER_MORPH";
 const COLOUR_ENV_VAR: &str = "WORMWOOD_CHARACTER_COLOUR";
 const PACK_ENV_VAR: &str = "WORMWOOD_CHARACTER_PACK";
+const PANEL_ENV_VAR: &str = "WORMWOOD_CHARACTER_PANEL";
+const SKELETON_ENV_VAR: &str = "WORMWOOD_CHARACTER_SKELETON";
+const HEAD_ENV_VAR: &str = "WORMWOOD_CHARACTER_HEAD";
+const SWITCH_ENV_VAR: &str = "WORMWOOD_CHARACTER_SWITCH";
+/// Frames into the game at which the switch is made.
+const SWITCH_FRAME: u32 = 90;
 
 /// A test character: its place in the list asked for.
 #[derive(Component, Clone, Copy, Debug)]
@@ -93,15 +110,15 @@ pub(super) fn build(app: &mut App) {
         app.insert_resource(PlayerCharacter(id.trim().to_owned()));
     }
     app.insert_resource(Characters(characters))
-        .add_systems(OnEnter(AppState::InGame), spawn)
+        .add_systems(OnEnter(AppState::InGame), (spawn, open_views))
         .add_systems(
             Update,
             (
                 report,
                 check_pack,
+                switch,
                 force_morphs,
-                undress
-                    .run_if(|| std::env::var(BARE_ENV_VAR).is_ok_and(|value| value.trim() == "1")),
+                undress.run_if(|| switched_on(BARE_ENV_VAR)),
                 force_colours,
                 rejected::<Gltf>,
                 rejected::<Image>,
@@ -347,6 +364,42 @@ fn report(
             None => warn!("  not measured: the skeleton lacks a joint"),
         }
         commands.entity(root).insert(Reported);
+    }
+}
+
+/// True if the switch is set to 1.
+fn switched_on(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|value| value.trim() == "1")
+}
+
+/// Opens what the panel switches ask for.
+fn open_views(
+    mut open: ResMut<OpenPanel>,
+    mut draw_head: ResMut<DrawHead>,
+    mut gizmos: ResMut<GizmoConfigStore>,
+) {
+    if switched_on(PANEL_ENV_VAR) {
+        *open = OpenPanel::Character;
+    }
+    if switched_on(SKELETON_ENV_VAR) {
+        gizmos.config_mut::<SkeletonGizmos>().0.enabled = true;
+    }
+    if switched_on(HEAD_ENV_VAR) {
+        draw_head.0 = true;
+    }
+}
+
+/// Changes the inspected character once, some frames into the game.
+fn switch(mut inspected: Query<&mut Character, With<Inspected>>, mut frame: Local<u32>) {
+    let Ok(id) = std::env::var(SWITCH_ENV_VAR) else {
+        return;
+    };
+    *frame += 1;
+    if *frame == SWITCH_FRAME {
+        for mut character in &mut inspected {
+            info!("character: {} becomes {}", character.id, id.trim());
+            character.id = id.trim().to_owned();
+        }
     }
 }
 
