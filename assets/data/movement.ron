@@ -1,4 +1,5 @@
-// How the player moves (`src/player`). Lengths in metres.
+// How the player moves (`src/player`). Lengths in metres, speeds in metres
+// a second, times in seconds.
 //
 // The capsule's radius and the step are the same for every body, so that
 // doorways, cover and gaps behave the same for every player. The capsule's
@@ -9,6 +10,71 @@
     // The highest step taken without a jump; also how far a walking capsule
     // is pulled down to stay on the ground.
     step_height: 0.450,
+    // The steepest slope that is walked on, degrees.
+    max_slope: 50.0,
+    // How far below the capsule the ground is still felt.
+    ground_probe: 0.15,
+    // The fastest fall.
+    terminal_speed: 55.0,
+    // The body's mass when it pushes things, kg.
+    push_mass: 80.0,
+
+    // Top speeds on level ground, moving forward.
+    speeds: (
+        // Standing: the slow walk (Caps Lock), the usual pace, the sprint.
+        walk: 1.5,
+        jog: 3.6,
+        sprint: 6.4,
+        // At the full crouch: the usual pace and the slow walk.
+        crouch: 1.3,
+        crouch_walk: 0.8,
+        // Prone: the usual crawl and the slow one.
+        crawl: 0.7,
+        crawl_walk: 0.4,
+        // How speed falls from standing to the full crouch: the share of
+        // the way to the crouch's speed is the stance raised to this power.
+        // Below 1 the first notches cost the most.
+        stance_curve: 0.8,
+        // Shares of the forward speed going backward and sideways.
+        backward: 0.7,
+        sideways: 0.85,
+        // The share of speed lost for each metre climbed or dropped per
+        // metre travelled, and the most a slope can take.
+        uphill: 0.9,
+        downhill: 0.35,
+        slope_limit: 0.5,
+    ),
+    // Metres a second gained each second.
+    acceleration: (
+        // Setting off and changing direction on the ground.
+        ground: 16.0,
+        // Coming to a stop.
+        stop: 22.0,
+        // Steering in the air.
+        air: 5.0,
+        prone: 6.0,
+    ),
+    jump: (
+        // Height of a standing jump at its top.
+        height: 0.55,
+        // How long after walking off an edge a jump still works.
+        coyote_time: 0.12,
+        // How long a press is remembered before landing.
+        buffer: 0.15,
+    ),
+    air: (
+        // How long the feet may be off the ground before the body counts
+        // as in the air (steps, crests).
+        grace: 0.15,
+        // Falling speeds at which a landing shows at all and at which it
+        // is a heavy one (about 0.3 m and 2.2 m of fall).
+        light_landing: 2.5,
+        heavy_landing: 6.5,
+        // The share of speed left right after a heavy landing, and how
+        // long it takes to come back.
+        heavy_slow: 0.3,
+        recovery: 0.9,
+    ),
 
     // Stance: 0 is standing, 1 is the full crouch; prone is apart from both.
     stance: (

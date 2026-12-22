@@ -25,7 +25,79 @@ pub struct Movement {
     pub capsule_radius: f32,
     /// The highest step taken without a jump, the same for every body.
     pub step_height: f32,
+    /// The steepest slope that is walked on, degrees.
+    pub max_slope: f32,
+    /// How far below the capsule the ground is still felt.
+    pub ground_probe: f32,
+    pub terminal_speed: f32,
+    /// The body's mass when it pushes things, kg.
+    pub push_mass: f32,
+    pub speeds: Speeds,
+    pub acceleration: Acceleration,
+    pub jump: Jump,
+    pub air: Air,
     pub stance: StanceTuning,
+}
+
+/// Top speeds on level ground moving forward, m/s, and what takes from
+/// them.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Speeds {
+    pub walk: f32,
+    pub jog: f32,
+    pub sprint: f32,
+    /// At the full crouch.
+    pub crouch: f32,
+    pub crouch_walk: f32,
+    pub crawl: f32,
+    pub crawl_walk: f32,
+    /// The power the stance is raised to for its share of the way from the
+    /// standing speed to the crouch's.
+    pub stance_curve: f32,
+    /// Shares of the forward speed.
+    pub backward: f32,
+    pub sideways: f32,
+    /// The share of speed lost per unit of gradient, up and down.
+    pub uphill: f32,
+    pub downhill: f32,
+    /// The most a slope takes.
+    pub slope_limit: f32,
+}
+
+/// m/s gained a second.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Acceleration {
+    pub ground: f32,
+    pub stop: f32,
+    pub air: f32,
+    pub prone: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Jump {
+    /// Height of a standing jump at its top, metres.
+    pub height: f32,
+    /// Seconds after leaving an edge during which a jump still works.
+    pub coyote_time: f32,
+    /// Seconds a press is remembered before landing.
+    pub buffer: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Air {
+    /// Seconds off the ground before the body counts as in the air.
+    pub grace: f32,
+    /// Falling speeds, m/s, from which a landing shows and is heavy.
+    pub light_landing: f32,
+    pub heavy_landing: f32,
+    /// The share of speed left right after a heavy landing.
+    pub heavy_slow: f32,
+    /// Seconds for it to come back.
+    pub recovery: f32,
 }
 
 /// How the body crouches and lies down. Heights and lengths are shares of
@@ -71,6 +143,15 @@ impl Movement {
         assert!(
             self.capsule_radius > 0.0 && self.step_height > 0.0,
             "{MOVEMENT_FILE}: capsule_radius and step_height must be above zero"
+        );
+        let speeds = &self.speeds;
+        assert!(
+            0.0 < speeds.walk && speeds.walk <= speeds.jog && speeds.jog <= speeds.sprint,
+            "{MOVEMENT_FILE}: speeds must rise from walk to jog to sprint"
+        );
+        assert!(
+            self.air.light_landing < self.air.heavy_landing && self.air.recovery > 0.0,
+            "{MOVEMENT_FILE}: a heavy landing is faster than a light one"
         );
         let stance = &self.stance;
         assert!(

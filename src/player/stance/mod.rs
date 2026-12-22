@@ -103,7 +103,7 @@ pub enum Posture {
         to_crouch: bool,
         to: f32,
     },
-    /// Off the ground, having been upright.
+    /// Off the ground, having been upright (`locomotion::drive`).
     Airborne,
 }
 
@@ -240,12 +240,6 @@ pub(super) fn update(
                     );
                     let now = stance.height;
                     let height = room.rise(feet, stance, now, next);
-                    // Off the ground and back on it.
-                    *posture = if state.grounded {
-                        Posture::Upright
-                    } else {
-                        Posture::Airborne
-                    };
                     Form::Upright { height }
                 }
             }

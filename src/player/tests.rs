@@ -13,7 +13,9 @@ use bevy::{mesh::MeshPlugin, prelude::*, time::TimeUpdateStrategy};
 
 use super::{
     BodyShape, CameraMode, CharacterState, Form, Movement, Player, PlayerLook, Posture, Stance,
-    controller, player_body,
+    fixed_systems, locomotion,
+    locomotion::Locomotion,
+    player_body,
     stance::{self, Clearance},
 };
 use crate::{
@@ -56,9 +58,9 @@ impl Sim {
         .init_resource::<Actions>()
         .init_resource::<CameraMode>()
         .init_resource::<PlayerLook>()
-        .add_systems(PreUpdate, stance::intent)
+        .add_systems(PreUpdate, (stance::intent, locomotion::intent))
         .add_systems(Update, stance::turn)
-        .add_systems(FixedUpdate, (stance::update, controller::systems()).chain());
+        .add_systems(FixedUpdate, fixed_systems());
 
         app.world_mut().spawn((
             TerrainCollider,
@@ -130,7 +132,11 @@ fn sprint_over_hills_without_hopping() {
         sim.actions().movement = Vec2::Y;
         sim.actions().sprint = true;
 
-        let ticks = 50 * FIXED_HZ as usize; // ~400 m
+        let seconds = 50;
+        let ticks = seconds * FIXED_HZ as usize;
+        // Hills take from the sprint; never more than a third over the
+        // whole way.
+        let least = Movement::from_repository().speeds.sprint * seconds as f32 * 0.67;
         let mut heights = Vec::with_capacity(ticks);
         let (mut airborne, mut min_clearance, mut max_clearance) = (0, f32::MAX, f32::MIN);
         let start = sim.player().0;
@@ -156,7 +162,7 @@ fn sprint_over_hills_without_hopping() {
             "travelled {travelled:.1} m over {} ticks, airborne {airborne}, clearance {min_clearance:.4}..{max_clearance:.4} m, max d2y {max_jerk:.5} m",
             heights.len()
         );
-        assert!(travelled > 300.0, "only travelled {travelled} m");
+        assert!(travelled > least, "only travelled {travelled} m");
         assert_eq!(airborne, 0, "lost ground contact on {airborne} ticks");
         assert!(
             min_clearance > -0.01,
@@ -217,15 +223,19 @@ fn jump_reaches_apex_and_lands() {
         }
         let height = apex - ground_y;
         println!("jump apex {height:.3} m, landed after {landed_after:?} ticks");
-        assert!((0.95..1.25).contains(&height), "jump apex {height} m");
+        let wanted = Movement::from_repository().jump.height;
+        assert!(
+            (wanted * 0.9..wanted * 1.1).contains(&height),
+            "jump apex {height} m, {wanted} m wanted"
+        );
         assert!(landed_after.is_some(), "never landed");
     }
 }
 
 /// Walking into a crate pushes it. The crate tumbles off the player's line
 /// down the slope, and how far it gets before the player has walked past
-/// varies with the body's height in no order (3.1 to 5.6 m from 1.55 to
-/// 1.90 m), so the bar is well under the least of those.
+/// varies with the body's height in no order (2.1 to 2.4 m at the stage 11
+/// pace), so the bar is well under the least of those.
 #[test]
 fn pushes_dynamic_bodies() {
     for (name, body) in BODIES {
@@ -253,7 +263,7 @@ fn pushes_dynamic_bodies() {
         let end = sim.app.world().get::<Transform>(body).unwrap().translation;
         let pushed = start.z - end.z;
         println!("crate pushed {pushed:.2} m");
-        assert!(pushed > 2.0, "crate only moved {pushed} m");
+        assert!(pushed > 1.2, "crate only moved {pushed} m");
     }
 }
 
@@ -517,5 +527,130 @@ fn low_stances_cross_hills() {
             assert!(highest < 0.5, "floated {highest} m");
             assert!(jerk < 0.01, "vertical jitter {jerk} m");
         }
+    }
+}
+
+impl Sim {
+    /// Horizontal speed, m/s.
+    fn speed(&mut self) -> f32 {
+        let world = self.app.world_mut();
+        let mut query = world.query_filtered::<&LinearVelocity, With<Player>>();
+        query.single(world).unwrap().0.with_y(0.0).length()
+    }
+
+    fn locomotion(&mut self) -> Locomotion {
+        let world = self.app.world_mut();
+        let mut query = world.query_filtered::<&Locomotion, With<Player>>();
+        query.single(world).unwrap().clone()
+    }
+
+    /// The speed settled at after a while with the keys as they are.
+    fn pace(&mut self) -> f32 {
+        self.run(1.5);
+        let ticks = FIXED_HZ as usize;
+        (0..ticks)
+            .map(|_| {
+                self.step();
+                self.speed()
+            })
+            .sum::<f32>()
+            / ticks as f32
+    }
+}
+
+/// Speed follows the stance, the posture, the direction and the keys.
+#[test]
+fn speed_follows_the_stance() {
+    let movement = Movement::from_repository();
+    let speeds = movement.speeds;
+    for (name, body) in BODIES {
+        // Nearly level ground, so the slope takes next to nothing.
+        let mut sim = Sim::new(Vec2::new(10.0, 10.0), body);
+        sim.settle();
+        sim.actions().movement = Vec2::Y;
+        let jog = sim.pace();
+        let mut last = jog;
+        let mut paces = vec![jog];
+        for _ in 0..movement.stance.steps {
+            sim.press(|actions| actions.crouch_scroll = -1.0);
+            let pace = sim.pace();
+            assert!(pace < last, "{name}: lower and no slower ({pace} m/s)");
+            last = pace;
+            paces.push(pace);
+        }
+        println!("{name}: forward by stance {paces:.2?}");
+        assert!((jog - speeds.jog).abs() < speeds.jog * 0.12, "jog {jog}");
+        assert!((last - speeds.crouch).abs() < speeds.crouch * 0.12);
+
+        // Sprint stands the body up and is the fastest.
+        sim.actions().sprint = true;
+        let sprint = sim.pace();
+        assert!(sim.stance().0.height < 0.01, "sprinting in a crouch");
+        assert!((sprint - speeds.sprint).abs() < speeds.sprint * 0.12);
+        // Not sideways or backwards.
+        sim.actions().movement = Vec2::X;
+        let sideways = sim.pace();
+        sim.actions().movement = Vec2::NEG_Y;
+        let backward = sim.pace();
+        sim.actions().sprint = false;
+        assert!(sideways < speeds.jog && backward < sideways);
+
+        // The slow walk, then the crawl.
+        sim.actions().movement = Vec2::Y;
+        sim.press(|actions| actions.toggle_walk = true);
+        sim.actions().toggle_walk = false;
+        let walk = sim.pace();
+        sim.press(|actions| actions.toggle_walk = true);
+        sim.actions().toggle_walk = false;
+        sim.press(|actions| actions.prone = true);
+        sim.run(1.0);
+        // Nothing moves while it lies down.
+        assert!(sim.speed() < 0.05, "moving while lying down");
+        let crawl = sim.pace();
+        println!(
+            "{name}: sprint {sprint:.2}, sideways {sideways:.2}, backward {backward:.2}, walk {walk:.2}, crawl {crawl:.2}"
+        );
+        assert!((walk - speeds.walk).abs() < speeds.walk * 0.12);
+        assert!((crawl - speeds.crawl).abs() < speeds.crawl * 0.2);
+    }
+}
+
+/// A jump comes down lightly, a long fall heavily, a step not at all.
+#[test]
+fn landings_are_light_or_heavy() {
+    for (_, body) in BODIES {
+        let mut sim = Sim::new(Vec2::new(10.0, 10.0), body);
+        sim.settle();
+        assert_eq!(sim.locomotion().landed, None);
+        let now = sim
+            .app
+            .world()
+            .resource::<Time<Virtual>>()
+            .elapsed_secs_f64();
+        sim.actions().jump_pressed_at = Some(now);
+        sim.step();
+        sim.step();
+        assert_eq!(sim.stance().1, Posture::Airborne);
+        sim.run(1.5);
+        assert_eq!(sim.stance().1, Posture::Upright);
+        let light = sim.locomotion().landed.expect("no landing after a jump");
+        assert!(!light.heavy);
+
+        // A fall from three metres: a jump that high.
+        sim.app.world_mut().resource_mut::<Movement>().jump.height = 3.0;
+        let now = sim
+            .app
+            .world()
+            .resource::<Time<Virtual>>()
+            .elapsed_secs_f64();
+        sim.actions().jump_pressed_at = Some(now);
+        sim.run(3.0);
+        let heavy = sim.locomotion().landed.unwrap();
+        assert!(heavy.heavy && heavy.at > light.at);
+        assert_eq!(sim.stance().1, Posture::Upright);
+        // It takes a moment to get going again.
+        sim.actions().movement = Vec2::Y;
+        sim.run(0.3);
+        assert!(sim.speed() > 0.2);
     }
 }

@@ -12,13 +12,14 @@
 mod body;
 mod camera;
 mod controller;
+mod locomotion;
 mod movement;
 mod stance;
 #[cfg(test)]
 mod tests;
 
 use avian3d::prelude::*;
-use bevy::prelude::*;
+use bevy::{ecs::schedule::ScheduleConfigs, ecs::system::ScheduleSystem, prelude::*};
 
 use crate::{
     app::AppState, character::skeleton::BodyMeasurements, core::Settings,
@@ -27,7 +28,8 @@ use crate::{
 
 pub use body::{PlayerCharacter, PlayerMeasured, measured};
 pub use camera::{CameraMode, PlayerCamera, PlayerLook};
-pub use controller::{BodyShape, CharacterMotor, CharacterState, Form};
+pub use controller::{BodyShape, CharacterState, Form};
+pub use locomotion::Locomotion;
 pub use movement::Movement;
 pub use stance::{Facing, Posture, Stance};
 
@@ -52,7 +54,7 @@ impl Plugin for PlayerPlugin {
             .add_systems(OnEnter(AppState::InGame), spawn_player)
             .add_systems(
                 PreUpdate,
-                stance::intent
+                (stance::intent, locomotion::intent)
                     .after(InputActionSystems)
                     .run_if(in_state(AppState::InGame)),
             )
@@ -75,11 +77,23 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 FixedUpdate,
-                (stance::update, controller::systems())
-                    .chain()
-                    .run_if(in_state(AppState::InGame)),
+                fixed_systems().run_if(in_state(AppState::InGame)),
             );
     }
+}
+
+/// The player's fixed step, in order: feel for the ground, take the shape
+/// of the stance, turn the keys into velocity, move, push what was run
+/// into.
+fn fixed_systems() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        controller::detect_ground,
+        stance::update,
+        locomotion::drive,
+        controller::move_and_slide,
+        controller::push_dynamic_bodies,
+    )
+        .chain()
 }
 
 /// The player's physics body, standing with its feet at `feet`: a capsule
@@ -104,9 +118,13 @@ pub fn player_body(
         shape.collider(),
         shape,
         GameLayer::player(),
-        CharacterMotor::new(movement),
         CharacterState::default(),
-        (Stance::default(), Posture::default(), Facing::default()),
+        (
+            Stance::default(),
+            Posture::default(),
+            Facing::default(),
+            Locomotion::default(),
+        ),
         Transform::from_translation(feet),
         Visibility::default(),
     )

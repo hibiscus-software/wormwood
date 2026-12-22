@@ -1,0 +1,246 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Locomotion: how fast the body goes, and when it is in the air.
+//!
+//! On the fixed step, between the stance and the move ([`drive`]): the
+//! keys become a velocity. The top speed follows the posture and the
+//! stance (lower is slower), the direction (forward is fastest) and the
+//! slope; the body gathers and sheds speed at the rates of
+//! `assets/data/movement.ron`. A jump is a standing body's alone. After a
+//! short time off the ground the body counts as in the air, and coming
+//! down again is a landing, light or heavy by how fast it fell.
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+
+use super::{
+    CameraMode, Movement, Player, PlayerLook,
+    controller::CharacterState,
+    stance::{Posture, STANDING, Stance},
+};
+use crate::input::Actions;
+
+/// Above this stance height the body is too low to sprint.
+const SPRINT_STANCE: f32 = 0.15;
+/// How far off straight ahead the keys may point for a sprint.
+const SPRINT_SIDEWAYS: f32 = 0.1;
+
+/// How the body is moving.
+#[derive(Component, Clone, Debug, Default)]
+pub struct Locomotion {
+    /// The slow walk is on.
+    pub walk: bool,
+    /// The last time the body came down hard enough to show.
+    pub landed: Option<Landed>,
+    /// Seconds since the feet were last on the ground.
+    off_ground: f32,
+    /// The fastest it has fallen since then, m/s.
+    fall_speed: f32,
+}
+
+/// A landing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Landed {
+    pub heavy: bool,
+    /// Fixed-time seconds when the feet came down.
+    pub at: f32,
+}
+
+/// Takes what the player asks for.
+pub(super) fn intent(
+    actions: Res<Actions>,
+    mode: Res<CameraMode>,
+    mut locomotion: Single<&mut Locomotion, With<Player>>,
+) {
+    if *mode == CameraMode::FirstPerson && actions.toggle_walk {
+        locomotion.walk = !locomotion.walk;
+    }
+}
+
+type Driven<'a> = (
+    &'a mut CharacterState,
+    &'a mut LinearVelocity,
+    &'a mut Stance,
+    &'a mut Posture,
+    &'a mut Locomotion,
+);
+
+/// Turns the keys into velocity.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drive(
+    time: Res<Time>,
+    virtual_time: Res<Time<Virtual>>,
+    gravity: Res<Gravity>,
+    mode: Res<CameraMode>,
+    look: Res<PlayerLook>,
+    movement: Res<Movement>,
+    mut actions: ResMut<Actions>,
+    mut query: Query<Driven, With<Player>>,
+) {
+    let dt = time.delta_secs();
+    let now = time.elapsed_secs();
+    let in_control = *mode == CameraMode::FirstPerson;
+    let input = if in_control {
+        actions.movement
+    } else {
+        Vec2::ZERO
+    };
+    // Seconds since the last unused jump press.
+    let jump_age = actions
+        .jump_pressed_at
+        .map(|at| (virtual_time.elapsed_secs_f64() - at) as f32);
+    let (speeds, rates, air) = (&movement.speeds, &movement.acceleration, &movement.air);
+
+    for (mut state, mut velocity, mut stance, mut posture, mut locomotion) in &mut query {
+        state.jumping = false;
+
+        // In the air after a short time off the ground; down again is a
+        // landing.
+        if state.grounded {
+            if *posture == Posture::Airborne {
+                *posture = Posture::Upright;
+                if locomotion.fall_speed >= air.light_landing {
+                    locomotion.landed = Some(Landed {
+                        heavy: locomotion.fall_speed >= air.heavy_landing,
+                        at: now,
+                    });
+                }
+            }
+            locomotion.off_ground = 0.0;
+            locomotion.fall_speed = 0.0;
+        } else {
+            locomotion.off_ground += dt;
+            locomotion.fall_speed = locomotion.fall_speed.max(-velocity.y);
+            if locomotion.off_ground > air.grace && *posture == Posture::Upright {
+                *posture = Posture::Airborne;
+            }
+        }
+
+        // Only a standing body jumps. The key stands a crouched one up and
+        // raises a prone one to the crouch.
+        let mut jump_requested =
+            in_control && jump_age.is_some_and(|age| age <= movement.jump.buffer + dt);
+        if jump_requested {
+            let standing = stance.wanted <= 0.0 && stance.height < STANDING;
+            match *posture {
+                Posture::Upright | Posture::Airborne if standing => {}
+                Posture::Upright | Posture::Airborne => {
+                    stance.wanted = 0.0;
+                    jump_requested = false;
+                }
+                Posture::Prone => {
+                    stance.prone = false;
+                    stance.wanted = stance.crouch;
+                    jump_requested = false;
+                }
+                Posture::ToProne { .. } | Posture::FromProne { .. } => jump_requested = false,
+            }
+            if !jump_requested {
+                actions.jump_pressed_at = None;
+            }
+        }
+
+        // The top speed: by posture and stance, then direction, slope and
+        // a heavy landing just made.
+        let on_feet = matches!(*posture, Posture::Upright | Posture::Airborne);
+        let sprinting = actions.sprint
+            && on_feet
+            && input.y > 0.0
+            && input.x.abs() < SPRINT_SIDEWAYS
+            && stance.height < SPRINT_STANCE;
+        let mut top = match *posture {
+            Posture::ToProne { .. } | Posture::FromProne { .. } => 0.0,
+            Posture::Prone if locomotion.walk => speeds.crawl_walk,
+            Posture::Prone => speeds.crawl,
+            Posture::Upright | Posture::Airborne => {
+                let (tall, low) = if sprinting {
+                    (speeds.sprint, speeds.crouch)
+                } else if locomotion.walk {
+                    (speeds.walk, speeds.crouch_walk)
+                } else {
+                    (speeds.jog, speeds.crouch)
+                };
+                tall + (low - tall) * stance.height.clamp(0.0, 1.0).powf(speeds.stance_curve)
+            }
+        };
+        let wish = Quat::from_rotation_y(look.yaw) * Vec3::new(input.x, 0.0, -input.y);
+        if let Some(heading) = input.try_normalize() {
+            let along = if heading.y >= 0.0 {
+                1.0
+            } else {
+                speeds.backward
+            };
+            top *= Vec2::new(heading.x * speeds.sideways, heading.y * along).length();
+        }
+        if state.grounded
+            && let Some(heading) = wish.try_normalize()
+        {
+            // Metres climbed for each metre travelled that way.
+            let normal = state.ground_normal;
+            let gradient = -normal.dot(heading) / normal.y.max(0.1);
+            let lost = if gradient > 0.0 {
+                speeds.uphill * gradient
+            } else {
+                speeds.downhill * -gradient
+            };
+            top *= 1.0 - lost.min(speeds.slope_limit);
+        }
+        if let Some(landed) = locomotion.landed.filter(|landed| landed.heavy) {
+            let back = ((now - landed.at) / air.recovery).clamp(0.0, 1.0);
+            top *= air.heavy_slow + (1.0 - air.heavy_slow) * back;
+        }
+
+        let moving = Vec3::new(velocity.x, 0.0, velocity.z);
+        let wanted = wish * top;
+        let horizontal = if !state.grounded {
+            // Nothing to push against: the keys steer a little, and
+            // letting go of them does not brake.
+            if input == Vec2::ZERO {
+                moving
+            } else {
+                moving.move_towards(wanted, rates.air * dt)
+            }
+        } else {
+            let rate = if posture.low() {
+                rates.prone
+            } else if wanted.length() < moving.length() {
+                rates.stop
+            } else {
+                rates.ground
+            };
+            moving.move_towards(wanted, rate * dt)
+        };
+
+        let can_jump = state.grounded || now - state.last_grounded_at <= movement.jump.coyote_time;
+        if jump_requested && can_jump && now - state.jumped_at > 0.25 {
+            let jump_speed = (2.0 * gravity.0.length() * movement.jump.height).sqrt();
+            velocity.0 = horizontal + Vec3::Y * jump_speed;
+            state.jumped_at = now;
+            state.jumping = true;
+            state.grounded = false;
+            *posture = Posture::Airborne;
+            locomotion.off_ground = air.grace;
+            actions.jump_pressed_at = None;
+        } else if jump_age.is_some_and(|age| age > movement.jump.buffer + dt) {
+            // Too old to buffer any longer.
+            actions.jump_pressed_at = None;
+        }
+
+        if state.jumping {
+            continue;
+        }
+        if state.grounded {
+            // Follow the ground plane, keeping horizontal speed.
+            let normal = state.ground_normal;
+            let along = horizontal - normal * horizontal.dot(normal);
+            velocity.0 = along.normalize_or_zero() * horizontal.length();
+        } else {
+            let vertical = (velocity.y + gravity.0.y * dt).max(-movement.terminal_speed);
+            velocity.0 = horizontal + Vec3::Y * vertical;
+        }
+    }
+}
