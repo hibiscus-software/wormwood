@@ -239,3 +239,49 @@ the two characters mesh by mesh.
   a mask painted in that layout (lips, scalp, what a garment hides, see
   step 10) lands on the same place of every character. One morph list,
   one joint list, one set of sockets.
+
+## Colour (step 9)
+
+`test_male_tone` is `pilot_male` built again with a much darker skin (skin
+picker 0.80, 0.35 instead of 0.16, 0.55) and brown eyes instead of
+grey-green. `python tools/metahuman/run.py colour` (`blender/colour.py`)
+compares the two; the sheet is `docs/screenshots/09d/colour_variation.png`
+(columns: pilot, rebuilt dark, dark head on the pilot's tinted body).
+
+What a change of colour changes: the head and body colour maps, the
+scatter maps the converter derives from them, and the eye colour map.
+Normals, `_ORM`, teeth, lashes and the hair, brow and beard cards are
+identical to the bit.
+
+- **Eye colour: a parameter, yes.** In the eye colour map only the iris
+  (7% of the map, a disc of radius 0.155 around the centre) changes with
+  the eye colour. One grey iris pattern put through a colour ramp gives
+  the rebuilt iris to a mean of 5 steps of 255 (95% within 17), so the
+  stage 14 eye shader can take one shared eye map and an iris colour (two
+  colours, inner and outer, if the ramp is to be kept). A small iris
+  texture per colour would do the same at about 512 px. The white of the
+  eye also darkened by about 12 steps with the skin; that is a second,
+  small tint.
+- **One body and hands set, tinted: yes, with one mask.** The body colour
+  of the dark build was predicted from the pilot's body and nothing but
+  the two *heads*: a ramp per colour channel, learnt from how the head's
+  skin changed. Untinted the body is 88 steps off on average; tinted it
+  is 10 (95% within 27), and at the neck and on the trunk the join does
+  not show. What remains is the palms, soles and nails, which stay
+  lighter on dark skin than a tint of light skin makes them. One mask in
+  the body layout (shared by every body, step 8) that eases the tint
+  there closes that. For the range this game needs (light northern skin)
+  the ramp is close to a plain multiply.
+- **Not shown by this test.** It used one face at two tones. Matching a
+  body to a *different* head means reading the head's skin colour from
+  the neck edge of its map and building the ramp from that; the neck of
+  head and body already differ a little within one character (the
+  pilot's head skin averages 166, 123, 100, his body 184, 128, 111), so
+  the match must be made at the seam, not on averages. That is stage 10
+  or 14 work and is not done here.
+- **Per sex, not per head.** Male and female bodies differ in the normal
+  and `_ORM` maps as well as in colour (and she has the top underwear), so
+  there is one body set per sex, tinted per head.
+- **Shared files.** `teeth_BaseColor`, `teeth_Normal`, `lashes_BaseColor`
+  and `eye_Normal` are byte-for-byte the same in every character built so
+  far. A library of heads should keep one copy.
