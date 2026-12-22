@@ -31,6 +31,7 @@ use crate::{
     character::{
         materials::BoundTextures,
         model::{Assembled, Character, CharacterPart, Detail, MeshNode},
+        skeleton::BodyMeasurements,
     },
     world::terrain::Heightmap,
 };
@@ -138,7 +139,7 @@ type Unreported = (With<Assembled>, Without<Reported>);
 fn report(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    characters: Query<(Entity, &Character, &Children), Unreported>,
+    characters: Query<(Entity, &Character, &Children, Option<&BodyMeasurements>), Unreported>,
     parts: Query<&BoundTextures, With<CharacterPart>>,
     children: Query<&Children>,
     nodes: Query<&MeshNode>,
@@ -146,7 +147,7 @@ fn report(
     meshes: Res<Assets<Mesh>>,
     images: Res<Assets<Image>>,
 ) {
-    for (root, character, part_entities) in &characters {
+    for (root, character, part_entities, measurements) in &characters {
         let bound: Vec<&BoundTextures> = part_entities
             .iter()
             .filter_map(|part| parts.get(part).ok())
@@ -250,6 +251,10 @@ fn report(
             morph_bytes.values().sum::<u64>() as f64 / MIB,
             by_level.join(", ")
         );
+        match measurements {
+            Some(measurements) => info!("  measured: {measurements}"),
+            None => warn!("  not measured: the skeleton lacks a joint"),
+        }
         commands.entity(root).insert(Reported);
     }
 }

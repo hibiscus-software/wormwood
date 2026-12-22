@@ -12,10 +12,13 @@
 //!
 //! - [`model`]: what a character is made of (`assets/data/characters.ron`),
 //!   loading its parts and binding them to one skeleton.
+//! - [`skeleton`]: the one place that knows the joints' names, and the
+//!   body's measurements taken from them.
 //! - [`materials`]: the tiered textures a character's materials name.
 
 pub mod materials;
 pub mod model;
+pub mod skeleton;
 
 use bevy::prelude::*;
 
@@ -24,6 +27,7 @@ pub struct CharacterPlugin;
 impl Plugin for CharacterPlugin {
     fn build(&self, app: &mut App) {
         model::build(app);
+        skeleton::build(app);
         materials::build(app);
     }
 }

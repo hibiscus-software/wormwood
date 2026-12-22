@@ -77,7 +77,6 @@ struct PartReady;
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Assembled {
     /// The part (a body file) whose skeleton everything is bound to.
-    #[expect(dead_code, reason = "read by the skeleton map")]
     pub skeleton: Entity,
 }
 
