@@ -66,9 +66,12 @@ handoff's "keep them gitignored until Cody answers". Consequences:
   that whole folder is already ignored (large, and rebuilt by tool).
 - The project keeps its own rule of not using MetaHuman content to train AI
   models, whatever the EULA now allows.
-- Open for Cody, not blocking: the clause he relied on is not recorded here
-  because it could not be read by tool. Adding its number and date to this
-  note would make the record complete.
+- **Settled (2026-12-22).** Cody reviewed Epic's licence himself and
+  approved committing and pushing the MetaHuman-derived character assets
+  to this repository. His approval stands in place of a quoted clause,
+  which could not be read by tool. The README says that these assets are
+  Epic content under the Unreal Engine EULA and not covered by the
+  project's MIT licence.
 
 ## Preflight results
 
@@ -365,12 +368,15 @@ sockets, triangle counts and files of the last conversion. The names live in
   mesh. `BB102_Socket` is placed with `socket_hand_r`: nothing in this
   repository says what it is, so that is a guess for Cody to correct.
 - **Materials.** glTF metallic-roughness, nine: `skin_body`, `skin_head`,
-  `eye`, `teeth`, `lashes`, `hair`, `beard`, `moustache`, `brows`. Textures
-  are external PNG files referenced by relative URI: `_BaseColor`,
-  `_Normal` (green flipped to the glTF convention), `_ORM` for skin
-  (occlusion 1, roughness from Epic's packed map, metallic 0) and a loose
-  `_Scatter` map for body and head that no material references yet. Epic's
-  eye shell, lacrimal fluid and two hidden face slots are left out.
+  `eye`, `teeth`, `lashes`, `hair`, `beard`, `moustache`, `brows`. The
+  `.glb` links no image (changed in 09d; a glTF loader loads whatever a
+  file links, which would defeat the quality tiers). Each material names
+  its maps in its glTF `extras`: `base_color`, `normal`, `orm` (occlusion
+  1, roughness from Epic's packed map, metallic 0) and, for skin,
+  `scatter`. A name is a file stem: the engine loads
+  `textures/character/<name>/<stem>.<tier>.ktx2`. Normal maps are in the
+  glTF (OpenGL) convention. Epic's eye shell, lacrimal fluid and two
+  hidden face slots are left out.
 - **Hair.** Cards. Coverage comes from Epic's attribute atlas (red), shade
   variation from its root-to-tip and per-strand channels; the colour is the
   material's base colour factor, computed from the preset's melanin and
@@ -382,16 +388,13 @@ sockets, triangle counts and files of the last conversion. The names live in
   0 / 1 / 2, head LOD 0 / 3 / 5, groom LOD 0 / 2 / 4. Triangles in all:
   175,557 / 39,168 / 13,466, of which hair, beard, moustache and brows are
   53,593 / 17,566 / 5,390.
-- **Size.** The `.glb` is 75 MB (most of it morph data: 40 targets on
-  61,000 head triangles and on three hair meshes, three LODs). The 17
-  textures are 245 MB as PNG.
+- **Size.** The `.glb` was 75 MB in the pilot, most of it morph data;
+  see 0009d for what it is now.
 
 Not to the project's rules yet, and why:
 
-- **PNG, not KTX2.** The texture rule asks for KTX2 with mips and quality
-  tiers. The pilot ships PNG so Blender and the engine read the same files;
-  the engine therefore loads them uncompressed and without mips. The
-  compression step belongs with the tier work once Cody approves the route.
+- **PNG, not KTX2** in the pilot. Fixed in 09d: see
+  `0009d-metahuman-hardening.md`.
 - **Resolution.** `CINEMATIC` build quality was tried and gives the same
   sizes as `HIGH`: head base colour 2048, head normal 4096, body base
   colour 4096, body normal 8192. The 8K sources are in the character asset

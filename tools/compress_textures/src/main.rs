@@ -26,6 +26,7 @@
 //! cargo run -p compress_textures --release -- --preview d  # also write leaf atlases to d as PNG
 //! ```
 
+mod alpha;
 mod color;
 mod encode;
 mod filter;
@@ -296,6 +297,13 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
         println!("  plain copy {}", path.display());
     }
     let chain = timed("mip chain", || filter::mip_chain(base));
+    let alpha_chain = job
+        .alpha
+        .map(|alpha| {
+            source::load_alpha(&job.source, base_w, base_h)
+                .map(|base| timed("alpha chain", || alpha::chain(base, alpha.cutoff)))
+        })
+        .transpose()?;
     let mut encoded: Vec<Option<Vec<u8>>> = vec![None; chain.len()];
 
     for (tier, &(w, h)) in pending.iter().zip(&sizes) {
@@ -306,7 +314,8 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
             Some(start) => {
                 for level in start..chain.len() {
                     if encoded[level].is_none() {
-                        encoded[level] = Some(encode_level(&chain[level], job, level));
+                        let alpha = alpha_chain.as_ref().map(|a| &a[level]);
+                        encoded[level] = Some(encode_level(&chain[level], alpha, job, level));
                     }
                 }
                 encoded[start..]
@@ -316,9 +325,16 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
             }
             None => {
                 let own = filter::mip_chain(filter::resample(&chain[0], w, h));
+                let own_alpha = job
+                    .alpha
+                    .zip(alpha_chain.as_ref())
+                    .map(|(alpha, a)| alpha::chain(filter::resample(&a[0], w, h), alpha.cutoff));
                 own.iter()
                     .enumerate()
-                    .map(|(level, image)| encode_level(image, job, level))
+                    .map(|(level, image)| {
+                        let alpha = own_alpha.as_ref().map(|a| &a[level]);
+                        encode_level(image, alpha, job, level)
+                    })
                     .collect()
             }
         };
@@ -366,8 +382,14 @@ fn star_bake(
 
 /// Encodes one chain level. For height-derived normal maps `image` is the
 /// height at this level and the normals are derived from it first; RGB
-/// normal maps are renormalised first.
-fn encode_level(image: &LinearImage, job: &Job, level: usize) -> Vec<u8> {
+/// normal maps are renormalised first. `alpha` is the level's alpha for a
+/// cut-out colour map.
+fn encode_level(
+    image: &LinearImage,
+    alpha: Option<&LinearImage>,
+    job: &Job,
+    level: usize,
+) -> Vec<u8> {
     let label = format!(
         "encode level {level} {}x{} {:?}",
         image.width, image.height, job.format
@@ -377,7 +399,10 @@ fn encode_level(image: &LinearImage, job: &Job, level: usize) -> Vec<u8> {
         None if job.rgb_normal => {
             encode::encode(&normal::from_rgb(image, job.flip_green), job.format)
         }
-        None => encode::encode(image, job.format),
+        None => match alpha {
+            Some(alpha) => encode::encode_with_alpha(image, alpha),
+            None => encode::encode(image, job.format),
+        },
     })
 }
 

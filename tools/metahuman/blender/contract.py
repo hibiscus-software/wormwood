@@ -103,6 +103,7 @@ GROOM_FILE_PREFIX = {
 GROOMS_WITH_MORPHS = ("Beard", "Moustache", "Brows")
 
 CARD_MATERIALS = ("hair", "beard", "moustache", "brows", "lashes")
+SKIN_MATERIALS = ("skin_body", "skin_head")
 CARD_ALPHA_CUTOFF = 0.3
 
 SOCKETS = (

@@ -61,6 +61,18 @@ pub fn load_channel(path: &Path, width: usize, height: usize) -> Result<LinearIm
     raster::load_channel(path, width, height)
 }
 
+/// Decodes the alpha channel of a raster source and resamples it to
+/// `width × height` (one channel).
+pub fn load_alpha(path: &Path, width: usize, height: usize) -> Result<LinearImage, String> {
+    if is_exr(path) {
+        return Err(format!(
+            "{}: alpha is read from PNG or TIFF",
+            path.display()
+        ));
+    }
+    raster::load_alpha(path, width, height)
+}
+
 /// Number of log2-luminance histogram bins in [`HdrStats`], covering
 /// 2^-40 .. 2^24.
 pub const HISTOGRAM_BINS: usize = 64;

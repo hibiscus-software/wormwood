@@ -93,6 +93,46 @@ pub fn encode(image: &LinearImage, format: Format) -> Vec<u8> {
     out
 }
 
+/// Compresses one level of a cut-out colour map as BC7 sRGB with alpha:
+/// `colour` is linear RGB, `alpha` one channel of the same size.
+pub fn encode_with_alpha(colour: &LinearImage, alpha: &LinearImage) -> Vec<u8> {
+    assert_eq!(colour.channels, 3, "colour channels");
+    assert_eq!(alpha.channels, 1, "alpha channels");
+    assert_eq!(
+        (colour.width, colour.height),
+        (alpha.width, alpha.height),
+        "colour and alpha size"
+    );
+    let format = Format::Bc7Srgb;
+    let blocks_x = colour.width.div_ceil(4);
+    let blocks_y = colour.height.div_ceil(4);
+    let row_bytes = blocks_x * format.block_bytes();
+    let mut out = vec![0u8; row_bytes * blocks_y];
+    out.par_chunks_mut(row_bytes * BLOCK_ROWS_PER_TASK)
+        .enumerate()
+        .for_each(|(task, blocks)| {
+            let width = blocks_x * 4;
+            let height = blocks.len() / row_bytes * 4;
+            let y0 = task * BLOCK_ROWS_PER_TASK * 4;
+            let mut pixels = srgb8_strip(colour, y0, width, height);
+            for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let x = (i % width).min(alpha.width - 1);
+                let y = (y0 + i / width).min(alpha.height - 1);
+                let a = alpha.data[y * alpha.width + x];
+                let a = if a.is_nan() { 0.0 } else { a.clamp(0.0, 1.0) };
+                pixel[3] = (a * 255.0 + 0.5) as u8;
+            }
+            let surface = RgbaSurface {
+                data: &pixels,
+                width: width as u32,
+                height: height as u32,
+                stride: (width * 4) as u32,
+            };
+            bc7::compress_blocks_into(&bc7::alpha_slow_settings(), &surface, blocks);
+        });
+    out
+}
+
 /// RGBA8 sRGB strip (alpha 255), `width × height` pixels starting at row `y0`.
 fn srgb8_strip(image: &LinearImage, y0: usize, width: usize, height: usize) -> Vec<u8> {
     let mut pixels = Vec::with_capacity(width * height * 4);
@@ -210,6 +250,29 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn bc7_keeps_alpha() {
+        let image = gradient(32, 32, 1.0);
+        let alpha = LinearImage {
+            width: 32,
+            height: 32,
+            channels: 1,
+            data: (0..32 * 32)
+                .map(|i| if i % 32 < 16 { 0.0 } else { 1.0 })
+                .collect(),
+        };
+        let blocks = encode_with_alpha(&image, &alpha);
+        let decoded = decode_bc7(&blocks, 32, 32);
+        for (i, texel) in decoded.chunks_exact(4).enumerate() {
+            let want = if i % 32 < 16 { 0 } else { 255 };
+            assert!(
+                (i32::from(texel[3]) - want).abs() <= 3,
+                "{} at {i}",
+                texel[3]
+            );
+        }
     }
 
     #[test]

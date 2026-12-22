@@ -150,6 +150,23 @@ pub fn load_channel(path: &Path, width: usize, height: usize) -> Result<LinearIm
     resampler.finish()
 }
 
+/// Decodes the alpha channel of `path` and resamples it to `width × height`,
+/// one channel. A source without alpha is opaque.
+pub fn load_alpha(path: &Path, width: usize, height: usize) -> Result<LinearImage, String> {
+    println!("    decoding alpha of {}", path.display());
+    let image = reader(path)?
+        .decode()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let (src_w, src_h) = (image.width() as usize, image.height() as usize);
+    let alpha: Vec<u8> = image.to_rgba8().pixels().map(|p| p.0[3]).collect();
+    drop(image);
+    let mut resampler = AreaResampler::new(src_w, src_h, width, height, 1);
+    push_channel(&mut resampler, &alpha, src_w, src_h, 1, |v| {
+        f32::from(v) / 255.0
+    });
+    resampler.finish()
+}
+
 /// Feeds channel 0 of interleaved samples (`channels` per pixel) to a
 /// one-channel resampler.
 fn push_channel<T: Copy + Sync>(

@@ -6,15 +6,19 @@
 #  */
 """One command for the MetaHuman pipeline.
 
-Usage: python tools/metahuman/run.py [stage ...] [--preset pilot_male]
+Usage: python tools/metahuman/run.py [stage ...] [--preset <name>]
 
-Stages, run in this order when none is named: build, export, convert.
+Without `--preset` every character in tools/metahuman/presets/ is done, one
+after the other. Stages, run in this order when none is named: build,
+export, convert, compress.
 
-  build    creates and builds the character in Unreal from the preset
-  export   writes the raw exports to assets/source/metahuman/<preset>/
-  convert  turns the exports into a .glb with Blender
-  review   renders the review pictures of the .glb to docs/screenshots/
-           (only when named; not part of a rebuild)
+  build     creates and builds the character in Unreal from the preset
+  export    writes the raw exports to assets/source/metahuman/<preset>/
+  convert   turns the exports into a .glb and PNG texture sources with Blender
+  compress  turns the PNG sources into tiered KTX2 textures
+            (tools/compress_textures, jobs `character_<preset>_*`)
+  review    renders the review pictures of the .glb to docs/screenshots/
+            (only when named; not part of a rebuild)
 
 Machine paths come from tools/metahuman/local.ron (see local.example.ron).
 Close the Unreal editor first: a second instance on the same project can
@@ -34,12 +38,12 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-REBUILD = ("build", "export", "convert")
+REBUILD = ("build", "export", "convert", "compress")
 STAGES = (*REBUILD, "review")
 # Folders the export stage fills; emptied first so nothing stale survives.
 EXPORT_FOLDERS = ("built", "dcc", "dna", "grooms")
 # Review pictures go to docs/screenshots/<this>/ (the handoff's number).
-REVIEW_FOLDER = "09c"
+REVIEW_FOLDER = "09d"
 # Longest an Unreal stage may take before the editor is stopped. The slowest
 # measured part is the cloud rig and 8K texture download, a few minutes.
 EDITOR_TIMEOUT_S = 3600
@@ -144,24 +148,47 @@ def run_blender(local, script, arguments):
     return subprocess.run(command).returncode
 
 
+def run_compress(name):
+    """Builds the character's KTX2 tiers from the PNG sources."""
+    command = [
+        "cargo",
+        "run",
+        "-p",
+        "compress_textures",
+        "--release",
+        "--",
+        "--force",
+        "--job",
+        f"character_{name}_*",
+    ]
+    return subprocess.run(command, cwd=ROOT).returncode
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("stages", nargs="*", choices=[*STAGES, []], default=[])
-    parser.add_argument("--preset", default="pilot_male")
+    parser.add_argument("--preset", action="append", default=[])
     options = parser.parse_args()
     stages = options.stages or list(REBUILD)
+    names = options.preset or sorted(p.stem for p in (HERE / "presets").glob("*.json"))
 
     local = read_local()
-    preset = HERE / "presets" / f"{options.preset}.json"
+    for name in names:
+        run_stages(local, name, stages)
+    print("done")
+
+
+def run_stages(local, name, stages):
+    preset = HERE / "presets" / f"{name}.json"
     if not preset.exists():
         sys.exit(f"no preset {preset}")
-    source = ROOT / "assets/source/metahuman" / options.preset
+    source = ROOT / "assets/source/metahuman" / name
     source.mkdir(parents=True, exist_ok=True)
 
     for stage in STAGES:
         if stage not in stages:
             continue
-        print(f"[{stage}]")
+        print(f"[{name}: {stage}]")
         if stage == "build":
             report = source / "build_report.json"
             code = run_unreal(local, HERE / "ue/build_character.py", [preset, report], report)
@@ -174,12 +201,13 @@ def main():
             )
         elif stage == "convert":
             code = run_blender(local, "convert.py", [preset, source, ROOT])
+        elif stage == "compress":
+            code = run_compress(name)
         else:
             pictures = ROOT / "docs/screenshots" / REVIEW_FOLDER
             code = run_blender(local, "review.py", [preset, ROOT, pictures])
         if code != 0:
-            sys.exit(f"stage `{stage}` failed with exit code {code}")
-    print("done")
+            sys.exit(f"stage `{stage}` of {name} failed with exit code {code}")
 
 
 if __name__ == "__main__":

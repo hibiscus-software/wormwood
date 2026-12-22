@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use crate::{
-    color::Transfer, format::Format, leaves::Leaves, normal::NormalMap, pack::Pack,
+    alpha::Alpha, color::Transfer, format::Format, leaves::Leaves, normal::NormalMap, pack::Pack,
     starfield::StarBake, strips::Strips,
 };
 
@@ -75,6 +75,15 @@ pub struct Job {
     /// green is flipped on the way in.
     #[serde(default)]
     pub flip_green: bool,
+    /// Keeps the source's alpha channel (`Bc7Srgb` raster jobs): cut-out
+    /// colour maps such as hair cards. Each mip keeps the share of texels
+    /// above `cutoff` that the full size has.
+    #[serde(default)]
+    pub alpha: Option<Alpha>,
+    /// The source is a ready-packed RGB data map (occlusion, roughness,
+    /// metallic), stored as it is (`Bc7Unorm`, `transfer: Linear`).
+    #[serde(default)]
+    pub data: bool,
     /// Packs channel 0 of three greyscale maps: `source` in R and these in G
     /// and B (`Bc7Unorm`, `transfer: Linear`).
     #[serde(default)]
@@ -131,7 +140,7 @@ impl Job {
         }
         match (normal, self.format) {
             (true, Format::Bc5Unorm) | (false, Format::Bc7Srgb | Format::Bc6hUfloat) => {}
-            (false, Format::Bc7Unorm) if self.pack.is_some() => {}
+            (false, Format::Bc7Unorm) if self.pack.is_some() != self.data => {}
             (true, _) => return Err(format!("job {}: normal maps use Bc5Unorm", self.name)),
             (false, Format::Bc5Unorm) => {
                 return Err(format!(
@@ -139,9 +148,32 @@ impl Job {
                     self.name
                 ));
             }
-            (false, _) => return Err(format!("job {}: Bc7Unorm needs `pack`", self.name)),
+            (false, _) => {
+                return Err(format!(
+                    "job {}: Bc7Unorm needs `pack` or `data`, not both",
+                    self.name
+                ));
+            }
         }
-        if (normal || self.pack.is_some()) && self.transfer != Transfer::Linear {
+        if self.data && self.format != Format::Bc7Unorm {
+            return Err(format!("job {}: `data` maps use Bc7Unorm", self.name));
+        }
+        if let Some(alpha) = &self.alpha {
+            alpha
+                .validate()
+                .map_err(|e| format!("job {}: {e}", self.name))?;
+            if self.format != Format::Bc7Srgb
+                || self.strips.is_some()
+                || self.leaves.is_some()
+                || self.star_bake.is_some()
+            {
+                return Err(format!(
+                    "job {}: `alpha` is for plain `Bc7Srgb` colour maps",
+                    self.name
+                ));
+            }
+        }
+        if (normal || self.pack.is_some() || self.data) && self.transfer != Transfer::Linear {
             return Err(format!(
                 "job {}: normal, height and packed maps are `transfer: Linear`",
                 self.name
@@ -253,6 +285,12 @@ mod tests {
         let bake = stars.star_bake.as_ref().unwrap();
         assert_eq!(bake.store_scale, 100.0);
         assert_eq!(bake.faint_anchor.surface_brightness, 20.5);
+        let hair = file
+            .jobs
+            .iter()
+            .find(|j| j.name == "character_{}_hair_basecolor")
+            .unwrap();
+        assert_eq!(hair.alpha.unwrap().cutoff, 0.3);
         for job in &file.jobs {
             job.validate().unwrap();
         }

@@ -10,8 +10,9 @@ Run by `tools/metahuman/run.py review`, headless:
     blender --background --factory-startup --python review.py -- \
         <preset.json> <repo root> <output dir>
 
-Loads the finished .glb (not the Unreal exports), so the pictures show what
-the engine will be given. Each view is rendered twice at 2048 px with
+Loads the finished .glb (not the Unreal exports) and the PNG sources of the
+textures its materials name, so the pictures show what the engine will be
+given. Each view is rendered twice at 2048 px with
 Cycles: `plain`, the glTF materials exactly as imported, and `sss`, the same
 with subsurface scattering switched on for the skin. Light is a soft
 overcast dome with a low sun from the side. The dome is built from nodes:
@@ -21,6 +22,7 @@ the project has no overcast HDRI.
 import json
 import math
 import os
+import struct
 import sys
 
 import bpy
@@ -124,6 +126,56 @@ def subsurface(on):
         shader.inputs["Subsurface Scale"].default_value = 0.006
 
 
+def read_materials(path):
+    """The materials of a .glb as its JSON has them."""
+    with open(path, "rb") as handle:
+        handle.seek(12)
+        length, _kind = struct.unpack("<I4s", handle.read(8))
+        return json.loads(handle.read(length)).get("materials", [])
+
+
+def attach_textures(path, texture_dir):
+    """Links the PNG sources of the textures each material names.
+
+    The .glb links no image (the engine picks tiered KTX2 files by the names
+    in each material's `extras`), so the same names are resolved here to the
+    PNG files those were compressed from.
+    """
+    for entry in read_materials(path):
+        material = bpy.data.materials.get(entry["name"])
+        maps = entry.get("extras", {})
+        if material is None or not maps:
+            continue
+        nodes, links = material.node_tree.nodes, material.node_tree.links
+        shader = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
+
+        def image(key, colour):
+            node = nodes.new("ShaderNodeTexImage")
+            node.image = bpy.data.images.load(os.path.join(texture_dir, f"{maps[key]}.png"))
+            node.image.colorspace_settings.name = "sRGB" if colour else "Non-Color"
+            return node
+
+        if "base_color" in maps:
+            texture = image("base_color", True)
+            mix = nodes.new("ShaderNodeMix")
+            mix.data_type = "RGBA"
+            mix.blend_type = "MULTIPLY"
+            mix.inputs["Factor"].default_value = 1.0
+            mix.inputs["B"].default_value = shader.inputs["Base Color"].default_value
+            links.new(texture.outputs["Color"], mix.inputs["A"])
+            links.new(mix.outputs["Result"], shader.inputs["Base Color"])
+            if entry.get("alphaMode", "OPAQUE") != "OPAQUE":
+                links.new(texture.outputs["Alpha"], shader.inputs["Alpha"])
+        if "normal" in maps:
+            bump = nodes.new("ShaderNodeNormalMap")
+            links.new(image("normal", False).outputs["Color"], bump.inputs["Color"])
+            links.new(bump.outputs["Normal"], shader.inputs["Normal"])
+        if "orm" in maps:
+            split = nodes.new("ShaderNodeSeparateColor")
+            links.new(image("orm", False).outputs["Color"], split.inputs["Color"])
+            links.new(split.outputs["Green"], shader.inputs["Roughness"])
+
+
 def close_skin():
     """Joins the skin parts into one closed surface for the scattering pass.
 
@@ -180,6 +232,7 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     path = os.path.join(root, "assets", "models", "character", name, f"{name}.glb")
     bpy.ops.import_scene.gltf(filepath=path)
+    attach_textures(path, os.path.join(root, "assets", "source", "metahuman", name, "textures"))
     for obj in bpy.data.objects:
         base = obj.name.split(".")[0]
         if base.endswith(("_LOD1", "_LOD2")):

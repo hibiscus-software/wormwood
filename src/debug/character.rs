@@ -14,14 +14,18 @@
 //!
 //! This is the load test of the MetaHuman pilot
 //! (docs/decisions/0009c-metahuman.md): the file is shown with Bevy's
-//! standard material exactly as the loader builds it. Character shading,
-//! level-of-detail switching and animation come in later stages.
+//! standard material as the loader builds it. The file links no image:
+//! each material names its maps in its glTF `extras`, and the texture
+//! quality tier picks the KTX2 files under `textures/character/<name>/`.
+//! Character shading, level-of-detail switching and animation come in
+//! later stages.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::{
     asset::{AssetLoadFailedEvent, UntypedAssetId},
-    gltf::{Gltf, GltfAssetLabel},
+    gltf::{Gltf, GltfAssetLabel, GltfMaterialExtras},
+    image::{ImageAddressMode, ImageFilterMode, ImageSamplerDescriptor},
     mesh::skinning::SkinnedMesh,
     prelude::*,
     world_serialization::WorldInstanceReady,
@@ -29,6 +33,10 @@ use bevy::{
 
 use crate::{
     app::AppState,
+    core::{
+        TextureQuality,
+        tiered_textures::{load_tier, tier_name},
+    },
     player::{PLAYER_HEIGHT, PLAYER_RADIUS},
     world::terrain::Heightmap,
 };
@@ -47,6 +55,8 @@ struct CharacterAt {
 #[derive(Component)]
 struct TestCharacter {
     scene: Handle<WorldAsset>,
+    /// The tiered textures bound to its materials, once the file is in.
+    textures: Option<Vec<Handle<Image>>>,
     reported: bool,
 }
 
@@ -101,13 +111,15 @@ fn spawn(
             Name::new("Test character"),
             TestCharacter {
                 scene: scene.clone(),
+                textures: None,
                 reported: false,
             },
             WorldAssetRoot(scene),
             // glTF characters face +Z, which is south here.
             Transform::from_translation(feet),
         ))
-        .observe(show_first_level);
+        .observe(show_first_level)
+        .observe(bind_textures);
 
     let capsule_ground = heightmap.height_at(feet.x + CAPSULE_OFFSET, feet.z);
     commands.spawn((
@@ -152,19 +164,92 @@ fn show_first_level(
     }
 }
 
-/// Bytes an image takes on the GPU: every mip of its descriptor.
+fn sampler() -> ImageSamplerDescriptor {
+    ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 16,
+        ..default()
+    }
+}
+
+/// Gives every material the textures it names, at the quality tier.
+///
+/// A material's glTF `extras` is a map of `base_color`, `normal`, `orm`
+/// (occlusion, roughness, metallic) and `scatter` to file stems; the last
+/// has no place in the standard material and waits for the skin shader.
+#[allow(clippy::too_many_arguments)]
+fn bind_textures(
+    ready: On<WorldInstanceReady>,
+    at: Res<CharacterAt>,
+    quality: Res<TextureQuality>,
+    asset_server: Res<AssetServer>,
+    children: Query<&Children>,
+    named: Query<(&GltfMaterialExtras, &MeshMaterial3d<StandardMaterial>)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut characters: Query<&mut TestCharacter>,
+) {
+    let tier = tier_name(quality.0);
+    let mut done = HashSet::new();
+    let mut textures = Vec::new();
+    for entity in children.iter_descendants(ready.entity) {
+        let Ok((extras, material)) = named.get(entity) else {
+            continue;
+        };
+        if !done.insert(material.id()) {
+            continue;
+        }
+        // A JSON object of strings is also a RON map.
+        let maps: HashMap<String, String> = match ron::from_str(&extras.value) {
+            Ok(maps) => maps,
+            Err(error) => {
+                error!("character: material extras {:?}: {error}", extras.value);
+                continue;
+            }
+        };
+        let Some(mut material) = materials.get_mut(&material.0) else {
+            continue;
+        };
+        let mut load = |key: &str, srgb: bool| {
+            let stem = maps.get(key)?;
+            let prefix = format!("textures/character/{}/{stem}", at.name);
+            match load_tier(&asset_server, &prefix, tier, srgb, sampler()) {
+                Ok(handle) => {
+                    textures.push(handle.clone());
+                    Some(handle)
+                }
+                Err(path) => {
+                    error!("character: texture {path} is missing");
+                    None
+                }
+            }
+        };
+        material.base_color_texture = load("base_color", true);
+        material.normal_map_texture = load("normal", false);
+        let orm = load("orm", false);
+        material.occlusion_texture = orm.clone();
+        material.metallic_roughness_texture = orm;
+    }
+    if let Ok(mut character) = characters.get_mut(ready.entity) {
+        character.textures = Some(textures);
+    }
+}
+
+/// Bytes an image takes on the GPU: every mip of its descriptor, counted
+/// in the format's blocks (4 x 4 texels for the compressed formats).
 fn image_bytes(image: &Image) -> u64 {
     let size = image.texture_descriptor.size;
-    let texel = image
-        .texture_descriptor
-        .format
-        .block_copy_size(None)
-        .unwrap_or(4) as u64;
+    let format = image.texture_descriptor.format;
+    let block = format.block_copy_size(None).unwrap_or(4) as u64;
+    let (block_width, block_height) = format.block_dimensions();
     (0..image.texture_descriptor.mip_level_count)
         .map(|mip| {
-            let width = (size.width >> mip).max(1) as u64;
-            let height = (size.height >> mip).max(1) as u64;
-            width * height * size.depth_or_array_layers as u64 * texel
+            let width = (size.width >> mip).max(1).div_ceil(block_width) as u64;
+            let height = (size.height >> mip).max(1).div_ceil(block_height) as u64;
+            width * height * size.depth_or_array_layers as u64 * block
         })
         .sum()
 }
@@ -190,6 +275,13 @@ fn report(
 ) {
     for (root, mut character) in &mut characters {
         if character.reported || !asset_server.is_loaded_with_dependencies(&character.scene) {
+            continue;
+        }
+        let bound = character
+            .textures
+            .as_ref()
+            .is_some_and(|textures| textures.iter().all(|handle| asset_server.is_loaded(handle)));
+        if !bound {
             continue;
         }
         let mut triangles: BTreeMap<u32, BTreeMap<String, usize>> = BTreeMap::new();

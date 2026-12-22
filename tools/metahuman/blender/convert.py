@@ -14,16 +14,21 @@ Reads `assets/source/metahuman/<name>/` (written by the export stage) and
 writes
 
     assets/models/character/<name>/<name>.glb
-    assets/textures/character/<name>/*.png
+    assets/source/metahuman/<name>/textures/*.png
     tools/metahuman/manifest.ron
+
+The PNG textures are the sources of the shipped ones: `tools/compress_textures`
+turns them into `assets/textures/character/<name>/<map>.<tier>.ktx2`
+(`run.py compress`).
 
 The contract the file meets is written out in
 `docs/decisions/0009c-metahuman.md` ("The glTF contract"). In short: metres,
 glTF axes, feet at the origin; one skeleton of named joints (`JOINTS` in
 contract.py); the face animated by the morph targets of expressions.json,
 baked from the MetaHuman rig; the body cut into hideable parts; socket nodes;
-at most four joint influences; metallic-roughness materials whose textures
-stay outside the file; hair as cards; three levels of detail.
+at most four joint influences; metallic-roughness materials that name their
+textures in `extras` instead of linking files (the engine picks the quality
+tier); hair as cards; three levels of detail.
 """
 
 import json
@@ -881,13 +886,16 @@ def import_groom(source, name, slot, lod):
 # Export
 
 
-def export_glb(objects, path):
+def export_glb(objects, path, texture_stems):
     """Exports to .gltf beside the target, then packs a .glb around it.
 
-    Blender's own .glb export embeds every image. The contract keeps
-    textures outside the file, so the exporter writes a separate .gltf that
-    points at the textures where they already are, and the JSON and the
-    buffer are packed into one .glb here with those links left as they are.
+    The shipped textures are tiered KTX2 files the engine picks from by
+    quality, so the file must not link any image: a glTF loader would load
+    whatever it links. The exporter writes a separate .gltf that points at
+    the PNG sources; here each material's links are replaced by the names of
+    its maps in `extras` (`base_color`, `normal`, `orm`, `scatter`: file
+    stems under `textures/character/<name>/`), and the JSON and the buffer
+    are packed into one .glb.
     """
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
@@ -929,8 +937,30 @@ def export_glb(objects, path):
             material["alphaMode"] = "MASK"
             material["alphaCutoff"] = contract.CARD_ALPHA_CUTOFF
             material["doubleSided"] = True
-    for image in document.get("images", []):
-        image["uri"] = image["uri"].replace("\\", "/")
+    stems = [
+        os.path.splitext(os.path.basename(image["uri"].replace("\\", "/")))[0]
+        for image in document.get("images", [])
+    ]
+
+    def stem_of(link):
+        return stems[document["textures"][link["index"]]["source"]]
+
+    for material in document.get("materials", []):
+        maps = {}
+        pbr = material.get("pbrMetallicRoughness", {})
+        if "baseColorTexture" in pbr:
+            maps["base_color"] = stem_of(pbr.pop("baseColorTexture"))
+        if "metallicRoughnessTexture" in pbr:
+            maps["orm"] = stem_of(pbr.pop("metallicRoughnessTexture"))
+        if "normalTexture" in material:
+            maps["normal"] = stem_of(material.pop("normalTexture"))
+        material.pop("occlusionTexture", None)
+        scatter = maps.get("base_color", "").replace("_BaseColor", "_Scatter")
+        if material["name"] in contract.SKIN_MATERIALS and scatter in texture_stems:
+            maps["scatter"] = scatter
+        material["extras"] = maps
+    for key in ("textures", "images", "samplers"):
+        document.pop(key, None)
 
     text = json.dumps(document, separators=(",", ":")).encode("utf-8")
     text += b" " * (-len(text) % 4)
@@ -971,6 +1001,33 @@ def ron(value, indent=0):
 # --------------------------------------------------------------------------
 
 
+def write_manifest(path, name, manifest):
+    """Puts this character's entry into the manifest, keeping the others.
+
+    The file is one map of character name to entry, written only here, so
+    the other entries are found by their first and last lines.
+    """
+    entries = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+        current = None
+        for line in lines:
+            if current is None and line.startswith('    "') and line.endswith('": {'):
+                current = line[5:-4]
+                entries[current] = [line]
+            elif current is not None:
+                entries[current].append(line)
+                if line == "    },":
+                    current = None
+    entries[name] = f'    "{name}": {ron(manifest, 1)},'.splitlines()
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("// Written by tools/metahuman/blender/convert.py. Do not edit.\n{\n")
+        for key in sorted(entries):
+            handle.write("\n".join(entries[key]) + "\n")
+        handle.write("}\n")
+
+
 def engine_version(source):
     """The Unreal version the export stage recorded, or an empty string."""
     try:
@@ -992,7 +1049,7 @@ def main():
     name = preset["name"]
     lods = preset["convert"]["lods"]
     model_dir = os.path.join(root, "assets", "models", "character", name)
-    texture_dir = os.path.join(root, "assets", "textures", "character", name)
+    texture_dir = os.path.join(source, "textures")
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
@@ -1073,10 +1130,10 @@ def main():
 
     log("export")
     path = os.path.join(model_dir, f"{name}.glb")
-    document = export_glb(exported, path)
+    files = sorted(os.listdir(texture_dir))
+    document = export_glb(exported, path, {os.path.splitext(f)[0] for f in files})
 
     lowest = min(v.co.z for obj in exported if obj.type == "MESH" for v in obj.data.vertices)
-    files = sorted(os.listdir(texture_dir))
     manifest = {
         "name": name,
         "preset": f"tools/metahuman/presets/{name}.json",
@@ -1090,22 +1147,16 @@ def main():
         "lods": report["lods"],
         "lowest_point_m": round(float(lowest), 4),
         "hair_colours": colours,
-        "textures": {
-            file: os.path.getsize(os.path.join(texture_dir, file)) for file in files
-        },
+        "textures": [os.path.splitext(file)[0] for file in files],
         "gltf": {
             "skins": len(document.get("skins", [])),
             "skin_joints": len(document["skins"][0]["joints"]) if document.get("skins") else 0,
             "meshes": len(document.get("meshes", [])),
-            "materials": [m["name"] for m in document.get("materials", [])],
-            "images": [i.get("uri") for i in document.get("images", [])],
+            "materials": {m["name"]: m["extras"] for m in document.get("materials", [])},
         },
         "morph_reach_m": report["morph_reach_m"],
     }
-    manifest_path = os.path.join(root, "tools", "metahuman", "manifest.ron")
-    with open(manifest_path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write("// Written by tools/metahuman/blender/convert.py. Do not edit.\n")
-        handle.write(f'{{\n    "{name}": {ron(manifest, 1)},\n}}\n')
+    write_manifest(os.path.join(root, "tools", "metahuman", "manifest.ron"), name, manifest)
     log(f"wrote {path} ({os.path.getsize(path) / 1e6:.1f} MB)")
 
 

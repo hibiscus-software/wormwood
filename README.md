@@ -118,3 +118,8 @@ in `docs/decisions/`, stage handoffs in `docs/handoffs/`, the UI style guide in
 ## License
 
 MIT, see `LICENSE`.
+
+The character models and textures under `assets/models/character/` and
+`assets/textures/character/` are made from MetaHuman characters: they are
+Epic Games content under the Unreal Engine EULA and are not covered by the
+project's MIT licence.

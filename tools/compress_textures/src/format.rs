@@ -11,7 +11,8 @@ use serde::Deserialize;
 /// GPU block-compressed output format.
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
-    /// BC7, sRGB-encoded colour (`VK_FORMAT_BC7_SRGB_BLOCK`). Opaque.
+    /// BC7, sRGB-encoded colour (`VK_FORMAT_BC7_SRGB_BLOCK`). Opaque unless
+    /// the job keeps `alpha`.
     Bc7Srgb,
     /// BC7, linear data in R, G, B (`VK_FORMAT_BC7_UNORM_BLOCK`). Used for
     /// packed material maps (roughness, occlusion, height). Opaque.
