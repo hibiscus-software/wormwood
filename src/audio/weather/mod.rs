@@ -10,9 +10,12 @@
 //!   swells.
 //! - [`rain`]: the rain ladder, the surfaces it falls on, single drops,
 //!   the distant wash, shelter and the dripping afterwards.
+//! - [`foliage`]: leaves, needles, reeds and timber in the wind, and the
+//!   rain on the leaves overhead.
 //! - [`thunder`]: what each lightning flash is heard as, after its sound
 //!   has travelled to the listener.
 
+pub mod foliage;
 pub mod rain;
 pub mod thunder;
 pub mod wind;
@@ -22,6 +25,7 @@ use bevy::prelude::*;
 pub(super) fn build(app: &mut App) {
     wind::build(app);
     rain::build(app);
+    foliage::build(app);
     thunder::build(app);
 }
 

@@ -23,6 +23,19 @@
         // Grass rustle, light and in strong wind.
         "G01": -8.0,
         "G02": -4.0,
+        // Foliage (scaled by the plants in earshot): birch and aspen in a
+        // breeze and in strong wind, pines the same, oak, reeds and weeds.
+        "F01": -9.0,
+        "F02": -3.0,
+        "F03": -10.0,
+        "F04": -3.0,
+        "F05": -6.0,
+        "F07": -9.0,
+        // A trunk creaking, branches knocking (one-shots).
+        "F08": -18.0,
+        "F09": -20.0,
+        // Rain on the leaves overhead.
+        "R09": -6.0,
         // Ambience beds: day, night, dawn.
         "A01": -8.0,
         "A02": -10.0,

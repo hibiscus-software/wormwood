@@ -437,6 +437,47 @@ flat blobs and a dot screen on every tree in a hand-over band.
 Still open: far crowns are fuller than the meshes (the coverage gain per
 mip that keeps thin leaves from vanishing).
 
+## Limb sway (after Cody's note, 2026-12-21)
+
+Cody: large limbs moved far too much, even for heavy wind. A limb turned
+about the trunk as a stiff arm, at about 1 Hz, so a 6 m limb's tip went a
+metre to and fro in a gale. Now a limb bends as a beam held at the trunk
+(nothing at its base, most at its tip), leans downwind more than it
+swings, swings at 0.3 to 0.7 Hz, and its bend is about a third of what it
+was (`LIMB_SWING`, `LIMB_LIMIT` in `wind.wesl`). Leaves and twigs flutter
+as before.
+
+## Foliage audio
+
+Inventory (audio rule: real recordings first). No Sonniss bundle is on
+this machine and no CC0 Freesound recordings were fetched, so the set is
+Cody's ElevenLabs takes already prepared in stage 5 (`manifest.ron`,
+`CREDITS.md`, marked AI-generated): F01 and F02 birch and aspen (breeze,
+strong wind), F03 and F04 pines, F05 oak, F07 reeds and dead weeds, F08
+trunk creak (8 takes), F09 branches knocking (6 takes), R09 rain on
+leaves. F06 and F10 belong to stage 9. If Cody supplies a bundle with
+real leaf and pine recordings, they replace these by ID.
+
+How they are used (`src/audio/weather/foliage/`):
+
+- Four voices: broadleaf (birch, aspen, alder, willow, hazel), pine, oak,
+  herbs (reeds, weeds). Alder, willow and hazel have no recording of
+  their own and share the birch and aspen loops.
+- The plants in earshot (80 m for trees, 25 m for herbs) are added up
+  every 0.15 s from the placement list, each by its crown area over the
+  square of its distance. The sum sets the level through `1 - exp(-3 s)`,
+  so one tree overhead is plainly heard and a wood is not ten times a
+  treeline. No emitter per tree: 6,400 plants, six loops.
+- Each voice has one emitter 6 m from the head towards its plants'
+  weighted middle (at the head inside a wood), and takes the wind at that
+  middle, raised to crown height (20 % per doubling above 2 m). A gust is
+  heard in a treeline when it gets there.
+- Creaks and knocks are at one of the eight nearest trees, at random
+  moments (up to one creak in 5 s, one knock in 3 s, in a full gale).
+- R09 plays by rain rate times the crown directly overhead.
+
+Levels are in `audio_levels.ron`, set by reasoning, not yet by ear.
+
 ## Cody's answers (2026-12-21)
 
 "If there's any CC0 scans or anything else we can use and recolor or

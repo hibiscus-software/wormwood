@@ -202,7 +202,7 @@ pub fn ladder_weights(rate: f32) -> [f32; LADDER.len()] {
 }
 
 /// The level of a loop recorded in moderate rain, at another rate.
-fn surface_level(rate: f32) -> f32 {
+pub(in crate::audio::weather) fn surface_level(rate: f32) -> f32 {
     let last = LADDER[LADDER.len() - 1].1;
     smoothstep(TRACE_RATE, LADDER[0].1, rate) * (rate.min(last) / SURFACE_RATE).powf(LEVEL_EXPONENT)
 }
