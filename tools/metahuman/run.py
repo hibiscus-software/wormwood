@@ -18,7 +18,8 @@ export, convert, compress.
   convert   turns the exports into a .glb and PNG texture sources with Blender
   compress  turns the PNG sources into tiered KTX2 textures
             (tools/compress_textures, jobs `character_<preset>_*`)
-  review    renders the review pictures of the .glb to docs/screenshots/
+  review    renders the review pictures of the .glb to
+            docs/screenshots/<stage>/<name>/
             (only when named; not part of a rebuild)
   topology  compares the raw meshes of the first two characters vertex for
             vertex and renders their blend (only when named; needs both
@@ -243,7 +244,7 @@ def run_stages(local, name, stages):
             # Test characters have no compress jobs: Blender reads their PNG.
             code = 0 if is_test(name) else run_compress(name)
         else:
-            pictures = ROOT / "docs/screenshots" / REVIEW_FOLDER
+            pictures = ROOT / "docs/screenshots" / REVIEW_FOLDER / name
             code = run_blender(local, "review.py", [preset, ROOT, pictures])
         if code != 0:
             sys.exit(f"stage `{stage}` of {name} failed with exit code {code}")

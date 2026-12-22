@@ -4,13 +4,14 @@
  * root directory of this project.
  */
 
-//! A test character: `WORMWOOD_CHARACTER=<name>,<x>,<z>` loads
+//! Test characters: `WORMWOOD_CHARACTER=<name>,<x>,<z>` loads
 //! `models/character/<name>/<name>.glb` (made by `tools/metahuman`) and
-//! stands it at that place, facing south, beside a plain capsule the size
-//! of the player's. Only the first level of detail is shown. Once
-//! everything it needs has loaded, a summary goes to the log: triangles by
-//! level of detail, joints, morph targets, texture memory, and anything the
-//! loader turned down.
+//! stands it at that place, facing south; the first one gets a plain
+//! capsule the size of the player's beside it. More characters follow
+//! after `;` (`a,<x>,<z>;b,<x>,<z>`). Only the first level of detail is
+//! shown. Once everything a character needs has loaded, a summary goes to
+//! the log: triangles by level of detail, joints, morph targets, texture
+//! memory, and anything the loader turned down.
 //!
 //! This is the load test of the MetaHuman pilot
 //! (docs/decisions/0009c-metahuman.md): the file is shown with Bevy's
@@ -45,15 +46,20 @@ const ENV_VAR: &str = "WORMWOOD_CHARACTER";
 /// How far to the side of the character the reference capsule stands, metres.
 const CAPSULE_OFFSET: f32 = 0.9;
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 struct CharacterAt {
     name: String,
     place: Vec2,
 }
 
+/// The characters asked for, in the order given.
+#[derive(Resource, Clone, Debug)]
+struct Characters(Vec<CharacterAt>);
+
 /// The loaded character, until its summary has been logged.
 #[derive(Component)]
 struct TestCharacter {
+    name: String,
     scene: Handle<WorldAsset>,
     /// The tiered textures bound to its materials, once the file is in.
     textures: Option<Vec<Handle<Image>>>,
@@ -64,63 +70,80 @@ pub(super) fn build(app: &mut App) {
     let Ok(spec) = std::env::var(ENV_VAR) else {
         return;
     };
-    let parts: Vec<&str> = spec.split(',').map(str::trim).collect();
-    let parsed = match parts[..] {
-        [name, x, z] => x
-            .parse::<f32>()
-            .ok()
-            .zip(z.parse::<f32>().ok())
-            .map(|(x, z)| (name, x, z)),
-        _ => None,
-    };
-    let Some((name, x, z)) = parsed else {
-        panic!("{ENV_VAR} must be <name>,<x>,<z>, got {spec:?}");
-    };
-    app.insert_resource(CharacterAt {
-        name: name.to_owned(),
-        place: Vec2::new(x, z),
-    })
-    .add_systems(OnEnter(AppState::InGame), spawn)
-    .add_systems(
-        Update,
-        (
-            report,
-            rejected::<Gltf>,
-            rejected::<Image>,
-            rejected::<Mesh>,
-        )
-            .run_if(in_state(AppState::InGame)),
-    );
+    let characters: Vec<CharacterAt> = spec
+        .split(';')
+        .map(|one| {
+            let parts: Vec<&str> = one.split(',').map(str::trim).collect();
+            let parsed = match parts[..] {
+                [name, x, z] => x
+                    .parse::<f32>()
+                    .ok()
+                    .zip(z.parse::<f32>().ok())
+                    .map(|(x, z)| (name, x, z)),
+                _ => None,
+            };
+            let Some((name, x, z)) = parsed else {
+                panic!("{ENV_VAR} must be <name>,<x>,<z>[;<name>,<x>,<z>...], got {spec:?}");
+            };
+            CharacterAt {
+                name: name.to_owned(),
+                place: Vec2::new(x, z),
+            }
+        })
+        .collect();
+    app.insert_resource(Characters(characters))
+        .add_systems(OnEnter(AppState::InGame), spawn)
+        .add_systems(
+            Update,
+            (
+                report,
+                rejected::<Gltf>,
+                rejected::<Image>,
+                rejected::<Mesh>,
+            )
+                .run_if(in_state(AppState::InGame)),
+        );
 }
 
 fn spawn(
     mut commands: Commands,
-    at: Res<CharacterAt>,
+    characters: Res<Characters>,
     heightmap: Res<Heightmap>,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let _span = crate::core::profile::span("debug::character::spawn");
-    let ground = heightmap.height_at(at.place.x, at.place.y);
-    let feet = Vec3::new(at.place.x, ground, at.place.y);
-    let path = format!("models/character/{0}/{0}.glb", at.name);
-    let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(path));
-    commands
-        .spawn((
-            Name::new("Test character"),
-            TestCharacter {
-                scene: scene.clone(),
-                textures: None,
-                reported: false,
-            },
-            WorldAssetRoot(scene),
-            // glTF characters face +Z, which is south here.
-            Transform::from_translation(feet),
-        ))
-        .observe(show_first_level)
-        .observe(bind_textures);
+    for at in &characters.0 {
+        let ground = heightmap.height_at(at.place.x, at.place.y);
+        let feet = Vec3::new(at.place.x, ground, at.place.y);
+        let path = format!("models/character/{0}/{0}.glb", at.name);
+        let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(path));
+        commands
+            .spawn((
+                Name::new(format!("Test character {}", at.name)),
+                TestCharacter {
+                    name: at.name.clone(),
+                    scene: scene.clone(),
+                    textures: None,
+                    reported: false,
+                },
+                WorldAssetRoot(scene),
+                // glTF characters face +Z, which is south here.
+                Transform::from_translation(feet),
+            ))
+            .observe(show_first_level)
+            .observe(bind_textures);
+    }
 
+    let Some(first) = characters.0.first() else {
+        return;
+    };
+    let feet = Vec3::new(
+        first.place.x,
+        heightmap.height_at(first.place.x, first.place.y),
+        first.place.y,
+    );
     let capsule_ground = heightmap.height_at(feet.x + CAPSULE_OFFSET, feet.z);
     commands.spawn((
         Name::new("Player-sized capsule"),
@@ -184,7 +207,6 @@ fn sampler() -> ImageSamplerDescriptor {
 #[allow(clippy::too_many_arguments)]
 fn bind_textures(
     ready: On<WorldInstanceReady>,
-    at: Res<CharacterAt>,
     quality: Res<TextureQuality>,
     asset_server: Res<AssetServer>,
     children: Query<&Children>,
@@ -192,6 +214,9 @@ fn bind_textures(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut characters: Query<&mut TestCharacter>,
 ) {
+    let Ok(mut character) = characters.get_mut(ready.entity) else {
+        return;
+    };
     let tier = tier_name(quality.0);
     let mut done = HashSet::new();
     let mut textures = Vec::new();
@@ -215,7 +240,7 @@ fn bind_textures(
         };
         let mut load = |key: &str, srgb: bool| {
             let stem = maps.get(key)?;
-            let prefix = format!("textures/character/{}/{stem}", at.name);
+            let prefix = format!("textures/character/{}/{stem}", character.name);
             match load_tier(&asset_server, &prefix, tier, srgb, sampler()) {
                 Ok(handle) => {
                     textures.push(handle.clone());
@@ -233,9 +258,7 @@ fn bind_textures(
         material.occlusion_texture = orm.clone();
         material.metallic_roughness_texture = orm;
     }
-    if let Ok(mut character) = characters.get_mut(ready.entity) {
-        character.textures = Some(textures);
-    }
+    character.textures = Some(textures);
 }
 
 /// Bytes an image takes on the GPU: every mip of its descriptor, counted
@@ -365,7 +388,8 @@ fn report(
             }
         }
         info!(
-            "character loaded: {primitives} primitives, {joints} joints, {morph_targets} morph targets"
+            "character {} loaded: {primitives} primitives, {joints} joints, {morph_targets} morph targets",
+            character.name
         );
         for (level, parts) in &triangles {
             let total: usize = parts.values().sum();

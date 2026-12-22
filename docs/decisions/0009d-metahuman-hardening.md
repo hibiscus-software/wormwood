@@ -354,3 +354,105 @@ texture coordinates one tile to the right (the converter moves them
 back), and Epic's preset characters arrive already dressed, which is why
 `build_character.py` now empties every wardrobe slot a preset does not
 name.
+
+## Review set and load test (step 11)
+
+`python tools/metahuman/run.py` rebuilds both characters end to end (every
+preset not marked `"test": true`); adding `review` renders the set.
+
+- `docs/screenshots/09d/<name>/`: the nine views at 2048 px, `_plain` and
+  `_sss`, under the overcast HDRI with the low side sun (step 5), for
+  `pilot_male` and `pilot_female`.
+- `topology_blend.png` (step 8), `colour_variation.png` (step 9),
+  `garment.png` (step 10).
+- `load_test_both.png`: both characters in the engine at Ultra, 1920x1080.
+  `WORMWOOD_CHARACTER` now takes several characters,
+  `name,x,z;name,x,z`. Nothing rejected, no missing texture.
+
+  | | `pilot_male` | `pilot_female` |
+  | --- | --- | --- |
+  | triangles LOD0 / 1 / 2 | 175,557 / 39,168 / 13,466 | 154,634 / 33,124 / 10,048 |
+  | textures, Ultra | 300.0 MiB (15) | 289.3 MiB |
+  | morph data | 116.4 MiB | 67.8 MiB |
+
+  The female is lighter because she has no beard or moustache: their
+  cards carry the 40 targets at LOD0.
+- Reconverting the male with the finished converter gives a file with the
+  same joints, parts, vertex and triangle counts, morph names and material
+  names as the committed one, but not the same bytes. The committed file
+  was kept.
+
+## Answers
+
+- **Shared topology: yes.** All MetaHuman heads and bodies have the same
+  vertex count and the same vertex order (compared in the DNA files, 50 of
+  50 head meshes and 4 of 4 body meshes, UVs identical). One garment, one
+  hair fit and one morph list serve every head. Do not compare through
+  FBX: its export welds points and reorders them.
+- **Eye colour by parameter: yes.** One shared grey iris pattern and a
+  colour ramp reproduce the baked iris to a mean of 5 steps of 255.
+- **Body tinted to the head: yes, with one exception.** One body and hands
+  set per sex, tinted by a ramp taken from the head's skin, comes within a
+  mean of 10 steps (88 untinted). Palms, soles and nails are off by more
+  and need a mask that keeps them out of the tint. Normals and `_ORM` do
+  not change with tone at all.
+- **Clothing.** MetaHuman cuts the body away under a garment; the
+  converter keeps the whole body and writes the hidden part as its own
+  primitives plus a mask, so a garment can be taken off. Male and female
+  need separate fits (same topology, different shape). A project-made
+  garment must match the 101 contract joints with at most four influences
+  a vertex, be fitted to that sex's body in the A-pose, and come with its
+  list of hidden body faces.
+- **Jaw: morph only.** The jaw joint is gone from the contract;
+  `jaw_open` drives it.
+
+## Remaining look problems
+
+Seen in the step 11 renders. None blocks stage 10.
+
+- **Male hair cards.** Grey-white patches at the back and sides where
+  cards catch the sky, a ragged outline at the crown, a thin temple.
+  Better than the pilot (step 6), not solved; it is the card groom
+  itself.
+- **Beard edge.** Single strands read as dark wires where the beard thins
+  out on the cheek and under the lip at the closest view.
+- **Female hairline.** A hard edge at the forehead and one loose wisp in
+  front of the ear.
+- **Eyes.** The sclera is too red at the corners on both, most on the
+  female, and both stare: there is no eye-occlusion or tear-line mesh
+  (dropped in 09c), so the lid casts no shadow on the eye.
+- **Male brows** are thin and light against the hair.
+- **Head and body tone** meet at the neck with a slight step on the male.
+- **No peach fuzz** (step 6: the groom is not available to the build).
+- `_plain` and `_sss` differ little in Blender; the engine's skin shading
+  is still the plain PBR material.
+
+## For stage 10
+
+Stage 10 was written for a MakeHuman body. With the character coming from
+this pipeline:
+
+- **A `character` module, not `debug`.** Binding the tiered maps to the
+  materials named in `extras` lives in `src/debug/character.rs`; it is
+  needed by anything that shows a character.
+- **Drive morphs by name.** Lists differ by level of detail (40 / 3 / 0)
+  and by part.
+- **Keep LOD0 morph data to the near character.** 116 MiB a bearded male
+  is paid per distinct mesh loaded; faces at distance should load LOD1
+  down only.
+- **Cap the body at 4096 at Ultra,** or keep 8192 for the first-person
+  body only: the two 8192 maps are 170 of the 300 MiB.
+- **Share what does not vary:** teeth, lashes and eye normal maps are the
+  same files for every character; body normals and `_ORM` are one set per
+  sex.
+- **One body set per sex, tinted per head,** with the palm, sole and nail
+  mask above. Eye colour as a ramp parameter.
+- **Garments per sex, with hidden-skin lists.** Hide the listed body
+  primitives when a slot is filled; never ship a cut body.
+- **Packs and worn gear attach to `BB102_Socket`** on `spine_03`, not to
+  a MakeHuman bone name.
+- **Eye height and capsule come from the character** (male 1.80 m, female
+  1.66 m), not from one constant.
+- **A skin and eye material** (scatter, eye shadowing) is the largest
+  remaining gain in look; the `scatter` map is already exported. 09c put
+  it in stage 14.
