@@ -16,7 +16,7 @@ use super::{
     Stance, fixed_systems, locomotion,
     locomotion::Locomotion,
     player_body,
-    stance::{self, Clearance},
+    stance::{self, Clearance, Facing, Lie},
 };
 use crate::{
     character::skeleton::BodyMeasurements,
@@ -525,7 +525,9 @@ fn low_stances_cross_hills() {
             assert!(travelled > 20.0, "only travelled {travelled} m");
             assert_eq!(airborne, 0, "lost the ground on {airborne} ticks");
             assert!(lowest > -0.01, "sank {lowest} m");
-            assert!(highest < 0.5, "floated {highest} m");
+            // Prone, the hips ride a little higher over a hollow than
+            // feet do: the body is a metre and more long.
+            assert!(highest < 0.08, "floated {highest} m");
             assert!(jerk < 0.01, "vertical jitter {jerk} m");
         }
     }
@@ -653,5 +655,51 @@ fn landings_are_light_or_heavy() {
         sim.actions().movement = Vec2::Y;
         sim.run(0.3);
         assert!(sim.speed() > 0.2);
+    }
+}
+
+/// A prone body lies along the slope: its chest and its legs are both on
+/// the ground, uphill, downhill and across.
+#[test]
+fn prone_lies_along_the_ground() {
+    for (name, body) in BODIES {
+        // The steepest hillside around.
+        let heightmap = Heightmap::generate(512, 1.0, HillParams::default());
+        let slope = |x: f32, z: f32| {
+            let dx = heightmap.height_at(x + 1.0, z) - heightmap.height_at(x - 1.0, z);
+            let dz = heightmap.height_at(x, z + 1.0) - heightmap.height_at(x, z - 1.0);
+            dx.hypot(dz)
+        };
+        let place = (-40..=40)
+            .flat_map(|x| (-40..=40).map(move |z| Vec2::new(x as f32 * 5.0, z as f32 * 5.0)))
+            .max_by(|a, b| slope(a.x, a.y).total_cmp(&slope(b.x, b.y)))
+            .unwrap();
+        let mut sim = Sim::new(place, body);
+        sim.settle();
+        sim.press(|actions| actions.prone = true);
+        sim.run(2.0);
+        let mut steepest = 0.0f32;
+        let mut worst = 0.0f32;
+        for turn in 0..8 {
+            sim.app.world_mut().resource_mut::<PlayerLook>().yaw =
+                turn as f32 * std::f32::consts::FRAC_PI_4;
+            sim.run(2.5);
+            let world = sim.app.world_mut();
+            let mut query =
+                world.query_filtered::<(&Transform, &Facing, &Posture, &Lie), With<Player>>();
+            let (transform, facing, posture, lie) = query.single(world).unwrap();
+            let rotation = super::body_rotation(*facing, *posture, *lie);
+            let feet = transform.translation;
+            steepest = steepest.max(lie.normal.angle_between(Vec3::Y).to_degrees());
+            // Points along the body's underside against the terrain.
+            for along in [-0.5, -0.25, 0.0, 0.25] {
+                let point = feet + rotation * Vec3::Z * (along * body.height);
+                let off = point.y - sim.heightmap.height_at(point.x, point.z);
+                worst = worst.max(off.abs());
+            }
+        }
+        println!("{name}: slope up to {steepest:.1} deg, off the ground by at most {worst:.3} m");
+        assert!(steepest > 4.0, "not much of a hillside: {steepest} deg");
+        assert!(worst < 0.08, "{worst} m off the ground");
     }
 }

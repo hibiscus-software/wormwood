@@ -117,6 +117,13 @@ pub struct StanceTuning {
     pub prone_length: f32,
     /// How far its middle is ahead of the hips.
     pub prone_centre: f32,
+    /// Where the ground is felt under a prone body: ahead of and behind
+    /// the hips (shares of the body's height) and to either side (metres).
+    pub prone_feel_ahead: f32,
+    pub prone_feel_behind: f32,
+    pub prone_feel_aside: f32,
+    /// Seconds a prone body takes to settle to a change of slope.
+    pub prone_settle_time: f32,
     /// Degrees a second a prone body turns to follow the view.
     pub prone_turn_rate: f32,
     /// Seconds each change to and from prone takes.

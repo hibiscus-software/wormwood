@@ -31,7 +31,7 @@ pub use camera::{CameraMode, PlayerCamera, PlayerLook};
 pub use controller::{BodyShape, CharacterState, Form};
 pub use locomotion::Locomotion;
 pub use movement::Movement;
-pub use stance::{Facing, Posture, Stance};
+pub use stance::{Facing, Lie, Posture, Stance, body_rotation};
 
 /// Marks the player. Its transform is the point under its feet; its
 /// [`BodyMeasurements`] are those of the body standing there.
@@ -136,6 +136,7 @@ pub fn player_body(
             Stance::default(),
             Posture::default(),
             Facing::default(),
+            Lie::default(),
             Locomotion::default(),
         ),
         Transform::from_translation(feet),

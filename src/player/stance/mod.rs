@@ -19,7 +19,9 @@
 //! - before it grows, the room above is measured, and it stops at the
 //!   highest height that fits and stays there until asked again;
 //! - a body lies down, turns while prone, or gets up only where the shape
-//!   it would take fits.
+//!   it would take fits;
+//! - a prone body, and its collider, lie along the ground under them
+//!   ([`Lie`]): pitched and rolled to the slope.
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -134,6 +136,38 @@ impl Facing {
     }
 }
 
+/// How a body on the ground lies: along the slope under it.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Lie {
+    /// Away from the ground under the body, settled over a moment.
+    pub normal: Vec3,
+}
+
+impl Default for Lie {
+    fn default() -> Self {
+        Self { normal: Vec3::Y }
+    }
+}
+
+impl Lie {
+    /// The turn that lays an upright body along the ground.
+    pub fn tilt(self) -> Quat {
+        Quat::from_rotation_arc(Vec3::Y, self.normal)
+    }
+}
+
+/// Which way the body is turned, all told: facing, and as far along the
+/// ground as its posture has it lying.
+pub fn body_rotation(facing: Facing, posture: Posture, lie: Lie) -> Quat {
+    let lying = match posture {
+        Posture::Prone => 1.0,
+        Posture::ToProne { progress, .. } => ease(progress),
+        Posture::FromProne { progress, .. } => 1.0 - ease(progress),
+        Posture::Upright | Posture::Airborne => 0.0,
+    };
+    Quat::IDENTITY.slerp(lie.tilt(), lying) * facing.rotation()
+}
+
 /// Takes what the player asks for.
 pub(super) fn intent(
     actions: Res<Actions>,
@@ -185,6 +219,7 @@ type Shaped<'a> = (
     &'a Facing,
     &'a mut Stance,
     &'a mut Posture,
+    &'a mut Lie,
     &'a mut BodyShape,
 );
 
@@ -200,7 +235,8 @@ pub(super) fn update(
 ) {
     let dt = time.delta_secs();
     let tuning = &movement.stance;
-    for (entity, transform, body, state, facing, mut stance, mut posture, mut shape) in &mut players
+    for (entity, transform, body, state, facing, mut stance, mut posture, mut lie, mut shape) in
+        &mut players
     {
         let feet = transform.translation;
         let room = Room {
@@ -211,11 +247,24 @@ pub(super) fn update(
             body,
         };
         let stance = &mut *stance;
+        // The slope under a body that is down, or about to be.
+        if posture.low() || stance.prone {
+            if let Some(normal) = room.ground_normal(feet, *facing) {
+                let settled = if posture.low() {
+                    1.0 - (-dt / tuning.prone_settle_time).exp()
+                } else {
+                    1.0
+                };
+                lie.normal = lie.normal.lerp(normal, settled).normalize();
+            }
+        } else {
+            lie.normal = Vec3::Y;
+        }
+        let lying = Form::Prone {
+            rotation: lie.tilt() * facing.rotation(),
+        };
         let form = match *posture {
             Posture::Upright | Posture::Airborne => {
-                let lying = Form::Prone {
-                    rotation: facing.rotation(),
-                };
                 if stance.prone && *posture == Posture::Upright && state.grounded {
                     if room.fits(feet, lying) {
                         stance.clearance = Clearance::Clear;
@@ -264,10 +313,8 @@ pub(super) fn update(
                 shape.form
             }
             Posture::Prone => {
-                // The collider follows the body as it turns (`turn`).
-                let lying = Form::Prone {
-                    rotation: facing.rotation(),
-                };
+                // The collider follows the body as it turns (`turn`) and
+                // as the slope changes.
                 if stance.prone {
                     lying
                 } else {
@@ -341,6 +388,7 @@ type Turned<'a> = (
     &'a Transform,
     &'a BodyMeasurements,
     &'a Posture,
+    &'a Lie,
     &'a mut Stance,
     &'a mut Facing,
 );
@@ -359,7 +407,7 @@ pub(super) fn turn(
     if !super::in_control(*mode, *puppet) {
         return;
     }
-    let (entity, transform, body, posture, mut stance, mut facing) = player.into_inner();
+    let (entity, transform, body, posture, lie, mut stance, mut facing) = player.into_inner();
     match *posture {
         Posture::Upright | Posture::Airborne => facing.yaw = look.yaw,
         Posture::ToProne { .. } | Posture::FromProne { .. } => {}
@@ -380,7 +428,7 @@ pub(super) fn turn(
                 body,
             };
             let lying = Form::Prone {
-                rotation: turned.rotation(),
+                rotation: lie.tilt() * turned.rotation(),
             };
             if room.fits(transform.translation, lying) {
                 *facing = turned;
@@ -452,6 +500,39 @@ impl Room<'_, '_, '_> {
             stance.height = next;
             to
         }
+    }
+
+    /// Which way is away from the ground under a body lying at `feet`,
+    /// from where the ground is under its chest, its legs and either side
+    /// of it. `None` where some of that is over nothing.
+    fn ground_normal(&self, feet: Vec3, facing: Facing) -> Option<Vec3> {
+        let tuning = &self.movement.stance;
+        let tall = self.body.capsule_height();
+        let reach = self.movement.step_height + tall * 0.5;
+        let filter = controller::query_filter(self.entity);
+        let ground = |along: f32, aside: f32| {
+            let above = feet + facing.rotation() * Vec3::new(aside, 0.0, along) + Vec3::Y * reach;
+            self.spatial
+                .cast_ray(above, Dir3::NEG_Y, 2.0 * reach, true, &filter)
+                .map(|hit| above - Vec3::Y * hit.distance)
+        };
+        let middle = (tuning.prone_feel_ahead - tuning.prone_feel_behind) * tall * 0.5;
+        let along = ground(tuning.prone_feel_ahead * tall, 0.0)?
+            - ground(-tuning.prone_feel_behind * tall, 0.0)?;
+        // The body's left is its +X.
+        let across =
+            ground(middle, tuning.prone_feel_aside)? - ground(middle, -tuning.prone_feel_aside)?;
+        let normal = along.cross(across).try_normalize()?;
+        // No steeper than can be stood on.
+        let steepest = self.movement.max_slope.to_radians();
+        let steep = normal.angle_between(Vec3::Y);
+        (normal.y > 0.0).then(|| {
+            if steep > steepest {
+                Vec3::Y.slerp(normal, steepest / steep)
+            } else {
+                normal
+            }
+        })
     }
 
     /// True if the body can take `form` at `feet`: nothing but the ground

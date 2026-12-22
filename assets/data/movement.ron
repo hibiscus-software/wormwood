@@ -93,6 +93,14 @@
         prone_radius: 0.133,
         prone_length: 1.0,
         prone_centre: -0.14,
+        // A prone body lies along the ground: the ground is felt under the
+        // chest and the legs (so far ahead of and behind the hips, shares
+        // of the body's height) and to either side (metres), and the body
+        // takes this long to settle to a change of slope.
+        prone_feel_ahead: 0.25,
+        prone_feel_behind: 0.45,
+        prone_feel_aside: 0.2,
+        prone_settle_time: 0.12,
         // How fast a prone body turns to follow the view, degrees a second.
         prone_turn_rate: 150.0,
         // Seconds from standing or the crouch down to prone, and back up.

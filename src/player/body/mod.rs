@@ -25,7 +25,9 @@ use bevy::{
     prelude::*,
 };
 
-use super::{BodyShape, Facing, Form, Movement, Player, PlayerLook, Posture, Stance};
+use super::{
+    BodyShape, Facing, Form, Lie, Movement, Player, PlayerLook, Posture, Stance, body_rotation,
+};
 use crate::{
     app::AppState,
     character::{
@@ -281,12 +283,13 @@ fn hide_own_head(
 }
 
 /// The body faces where the player does (`stance::turn`): with the view,
-/// and in free-fly as it was left.
+/// and in free-fly as it was left. Prone, it lies along the ground.
 fn face_the_view(
-    facing: Single<&Facing, With<Player>>,
+    player: Single<(&Facing, &Posture, &Lie), With<Player>>,
     mut body: Single<&mut Transform, With<PlayerBody>>,
 ) {
-    let rotation = facing.rotation();
+    let (facing, posture, lie) = *player;
+    let rotation = body_rotation(*facing, *posture, *lie);
     if body.rotation != rotation {
         body.rotation = rotation;
     }
