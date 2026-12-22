@@ -18,6 +18,12 @@ MAX_JOINTS = 256
 
 ROOT_JOINT = "pelvis"
 
+# Morph targets kept at each level of detail. Morph data is the largest part
+# of the file and of its GPU memory, and a face a few pixels high shows
+# nothing of a brow or a viseme: the first level keeps every expression, the
+# second the blinks and the open jaw (seen from furthest), the third none.
+LOD_MORPHS = (None, ("blink_l", "blink_r", "jaw_open"), ())
+
 
 def _sides(*names):
     return [f"{name}_{side}" for side in ("l", "r") for name in names]

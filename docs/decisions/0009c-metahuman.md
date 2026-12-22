@@ -342,8 +342,9 @@ sockets, triangle counts and files of the last conversion. The names live in
   single joint cannot reproduce what the rig does with it (opening the jaw
   moves 667 face joints). It
   is there to attach things to and for a later weighted jaw if wanted.
-- **Morph targets.** 40, on the head at every LOD and on beard, moustache
-  and brows, in the order of `expressions.json`: blink, squint and wide per
+- **Morph targets.** 40, on the head and on beard, moustache and brows at
+  LOD0; LOD1 keeps `blink_l`, `blink_r` and `jaw_open`, LOD2 none (09d).
+  Driven by name. In the order of `expressions.json`: blink, squint and wide per
   eye, brows (5), jaw (4), smile, frown and stretch per side, nose wrinkle,
   lips (5), cheek puff, and 12 visemes. Each is a set of MetaHuman rig
   controls. The converter reads `head.dna` with its own reader

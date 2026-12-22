@@ -49,3 +49,33 @@ character is added to their `each` lists. `run.py` runs them as its
   project's other textures (`.gitignore` has the exception): rebuilding
   them needs Unreal and Cody's Epic account. They are 400 MB a character on disk (300 MB of it the Ultra
   tier), which is what LFS will carry for each one.
+
+## Morphs by level of detail (step 2)
+
+`LOD_MORPHS` in `blender/contract.py`: LOD0 keeps all 40 targets, LOD1
+keeps `blink_l`, `blink_r` and `jaw_open`, LOD2 has none. Targets keep
+their names; a mesh lists only the ones it has, so the engine must drive
+morphs by name, not by position in the list.
+
+- **Morph memory: 116.4 MiB, from the pilot's 149.0 MiB** (measured in
+  the engine). The `.glb` went from 75 MB to 61 MB.
+- **That is less of a cut than expected, because the far levels were
+  never the cost.** Bevy stores 48 bytes for every vertex of every target
+  (position, normal and tangent differences, padded), whether the target
+  moves the vertex or not. LOD0 is where the vertices are:
+
+  | mesh (LOD0) | vertices | memory with 40 targets |
+  | --- | --- | --- |
+  | Head (skin, teeth, eyes, lashes) | 32,775 | 60.0 MiB |
+  | Beard | 14,622 | 26.8 MiB |
+  | Moustache | 11,235 | 20.6 MiB |
+  | Brows | 3,858 | 7.1 MiB |
+
+  LOD1 with its three targets is 2.0 MiB in all.
+- **What would cut it further, not done because each changes more than
+  this step asks:** giving each hair mesh only the targets that move it
+  (brows need five, not forty: about 6 MiB saved; beard and moustache
+  move with most of the mouth targets, so little there); taking facial
+  hair cards from Epic's next LOD at LOD0 (half the vertices, thinner
+  beard); or loading LOD0 only for characters near the camera, which is
+  where the real saving is and belongs to stage 10's character loading.

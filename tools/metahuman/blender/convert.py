@@ -394,6 +394,8 @@ def bake_expressions(rig, obj, expressions):
     for name, controls in expressions.items():
         baked[name] = rig.deform(obj, names, index, weight, base, keys, controls)
     obj.shape_key_clear()
+    if not baked:
+        return {}
     obj.shape_key_add(name="Basis", from_mix=False)
     for name, points in baked.items():
         key = obj.shape_key_add(name=name, from_mix=False)
@@ -1081,7 +1083,9 @@ def main():
         body_source = lod_of(body_meshes, choice["body"])
         head_source = lod_of(head_meshes, choice["head"])
 
-        reach = bake_expressions(rig, head_source, expressions)
+        kept = contract.LOD_MORPHS[lod]
+        kept = expressions if kept is None else {key: expressions[key] for key in kept}
+        reach = bake_expressions(rig, head_source, kept)
         if lod == 0:
             report["morph_reach_m"] = {key: round(value, 4) for key, value in reach.items()}
         skin_mask = skin_vertices(head_source)
@@ -1090,8 +1094,8 @@ def main():
         for slot, part in contract.GROOM_PARTS.items():
             groom = import_groom(source, name, slot, choice["groom"])
             groom.name = groom.data.name = f"{part}_LOD{lod}"
-            if part in contract.GROOMS_WITH_MORPHS:
-                copy_expressions(head_source, skin_mask, groom, expressions)
+            if part in contract.GROOMS_WITH_MORPHS and kept:
+                copy_expressions(head_source, skin_mask, groom, kept)
             assign(groom, materials[part.lower()])
             grooms[part] = groom
 
@@ -1143,6 +1147,9 @@ def main():
         "blender": bpy.app.version_string,
         "joints": [j for j in contract.JOINTS],
         "morph_targets": list(expressions),
+        "lod_morph_targets": [
+            list(expressions) if kept is None else list(kept) for kept in contract.LOD_MORPHS
+        ],
         "sockets": sockets,
         "lods": report["lods"],
         "lowest_point_m": round(float(lowest), 4),
