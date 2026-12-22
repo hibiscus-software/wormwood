@@ -23,7 +23,7 @@ use bevy::{ecs::schedule::ScheduleConfigs, ecs::system::ScheduleSystem, prelude:
 
 use crate::{
     app::AppState, character::skeleton::BodyMeasurements, core::Settings,
-    input::InputActionSystems, physics::GameLayer, render::MainCamera, world::terrain::Heightmap,
+    input::InputOverrideSystems, physics::GameLayer, render::MainCamera, world::terrain::Heightmap,
 };
 
 pub use body::{PlayerCharacter, PlayerMeasured, measured};
@@ -43,6 +43,18 @@ pub use stance::{Facing, Posture, Stance};
 )]
 pub struct Player;
 
+/// Set by a debug tool that presses the player's keys itself while the
+/// camera is free of the body (`debug::film`): the body obeys the keys
+/// all the same.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct Puppet(pub bool);
+
+/// True when the keys move the player: looking out of its eyes, or driven
+/// by a debug tool.
+pub fn in_control(mode: CameraMode, puppet: Puppet) -> bool {
+    mode == CameraMode::FirstPerson || puppet.0
+}
+
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
@@ -51,11 +63,12 @@ impl Plugin for PlayerPlugin {
         app.insert_resource(Movement::load())
             .init_resource::<CameraMode>()
             .init_resource::<PlayerLook>()
+            .init_resource::<Puppet>()
             .add_systems(OnEnter(AppState::InGame), spawn_player)
             .add_systems(
                 PreUpdate,
                 (stance::intent, locomotion::intent)
-                    .after(InputActionSystems)
+                    .after(InputOverrideSystems)
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(

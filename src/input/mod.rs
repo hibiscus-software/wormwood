@@ -21,6 +21,12 @@ pub use cursor::CursorGrab;
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InputActionSystems;
 
+/// Debug tools that rewrite [`Actions`] (an unattended capture holds the
+/// keys itself), after [`InputActionSystems`]. What must see their work in
+/// `PreUpdate` orders after this.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InputOverrideSystems;
+
 pub struct ActionInputPlugin;
 
 impl Plugin for ActionInputPlugin {
@@ -29,6 +35,7 @@ impl Plugin for ActionInputPlugin {
             .init_resource::<Actions>()
             .init_resource::<OpenPanel>()
             .init_resource::<CursorGrab>()
+            .configure_sets(PreUpdate, InputOverrideSystems.after(InputActionSystems))
             .add_systems(
                 PreUpdate,
                 (

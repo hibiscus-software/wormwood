@@ -59,6 +59,10 @@
 //! queries, which unlike wall-clock frame time is immune to the compositor
 //! pacing an unfocused window, plus the most expensive passes.
 //!
+//! `WORMWOOD_FILM=<directory>` makes the run a film of the player doing
+//! what a script says (`debug::film`); give it frames enough
+//! (`WORMWOOD_CAPTURE_FRAMES`) to outlast the script.
+//!
 //! For judging the sky (docs/decisions/0014-sky-realism.md):
 //!
 //! - `WORMWOOD_CAPTURE_SHOT=<shot>` picks a fixed view: `ground10` and
@@ -110,7 +114,7 @@ use bevy::{
 
 use bevy_seedling::diagnostics::AudioDiagnosticsPlugin;
 
-use super::{overlay::DebugOverlay, profile::FrameReport};
+use super::{film, overlay::DebugOverlay, profile::FrameReport};
 use crate::{
     app::PauseState,
     core::{
@@ -118,7 +122,7 @@ use crate::{
         Settings, ShadowQuality, TextureQuality, WeatherQuality,
         time::{TimeSystems, WorldClock},
     },
-    input::{Actions, InputActionSystems},
+    input::{Actions, InputOverrideSystems},
     player::{CameraMode, PlayerCamera, PlayerLook},
     render::MainCamera,
     sky::ExposureBias,
@@ -608,8 +612,9 @@ pub(super) fn build(app: &mut App) {
         })
         .add_systems(
             PreUpdate,
-            hold_input
-                .after(InputActionSystems)
+            (hold_input, film::act)
+                .chain()
+                .in_set(InputOverrideSystems)
                 .before(TimeSystems::Advance),
         )
         .add_systems(Last, run_capture)
@@ -617,6 +622,14 @@ pub(super) fn build(app: &mut App) {
             Update,
             (place_camera, offscreen_target, place_storm, hold_flash),
         );
+    if let Some(film) = film::from_env() {
+        film::build(app, film, warmed_up);
+    }
+}
+
+/// True once the warm-up frames have gone by.
+fn warmed_up(run: Res<CaptureRun>) -> bool {
+    run.frame > run.warmup
 }
 
 /// Holds the frame until the GPU has finished the one before it.

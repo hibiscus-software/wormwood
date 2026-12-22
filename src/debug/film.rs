@@ -1,0 +1,382 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Films the player doing what a script says, for the videos under
+//! `docs/screenshots/`: a capture run (`debug::capture`) that presses the
+//! player's keys at set times and saves every frame.
+//!
+//! `WORMWOOD_FILM=<directory>` (with `WORMWOOD_CAPTURE` set, whose window,
+//! time of day, weather and quality apply) starts the film once the
+//! capture's warm-up is over, saves each frame as `<directory>/NNNNN.png`
+//! and ends the run when the script does. Time is stepped a fixed amount
+//! a frame (`WORMWOOD_FILM_FPS`, default 30), so the film runs at its
+//! true speed however long a frame takes to save.
+//! `tools/film/encode.py` turns the frames into a video.
+//!
+//! `WORMWOOD_FILM_SCRIPT=<file>`: one command a line, `<seconds> <command>`,
+//! in order of time; `#` starts a comment.
+//!
+//! - `move <right> <forward>`: hold the movement keys (-1 to 1 each)
+//! - `sprint <0|1>`: hold or let go of sprint
+//! - `jump`, `crouch` (a tap), `prone`, `walk`: press that key
+//! - `scroll <notches>`: turn the wheel with the crouch key held
+//! - `look <azimuth> <pitch> [seconds]`: turn the view there (degrees,
+//!   azimuth clockwise from north), over that long
+//! - `end`: the film is over
+//!
+//! `WORMWOOD_FILM_CAMERA=<right>,<up>,<back>` films from a free camera
+//! that keeps that offset from the player's feet (metres, in the frame of
+//! the view at the start) and looks at the body; without it the film is
+//! in first person. `WORMWOOD_FILM_OVERLAY=1` keeps the F3 overlay in the
+//! picture.
+
+use std::{path::PathBuf, time::Duration};
+
+use bevy::{
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    time::TimeUpdateStrategy,
+    transform::TransformSystems,
+};
+
+use super::overlay::DebugOverlay;
+use crate::{
+    input::Actions,
+    player::{CameraMode, Player, PlayerCamera, PlayerLook, Puppet},
+};
+
+const FILM_ENV_VAR: &str = "WORMWOOD_FILM";
+const SCRIPT_ENV_VAR: &str = "WORMWOOD_FILM_SCRIPT";
+const FPS_ENV_VAR: &str = "WORMWOOD_FILM_FPS";
+const CAMERA_ENV_VAR: &str = "WORMWOOD_FILM_CAMERA";
+const OVERLAY_ENV_VAR: &str = "WORMWOOD_FILM_OVERLAY";
+
+/// How high above the feet the free camera looks, metres.
+const LOOK_AT_HEIGHT: f32 = 0.9;
+/// Real seconds between the player appearing and the film starting: the
+/// body's textures are still arriving when it first shows.
+const SETTLE_S: f32 = 5.0;
+/// Frames to wait for the last pictures to be written before giving up.
+const SAVE_TIMEOUT_FRAMES: usize = 600;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Command {
+    Move(Vec2),
+    Sprint(bool),
+    Jump,
+    Crouch,
+    Prone,
+    Walk,
+    Scroll(f32),
+    Look {
+        azimuth: f32,
+        pitch: f32,
+        seconds: f32,
+    },
+    End,
+}
+
+/// A film being made.
+#[derive(Resource, Debug)]
+pub(super) struct Film {
+    directory: PathBuf,
+    /// Seconds a frame.
+    step: f32,
+    script: Vec<(f32, Command)>,
+    /// Right, up, back from the player's feet.
+    camera: Option<Vec3>,
+    overlay: bool,
+    /// The next command to run.
+    next: usize,
+    /// Seconds into the film; `None` until it starts.
+    at: Option<f32>,
+    /// The yaw the camera's offset is measured from.
+    start_yaw: f32,
+    held: Vec2,
+    sprint: bool,
+    /// A turn of the view under way: from, to (yaw, pitch), started, how
+    /// long.
+    turn: Option<(Vec2, Vec2, f32, f32)>,
+    ended: bool,
+    asked: usize,
+    saved: usize,
+    waited: usize,
+}
+
+fn parse(text: &str) -> Vec<(f32, Command)> {
+    let number = |word: Option<&str>, line: &str| -> f32 {
+        word.and_then(|word| word.parse().ok())
+            .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: a number is missing in {line:?}"))
+    };
+    let mut script = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut words = line.split_whitespace();
+        let at = number(words.next(), line);
+        let command = match words.next() {
+            Some("move") => Command::Move(Vec2::new(
+                number(words.next(), line),
+                number(words.next(), line),
+            )),
+            Some("sprint") => Command::Sprint(number(words.next(), line) != 0.0),
+            Some("jump") => Command::Jump,
+            Some("crouch") => Command::Crouch,
+            Some("prone") => Command::Prone,
+            Some("walk") => Command::Walk,
+            Some("scroll") => Command::Scroll(number(words.next(), line)),
+            Some("look") => Command::Look {
+                azimuth: number(words.next(), line),
+                pitch: number(words.next(), line),
+                seconds: words.next().map_or(0.0, |word| number(Some(word), line)),
+            },
+            Some("end") => Command::End,
+            _ => panic!("{SCRIPT_ENV_VAR}: no such command in {line:?}"),
+        };
+        assert!(
+            script.last().is_none_or(|(last, _)| *last <= at),
+            "{SCRIPT_ENV_VAR}: {line:?} is out of order"
+        );
+        script.push((at, command));
+    }
+    assert!(
+        matches!(script.last(), Some((_, Command::End))),
+        "{SCRIPT_ENV_VAR}: the script must finish with `end`"
+    );
+    script
+}
+
+/// Reads the film's settings, if a film is asked for.
+pub(super) fn from_env() -> Option<Film> {
+    let directory = PathBuf::from(std::env::var_os(FILM_ENV_VAR)?);
+    std::fs::create_dir_all(&directory)
+        .unwrap_or_else(|error| panic!("{FILM_ENV_VAR}: {}: {error}", directory.display()));
+    let path = std::env::var_os(SCRIPT_ENV_VAR)
+        .unwrap_or_else(|| panic!("{FILM_ENV_VAR} needs {SCRIPT_ENV_VAR}"));
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{SCRIPT_ENV_VAR}: {}: {error}", path.display()));
+    let fps = std::env::var(FPS_ENV_VAR).map_or(30.0, |fps| {
+        fps.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|fps| *fps > 0.0)
+            .unwrap_or_else(|| panic!("{FPS_ENV_VAR} must be frames a second, got {fps:?}"))
+    });
+    let camera = std::env::var(CAMERA_ENV_VAR).ok().map(|camera| {
+        let parts: Vec<f32> = camera
+            .split(',')
+            .map(|part| part.trim().parse::<f32>())
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|_| panic!("{CAMERA_ENV_VAR}: numbers expected, got {camera:?}"));
+        match parts[..] {
+            [right, up, back] => Vec3::new(right, up, back),
+            _ => panic!("{CAMERA_ENV_VAR} must be <right>,<up>,<back>, got {camera:?}"),
+        }
+    });
+    Some(Film {
+        directory,
+        step: 1.0 / fps,
+        script: parse(&text),
+        camera,
+        overlay: std::env::var_os(OVERLAY_ENV_VAR).is_some(),
+        next: 0,
+        at: None,
+        start_yaw: 0.0,
+        held: Vec2::ZERO,
+        sprint: false,
+        turn: None,
+        ended: false,
+        asked: 0,
+        saved: 0,
+        waited: 0,
+    })
+}
+
+/// Adds the film to a capture run; `warmed_up` says when the capture's
+/// warm-up is over.
+pub(super) fn build<M>(app: &mut App, film: Film, warmed_up: impl SystemCondition<M>) {
+    app.insert_resource(film)
+        .add_systems(Last, (start.run_if(warmed_up), roll).chain())
+        .add_systems(PostUpdate, follow.before(TransformSystems::Propagate));
+}
+
+/// Starts the film once there is a player: from here time is stepped a
+/// frame at a time.
+fn start(
+    mut film: ResMut<Film>,
+    mut strategy: ResMut<TimeUpdateStrategy>,
+    look: Res<PlayerLook>,
+    mut puppet: ResMut<Puppet>,
+    player: Query<(), With<Player>>,
+    real: Res<Time<Real>>,
+    mut appeared: Local<Option<f32>>,
+) {
+    if film.at.is_some() || player.is_empty() {
+        return;
+    }
+    // The world has only just appeared: let the picture settle.
+    let appeared = *appeared.get_or_insert(real.elapsed_secs());
+    if real.elapsed_secs() - appeared < SETTLE_S {
+        return;
+    }
+    film.at = Some(0.0);
+    film.start_yaw = look.yaw;
+    *strategy = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(film.step));
+    puppet.0 = true;
+    info!(
+        "film: {} commands at {:.0} frames a second into {}",
+        film.script.len(),
+        1.0 / film.step,
+        film.directory.display()
+    );
+}
+
+/// Presses the keys the script says are down this frame. Runs after the
+/// capture has cleared the frame's input.
+pub(super) fn act(
+    film: Option<ResMut<Film>>,
+    time: Res<Time<Virtual>>,
+    mut actions: ResMut<Actions>,
+    mut look: ResMut<PlayerLook>,
+) {
+    let Some(mut film) = film else {
+        return;
+    };
+    let film = &mut *film;
+    let Some(at) = film.at else {
+        return;
+    };
+    while let Some(&(when, command)) = film.script.get(film.next)
+        && when <= at
+    {
+        film.next += 1;
+        match command {
+            Command::Move(held) => film.held = held.clamp_length_max(1.0),
+            Command::Sprint(held) => film.sprint = held,
+            Command::Jump => actions.jump_pressed_at = Some(time.elapsed_secs_f64()),
+            Command::Crouch => actions.crouch_tap = true,
+            Command::Prone => actions.prone = true,
+            Command::Walk => actions.toggle_walk = true,
+            Command::Scroll(notches) => actions.crouch_scroll = notches,
+            Command::Look {
+                azimuth,
+                pitch,
+                seconds,
+            } => {
+                let from = Vec2::new(look.yaw, look.pitch);
+                // Yaw turns -Z (north) towards -X (west); azimuth turns it
+                // east. The short way round.
+                let yaw = (-azimuth).to_radians();
+                let turn = (yaw - from.x + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI;
+                let to = Vec2::new(from.x + turn, pitch.to_radians());
+                film.turn = Some((from, to, at, seconds));
+            }
+            Command::End => film.ended = true,
+        }
+    }
+    actions.movement = film.held;
+    actions.sprint = film.sprint;
+    if let Some((from, to, started, seconds)) = film.turn {
+        let share = if seconds > 0.0 {
+            ((at - started) / seconds).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let now = from.lerp(to, share * share * (3.0 - 2.0 * share));
+        look.yaw = now.x.rem_euclid(std::f32::consts::TAU);
+        look.pitch = now.y;
+        if share >= 1.0 {
+            film.turn = None;
+        }
+    }
+}
+
+/// Keeps the free camera where the film wants it.
+fn follow(
+    mut commands: Commands,
+    film: Res<Film>,
+    mut mode: ResMut<CameraMode>,
+    player: Single<&Transform, (With<Player>, Without<PlayerCamera>)>,
+    camera: Single<(Entity, &mut Transform), With<PlayerCamera>>,
+) {
+    let (Some(offset), Some(_)) = (film.camera, film.at) else {
+        return;
+    };
+    let (entity, mut transform) = camera.into_inner();
+    if *mode != CameraMode::FreeFly {
+        commands.entity(entity).remove::<ChildOf>();
+        *mode = CameraMode::FreeFly;
+    }
+    let frame = Quat::from_rotation_y(film.start_yaw);
+    let feet = player.translation;
+    transform.translation = feet + frame * Vec3::new(offset.x, offset.y, offset.z);
+    transform.look_at(feet + Vec3::Y * LOOK_AT_HEIGHT, Vec3::Y);
+}
+
+/// Saves the frame and steps the film on; ends the run once the script is
+/// over and every picture is written.
+fn roll(
+    mut commands: Commands,
+    mut film: ResMut<Film>,
+    mut exit: MessageWriter<AppExit>,
+    mut overlay: Query<&mut Visibility, With<DebugOverlay>>,
+) {
+    let film = &mut *film;
+    let Some(at) = film.at else {
+        return;
+    };
+    if !film.overlay {
+        for mut visibility in &mut overlay {
+            if *visibility != Visibility::Hidden {
+                *visibility = Visibility::Hidden;
+            }
+        }
+    }
+    if film.ended {
+        film.waited += 1;
+        if film.saved >= film.asked || film.waited > SAVE_TIMEOUT_FRAMES {
+            info!("film: {} frames, {:.2} s", film.saved, at);
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
+    let path = film.directory.join(format!("{:05}.png", film.asked));
+    film.asked += 1;
+    commands
+        .spawn(Screenshot::primary_window())
+        .observe(save_to_disk(path))
+        .observe(|_: On<ScreenshotCaptured>, mut film: ResMut<Film>| {
+            film.saved += 1;
+        });
+    film.at = Some(at + film.step);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scripts_are_read() {
+        let script = parse(
+            "# a walk\n0 move 0 1\n1.5 scroll -2  # down two\n2 look 90 -10 1\n3 jump\n4 end\n",
+        );
+        assert_eq!(script.len(), 5);
+        assert_eq!(script[0], (0.0, Command::Move(Vec2::Y)));
+        assert_eq!(script[1], (1.5, Command::Scroll(-2.0)));
+        assert_eq!(
+            script[2].1,
+            Command::Look {
+                azimuth: 90.0,
+                pitch: -10.0,
+                seconds: 1.0
+            }
+        );
+        assert_eq!(script[4].1, Command::End);
+    }
+}

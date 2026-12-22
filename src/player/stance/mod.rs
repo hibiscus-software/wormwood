@@ -25,7 +25,7 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use super::{
-    CameraMode, Movement, Player, PlayerLook,
+    CameraMode, Movement, Player, PlayerLook, Puppet,
     controller::{self, BodyShape, CharacterState, Form},
 };
 use crate::{
@@ -137,11 +137,11 @@ impl Facing {
 /// Takes what the player asks for.
 pub(super) fn intent(
     actions: Res<Actions>,
-    mode: Res<CameraMode>,
+    (mode, puppet): (Res<CameraMode>, Res<Puppet>),
     movement: Res<Movement>,
     player: Single<(&mut Stance, &Posture), With<Player>>,
 ) {
-    if *mode != CameraMode::FirstPerson {
+    if !super::in_control(*mode, *puppet) {
         return;
     }
     let (mut stance, posture) = player.into_inner();
@@ -349,14 +349,14 @@ type Turned<'a> = (
 /// turns no faster than a body can and no further than there is room.
 pub(super) fn turn(
     time: Res<Time>,
-    mode: Res<CameraMode>,
+    (mode, puppet): (Res<CameraMode>, Res<Puppet>),
     look: Res<PlayerLook>,
     movement: Res<Movement>,
     spatial: SpatialQuery,
     ground: Query<Entity, With<TerrainCollider>>,
     player: Single<Turned, With<Player>>,
 ) {
-    if *mode != CameraMode::FirstPerson {
+    if !super::in_control(*mode, *puppet) {
         return;
     }
     let (entity, transform, body, posture, mut stance, mut facing) = player.into_inner();

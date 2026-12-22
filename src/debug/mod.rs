@@ -9,6 +9,7 @@
 mod calibrate;
 mod capture;
 mod character;
+mod film;
 mod overlay;
 mod profile;
 mod shelter;

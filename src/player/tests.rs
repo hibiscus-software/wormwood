@@ -12,8 +12,8 @@ use avian3d::prelude::*;
 use bevy::{mesh::MeshPlugin, prelude::*, time::TimeUpdateStrategy};
 
 use super::{
-    BodyShape, CameraMode, CharacterState, Form, Movement, Player, PlayerLook, Posture, Stance,
-    fixed_systems, locomotion,
+    BodyShape, CameraMode, CharacterState, Form, Movement, Player, PlayerLook, Posture, Puppet,
+    Stance, fixed_systems, locomotion,
     locomotion::Locomotion,
     player_body,
     stance::{self, Clearance},
@@ -57,6 +57,7 @@ impl Sim {
         .insert_resource(Movement::from_repository())
         .init_resource::<Actions>()
         .init_resource::<CameraMode>()
+        .init_resource::<Puppet>()
         .init_resource::<PlayerLook>()
         .add_systems(PreUpdate, (stance::intent, locomotion::intent))
         .add_systems(Update, stance::turn)

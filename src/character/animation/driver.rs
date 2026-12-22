@@ -1,0 +1,370 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! From a character's [`AnimationDrive`] to the weight and time of every
+//! clip, each frame.
+//!
+//! The pose is a mix of four groups that fade into each other: upright
+//! (standing and crouched strides mixed by stance), prone, the clip of a
+//! change between the two, and the air. Within upright, a turn on the
+//! spot and a landing are laid over the rest.
+
+use bevy::prelude::*;
+
+use super::{
+    AnimationRig, LocomotionGraph,
+    blend::{self, Stride, ease},
+    clips::{ClipId, ClipSet},
+};
+
+/// How long one group takes to give way to another, seconds.
+const GROUP_FADE_S: f32 = 0.14;
+/// How long the pose takes to follow a change of velocity, seconds.
+const VELOCITY_FADE_S: f32 = 0.08;
+/// The jump clip opens on a crouch before the feet leave the ground; the
+/// body is already in the air when it is played, so it starts here.
+const JUMP_SKIP_S: f32 = 0.2;
+/// How long the jump clip takes to give way to the air loop, seconds.
+const JUMP_FADE_S: f32 = 0.25;
+/// The landing clips open in the air; the feet are down from here.
+const LAND_SKIP_S: f32 = 0.1;
+/// How fast a landing clip is played.
+const LAND_RATE: f32 = 1.25;
+const LAND_FADE_IN_S: f32 = 0.06;
+const LAND_FADE_OUT_S: f32 = 0.4;
+
+/// What a character is doing, for its animation. Whoever moves the
+/// character writes this; the animation reads nothing else.
+#[derive(Component, Clone, Debug, Default)]
+pub struct AnimationDrive {
+    /// Velocity over the ground in the body's own space, m/s: x to its
+    /// left, y forward.
+    pub velocity: Vec2,
+    /// 0 standing to 1 fully crouched.
+    pub stance: f32,
+    pub posture: DrivePosture,
+    pub grounded: bool,
+    /// Turning on the spot, while standing still.
+    pub turning: Option<Turning>,
+    /// Set when the feet leave the ground in a jump; taken by the driver.
+    pub jumped: bool,
+    /// Set when the feet come down; taken by the driver.
+    pub landing: Option<Landing>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DrivePosture {
+    /// On its feet, at any stance.
+    #[default]
+    Upright,
+    /// Going down to prone, `progress` 0 to 1.
+    ToProne {
+        progress: f32,
+        from_crouch: bool,
+    },
+    Prone,
+    /// Getting up from prone, `progress` 0 to 1.
+    FromProne {
+        progress: f32,
+        to_crouch: bool,
+    },
+    Airborne,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turning {
+    pub left: bool,
+    /// 0 to 1 through the turn.
+    pub progress: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Landing {
+    pub heavy: bool,
+    /// How much of the landing clip shows, 0 to 1.
+    pub strength: f32,
+}
+
+/// What the driver did last frame, for the debug view.
+#[derive(Component, Clone, Debug, Default)]
+pub struct AnimationReport {
+    /// Every clip with a weight, heaviest first.
+    pub weights: Vec<(String, f32)>,
+    /// Upright, prone, changing between them, in the air.
+    pub groups: [f32; 4],
+    /// Where the stride is, 0 to 1; the left foot comes down at 0.
+    pub stride: f32,
+}
+
+const UPRIGHT: usize = 0;
+const PRONE: usize = 1;
+const CHANGING: usize = 2;
+const AIR: usize = 3;
+
+/// What the driver carries from frame to frame.
+#[derive(Component, Clone, Debug)]
+pub(super) struct DriverState {
+    fresh: bool,
+    groups: [f32; 4],
+    velocity: Vec2,
+    /// Phase of the upright stride.
+    stride: f32,
+    /// Phase of the crawl.
+    crawl: f32,
+    /// Seconds, for the clips that only pass time.
+    clock: f32,
+    /// Seconds into the jump clip.
+    jump: Option<f32>,
+    /// A landing and the seconds into it.
+    landing: Option<(Landing, f32)>,
+    /// The change clip last played, kept while it fades out.
+    change: Option<(ClipId, f32)>,
+}
+
+impl Default for DriverState {
+    fn default() -> Self {
+        Self {
+            fresh: true,
+            groups: [1.0, 0.0, 0.0, 0.0],
+            velocity: Vec2::ZERO,
+            stride: 0.0,
+            crawl: 0.0,
+            clock: 0.0,
+            jump: None,
+            landing: None,
+            change: None,
+        }
+    }
+}
+
+/// The pose being put together: a weight and a time for every clip.
+struct Pose<'a> {
+    set: &'a ClipSet,
+    weights: Vec<f32>,
+    times: Vec<f32>,
+}
+
+impl Pose<'_> {
+    fn add(&mut self, clip: ClipId, weight: f32, time: f32) {
+        if weight <= 0.0 {
+            return;
+        }
+        let info = self.set.info(clip);
+        self.weights[clip.0] += weight;
+        self.times[clip.0] = if info.looping {
+            time.rem_euclid(info.duration)
+        } else {
+            time.clamp(0.0, info.duration)
+        };
+    }
+
+    /// Adds a stride: its still clip runs on the clock, the rest on the
+    /// phase.
+    fn add_stride(&mut self, stride: &Stride, still: ClipId, weight: f32, phase: f32, clock: f32) {
+        for share in &stride.shares {
+            let time = if share.clip == still {
+                clock
+            } else {
+                phase * self.set.info(share.clip).duration
+            };
+            self.add(share.clip, share.weight * weight, time);
+        }
+    }
+}
+
+type Driven<'a> = (
+    &'a AnimationRig,
+    &'a mut AnimationDrive,
+    &'a mut DriverState,
+    &'a mut AnimationReport,
+);
+
+pub(super) fn drive(
+    time: Res<Time>,
+    set: Res<ClipSet>,
+    graph: Option<Res<LocomotionGraph>>,
+    mut rigs: Query<Driven>,
+    mut players: Query<&mut AnimationPlayer>,
+) {
+    let Some(graph) = graph else {
+        return;
+    };
+    let dt = time.delta_secs();
+    for (rig, mut drive, mut state, mut report) in &mut rigs {
+        let Ok(mut player) = players.get_mut(rig.player) else {
+            continue;
+        };
+        let state = &mut *state;
+        let scale = rig.leg_scale;
+
+        // Which group the posture asks for; the others fade out.
+        let wanted = match drive.posture {
+            DrivePosture::Upright => UPRIGHT,
+            DrivePosture::Prone => PRONE,
+            DrivePosture::ToProne { .. } | DrivePosture::FromProne { .. } => CHANGING,
+            DrivePosture::Airborne => AIR,
+        };
+        let fresh = state.fresh;
+        let follow = |fade: f32| {
+            if fresh { 1.0 } else { 1.0 - (-dt / fade).exp() }
+        };
+        let step = follow(GROUP_FADE_S);
+        for (group, weight) in state.groups.iter_mut().enumerate() {
+            let target = if group == wanted { 1.0 } else { 0.0 };
+            *weight += (target - *weight) * step;
+        }
+        let total: f32 = state.groups.iter().sum();
+        state.groups.iter_mut().for_each(|weight| *weight /= total);
+        state.velocity += (drive.velocity - state.velocity) * follow(VELOCITY_FADE_S);
+        state.fresh = false;
+        state.clock += dt;
+        let velocity = state.velocity;
+        let stance = drive.stance.clamp(0.0, 1.0);
+
+        let mut pose = Pose {
+            set: &set,
+            weights: vec![0.0; set.clips.len()],
+            times: vec![0.0; set.clips.len()],
+        };
+
+        // Upright: standing and crouched strides share one phase.
+        let standing = blend::standing(&set, velocity, scale);
+        let crouched = blend::single(&set, set.crouch_idle, &set.crouch_walk, velocity, scale);
+        let cadence = standing.cadence + (crouched.cadence - standing.cadence) * stance;
+        state.stride = (state.stride + cadence * dt).fract();
+
+        // A landing lies over the whole upright pose; a turn on the spot
+        // over the standing part of it.
+        if let Some(landing) = drive.landing.take() {
+            state.landing = Some((landing, 0.0));
+        }
+        let mut upright = state.groups[UPRIGHT];
+        if let Some((landing, at)) = state.landing {
+            let clip = if landing.heavy {
+                set.land_heavy
+            } else {
+                set.land
+            };
+            let length = (set.info(clip).duration - LAND_SKIP_S) / LAND_RATE;
+            if at >= length {
+                state.landing = None;
+            } else {
+                let shown = landing.strength.clamp(0.0, 1.0)
+                    * ease(at / LAND_FADE_IN_S)
+                    * ease((length - at) / LAND_FADE_OUT_S);
+                pose.add(clip, upright * shown, LAND_SKIP_S + at * LAND_RATE);
+                upright *= 1.0 - shown;
+                state.landing = Some((landing, at + dt));
+            }
+        }
+        let mut stood = upright * (1.0 - stance);
+        if let Some(turning) = drive.turning {
+            let clip = if turning.left {
+                set.turn_left
+            } else {
+                set.turn_right
+            };
+            let progress = turning.progress.clamp(0.0, 1.0);
+            let shown = (progress * std::f32::consts::PI).sin().max(0.0) * (1.0 - standing.moving);
+            pose.add(clip, stood * shown, progress * set.info(clip).duration);
+            stood *= 1.0 - shown;
+        }
+        pose.add_stride(&standing, set.idle, stood, state.stride, state.clock);
+        pose.add_stride(
+            &crouched,
+            set.crouch_idle,
+            upright * stance,
+            state.stride,
+            state.clock,
+        );
+
+        // Prone.
+        let crawling = blend::single(&set, set.prone_idle, &set.crawl, velocity, scale);
+        state.crawl = (state.crawl + crawling.cadence * dt).fract();
+        pose.add_stride(
+            &crawling,
+            set.prone_idle,
+            state.groups[PRONE],
+            state.crawl,
+            state.clock,
+        );
+
+        // Between upright and prone: whoever drives says how far along.
+        match drive.posture {
+            DrivePosture::ToProne {
+                progress,
+                from_crouch,
+            } => {
+                let clip = if from_crouch {
+                    set.crouch_to_prone
+                } else {
+                    set.stand_to_prone
+                };
+                state.change = Some((clip, progress * set.info(clip).duration));
+            }
+            DrivePosture::FromProne {
+                progress,
+                to_crouch,
+            } => {
+                let clip = if to_crouch {
+                    set.prone_to_crouch
+                } else {
+                    set.prone_to_stand
+                };
+                state.change = Some((clip, progress * set.info(clip).duration));
+            }
+            _ => {}
+        }
+        match state.change {
+            Some((clip, at)) => pose.add(clip, state.groups[CHANGING], at),
+            // Nothing to show for it: give its share to standing.
+            None => pose.add(set.idle, state.groups[CHANGING], state.clock),
+        }
+
+        // The air: the jump clip gives way to the falling loop.
+        if drive.jumped {
+            drive.jumped = false;
+            state.jump = Some(JUMP_SKIP_S);
+        }
+        if drive.posture != DrivePosture::Airborne {
+            state.jump = None;
+        }
+        let mut falling = state.groups[AIR];
+        if let Some(at) = state.jump {
+            let length = set.info(set.jump_start).duration;
+            let shown = 1.0 - ease((at - (length - JUMP_FADE_S)) / JUMP_FADE_S);
+            pose.add(set.jump_start, falling * shown, at);
+            falling *= 1.0 - shown;
+            state.jump = (at + dt < length).then_some(at + dt);
+        }
+        pose.add(set.air, falling, state.clock);
+
+        for (clip, &node) in graph.nodes.iter().enumerate() {
+            let Some(playing) = player.animation_mut(node) else {
+                continue;
+            };
+            let weight = pose.weights[clip];
+            if playing.weight() != weight {
+                playing.set_weight(weight);
+            }
+            if weight > 0.0 {
+                playing.set_seek_time(pose.times[clip]);
+            }
+        }
+
+        report.groups = state.groups;
+        report.stride = state.stride;
+        report.weights.clear();
+        report.weights.extend(
+            pose.weights
+                .iter()
+                .enumerate()
+                .filter(|(_, weight)| **weight > 0.001)
+                .map(|(clip, &weight)| (set.name(ClipId(clip)).to_owned(), weight)),
+        );
+        report.weights.sort_by(|a, b| b.1.total_cmp(&a.1));
+    }
+}

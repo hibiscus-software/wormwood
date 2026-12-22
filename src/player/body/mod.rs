@@ -16,6 +16,8 @@
 //! character changes while playing, the capsule is refitted with the feet
 //! where they were.
 
+mod animate;
+
 use avian3d::prelude::*;
 use bevy::{
     camera::visibility::RenderLayers,
@@ -71,6 +73,7 @@ pub(super) fn build(app: &mut App) {
                 change_character,
                 refit,
                 face_the_view,
+                animate::animate,
             )
                 .chain()
                 .run_if(in_state(AppState::InGame)),

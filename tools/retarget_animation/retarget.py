@@ -412,13 +412,32 @@ def number(value):
     return "0.0000" if text == "-0.0000" else text
 
 
+def eye_of(skeleton, local, root):
+    """The mean place of the point between the eyes over a clip."""
+    frames = local.shape[0]
+    translations = np.broadcast_to(
+        skeleton.rest_translation, (frames,) + skeleton.rest_translation.shape
+    ).copy()
+    translations[:, 0] = root
+    _, positions = skeleton.world(local, translations)
+    eyes = (positions[:, skeleton.index["eye_l"]] + positions[:, skeleton.index["eye_r"]]) * 0.5
+    return np.mean(eyes, axis=0)
+
+
+def triple(values):
+    return "({}, {}, {})".format(*(number(v) for v in values))
+
+
 def write_manifest(path, reference, order, info):
     lines = [
         "// Written by tools/retarget_animation/retarget.py; do not edit.",
         "//",
         "// `reference`: the body the clips' pelvis travel was made for. A body",
         "// with other legs scales the pelvis's travel about its rest place, and",
-        "// the clip's `travel`, by its own leg length over this one.",
+        "// the clip's `travel`, by its own leg length over this one. `eye` is",
+        "// the point between its eyes at rest; `eyes` is where that point is,",
+        "// on average, in the still poses (x left, y up, z forward, from the",
+        "// point on the ground under the body).",
         "// Per clip: `duration` in seconds; `travel` in metres over the clip, in",
         "// the character's space (x left, z forward), on the reference body;",
         "// `turn` in radians over the clip, counter-clockwise from above;",
@@ -428,7 +447,11 @@ def write_manifest(path, reference, order, info):
         f"    file: \"animations/character/locomotion.glb\",",
         "    reference: (",
         f"        leg_length: {number(reference['leg_length'])},",
-        "        pelvis: ({}, {}, {}),".format(*(number(v) for v in reference["pelvis"])),
+        f"        pelvis: {triple(reference['pelvis'])},",
+        f"        eye: {triple(reference['eye'])},",
+        "    ),",
+        "    eyes: (",
+        *(f"        {name}: {triple(eye)}," for name, eye in reference["eyes"]),
         "    ),",
         "    clips: {",
     ]
@@ -588,7 +611,15 @@ def main():
     )
     write_manifest(
         os.path.join(out_dir, "locomotion.ron"),
-        {"leg_length": reference_leg, "pelvis": reference.rest_translation[0]},
+        {
+            "leg_length": reference_leg,
+            "pelvis": reference.rest_translation[0],
+            "eye": eye_of(reference, reference.rest_rotation[None], reference.rest_translation[:1]),
+            "eyes": [
+                (name, eye_of(reference, *clips[name]))
+                for name in ("idle", "crouch_idle", "prone_idle")
+            ],
+        },
         order,
         info,
     )

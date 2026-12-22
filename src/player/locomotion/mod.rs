@@ -18,7 +18,7 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use super::{
-    CameraMode, Movement, Player, PlayerLook,
+    CameraMode, Movement, Player, PlayerLook, Puppet,
     controller::CharacterState,
     stance::{Posture, STANDING, Stance},
 };
@@ -45,6 +45,8 @@ pub struct Locomotion {
 /// A landing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Landed {
+    /// How fast the body was falling, m/s.
+    pub speed: f32,
     pub heavy: bool,
     /// Fixed-time seconds when the feet came down.
     pub at: f32,
@@ -53,10 +55,10 @@ pub struct Landed {
 /// Takes what the player asks for.
 pub(super) fn intent(
     actions: Res<Actions>,
-    mode: Res<CameraMode>,
+    (mode, puppet): (Res<CameraMode>, Res<Puppet>),
     mut locomotion: Single<&mut Locomotion, With<Player>>,
 ) {
-    if *mode == CameraMode::FirstPerson && actions.toggle_walk {
+    if super::in_control(*mode, *puppet) && actions.toggle_walk {
         locomotion.walk = !locomotion.walk;
     }
 }
@@ -75,7 +77,7 @@ pub(super) fn drive(
     time: Res<Time>,
     virtual_time: Res<Time<Virtual>>,
     gravity: Res<Gravity>,
-    mode: Res<CameraMode>,
+    (mode, puppet): (Res<CameraMode>, Res<Puppet>),
     look: Res<PlayerLook>,
     movement: Res<Movement>,
     mut actions: ResMut<Actions>,
@@ -83,7 +85,7 @@ pub(super) fn drive(
 ) {
     let dt = time.delta_secs();
     let now = time.elapsed_secs();
-    let in_control = *mode == CameraMode::FirstPerson;
+    let in_control = super::in_control(*mode, *puppet);
     let input = if in_control {
         actions.movement
     } else {
@@ -105,6 +107,7 @@ pub(super) fn drive(
                 *posture = Posture::Upright;
                 if locomotion.fall_speed >= air.light_landing {
                     locomotion.landed = Some(Landed {
+                        speed: locomotion.fall_speed,
                         heavy: locomotion.fall_speed >= air.heavy_landing,
                         at: now,
                     });

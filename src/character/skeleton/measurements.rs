@@ -90,6 +90,10 @@ pub struct BodyMeasurements {
     pub hip_height: f32,
     /// Height of the knee joints.
     pub knee_height: f32,
+    /// Hip joint to knee joint to ankle joint.
+    pub leg_length: f32,
+    /// Where the pelvis joint rests.
+    pub pelvis: Vec3,
 }
 
 impl BodyMeasurements {
@@ -103,6 +107,13 @@ impl BodyMeasurements {
                 .distance(rest.get(Bone::UpperArm(Side::Right))?),
             hip_height: rest.between(Bone::Thigh)?.y,
             knee_height: rest.between(Bone::Calf)?.y,
+            leg_length: {
+                let hip = rest.get(Bone::Thigh(Side::Left))?;
+                let knee = rest.get(Bone::Calf(Side::Left))?;
+                let ankle = rest.get(Bone::Foot(Side::Left))?;
+                hip.distance(knee) + knee.distance(ankle)
+            },
+            pelvis: rest.get(Bone::Pelvis)?,
         })
     }
 
@@ -140,6 +151,8 @@ impl BodyMeasurements {
         shoulder_width: 0.378,
         hip_height: 0.927,
         knee_height: 0.495,
+        leg_length: 0.841,
+        pelvis: Vec3::new(0.0, 0.927, 0.025),
     };
     pub const TEST_FEMALE: Self = Self {
         height: 1.640,
@@ -148,5 +161,7 @@ impl BodyMeasurements {
         shoulder_width: 0.251,
         hip_height: 0.887,
         knee_height: 0.453,
+        leg_length: 0.817,
+        pelvis: Vec3::new(0.0, 0.908, 0.022),
     };
 }
