@@ -4,8 +4,10 @@ Handoff 09c. Written before the code; each section is corrected as its step
 is built. The number follows the handoff, not the sequence of this folder
 (`0009` is the clouds note).
 
-Status: **steps 1 to 4 done** (plan; the character builds from the preset,
-exports and converts to `.glb` with one command). Steps 5 and 6 follow.
+Status: **pilot complete, waiting for Cody's review.** One command builds
+the character from the preset, exports it and converts it to `.glb`; the
+review renders and the engine load test are in `docs/screenshots/09c/`.
+Nothing further (female, variations, library) is built until Cody decides.
 
 ## Why
 
@@ -398,22 +400,159 @@ Not to the project's rules yet, and why:
   roughness.
 - **Peach fuzz** is not built by Unreal and is absent.
 
+## Review renders (step 5)
+
+`python tools/metahuman/run.py review` runs `blender/review.py` headless
+(Cycles on the GPU, 2048 px, 192 samples, about nine minutes for both sets) on
+the converted `.glb`, not on the Unreal data, so the pictures show what the
+engine is given. Nine views (`01_front` to `09_full_body`), each twice:
+`_plain` with the glTF materials as they are, `_sss` with subsurface
+scattering switched on for the two skin materials. Light is a procedural
+overcast dome with a low sun from the side; the repository has no overcast
+HDRI and none was downloaded.
+
+- In the `_sss` set the skin parts are welded into one object first.
+  Cycles scatters inside each object on its own, so separate parts showed a
+  thin dark line at the wrist and collar that is not in the mesh (the
+  `_plain` set, with the parts separate, has no line).
+- What holds up: skin detail and colour, eyes, lashes, beard and moustache
+  close up, the hairline from the front.
+- What does not: the back of the head shows light patches where cards
+  thin out and the scalp shows through; brows are a little heavy; the lips
+  are too even and too pink without Epic's lip roughness and colour layers.
+- Whether they hold up beside photographs is Cody's call.
+
+## Load test (step 6)
+
+`src/debug/character.rs`: `WORMWOOD_CHARACTER=<name>,<x>,<z>` loads the
+`.glb`, stands it on the terrain beside a capsule of the player's size,
+hides every node whose name ends in `_LOD1` or `_LOD2`, and logs a summary
+once the file and its textures have loaded. No shading work: Bevy's
+standard material as the loader builds it. Run at 1920x1080, Ultra,
+overcast, 13:00, with the capture mode (`load_test_wide.png`,
+`load_test_close.png`).
+
+- **Bevy rejected nothing.** No load failure for the glTF, any image or
+  any mesh, and no warning that names the file. The relative texture URIs
+  (`../../../textures/character/...`) resolve. 38 primitives, one skin of
+  102 joints, 40 morph targets.
+- **Triangles** as loaded: LOD0 175,557, LOD1 39,168, LOD2 13,466 (the
+  same as the manifest). Only LOD0 is drawn; the others are loaded and
+  hidden.
+- **Texture memory: 900 MiB on the GPU** for 15 images, because PNG loads
+  as uncompressed RGBA without mips. The two 8192 px body maps are 256 MiB
+  each. As BC7/BC5 KTX2 with mips the same set would be about 300 MiB at
+  full size, and the tiers would cut it further.
+- **Morph target data: 149 MiB on the GPU**, since all three LODs carry
+  all 40 targets on the head and the facial hair. Far characters do not
+  need them; dropping morphs from LOD1 and LOD2 is the obvious saving.
+- **Cost.** Frame time with the character 25.37 ms, without 25.36 ms; GPU
+  time 12.72 ms against 12.68 ms (600 frames each, same view). One static
+  character is not measurable. Animation cost is not tested: nothing
+  animates yet.
+- **Scale and placement** are right: 1.80 m, feet on the ground, facing
+  +Z, beside the capsule.
+- **How it looks with no shading work:** flat, as expected. Skin has no
+  scattering; eyes have no cornea highlight and the sockets look dark
+  without Epic's eye occlusion; hair cards cut hard at the alpha mask and
+  the scalp shows between them at the hairline. All of that is stage 14
+  work, listed below.
+
+## Answers
+
+**One command, no manual clicks apart from sign-in?** Yes.
+`python tools/metahuman/run.py` runs build, export and convert in order
+(about six minutes, two minutes and 35 seconds); `run.py review` adds the
+renders. No click was needed in any run, and the sign-in itself went
+through unattended from the editor's stored session. If that session
+expires, Cody signs in once in the editor. Not scripted: installing
+Unreal, the plugins and the optional MetaHuman content, and creating the
+Unreal project.
+
+**What hair leaves Unreal, and how good are the cards?** Cards and low
+"helmet" meshes with their attribute atlases; no strands (there is no
+groom exporter). Lashes come inside the face mesh; peach fuzz does not
+come at all. The cards are Epic's own LOD0 to LOD4, fitted to the head.
+Rendered offline they are good for beard, moustache, brows and the front
+of the hair, and weak at the back of the head and the crown, where
+coverage is thin. In the engine they need proper card shading before they
+can be judged: alpha-to-coverage or hashed alpha with temporal
+anti-aliasing instead of a hard mask, an anisotropic hair highlight, and a
+scalp tint under the hair. 53,593 triangles of hair at LOD0 is a third of
+the character.
+
+**Do all heads share one topology?** Everything read says yes; a second
+face was not built. Epic's archetype face mesh (`SKM_Face` in the plugin)
+and the pilot's head have the same vertex and triangle counts at all eight
+LODs, the pilot was made by moving that template (landmarks and model
+coefficients), and the DNA file carries rig data per vertex index that
+only works on a fixed topology. Vertex order was not compared between two
+built characters. A second preset would settle it in one more build
+(about eight minutes); the pilot stops short of that because it means a
+second character in the Unreal project.
+
+**How are skin tone, eye colour and hair colour represented?** In the
+preset, as MetaHuman parameters: skin as a position (`u`, `v`) in Epic's
+skin-tone space plus a texture index, eyes as iris pattern and two colour
+positions, hair as melanin and redness. Skin and eyes are **baked into
+textures** by the build, so changing them means a rebuild (six minutes),
+not a material parameter. Hair colour **is a material parameter**: the
+converter turns melanin and redness into the base colour factor of the
+card materials, and the engine can do the same at run time. Unreal offered
+no groom parameters at any point, so hair colour is never set there.
+
+**What is lost without Epic's shaders, and what does stage 14 need?**
+
+- Skin: subsurface scattering (the `_Scatter` maps are exported for it),
+  the dual specular lobe, and the animated wrinkle and colour maps that
+  follow the expressions (in the DCC export at 2048 px, not used). Stage
+  14 needs a scattering skin shader; wrinkle maps driven by the morph
+  weights are optional.
+- The specular channel of Epic's packed map has no place in
+  metallic-roughness and is dropped.
+- Eyes: Epic's eye is a refracting cornea over an iris with its own
+  parallax, plus an occlusion shell and a tear line. The pilot has a plain
+  textured ball. Stage 14 needs at least a cornea highlight and soft
+  shadowing at the lids.
+- Hair: Epic's hair shading model (Marschner) and its use of the strand
+  attributes. Stage 14 needs the card shader described above; the atlases'
+  depth and tangent channels are in the raw export for it.
+- Teeth and mouth: no scattering, no mouth shadowing.
+- Face animation: the rig logic. 40 baked morphs replace 263 controls and
+  their correctives; that is enough for speech and basic expression, not
+  for close-up acting.
+- Texture resolution: the head leaves at 2048 (colour) and 4096 (normal).
+
+**Clothing: what exports, and does project-made clothing fit?** Not
+tested. The optional content has one garment (`WI_DefaultGarment`); the
+pilot was built without it, so nothing about its export is known. For
+project-made clothing the converter gives what is needed: a fixed skeleton
+with stable names, body parts that can be hidden under a garment, and the
+body in metres in a known rest pose (the A-pose shown). Clothes skinned to
+these 102 joints will follow the body; whether one garment fits several
+body shapes depends on the topology answer for bodies, which is also
+untested with a second character.
+
+## Recommendation
+
+Go ahead with MetaHuman. The process is scripted end to end, repeatable
+from a preset, and what arrives in the engine is sound: one skeleton under
+Bevy's limits, working morphs, clean parts and sockets, nothing rejected.
+The quality gap to Epic's own pictures is shading, which was always stage
+14's job, and hair cards, which are the weakest part and where that stage
+should spend most.
+
+Before a library is built: compress the textures to KTX2 with tiers
+(900 MiB a character is not shippable), drop morphs from the far LODs,
+build one second character to confirm shared topology, confirm what
+`BB102_Socket` should be, and try the garment.
+
 ## Where the handoff and the repository differ
 
 - The handoff refers to a contract "the MakeHuman pilot established" and to
   "existing pack scenes" that use `BB102_Socket`. Nothing of that pilot is in
   this repository (no handoff, no note, no socket name in any file), so the
   contract is taken from the handoff's own list.
+- The handoff itself is not saved under `docs/handoffs/`; Cody pasted it.
 - Handoff 08b is paused after its step 1 (see 0018), so this runs after that
   point, not after a finished 08b.
-
-## Questions the pilot must answer
-
-Filled in as the steps are built.
-
-- One command, no manual clicks apart from sign-in?
-- What hair leaves Unreal, and how good are the cards?
-- Do all heads share one topology?
-- How are skin tone, eye colour and hair colour represented?
-- What is lost without Epic's shaders, and what does stage 14 need?
-- Clothing: what exports, and does project-made clothing fit?
