@@ -19,14 +19,13 @@
 //! each material names its maps in its glTF `extras`, and the texture
 //! quality tier picks the KTX2 files under `textures/character/<name>/`.
 //! Character shading, level-of-detail switching and animation come in
-//! later stages.
+//! later stages. The textures are bound by `character::materials`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use bevy::{
     asset::{AssetLoadFailedEvent, UntypedAssetId},
-    gltf::{Gltf, GltfAssetLabel, GltfMaterialExtras},
-    image::{ImageAddressMode, ImageFilterMode, ImageSamplerDescriptor},
+    gltf::{Gltf, GltfAssetLabel},
     mesh::skinning::SkinnedMesh,
     prelude::*,
     world_serialization::WorldInstanceReady,
@@ -34,10 +33,7 @@ use bevy::{
 
 use crate::{
     app::AppState,
-    core::{
-        TextureQuality,
-        tiered_textures::{load_tier, tier_name},
-    },
+    character::materials::{BoundTextures, TextureFolders},
     player::{PLAYER_HEIGHT, PLAYER_RADIUS},
     world::terrain::Heightmap,
 };
@@ -61,8 +57,6 @@ struct Characters(Vec<CharacterAt>);
 struct TestCharacter {
     name: String,
     scene: Handle<WorldAsset>,
-    /// The tiered textures bound to its materials, once the file is in.
-    textures: Option<Vec<Handle<Image>>>,
     reported: bool,
 }
 
@@ -125,15 +119,14 @@ fn spawn(
                 TestCharacter {
                     name: at.name.clone(),
                     scene: scene.clone(),
-                    textures: None,
                     reported: false,
                 },
+                TextureFolders(vec![format!("textures/character/{}", at.name)]),
                 WorldAssetRoot(scene),
                 // glTF characters face +Z, which is south here.
                 Transform::from_translation(feet),
             ))
-            .observe(show_first_level)
-            .observe(bind_textures);
+            .observe(show_first_level);
     }
 
     let Some(first) = characters.0.first() else {
@@ -187,80 +180,6 @@ fn show_first_level(
     }
 }
 
-fn sampler() -> ImageSamplerDescriptor {
-    ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 16,
-        ..default()
-    }
-}
-
-/// Gives every material the textures it names, at the quality tier.
-///
-/// A material's glTF `extras` is a map of `base_color`, `normal`, `orm`
-/// (occlusion, roughness, metallic) and `scatter` to file stems; the last
-/// has no place in the standard material and waits for the skin shader.
-#[allow(clippy::too_many_arguments)]
-fn bind_textures(
-    ready: On<WorldInstanceReady>,
-    quality: Res<TextureQuality>,
-    asset_server: Res<AssetServer>,
-    children: Query<&Children>,
-    named: Query<(&GltfMaterialExtras, &MeshMaterial3d<StandardMaterial>)>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut characters: Query<&mut TestCharacter>,
-) {
-    let Ok(mut character) = characters.get_mut(ready.entity) else {
-        return;
-    };
-    let tier = tier_name(quality.0);
-    let mut done = HashSet::new();
-    let mut textures = Vec::new();
-    for entity in children.iter_descendants(ready.entity) {
-        let Ok((extras, material)) = named.get(entity) else {
-            continue;
-        };
-        if !done.insert(material.id()) {
-            continue;
-        }
-        // A JSON object of strings is also a RON map.
-        let maps: HashMap<String, String> = match ron::from_str(&extras.value) {
-            Ok(maps) => maps,
-            Err(error) => {
-                error!("character: material extras {:?}: {error}", extras.value);
-                continue;
-            }
-        };
-        let Some(mut material) = materials.get_mut(&material.0) else {
-            continue;
-        };
-        let mut load = |key: &str, srgb: bool| {
-            let stem = maps.get(key)?;
-            let prefix = format!("textures/character/{}/{stem}", character.name);
-            match load_tier(&asset_server, &prefix, tier, srgb, sampler()) {
-                Ok(handle) => {
-                    textures.push(handle.clone());
-                    Some(handle)
-                }
-                Err(path) => {
-                    error!("character: texture {path} is missing");
-                    None
-                }
-            }
-        };
-        material.base_color_texture = load("base_color", true);
-        material.normal_map_texture = load("normal", false);
-        let orm = load("orm", false);
-        material.occlusion_texture = orm.clone();
-        material.metallic_roughness_texture = orm;
-    }
-    character.textures = Some(textures);
-}
-
 /// Bytes an image takes on the GPU: every mip of its descriptor, counted
 /// in the format's blocks (4 x 4 texels for the compressed formats).
 fn image_bytes(image: &Image) -> u64 {
@@ -288,7 +207,7 @@ type Drawn = (
 #[allow(clippy::too_many_arguments)]
 fn report(
     asset_server: Res<AssetServer>,
-    mut characters: Query<(Entity, &mut TestCharacter)>,
+    mut characters: Query<(Entity, &mut TestCharacter, Option<&BoundTextures>)>,
     children: Query<&Children>,
     names: Query<&Name>,
     drawn: Query<Drawn>,
@@ -296,14 +215,12 @@ fn report(
     materials: Res<Assets<StandardMaterial>>,
     images: Res<Assets<Image>>,
 ) {
-    for (root, mut character) in &mut characters {
+    for (root, mut character, bound) in &mut characters {
         if character.reported || !asset_server.is_loaded_with_dependencies(&character.scene) {
             continue;
         }
-        let bound = character
-            .textures
-            .as_ref()
-            .is_some_and(|textures| textures.iter().all(|handle| asset_server.is_loaded(handle)));
+        let bound =
+            bound.is_some_and(|bound| bound.0.iter().all(|handle| asset_server.is_loaded(handle)));
         if !bound {
             continue;
         }

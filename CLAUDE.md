@@ -36,7 +36,9 @@ stage and take precedence over any tool default.
 - Category modules: `app` (wiring, states, window), `core` (settings, quality
   tiers), `input` (action mapping), `physics`, `player`, `world`, `sky`,
   `weather` (the state of the air and its simulation), `audio` (engine,
-  buses and everything that plays), `render` (all camera render config),
+  buses and everything that plays), `character` (bodies, skeleton,
+  materials, morphs, worn garments; never depends on `player`), `render`
+  (all camera render config),
   `ui` (menus and widgets, style in `docs/ui/UI_STYLE.md`), `debug`.
 
 ## Textures

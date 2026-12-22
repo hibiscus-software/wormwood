@@ -6,6 +6,7 @@
 
 mod app;
 mod audio;
+mod character;
 mod core;
 mod debug;
 mod input;

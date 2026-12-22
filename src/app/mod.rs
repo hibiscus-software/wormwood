@@ -18,6 +18,7 @@ use bevy::prelude::*;
 
 use crate::{
     audio::AudioPlugin,
+    character::CharacterPlugin,
     core::{CorePlugin, Settings},
     debug::DebugToolsPlugin,
     input::ActionInputPlugin,
@@ -52,6 +53,7 @@ impl Plugin for AppPlugin {
             WorldPlugin,
             WeatherPlugin,
             AudioPlugin,
+            CharacterPlugin,
             PlayerPlugin,
             SkyPlugin,
             RenderSetupPlugin,
