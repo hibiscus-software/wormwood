@@ -27,7 +27,30 @@
             textures: "textures/character/pilot_female",
         ),
     },
-    garments: {},
+    // `hides`: the body parts whose covered skin (`<Part>_under`) is not
+    // drawn while the garment is on. `colours`: its materials, by name.
+    // `fits`: its files for each body. Hides and colours: manifest.
+    garments: {
+        "underlayer": (
+            hides: ["Arms", "Feet", "Legs", "Torso"],
+            colours: {
+                "outfit_shirt": (0.2, 0.22, 0.2),
+                "outfit_shorts": (0.05, 0.055, 0.07),
+            },
+            fits: {
+                "male": (
+                    near: "models/character/pilot_male/garment.near.glb",
+                    far: "models/character/pilot_male/garment.far.glb",
+                    textures: "textures/character/pilot_male",
+                ),
+                "female": (
+                    near: "models/character/pilot_female/garment.near.glb",
+                    far: "models/character/pilot_female/garment.far.glb",
+                    textures: "textures/character/pilot_female",
+                ),
+            },
+        ),
+    },
     characters: {
         "pilot_male": (
             body: "male",
@@ -68,6 +91,7 @@
                 ),
                 colour: (0.10221, 0.04857, 0.01215),
             )),
+            garment: Some("underlayer"),
             // Hair colours and iris: manifest.
             skin_tint: (1.0, 1.0, 1.0),
             eyes: (
@@ -98,6 +122,7 @@
                 ),
                 colour: (0.04575, 0.0171, 0.00277),
             )),
+            garment: Some("underlayer"),
             // Hair colours and iris: manifest.
             skin_tint: (1.0, 1.0, 1.0),
             eyes: (

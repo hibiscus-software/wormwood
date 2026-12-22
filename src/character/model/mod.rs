@@ -253,20 +253,20 @@ fn assemble(
                     && !meshes.contains(entity)
                     && let Some((name, lod)) = part_and_level(name.as_str())
                 {
-                    commands.entity(entity).insert((
-                        MeshNode {
-                            kind: part.kind,
-                            part: name.to_owned(),
-                            lod,
-                        },
-                        // Until the levels of detail switch by distance,
-                        // the nearest one loaded is the one shown.
-                        if lod == shown {
-                            Visibility::Inherited
-                        } else {
-                            Visibility::Hidden
-                        },
-                    ));
+                    commands.entity(entity).insert(MeshNode {
+                        kind: part.kind,
+                        part: name.to_owned(),
+                        lod,
+                    });
+                    // Until the levels of detail switch by distance, the
+                    // nearest one loaded is the one drawn. (On the
+                    // primitives: the node's own visibility is the
+                    // garment's to set.)
+                    if lod != shown {
+                        for &primitive in children.get(entity).into_iter().flatten() {
+                            commands.entity(primitive).insert(Visibility::Hidden);
+                        }
+                    }
                 }
                 if part_entity == skeleton {
                     continue;

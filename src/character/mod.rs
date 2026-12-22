@@ -15,12 +15,14 @@
 //! - [`skeleton`]: the one place that knows the joints' names, and the
 //!   body's measurements taken from them.
 //! - [`morphs`]: morph targets by name.
+//! - [`wearables`]: the garment a character has on, and the skin it hides.
 //! - [`materials`]: the tiered textures a character's materials name.
 
 pub mod materials;
 pub mod model;
 pub mod morphs;
 pub mod skeleton;
+pub mod wearables;
 
 use bevy::prelude::*;
 
@@ -31,6 +33,7 @@ impl Plugin for CharacterPlugin {
         model::build(app);
         skeleton::build(app);
         morphs::build(app);
+        wearables::build(app);
         materials::build(app);
     }
 }

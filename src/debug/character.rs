@@ -12,6 +12,8 @@
 //! `WORMWOOD_PLAYER_CHARACTER=<id>` makes the player that character for
 //! the run, whatever the settings say.
 //!
+//! `WORMWOOD_CHARACTER_BARE=1` takes the garment off every character.
+//!
 //! `WORMWOOD_CHARACTER_MORPH=<name>:<weight>[,...]` sets morph targets on
 //! every character (`jaw_open:0.7,blink_l:1`).
 //!
@@ -44,6 +46,7 @@ use crate::{
         model::{Assembled, Character, CharacterPart, Detail, MeshNode},
         morphs::CharacterMorphs,
         skeleton::BodyMeasurements,
+        wearables::Wearing,
     },
     player::PlayerCharacter,
     world::terrain::Heightmap,
@@ -51,6 +54,7 @@ use crate::{
 
 const ENV_VAR: &str = "WORMWOOD_CHARACTER";
 const PLAYER_ENV_VAR: &str = "WORMWOOD_PLAYER_CHARACTER";
+const BARE_ENV_VAR: &str = "WORMWOOD_CHARACTER_BARE";
 const MORPH_ENV_VAR: &str = "WORMWOOD_CHARACTER_MORPH";
 const COLOUR_ENV_VAR: &str = "WORMWOOD_CHARACTER_COLOUR";
 
@@ -85,6 +89,8 @@ pub(super) fn build(app: &mut App) {
             (
                 report,
                 force_morphs,
+                undress
+                    .run_if(|| std::env::var(BARE_ENV_VAR).is_ok_and(|value| value.trim() == "1")),
                 force_colours,
                 rejected::<Gltf>,
                 rejected::<Image>,
@@ -298,6 +304,13 @@ fn report(
             None => warn!("  not measured: the skeleton lacks a joint"),
         }
         commands.entity(root).insert(Reported);
+    }
+}
+
+/// Takes the garment off every character as it is dressed.
+fn undress(mut characters: Query<&mut Wearing, Added<Wearing>>) {
+    for mut wearing in &mut characters {
+        wearing.0 = false;
     }
 }
 

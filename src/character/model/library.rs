@@ -74,7 +74,8 @@ pub struct EyeEntry {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct GarmentEntry {
-    /// The body parts the garment covers; hidden while it is worn.
+    /// The body parts the garment covers: their `<Part>_under` nodes are
+    /// hidden while it is worn.
     pub hides: Vec<String>,
     /// Linear RGB of each of its materials, by name.
     pub colours: BTreeMap<String, [f32; 3]>,
@@ -148,6 +149,12 @@ impl CharacterLibrary {
             }
         }
         library
+    }
+
+    /// The garment a character's entry gives it.
+    pub fn garment_of(&self, id: &str) -> Option<&GarmentEntry> {
+        self.garments
+            .get(self.characters.get(id)?.garment.as_ref()?)
     }
 
     /// The parts of a character and their files, the body first.
