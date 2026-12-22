@@ -12,6 +12,11 @@
 //! `WORMWOOD_CHARACTER_MORPH=<name>:<weight>[,...]` sets morph targets on
 //! every character (`jaw_open:0.7,blink_l:1`).
 //!
+//! `WORMWOOD_CHARACTER_COLOUR=<what>:<r>,<g>,<b>[/...][;...]` sets colour
+//! parameters (linear) on the test characters, one `;` entry for each in
+//! order; `<what>` is `skin`, `iris` or `hair`, and an empty entry leaves a
+//! character as its data has it (`skin:0.8,0.7,0.6/iris:0.3,0.6,1.2;;`).
+//!
 //! Every character, these and the player's, gets a summary in the log once
 //! it and its textures have loaded: triangles by level of detail, joints,
 //! morph targets and their memory, texture memory. Anything the loader
@@ -32,7 +37,7 @@ use bevy::{
 use crate::{
     app::AppState,
     character::{
-        materials::BoundTextures,
+        materials::{BoundTextures, CharacterColours},
         model::{Assembled, Character, CharacterPart, Detail, MeshNode},
         morphs::CharacterMorphs,
         skeleton::BodyMeasurements,
@@ -42,6 +47,11 @@ use crate::{
 
 const ENV_VAR: &str = "WORMWOOD_CHARACTER";
 const MORPH_ENV_VAR: &str = "WORMWOOD_CHARACTER_MORPH";
+const COLOUR_ENV_VAR: &str = "WORMWOOD_CHARACTER_COLOUR";
+
+/// A test character: its place in the list asked for.
+#[derive(Component, Clone, Copy, Debug)]
+struct TestCharacter(usize);
 
 #[derive(Clone, Debug)]
 struct CharacterAt {
@@ -67,6 +77,7 @@ pub(super) fn build(app: &mut App) {
             (
                 report,
                 force_morphs,
+                force_colours,
                 rejected::<Gltf>,
                 rejected::<Image>,
                 rejected::<Mesh>,
@@ -105,10 +116,11 @@ fn parse(spec: &str) -> Vec<CharacterAt> {
 
 fn spawn(mut commands: Commands, characters: Res<Characters>, heightmap: Res<Heightmap>) {
     let _span = crate::core::profile::span("debug::character::spawn");
-    for at in &characters.0 {
+    for (index, at) in characters.0.iter().enumerate() {
         let ground = heightmap.height_at(at.place.x, at.place.y);
         commands.spawn((
             Name::new(format!("Test character {}", at.id)),
+            TestCharacter(index),
             Character {
                 id: at.id.clone(),
                 detail: at.detail,
@@ -297,6 +309,43 @@ fn force_morphs(mut characters: Query<&mut CharacterMorphs, Added<CharacterMorph
                 });
             if !morphs.set(name, weight) {
                 warn!("character: no morph target {name:?}");
+            }
+        }
+    }
+}
+
+/// Sets the colours `WORMWOOD_CHARACTER_COLOUR` gives each test character
+/// once it has the ones of its data.
+fn force_colours(
+    mut characters: Query<(&TestCharacter, &mut CharacterColours), Added<CharacterColours>>,
+) {
+    let Ok(spec) = std::env::var(COLOUR_ENV_VAR) else {
+        return;
+    };
+    let entries: Vec<&str> = spec.split(';').collect();
+    for (test, mut colours) in &mut characters {
+        let Some(entry) = entries.get(test.0) else {
+            continue;
+        };
+        for one in entry.split('/').filter(|one| !one.trim().is_empty()) {
+            let parsed = one.split_once(':').and_then(|(what, rgb)| {
+                let rgb: Vec<f32> = rgb
+                    .split(',')
+                    .map(|part| part.trim().parse::<f32>())
+                    .collect::<Result<_, _>>()
+                    .ok()?;
+                match rgb[..] {
+                    [r, g, b] => Some((what.trim(), Vec3::new(r, g, b))),
+                    _ => None,
+                }
+            });
+            match parsed {
+                Some(("skin", colour)) => colours.skin_tint = colour,
+                Some(("iris", colour)) => colours.set_iris(colour),
+                Some(("hair", colour)) => colours.set_hair(colour),
+                _ => panic!(
+                    "{COLOUR_ENV_VAR} must be <skin|iris|hair>:<r>,<g>,<b>[/...][;...], got {one:?}"
+                ),
             }
         }
     }

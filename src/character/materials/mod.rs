@@ -8,7 +8,10 @@
 //! materials names its maps in its glTF `extras`, and the texture quality
 //! tier picks the KTX2 files (`<folder>/<map>.<tier>.ktx2`). Put
 //! [`TextureFolders`] beside a `WorldAssetRoot` and the maps are bound as
-//! soon as the scene is there.
+//! soon as the scene is there. [`colour`] makes skin tint, iris colour
+//! and hair colour parameters of a character.
+
+mod colour;
 
 use std::collections::{HashMap, HashSet};
 
@@ -33,8 +36,11 @@ pub struct TextureFolders(pub Vec<String>);
 #[derive(Component, Clone, Debug, Default)]
 pub struct BoundTextures(pub Vec<Handle<Image>>);
 
+pub use colour::CharacterColours;
+
 pub(super) fn build(app: &mut App) {
     app.add_observer(bind_textures);
+    colour::build(app);
 }
 
 fn sampler() -> ImageSamplerDescriptor {
@@ -49,8 +55,9 @@ fn sampler() -> ImageSamplerDescriptor {
     }
 }
 
-/// The maps a material names: `base_color`, `normal`, `orm` (occlusion,
-/// roughness, metallic) and `scatter`, each a file stem.
+/// What a material names in its extras: the maps `base_color`, `normal`,
+/// `orm` (occlusion, roughness, metallic), `scatter` and `tint_mask`, each a
+/// file stem, and on an eye the iris radii.
 pub(super) fn named_maps(extras: &GltfMaterialExtras) -> Option<HashMap<String, String>> {
     // A JSON object of strings is also a RON map.
     match ron::from_str(&extras.value) {

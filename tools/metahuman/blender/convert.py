@@ -1408,9 +1408,10 @@ def export_glb(objects, path, texture_stems, pose=False):
     quality, so the file must not link any image: a glTF loader would load
     whatever it links. The exporter writes a separate .gltf that points at
     the PNG sources; here each material's links are replaced by the names of
-    its maps in `extras` (`base_color`, `normal`, `orm`, `scatter`: file
-    stems under `textures/character/<name>/`), and the JSON and the buffer
-    are packed into one .glb.
+    its maps in `extras` (`base_color`, `normal`, `orm`, `scatter`,
+    `tint_mask`: file stems under `textures/character/<name>/`), and the JSON
+    and the buffer are packed into one .glb. The eye material's `extras`
+    also give the iris radii (`iris_pupil`, `iris_edge`).
     """
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
@@ -1484,6 +1485,11 @@ def export_glb(objects, path, texture_stems, pose=False):
         scatter = maps.get("base_color", "").replace("_BaseColor", "_Scatter")
         if material["name"] in contract.SKIN_MATERIALS and scatter in texture_stems:
             maps["scatter"] = scatter
+        if material["name"] == contract.TINTED_MATERIAL and contract.TINT_MASK in texture_stems:
+            maps["tint_mask"] = contract.TINT_MASK
+        if material["name"] == contract.EYE_MATERIAL:
+            maps["iris_pupil"] = str(IRIS_PUPIL)
+            maps["iris_edge"] = str(IRIS_EDGE)
         material["extras"] = maps
     for key in ("textures", "images", "samplers"):
         document.pop(key, None)
@@ -1664,7 +1670,10 @@ def main():
         if sockets is None:
             sockets = add_sockets(skeleton, body_source, head)
             share = tint_mask(
-                body_source, dominant, skeleton, os.path.join(texture_dir, "body_TintMask.png")
+                body_source,
+                dominant,
+                skeleton,
+                os.path.join(texture_dir, f"{contract.TINT_MASK}.png"),
             )
             log(f"  tint mask keeps {share * 100:.1f}% of the body's faces out of the tint")
         hidden = None

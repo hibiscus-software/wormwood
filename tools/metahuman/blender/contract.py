@@ -115,6 +115,13 @@ GROOMS_WITH_MORPHS = ("Beard", "Moustache", "Brows")
 
 CARD_MATERIALS = ("hair", "beard", "moustache", "brows", "lashes")
 SKIN_MATERIALS = ("skin_body", "skin_head")
+# The material a skin tint applies to, and the map that keeps palms, soles
+# and nails out of it (named in the material's `extras` as `tint_mask`).
+TINTED_MATERIAL = "skin_body"
+TINT_MASK = "body_TintMask"
+# The material whose iris takes a colour (`iris_pupil` and `iris_edge` in
+# its `extras`: radii from the middle of its colour map, in texture units).
+EYE_MATERIAL = "eye"
 CARD_ALPHA_CUTOFF = 0.3
 
 # Where the lips lie in the head's texture layout: u0, v0, u1, v1 with v

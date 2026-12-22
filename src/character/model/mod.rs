@@ -84,7 +84,6 @@ pub struct Assembled {
 /// children are the primitives, one a material.
 #[derive(Component, Clone, Debug)]
 pub struct MeshNode {
-    #[expect(dead_code, reason = "read by the first-person view")]
     pub kind: PartKind,
     /// The node's name without the level: `Torso`, `Torso_under`, `Head`.
     pub part: String,
