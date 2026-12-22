@@ -203,3 +203,39 @@ a low ponytail, brows and lashes, no beard.
   about the pipeline (steps 9 and 10). It is built by name only, its
   `.glb` stays with its raw exports under `assets/source/metahuman/`, it
   has no compress jobs and is not in the manifest.
+
+## Shared topology (step 8): yes
+
+`python tools/metahuman/run.py topology` (`blender/topology.py`) compares
+the two characters mesh by mesh.
+
+- **Count and order both match.** All 50 meshes of the head file (head,
+  teeth, eyes, lashes and the rest, at all eight levels of detail) and all
+  4 body meshes are the same in both characters: the same number of
+  points, texture coordinates, corners and faces, the same corners in
+  every face, the same point and texture coordinate at every corner, and
+  texture coordinates that are equal to the last bit. The head at the
+  first level is 24,049 points, 24,408 corners, 24,002 quads; the body is
+  30,455 points, 32,334 corners, 30,408 quads. Point *i* of the male is
+  point *i* of the female.
+- **The half-way blend is a sensible person.** No face turns over and no
+  edge collapses (the shortest edge of the 50% mesh is 0.83 of the mean of
+  its two ends on the head, 0.68 on the body). The picture is
+  `docs/screenshots/09d/topology_blend.png`: female, 50%, male, head above
+  body. The difference is kept as one morph target,
+  `assets/source/metahuman/topology/pilot_female_to_pilot_male.glb`
+  (2.9 MB, local).
+- **Where the order lives.** It is in the DNA files, which is where the
+  test reads it (`dna.py` now reads the `geom` layer). It is *not* in the
+  FBX files and therefore not in the `.glb`: Unreal's FBX export merges
+  points that lie close together, so counts drift by a vertex or two with
+  the shape of the character and every index after the first merge shifts.
+  Nothing in the game needs the order today. Morphs are driven by name,
+  garments and hair follow joints. If something later does (one set of
+  morph deltas for every head, moving a garment fit from one body to
+  another by point index), the converter has to take its points from the
+  DNA instead of the FBX; the reader is there.
+- **What it buys now.** One texture layout for every head and every body:
+  a mask painted in that layout (lips, scalp, what a garment hides, see
+  step 10) lands on the same place of every character. One morph list,
+  one joint list, one set of sockets.

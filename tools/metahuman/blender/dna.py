@@ -18,8 +18,10 @@ What is read
 ------------
 Header, layer index, and the layers `desc`, `defn`, `bhvr`, `rbfb`, `rbfe`,
 `jbmd`, `twsw`, `dsce`, plus the control names of `mlbh` and the emptiness of
-`mlbe`. Geometry (`geom`) and any unknown layer are skipped through the offsets
-in the layer index. File generation 2 only (2.2 and later use the layer index;
+`mlbe`. Geometry (`geom`) is read only when asked for (`read(path,
+geometry=True)`): points, texture coordinates and faces of every mesh, not
+its skin weights or blend shape targets. Any unknown layer is skipped through
+the offsets in the layer index. File generation 2 only (2.2 and later use the layer index;
 the 2.1 section table is read too, but no 2.1 file was available to test).
 
 Units and conventions
@@ -273,6 +275,7 @@ class Dna:
         self.blend_shape_names = []
         self.animated_map_names = []
         self.mesh_names = []
+        self.meshes = []  # filled by read(..., geometry=True)
         self.joint_parents = []
         self.neutral_translations = []
         self.neutral_rotations = []
@@ -577,8 +580,11 @@ class Dna:
 
 # -- reading -----------------------------------------------------------------
 
-def read(path):
-    """Read a `.dna` file and return a `Dna`."""
+def read(path, geometry=False):
+    """Read a `.dna` file and return a `Dna`.
+
+    With `geometry`, `Dna.meshes` holds the meshes of the file (see `Mesh`).
+    """
     with open(path, "rb") as handle:
         data = handle.read()
     stream = _Stream(data)
@@ -623,8 +629,53 @@ def read(path):
         if name in layers:
             stream.pos = layers[name][0]
             reader(stream, dna)
+    if geometry and "geom" in layers:
+        stream.pos = layers["geom"][0]
+        _read_geometry(stream, dna)
     _finish(dna)
     return dna
+
+
+class Mesh:
+    """One mesh of the `geom` layer, as stored.
+
+    A face is a list of layout indices; layout `i` is the pair
+    (`layout_positions[i]`, `layout_uvs[i]`) of indices into `positions`
+    and `uvs`. Positions are in the file's unit and axes.
+    """
+
+    def __init__(self, name):
+        self.name = name
+        self.positions = []  # (x, y, z)
+        self.uvs = []  # (u, v)
+        self.layout_positions = array.array("I")
+        self.layout_uvs = array.array("I")
+        self.faces = []  # per face: array of layout indices
+
+
+def _read_geometry(stream, dna):
+    # RawGeometry and RawMesh::serialize (the 2.2+ form) in dna/DNA.h: each
+    # mesh starts with its size in bytes, counted from just after that
+    # number, which is what lets the rest of a mesh be skipped.
+    dna.meshes = []
+    for index in range(stream.count()):
+        size = stream.u32()
+        end = stream.pos + size
+        name = dna.mesh_names[index] if index < len(dna.mesh_names) else "mesh%d" % index
+        mesh = Mesh(name)
+        mesh.positions = stream.vector3s()
+        us, vs = stream.numbers("f"), stream.numbers("f")
+        mesh.uvs = list(zip(us, vs))
+        stream.vector3s()  # normals
+        mesh.layout_positions = stream.numbers("I")
+        mesh.layout_uvs = stream.numbers("I")
+        stream.numbers("I")  # layout normals
+        mesh.faces = stream.vector(lambda: stream.numbers("I"))
+        # Skin weights and blend shape targets are not needed here.
+        if stream.pos > end:
+            raise ValueError("corrupt DNA: mesh %r is larger than its stated size" % name)
+        stream.pos = end
+        dna.meshes.append(mesh)
 
 
 def _read_descriptor(stream, dna):
