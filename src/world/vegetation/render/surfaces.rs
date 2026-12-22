@@ -18,7 +18,7 @@ use bevy::{
 };
 
 use super::material::{LEAF_CUTOFF, PlantMaterial, PlantParams};
-use crate::world::vegetation::wind::PlantFrame;
+use crate::world::vegetation::{season::Foliage, wind::PlantFrame};
 use crate::{
     core::{
         GraphicsQuality,
@@ -36,6 +36,8 @@ const STAND_IN: [f32; 3] = [0.2, 0.18, 0.14];
 pub struct PlantSurfaces {
     bark: HashMap<String, Handle<PlantMaterial>>,
     leaf: HashMap<String, Handle<PlantMaterial>>,
+    /// Each leaf set's own colour, before the season's tint.
+    leaf_colour: HashMap<String, Vec3>,
 }
 
 /// What making a material needs.
@@ -46,6 +48,7 @@ pub struct SurfaceAssets<'a> {
     pub images: &'a mut Assets<Image>,
     pub materials: &'a mut Assets<PlantMaterial>,
     pub frame: &'a PlantFrame,
+    pub foliage: &'a Foliage,
 }
 
 fn sampler(address: ImageAddressMode) -> ImageSamplerDescriptor {
@@ -184,9 +187,14 @@ impl PlantSurfaces {
             Some(s) if found || s.textures.is_none() => s.colour.into(),
             _ => STAND_IN,
         };
+        let colour = Vec3::from(colour);
+        self.leaf_colour.insert(name.to_owned(), colour);
         let handle = assets.materials.add(PlantMaterial {
             params: PlantParams {
-                colour: Vec3::from(colour).extend(1.0),
+                colour: assets
+                    .foliage
+                    .colour(name, colour)
+                    .extend(assets.foliage.density(name)),
                 surface: Vec4::new(
                     1.0,
                     set.as_ref().map_or(0.3, |s| s.translucency),
@@ -203,5 +211,18 @@ impl PlantSurfaces {
         });
         self.leaf.insert(name.to_owned(), handle.clone());
         handle
+    }
+
+    /// Gives the leaf materials made so far the leaves' state.
+    pub fn set_leaves(&self, foliage: &Foliage, materials: &mut Assets<PlantMaterial>) {
+        for (name, handle) in &self.leaf {
+            let own = self.leaf_colour.get(name).copied().unwrap_or(Vec3::ONE);
+            let colour = foliage.colour(name, own).extend(foliage.density(name));
+            if let Some(mut material) = materials.get_mut(handle)
+                && material.params.colour != colour
+            {
+                material.params.colour = colour;
+            }
+        }
     }
 }

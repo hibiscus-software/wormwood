@@ -1,0 +1,19 @@
+// The state of the leaves, per leaf set of
+// `assets/models/vegetation/surfaces.ron` (read by
+// `world::vegetation::season`; a set not listed is in full leaf):
+//
+// - `tint`: linear multiplier on the set's colour (default 1, 1, 1);
+// - `density`: share of the leaves still on the plant, 0 to 1 (default 1);
+// - `fall`: leaves coming down, per second from a grown tree in still air
+//   (default 0; not drawn yet).
+//
+// These are the start values, for the mid-October of the art direction:
+// birch and aspen have turned and begun to thin, the rest hold their
+// leaves. A season system may overwrite the resource at any time.
+(
+    sets: {
+        "birch": (density: 0.85, fall: 0.5),
+        "aspen": (density: 0.8, fall: 0.7),
+        "willow": (density: 0.95, fall: 0.1),
+    },
+)

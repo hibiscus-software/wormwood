@@ -478,6 +478,33 @@ How they are used (`src/audio/weather/foliage/`):
 
 Levels are in `audio_levels.ron`, set by reasoning, not yet by ear.
 
+## Season hooks
+
+No code knows the date. `world::vegetation::season::Foliage` holds, per
+leaf set, a `tint`, a `density` and a `fall` rate, starting from
+`assets/data/foliage.ron`; writing to the resource changes every plant
+the same frame (the materials are updated, nothing is respawned or
+rebaked).
+
+- Colour: the tint multiplies the set's colour from `surfaces.ron`. The
+  impostors already kept leaf and bark colour apart for this.
+- Density: every leaf has a lot from the place where it grows (a hash of
+  its base, so the same leaves go at every level of detail) and is moved
+  out of view in the vertex shader when its lot is above the density.
+  The leaf rank the generator stores was not used: lower levels keep
+  only low ranks, so thinning by rank would thin the near mesh and leave
+  the far one full. Impostors drop the same share of their leaf pixels,
+  in clumps.
+- Fall: a rate only. Falling leaves are not drawn and F06 (dry leaves)
+  is stage 9; both read this value when they exist.
+- Sound: each voice of the foliage audio is scaled by its sets' density,
+  down to 15 % for bare twigs.
+
+The start values are mid-October: birch 0.85, aspen 0.8, willow 0.95,
+the rest full. The turned birch still comes from its yellow leaf scan,
+not from a tint; a full spring-to-winter range would need a tint curve
+per set and is left to the system that drives the season.
+
 ## Cody's answers (2026-12-21)
 
 "If there's any CC0 scans or anything else we can use and recolor or

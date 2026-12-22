@@ -102,7 +102,19 @@ struct Placed {
     rest: vec3<f32>,
     wind: WindVertex,
     origin: vec4<f32>,
+    // The leaf is not on the plant (`world::vegetation::season`).
+    shed: bool,
 }
+
+// A leaf's lot, 0 to 1, from where it grows: the same at every level of
+// detail. Leaves whose lot is above the density have come down.
+fn leaf_lot(base: vec3<f32>) -> f32 {
+    return fract(sin(dot(base, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
+}
+
+// Where a vertex of a shed leaf goes: outside the view, so the leaf has
+// no area.
+const NOWHERE: vec4<f32> = vec4<f32>(2.0, 2.0, 2.0, 1.0);
 
 fn place(in: Vertex) -> Placed {
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
@@ -118,6 +130,7 @@ fn place(in: Vertex) -> Placed {
     out.wind.pivot = (world_from_local * vec4<f32>(in.pivot.xyz, 1.0)).xyz;
     out.wind.stiffness = in.pivot.w;
     out.wind.leaf = in.leaf;
+    out.shed = in.leaf.w >= 0.0 && leaf_lot(in.leaf.xyz) > plant.colour.w;
     return out;
 }
 
@@ -128,6 +141,9 @@ fn vertex(in: Vertex) -> VertexOutput {
     var out: VertexOutput;
     out.world_position = vec4<f32>(world, 1.0);
     out.position = position_world_to_clip(world);
+    if p.shed {
+        out.position = NOWHERE;
+    }
     out.world_normal = p.wind.normal;
     out.uv = in.uv;
     out.shade = in.color.rg;

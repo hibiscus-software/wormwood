@@ -36,7 +36,8 @@ struct ImpostorParams {
     // rgb: linear multiplier on the albedo of leaves. w: the share of
     // light that passes through a leaf.
     leaf_colour: vec4<f32>,
-    // rgb: the same for bark.
+    // rgb: the same for bark. w: the share of the leaves that are on the
+    // plant (`world::vegetation::season`).
     bark_colour: vec4<f32>,
     // What a view shows, metres from the plant's foot: x half its width,
     // y its lower edge, z its upper edge. w: the opacity below which a
@@ -190,6 +191,24 @@ fn card_opacity(uv: vec2<f32>, views: vec3<f32>) -> f32 {
     return mix(first, second, crossing(views.z)) * (1.0 + COVERAGE_PER_MIP * mip);
 }
 
+// Whether the leaves drawn at `uv` have come down: the card loses the
+// share of its leaf pixels the plant has lost of its leaves, in clumps of
+// a few texels, the same ones from every side.
+fn shed(uv: vec2<f32>, views: vec3<f32>) -> bool {
+    let density = impostor.bark_colour.w;
+    if density >= 1.0 {
+        return false;
+    }
+    let leaf = mix(
+        textureSample(pack_map, impostor_sampler, view_uv(uv, views.x)).g,
+        textureSample(pack_map, impostor_sampler, view_uv(uv, views.y)).g,
+        crossing(views.z),
+    );
+    let clump = floor(uv * vec2<f32>(96.0, 192.0));
+    let lot = fract(sin(dot(clump, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+    return leaf > 0.5 && lot > density;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let w = crossing(in.views.z);
@@ -211,7 +230,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     @if(VISIBILITY_RANGE_DITHER)
     range_fade(in.position, in.visibility_range_dither);
-    if opacity < impostor.extent.w {
+    if opacity < impostor.extent.w || shed(in.uv, in.views) {
         discard;
     }
 

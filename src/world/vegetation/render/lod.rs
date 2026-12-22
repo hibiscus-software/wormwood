@@ -34,6 +34,7 @@ use crate::{
     core::{GrassQuality, TextureQuality, tiered_textures::on_disk},
     weather::precipitation::occlusion::RainCover,
     world::vegetation::{
+        season::Foliage,
         species::{SpeciesTable, SurfaceSets},
         wind::PlantFrame,
     },
@@ -56,9 +57,32 @@ pub struct ImpostorCache {
     card: Option<Handle<Mesh>>,
     /// By plant file stem; none where the textures are missing.
     materials: HashMap<String, Option<Handle<ImpostorMaterial>>>,
+    /// The leaf set of each, and its own colour before the season's tint.
+    leaves: HashMap<String, (String, Vec3)>,
     /// Whether a model file is there, by asset path.
     models: HashMap<String, bool>,
     warned: bool,
+}
+
+impl ImpostorCache {
+    /// Gives the impostor materials made so far the leaves' state.
+    pub fn set_leaves(&self, foliage: &Foliage, materials: &mut Assets<ImpostorMaterial>) {
+        for (stem, handle) in &self.materials {
+            let (Some(handle), Some((set, own))) = (handle, self.leaves.get(stem)) else {
+                continue;
+            };
+            let colour = foliage.colour(set, *own);
+            let density = foliage.density(set);
+            if let Some(mut material) = materials.get_mut(handle)
+                && (material.params.leaf_colour.truncate() != colour
+                    || material.params.bark_colour.w != density)
+            {
+                let through = material.params.leaf_colour.w;
+                material.params.leaf_colour = colour.extend(through);
+                material.params.bark_colour.w = density;
+            }
+        }
+    }
 }
 
 /// Everything needed to stand a plant in the world.
@@ -72,6 +96,7 @@ pub struct PlantSpawner<'w> {
     detail: Res<'w, GrassQuality>,
     asset_server: Res<'w, AssetServer>,
     frame: Res<'w, PlantFrame>,
+    foliage: Res<'w, Foliage>,
     surfaces: ResMut<'w, PlantSurfaces>,
     cache: ResMut<'w, ImpostorCache>,
     images: ResMut<'w, Assets<Image>>,
@@ -138,6 +163,7 @@ impl PlantSpawner<'_> {
             images: &mut self.images,
             materials: &mut self.materials,
             frame: &self.frame,
+            foliage: &self.foliage,
         };
         let bark = self.surfaces.bark(&kind.bark, &mut assets);
         let leaves = self.surfaces.leaf(&kind.leaf, &mut assets);
@@ -150,8 +176,13 @@ impl PlantSpawner<'_> {
             }
             let colour = |c: Option<(f32, f32, f32)>| c.map_or(Vec3::ONE, Vec3::from);
             let leaf = self.sets.leaf.get(&kind.leaf);
+            let own = colour(leaf.map(|s| s.colour));
+            self.cache
+                .leaves
+                .insert(stem.clone(), (kind.leaf.clone(), own));
             let colours = ImpostorColours {
-                leaf: colour(leaf.map(|s| s.colour)),
+                leaf: self.foliage.colour(&kind.leaf, own),
+                density: self.foliage.density(&kind.leaf),
                 bark: colour(self.sets.bark.get(&kind.bark).map(|s| s.colour)),
                 translucency: leaf.map_or(0.3, |s| s.translucency),
             };

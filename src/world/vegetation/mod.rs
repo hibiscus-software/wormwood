@@ -10,10 +10,12 @@
 //! `assets/models/vegetation/` (see `docs/decisions/0017-vegetation.md`).
 //! The game dresses them in their bark and leaf scans (`render`), draws
 //! them at three levels of detail, stands them over the land from a seed
-//! (`placement`) and moves them in the wind (`wind`).
+//! (`placement`) and moves them in the wind (`wind`). What the time of
+//! year has done to the leaves is a parameter (`season`).
 
 pub mod placement;
 pub mod render;
+pub mod season;
 pub mod species;
 mod wind;
 
@@ -26,6 +28,7 @@ impl Plugin for VegetationPlugin {
         app.insert_resource(species::load())
             .insert_resource(species::load_surfaces());
         render::build(app);
+        season::build(app);
         wind::build(app);
         app.add_plugins(placement::PlacementPlugin);
     }

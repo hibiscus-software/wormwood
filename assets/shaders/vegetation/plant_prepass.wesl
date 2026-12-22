@@ -13,7 +13,7 @@ import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::pbr_functions;
 import bevy_pbr::render::pbr_prepass_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
-import super::plant::{plant, pack_map, plant_sampler, leaf_opacity, Vertex, place};
+import super::plant::{plant, pack_map, plant_sampler, leaf_opacity, Vertex, place, NOWHERE};
 import super::fade::range_fade;
 import super::wind::plant_motion;
 
@@ -46,6 +46,10 @@ fn vertex(in: Vertex) -> VertexOutput {
     @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
         out.unclipped_depth = out.position.z;
         out.position.z = min(out.position.z, 1.0);
+    }
+
+    if p.shed {
+        out.position = NOWHERE;
     }
 
     @if(VISIBILITY_RANGE_DITHER)

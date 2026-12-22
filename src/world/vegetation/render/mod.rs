@@ -17,7 +17,10 @@ mod surfaces;
 use bevy::prelude::*;
 
 pub use attributes::{ATTRIBUTE_LEAF, ATTRIBUTE_PIVOT, ATTRIBUTE_WIND};
-pub use lod::PlantSpawner;
+pub use impostor::ImpostorMaterial;
+pub use lod::{ImpostorCache, PlantSpawner};
+pub use material::PlantMaterial;
+pub use surfaces::PlantSurfaces;
 
 pub(super) fn build(app: &mut App) {
     material::build(app);

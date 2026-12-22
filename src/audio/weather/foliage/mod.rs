@@ -28,6 +28,9 @@
 //! - **Rain.** R09, rain on leaves, plays overhead by how hard it rains
 //!   and how much crown is over the listener's head.
 //!
+//! - **Season.** A voice is as loud as its plants have leaves
+//!   (`world::vegetation::season`): a bare wood only hisses.
+//!
 //! Every level moves a little each frame, so nothing jumps.
 
 use bevy::{platform::collections::HashMap, prelude::*};
@@ -41,7 +44,10 @@ use crate::{
     render::MainCamera,
     world::{
         terrain::Heightmap,
-        vegetation::placement::{Placed, Stand},
+        vegetation::{
+            placement::{Placed, Stand},
+            season::Foliage,
+        },
         wind::{GustField, Wind, WindSystems},
     },
 };
@@ -84,6 +90,8 @@ const KNOCK_HEIGHT: f32 = 6.0;
 /// How high on the tree each is heard, as a share of its height.
 const CREAK_AT: f32 = 0.35;
 const KNOCK_AT: f32 = 0.65;
+/// What is left of a voice when its plants are bare.
+const BARE_LEVEL: f32 = 0.15;
 /// The rain on the leaves is heard from this far overhead, metres.
 const CANOPY_METRES: f32 = 5.0;
 
@@ -114,6 +122,28 @@ impl Voice {
 
     fn index(self) -> usize {
         self as usize
+    }
+
+    /// The leaf sets (`surfaces.ron`) whose leaves make its sound; none
+    /// for dead stalks, which rattle whatever the season.
+    fn leaf_sets(self) -> &'static [&'static str] {
+        match self {
+            Self::Broadleaf => &["birch", "aspen", "alder", "willow"],
+            Self::Pine => &["pine_needles"],
+            Self::Oak => &["oak"],
+            Self::Herbs => &[],
+        }
+    }
+
+    /// How much of its sound is left with the leaves its plants have
+    /// now: all of it in full leaf, the hiss of bare twigs with none.
+    pub fn in_leaf(self, foliage: &Foliage) -> f32 {
+        let sets = self.leaf_sets();
+        if sets.is_empty() {
+            return 1.0;
+        }
+        let density = sets.iter().map(|set| foliage.density(set)).sum::<f32>() / sets.len() as f32;
+        BARE_LEVEL + (1.0 - BARE_LEVEL) * density
     }
 
     /// How far its plants are heard, metres; the distance inside which a
@@ -470,6 +500,7 @@ fn listen(
 fn mix_layers(
     ear: Option<Res<FoliageEar>>,
     rain: Option<Res<RainEar>>,
+    foliage: Res<Foliage>,
     bank: Res<SoundBank>,
     layers: Query<(&Layer, &SampleEffects)>,
     mut volumes: Query<&mut VolumeNode>,
@@ -481,10 +512,14 @@ fn mix_layers(
         let weight = match *layer {
             Layer::Voice(voice, strong) => {
                 let (breeze, gale) = voice.layers(ear.wind[voice.index()]);
-                ear.heard[voice.index()].level * if strong { gale } else { breeze }
+                let wind = if strong { gale } else { breeze };
+                ear.heard[voice.index()].level * voice.in_leaf(&foliage) * wind
             }
             Layer::RainOnLeaves => {
-                ear.canopy * rain.as_ref().map_or(0.0, |rain| surface_level(rain.rate))
+                // The crowns overhead are mostly broadleaf.
+                ear.canopy
+                    * Voice::Broadleaf.in_leaf(&foliage)
+                    * rain.as_ref().map_or(0.0, |rain| surface_level(rain.rate))
             }
         };
         let volume = amplitude(weight * bank.gain(layer.sound()).amp());
@@ -736,6 +771,27 @@ mod tests {
         assert!(breeze == 0.0 && gale > 1.0);
         let (breeze, gale) = Voice::Pine.layers(14.0);
         assert!(breeze == 0.0 && gale > 1.0);
+    }
+
+    #[test]
+    fn a_voice_is_as_loud_as_its_plants_have_leaves() {
+        let mut foliage = Foliage::default();
+        for voice in Voice::ALL {
+            assert_eq!(voice.in_leaf(&foliage), 1.0);
+        }
+        for set in ["birch", "aspen", "alder", "willow"] {
+            foliage.sets.entry(set.to_owned()).or_default().density = 0.0;
+        }
+        assert_eq!(Voice::Broadleaf.in_leaf(&foliage), BARE_LEVEL);
+        assert_eq!(Voice::Pine.in_leaf(&foliage), 1.0);
+        assert_eq!(Voice::Herbs.in_leaf(&foliage), 1.0);
+        // Every set a voice names is a leaf set of the surfaces file.
+        let sets = crate::world::vegetation::species::load_surfaces();
+        for voice in Voice::ALL {
+            for set in voice.leaf_sets() {
+                assert!(sets.leaf.contains_key(*set), "{set}");
+            }
+        }
     }
 
     #[test]

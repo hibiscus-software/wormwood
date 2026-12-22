@@ -15,7 +15,7 @@ import bevy_pbr::render::pbr_functions;
 import bevy_pbr::render::pbr_prepass_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 import super::fade::range_fade;
-import super::impostor::{impostor, card, card_opacity, Vertex};
+import super::impostor::{impostor, card, card_opacity, shed, Vertex};
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -58,7 +58,7 @@ fn cut(in: VertexOutput) {
     let opacity = card_opacity(in.uv, in.views);
     @if(VISIBILITY_RANGE_DITHER)
     range_fade(in.position, in.visibility_range_dither);
-    if opacity < impostor.extent.w {
+    if opacity < impostor.extent.w || shed(in.uv, in.views) {
         discard;
     }
 }

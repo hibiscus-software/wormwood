@@ -32,7 +32,8 @@ pub const LEAF_CUTOFF: f32 = 0.5;
 /// Uniform block shared with `plant.wesl`. Field order matters.
 #[derive(ShaderType, Clone, Copy, Debug)]
 pub struct PlantParams {
-    /// Linear multiplier on the albedo. `w` is unused.
+    /// Linear multiplier on the albedo. `w`: the share of the leaves
+    /// that are on the plant (`season`); 1 on bark.
     pub colour: Vec4,
     /// x: 1 for leaves, 0 for bark. y: the share of light that passes
     /// through a leaf. z: multiplier on the roughness. w: the opacity

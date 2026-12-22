@@ -209,6 +209,8 @@ pub struct ImpostorColours {
     pub leaf: Vec3,
     pub bark: Vec3,
     pub translucency: f32,
+    /// The share of the leaves that are on the plant.
+    pub density: f32,
 }
 
 /// The material of a plant's impostor, or none (with the missing file
@@ -237,7 +239,7 @@ pub fn material(
     Ok(ImpostorMaterial {
         params: ImpostorParams {
             leaf_colour: colours.leaf.extend(colours.translucency),
-            bark_colour: colours.bark.extend(0.0),
+            bark_colour: colours.bark.extend(colours.density),
             extent: Vec4::new(extent.half_width, extent.bottom, extent.top, CUTOFF),
             grid: Vec4::new(index.views as f32, index.columns as f32, rows as f32, 0.0),
         },
