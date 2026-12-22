@@ -40,8 +40,9 @@ fn spawn_overlay(mut commands: Commands) {
             Name::new("Debug overlay"),
             Node {
                 position_type: PositionType::Absolute,
-                top: px(8.0),
-                left: px(8.0),
+                // Under the HUD's status block, which has the corner.
+                top: px(82.0),
+                left: px(16.0),
                 padding: px(6.0).all(),
                 border_radius: BorderRadius::all(px(4.0)),
                 ..default()

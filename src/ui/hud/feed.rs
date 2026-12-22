@@ -4,22 +4,32 @@
  * root directory of this project.
  */
 
-//! Keeps the HUD's resources current from the game: the compass from the
-//! main camera, the status block from the world clock and the weather.
-//! The season comes from the climate, i.e. from the date.
+//! Keeps the HUD's resources current from the game: the compass and the
+//! minimap from the main camera, the status block from the world clock and
+//! the weather. The season comes from the climate, i.e. from the date. The
+//! minimap's sheet is drawn once from the world (`map_sheet`), and its
+//! range follows the scroll wheel while the map key is held.
 
 use bevy::{prelude::*, transform::TransformSystems};
 
 use super::{
     compass::{CompassHeading, heading_from_forward},
+    map_sheet,
+    minimap::HudMinimap,
     status::{HudStatus, Season, Weather},
 };
 use crate::{
+    app::AppState,
     core::time::WorldClock,
+    input::Actions,
     render::MainCamera,
     weather::{
         WeatherState,
         climate::{self, ClimateNow},
+    },
+    world::{
+        terrain::{Heightmap, ground::GroundMap},
+        vegetation::placement::Stand,
     },
 };
 
@@ -31,12 +41,74 @@ const PRECIPITATION_RATE: f32 = 0.2;
 const FOG_DENSITY: f32 = 2.0e-3;
 /// Convective energy of a thunderstorm.
 const STORM_ENERGY: f32 = 0.6;
+/// The minimap's range, metres from the centre of the dial to its rim:
+/// the nearest and the farthest the wheel reaches.
+const MAP_RANGE: (f32, f32) = (40.0, 320.0);
+/// One notch of the wheel changes the range by this factor.
+const MAP_ZOOM_STEP: f32 = 1.2;
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        (heading, status).after(TransformSystems::Propagate),
-    );
+        (heading, status, minimap).after(TransformSystems::Propagate),
+    )
+    .add_systems(Update, draw_sheet.run_if(in_state(AppState::InGame)));
+}
+
+/// Draws the map of the world, once it and its trees are there.
+fn draw_sheet(
+    heightmap: Option<Res<Heightmap>>,
+    ground: Option<Res<GroundMap>>,
+    stand: Option<Res<Stand>>,
+    mut images: ResMut<Assets<Image>>,
+    mut hud: ResMut<HudMinimap>,
+) {
+    if hud.sheet.is_some() {
+        return;
+    }
+    let (Some(heightmap), Some(ground), Some(stand)) = (heightmap, ground, stand) else {
+        return;
+    };
+    let _span = crate::core::profile::span("ui::hud::feed::draw_sheet");
+    hud.sheet = Some(map_sheet::sheet(
+        &heightmap,
+        &ground,
+        &stand.plants,
+        &mut images,
+    ));
+}
+
+/// Where the camera stands and looks, and how far the dial reaches.
+fn minimap(
+    camera: Option<Single<&GlobalTransform, With<MainCamera>>>,
+    actions: Res<Actions>,
+    mut hud: ResMut<HudMinimap>,
+) {
+    let mut next = hud.clone();
+    if actions.map_zoom != 0.0 {
+        // Wheel up brings the map closer.
+        let range = next.range * MAP_ZOOM_STEP.powf(-actions.map_zoom);
+        next.range = range.clamp(MAP_RANGE.0, MAP_RANGE.1);
+    }
+    if let Some(camera) = camera {
+        let at = camera.translation();
+        next.position = at.xz();
+        let forward = camera.forward();
+        // Looking straight up or down there is no heading; keep the last one.
+        if forward.xz().length_squared() >= 1e-6 {
+            next.heading = heading_from_forward(*forward);
+        }
+        // Eastings from the west edge of the sheet, northings from its
+        // south edge; without a sheet, from the world's origin.
+        next.grid = match &next.sheet {
+            Some(sheet) => Vec2::new(
+                at.x - sheet.world_min.x,
+                sheet.world_min.y + sheet.world_size.y - at.z,
+            ),
+            None => Vec2::new(at.x, -at.z),
+        };
+    }
+    hud.set_if_neq(next);
 }
 
 /// Where the main camera looks: north is -Z, east +X.

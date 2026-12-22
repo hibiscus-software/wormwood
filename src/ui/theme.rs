@@ -56,6 +56,11 @@ pub mod metric {
     /// Opacity and offset of the drop shadow under HUD text and ticks (`VOID`).
     pub const HUD_SHADOW_ALPHA: f32 = 0.75;
     pub const HUD_SHADOW_OFFSET: f32 = 1.0;
+    /// Opacity of HUD items that are present but inactive or empty.
+    pub const HUD_DIM_ALPHA: f32 = 0.45;
+    /// A level at or below these fractions turns amber, then red.
+    pub const HUD_LOW: f32 = 0.25;
+    pub const HUD_CRITICAL: f32 = 0.10;
 }
 
 #[derive(Resource)]
@@ -74,6 +79,10 @@ pub struct UiAssets {
     pub weather_rain: Handle<Image>,
     pub weather_storm: Handle<Image>,
     pub weather_snow: Handle<Image>,
+    pub grenade_frag: Handle<Image>,
+    pub grenade_smoke: Handle<Image>,
+    pub player_arrow: Handle<Image>,
+    pub view_cone: Handle<Image>,
 }
 
 impl FromWorld for UiAssets {
@@ -94,6 +103,10 @@ impl FromWorld for UiAssets {
             weather_rain: assets.load("ui/textures/icons/weather_rain.png"),
             weather_storm: assets.load("ui/textures/icons/weather_storm.png"),
             weather_snow: assets.load("ui/textures/icons/weather_snow.png"),
+            grenade_frag: assets.load("ui/textures/icons/grenade_frag.png"),
+            grenade_smoke: assets.load("ui/textures/icons/grenade_smoke.png"),
+            player_arrow: assets.load("ui/textures/decals/player_arrow.png"),
+            view_cone: assets.load("ui/textures/decals/view_cone.png"),
         }
     }
 }
@@ -121,5 +134,24 @@ pub fn hud_shadow() -> TextShadow {
     TextShadow {
         offset: Vec2::splat(metric::HUD_SHADOW_OFFSET),
         color: color::VOID.with_alpha(metric::HUD_SHADOW_ALPHA),
+    }
+}
+
+/// [`hud_shadow`] faded to match text drawn at `alpha`.
+pub fn hud_shadow_faded(alpha: f32) -> TextShadow {
+    TextShadow {
+        offset: Vec2::splat(metric::HUD_SHADOW_OFFSET),
+        color: color::VOID.with_alpha(metric::HUD_SHADOW_ALPHA * alpha),
+    }
+}
+
+/// HUD warning ramp for a 0..1 level: normal, low (amber), critical (red).
+pub fn level_color(fraction: f32) -> Color {
+    if fraction <= metric::HUD_CRITICAL {
+        color::RED
+    } else if fraction <= metric::HUD_LOW {
+        color::AMBER
+    } else {
+        color::HOT
     }
 }

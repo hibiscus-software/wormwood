@@ -6,13 +6,20 @@
 
 //! Key bindings and the per-frame action state derived from them.
 
-use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*};
+use bevy::{
+    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
+    prelude::*,
+};
 
 use super::cursor::CursorGrab;
 use crate::{
     app::PauseState,
     core::{KeySettings, Settings},
 };
+
+/// How many pixels of a pixel-precise scroll (a touchpad) count as one
+/// notch of a wheel.
+const SCROLL_PIXELS_PER_NOTCH: f32 = 100.0;
 
 /// Which physical keys drive which actions. Movement, sprint and jump come
 /// from the settings (rebindable in the menu); the rest are fixed.
@@ -29,6 +36,9 @@ pub struct KeyBindings {
     pub toggle_physics_debug: KeyCode,
     pub toggle_overlay: KeyCode,
     pub toggle_weather_panel: KeyCode,
+    /// The map key. Held, the scroll wheel zooms the minimap; on its own
+    /// it will open the full map once there is one.
+    pub map: KeyCode,
     /// Saves a picture of the window (`app::screenshot`). Works in the
     /// menus too, so it is read straight from the keyboard, not through
     /// [`Actions`].
@@ -72,6 +82,7 @@ impl Default for KeyBindings {
             toggle_physics_debug: KeyCode::F2,
             toggle_overlay: KeyCode::F3,
             toggle_weather_panel: KeyCode::F4,
+            map: KeyCode::KeyM,
             screenshot: KeyCode::F12,
             summon_storm: KeyCode::F6,
             strike_lightning: KeyCode::F7,
@@ -119,6 +130,9 @@ pub struct Actions {
     pub toggle_physics_debug: bool,
     pub toggle_overlay: bool,
     pub toggle_weather_panel: bool,
+    /// Scroll wheel notches turned while the map key is held: up is
+    /// positive. Zero while the key is up.
+    pub map_zoom: f32,
     pub summon_storm: bool,
     pub strike_lightning: bool,
     /// Weather panel arrows held: x left (-1) / right (1), y down (-1) /
@@ -151,6 +165,7 @@ impl KeyBindings {
             self.toggle_physics_debug,
             self.toggle_overlay,
             self.toggle_weather_panel,
+            self.map,
             self.screenshot,
             self.summon_storm,
             self.strike_lightning,
@@ -192,7 +207,7 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
 
 pub(super) fn collect_actions(
     keys: Res<ButtonInput<KeyCode>>,
-    mouse_motion: Res<AccumulatedMouseMotion>,
+    (mouse_motion, mouse_scroll): (Res<AccumulatedMouseMotion>, Res<AccumulatedMouseScroll>),
     bindings: Res<KeyBindings>,
     grab: Res<CursorGrab>,
     time: Res<Time>,
@@ -230,6 +245,14 @@ pub(super) fn collect_actions(
     actions.toggle_physics_debug = keys.just_pressed(bindings.toggle_physics_debug);
     actions.toggle_overlay = keys.just_pressed(bindings.toggle_overlay);
     actions.toggle_weather_panel = keys.just_pressed(bindings.toggle_weather_panel);
+    actions.map_zoom = if keys.pressed(bindings.map) {
+        match mouse_scroll.unit {
+            MouseScrollUnit::Line => mouse_scroll.delta.y,
+            MouseScrollUnit::Pixel => mouse_scroll.delta.y / SCROLL_PIXELS_PER_NOTCH,
+        }
+    } else {
+        0.0
+    };
     actions.summon_storm = keys.just_pressed(bindings.summon_storm);
     actions.strike_lightning = keys.just_pressed(bindings.strike_lightning);
     actions.panel_axis = IVec2::new(

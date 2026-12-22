@@ -165,12 +165,103 @@ def make_icons(out):
     _finish(img, out, "snow")
 
 
+def make_grenade_icons(out):
+    # grenades, 16x16 logical outline icons
+    img = _icon_canvas()
+    d = ImageDraw.Draw(img)
+    d.ellipse([3.6 * IK, 5.6 * IK, 12.4 * IK, 14.6 * IK], outline=255, width=int(ISTROKE * IK))
+    d.rectangle([6.4 * IK, 2.6 * IK, 9.6 * IK, 5.4 * IK], fill=255)
+    _line(d, [(9.6, 3.4), (12.6, 4.6), (13.4, 8.0)], width=1.3)
+    a = np.asarray(img.resize((ICON * D, ICON * D), Image.LANCZOS), np.float32) / 255
+    save_white(a, out / "icons/grenade_frag.png")
+
+    img = _icon_canvas()
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([4.6 * IK, 5.6 * IK, 11.4 * IK, 14.6 * IK], radius=1.2 * IK, outline=255, width=int(ISTROKE * IK))
+    _line(d, [(4.8, 8.6), (11.2, 8.6)], width=1.0)
+    d.rectangle([6.4 * IK, 2.6 * IK, 9.6 * IK, 5.4 * IK], fill=255)
+    _line(d, [(9.6, 3.4), (12.8, 4.6), (13.2, 9.0)], width=1.3)
+    a = np.asarray(img.resize((ICON * D, ICON * D), Image.LANCZOS), np.float32) / 255
+    save_white(a, out / "icons/grenade_smoke.png")
+
+
+def make_minimap(out):
+    # player_arrow: 16x16 logical solid arrowhead, pointing up
+    k = 8
+    img = Image.new("L", (16 * k, 16 * k), 0)
+    ImageDraw.Draw(img).polygon([(8 * k, 1.5 * k), (13.5 * k, 14 * k), (8 * k, 10.8 * k), (2.5 * k, 14 * k)], fill=255)
+    save_white(np.asarray(img.resize((16 * D, 16 * D), Image.LANCZOS), np.float32) / 255, out / "decals/player_arrow.png")
+
+    # view_cone: 176x176 logical, a 66 degree wedge from the centre, pointing up
+    size, k = 176 * D, 2
+    img = Image.new("L", (size * k, size * k), 0)
+    r = size * k / 2 * 0.98
+    c = size * k / 2
+    ImageDraw.Draw(img).pieslice([c - r, c - r, c + r, c + r], 270 - 33, 270 + 33, fill=255)
+    save_white(np.asarray(img.resize((size, size), Image.LANCZOS), np.float32) / 255, out / "decals/view_cone.png")
+
+
+def _fnoise(n, beta, seed):
+    rng = np.random.default_rng(seed)
+    spec = np.fft.fft2(rng.standard_normal((n, n)))
+    fy, fx = np.fft.fftfreq(n)[:, None], np.fft.fftfreq(n)[None, :]
+    f = np.sqrt(fy * fy + fx * fx)
+    f[0, 0] = 1
+    field = np.real(np.fft.ifft2(spec / f ** beta))
+    lo, hi = np.percentile(field, [1, 99])
+    return np.clip((field - lo) / (hi - lo), 0, 1)
+
+
+def make_example_map(out, n=1024):
+    """Stand-in map sheet, 1 px = 1 m, north up: relief, contours, water, woods,
+    roads, a village and a 100 m grid, in the muted map palette of the style guide."""
+    h = _fnoise(n, 2.3, 21)
+    yy, xx = np.mgrid[0:n, 0:n]
+    h = np.clip(h + 0.30 * np.exp(-((xx - 500) ** 2 + (yy - 520) ** 2) / (2 * 190 ** 2)), 0, 1)  # dry ground under the village
+    woods = _fnoise(n, 1.9, 22) > 0.56
+    water = h < 0.27
+    gy, gx = np.gradient(h)
+    shade = np.clip(0.5 + (gx + gy) * 60, 0, 1)[..., None]
+    land, wood, wet = np.array([52, 57, 52.0]), np.array([47, 62, 45.0]), np.array([40, 62, 78.0])
+    rgb = np.where(woods[..., None], wood, land) * (0.82 + 0.36 * shade)
+    rgb = np.where(water[..., None], wet, rgb)
+    t = h / 0.045
+    dist = np.abs(t - np.round(t)) / (np.hypot(*np.gradient(t)) + 1e-6)
+    line = np.clip(1.2 - dist, 0, 1) * ~water
+    rgb = rgb + line[..., None] * np.where((np.round(t) % 5 == 0)[..., None], 46, 24)
+    shore = np.clip(1.5 - np.abs(h - 0.27) / (np.hypot(gx, gy) + 1e-6), 0, 1)
+    rgb = rgb * (1 - shore[..., None] * 0.5) + np.array([120, 150, 165.0]) * shore[..., None] * 0.5
+    img = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).convert("RGBA")
+    d = ImageDraw.Draw(img)
+    for g in range(0, n, 100):
+        d.line([(g, 0), (g, n)], fill=(142, 150, 153, 46), width=1)
+        d.line([(0, g), (n, g)], fill=(142, 150, 153, 46), width=1)
+    road, track = (196, 192, 176, 255), (150, 146, 132, 255)
+    main = [(0, 610), (180, 590), (330, 540), (470, 520), (560, 470), (700, 455), (860, 380), (1024, 360)]
+    d.line(main, fill=(20, 22, 20, 255), width=9, joint="curve")
+    d.line(main, fill=road, width=5, joint="curve")
+    for tr in ([(470, 520), (455, 640), (500, 760), (480, 900), (520, 1024)],
+               [(560, 470), (590, 380), (560, 260), (600, 120), (580, 0)],
+               [(455, 640), (340, 690), (250, 780)]):
+        d.line(tr, fill=track, width=3, joint="curve")
+    rng = np.random.default_rng(3)
+    for bx, by in [(430, 478), (462, 468), (498, 484), (520, 540), (486, 556), (440, 548), (548, 500), (590, 432),
+                   (612, 474), (418, 600), (470, 610), (520, 590), (400, 520), (570, 548), (628, 430), (500, 440)]:
+        w, hh = int(rng.integers(12, 24)), int(rng.integers(9, 16))
+        d.rectangle([bx, by, bx + w, by + hh], fill=(24, 27, 28, 255), outline=(190, 188, 176, 255))
+    img.convert("RGB").save(out / "maps/example_map.png")
+    print("wrote", out / "maps/example_map.png")
+
+
 if __name__ == "__main__":
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "assets/ui/textures")
-    for sub in ("surfaces", "decals", "overlays", "icons"):
+    for sub in ("surfaces", "decals", "overlays", "icons", "maps"):
         (out / sub).mkdir(parents=True, exist_ok=True)
     make_surfaces(out)
     make_decals(out)
     make_overlays(out)
     make_hud(out)
     make_icons(out)
+    make_grenade_icons(out)
+    make_minimap(out)
+    make_example_map(out)

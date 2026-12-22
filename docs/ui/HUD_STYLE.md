@@ -6,8 +6,9 @@ lines, almost no colour, and as little covering the world as possible.
 
 ![HUD](img/hud_1080p.png)
 
-This pack holds two elements: the compass (`src/ui/hud/compass.rs`) and the
-status block (`src/ui/hud/status.rs`).
+Four elements: the status block (top left, `src/ui/hud/status.rs`), the
+compass (top centre, `compass.rs`), the minimap (top right, `minimap.rs`)
+and the weapon block (bottom right, `weapon.rs`).
 
 ## 1. Principles
 
@@ -18,10 +19,15 @@ status block (`src/ui/hud/status.rs`).
 3. **Lines are code.** Every tick, frame and divider is a Bevy node border, so
    lines stay exactly one pixel at any resolution. Textures never contain a
    line or text.
-4. **Colour is information.** Amber marks the compass centre and nothing else.
+4. **Colour is information.** Amber marks the compass centre, north on the
+   minimap and a low magazine; red marks an empty one. Nothing else is
+   coloured.
 5. **Show state only.** No buttons, no title tabs, nothing interactive. Each
    element reads one resource the game keeps current.
 6. **Square and plain.** No rounded corners, glows, bevels or patterned fills.
+   The minimap dial is the one round thing.
+7. **Dim, don't remove.** Inactive or empty items drop to 45 % and keep their
+   place.
 
 ## 2. Canvas and density
 
@@ -36,11 +42,12 @@ status block (`src/ui/hud/status.rs`).
 
 | Token | Hex | Use |
 |---|---|---|
-| `VOID` | `#08090A` | Panel tint (20 %), text and tick shadow (75 %) |
-| `STEEL` | `#8E9699` | Hairlines only, at 60 % |
-| `BONE` | `#D4D2C8` | Secondary text, minor ticks (70 %) |
-| `HOT` | `#F2F0E8` | Primary text, major ticks, icons |
-| `AMBER` | `#C9A24A` | Compass centre caret — the only accent |
+| `VOID` | `#08090A` | Panel tint (20 %), text and tick shadow (75 %), minimap base and rim shading |
+| `STEEL` | `#8E9699` | Hairlines only, at 60 %; minimap grid, half-range ring, empty rim |
+| `BONE` | `#D4D2C8` | Secondary text, minor ticks (70 %); minimap rim over a map |
+| `HOT` | `#F2F0E8` | Primary text, major ticks, icons, player arrow |
+| `AMBER` | `#C9A24A` | Compass centre caret, minimap north; low magazine |
+| `RED` | `#B5523C` | Empty or nearly empty magazine |
 
 `STEEL` is never used for HUD text; it disappears against sky. Hairlines fade
 into bright sky by design; the shadowed text carries legibility there.
@@ -78,6 +85,10 @@ assets/ui/
 |---|---|---|---|
 | `decals/caret_down.png` | 20 × 12 | 10 × 6 | `AMBER` |
 | `icons/weather_{clear,overcast,fog,rain,storm,snow}.png` | 32² | 16² | `HOT` |
+| `decals/player_arrow.png` | 32² | 16² | `HOT` over a `VOID` 75 % copy |
+| `decals/view_cone.png` | 352² | 176² | `HOT` 9 % |
+| `icons/grenade_{frag,smoke}.png` | 32² | 16² | `HOT` |
+| `maps/example_map.png` | 1024² | — | none (pre-coloured, opaque; mock-ups only) |
 
 Icons are outline only, 1.5 px stroke, round caps.
 
@@ -102,7 +113,7 @@ does. `src/ui/hud/feed.rs` sets it from the main camera every frame.
 
 ## 7. Status block
 
-Top right, 208 wide, `VOID` 20 % tint with a `STEEL` 60 % hairline. Row one
+Top left, 208 wide, `VOID` 20 % tint with a `STEEL` 60 % hairline. Row one
 (34): clock, 24-hour; date right, as `14 OCT`. Row two (24), under a hairline:
 weather icon and name; season right. Driven by
 `HudStatus { hour, minute, day, month, weather, season }`, which
@@ -113,22 +124,101 @@ yet; the season is held at autumn until seasons exist.
 
 ![Status block](img/hud_status_states.png)
 
-## 8. Workflow
+## 8. Minimap
+
+Top right. A 176 px dial with X and Y underneath.
+
+![Minimap states](img/hud_minimap_states.png)
+
+*Left to right: heading-up, north-up, no map; over bright sky and dark ground.*
+
+| Part | Spec |
+|---|---|
+| Face | `VOID` 38 % under the map, map at 86 %, darkened toward the rim from 72 % of the radius |
+| Rim | 1 px ring, `BONE` 75 % over a map, `STEEL` 75 % when empty, with a `VOID` 60 % shadow ring offset 1 px |
+| Half-range ring | 1 px, `STEEL` 35 %, at half the radius |
+| Bearing ticks | `HOT`, 7 px, at east, south and west; 3 px at north with an amber `N`, SemiBold 12 |
+| Player arrow | 16 px `HOT` arrowhead at the centre, with shadow |
+| View cone | 66° wedge, `HOT` 9 % |
+| Range | world distance to the rim, Regular 10 `BONE`, bottom right |
+| Coordinates | `X` and `Y` labels SemiBold 10 `BONE`, values SemiBold 13 `HOT`, four digits, centred below |
+| Empty state | `VOID` 20 % face, `STEEL` 22 % grid at 0.4 and 0.8 of the radius, `NO MAP DATA` SemiBold 9 `BONE` 60 % |
+
+**Modes** (`MinimapMode`). *Heading-up* (default): the map turns so the way
+you face is always up; the ticks and `N` travel round the rim. *North-up*: the
+map stays put and the arrow and view cone turn instead.
+
+**Map sheets** are opaque, north-up images at any scale, in a muted palette so
+they sit under the HUD: land `#343934`, woods `#2F3E2D`, water `#283E4E`,
+contours a step lighter than the ground, roads `#C4C0B0`, buildings `#181B1C`
+with a `#BEBCB0` outline, 100 m grid in `STEEL` 18 %.
+`textures/maps/example_map.png` is a generated stand-in at 1 px per metre,
+used by the mock-ups only.
+
+**Why a shader.** Bevy clips UI to rectangles, so the round face is a
+`UiMaterial` (`assets/shaders/ui/minimap.wesl`) that pans, turns and masks the
+map. Everything else on the dial is ordinary nodes.
+
+**In the game** (`src/ui/hud/feed.rs`, `map_sheet.rs`). The world is
+generated, so its sheet is too: once the terrain and its trees are there,
+`map_sheet` draws it at 1 px per metre from the heightmap (relief lit from
+the north-west, contours every 2 m, every fifth stronger), the planted
+trees (woods under their crowns), the ground map (wet hollows towards the
+water colour, trodden paths towards the track colour) and a 100 m grid. It
+has a mip chain so the lines hold still as the map turns. There is no open
+water, road or building in the world yet; those colours wait for them.
+
+`feed` fills `HudMinimap` every frame from the main camera: position,
+heading, and the grid reference under the dial, which is metres east of
+the sheet's west edge (`X`) and north of its south edge (`Y`).
+
+![In the game](img/hud_in_game_1080p.png)
+
+**Zoom.** Hold the map key (`M`) and turn the scroll wheel: each notch
+changes the range by a fifth, between 40 m and 320 m to the rim. The range
+is not saved. `M` on its own is kept for the full map.
+
+## 9. Weapon block
+
+Bottom right, 208 wide, three rows under hairlines.
+
+![Weapon block states](img/hud_weapon_states.png)
+
+| Row | Left | Right |
+|---|---|---|
+| 1 (34) | weapon name, SemiBold 12 `HOT` | rounds in magazine, SemiBold 22, then `/ capacity`, Regular 12 `BONE` |
+| 2 (24) | fire selector: every position the weapon has, SemiBold 10 | `RESERVE` SemiBold 10 `BONE`, count SemiBold 11 `HOT` |
+| 3 (24) | frag and smoke icons with counts, SemiBold 11 | calibre, Regular 10 `BONE` |
+
+- **Panel:** `VOID` 20 % tint, `STEEL` 60 % hairline frame and dividers.
+- **Fire selector:** the active position is `HOT`; the others are `BONE` at
+  45 %. Positions the weapon lacks are not shown.
+- **Magazine count:** `HOT` above 25 % of capacity, `AMBER` at or below 25 %,
+  `RED` at or below 10 % (`theme::level_color`).
+- **Grenades:** a type with none left dims to 45 %.
+
+Driven by the `HudWeapon` resource. Nothing writes it yet (there are no
+weapons), so the block shows its placeholder AK-74.
+
+## 10. Workflow
 
 ```
 python3 tools/ui/gen_ui_textures.py assets/ui/textures   # rebuild every UI texture
-python3 tools/ui/preview_hud.py assets/ui docs/ui/img     # mock-up, no game needed
+python3 tools/ui/preview_hud.py assets/ui docs/ui/img     # compass and status mock-ups
+python3 tools/ui/preview_minimap_weapon.py assets/ui docs/ui/img   # minimap and weapon mock-ups
 ```
 
 Needs `numpy` and `Pillow`.
 
-## 9. Code map
+## 11. Code map
 
 ```
 src/ui/
   mod.rs            GameUiPlugin, canvas scaling
-  theme.rs          palette, metrics, UiAssets, hud_shadow (shared with menus)
-  hud/              mod.rs, compass.rs, status.rs, feed.rs
+  theme.rs          palette, metrics, UiAssets, hud_shadow, level_color (shared with menus)
+  hud/              mod.rs, compass.rs, status.rs, minimap.rs, weapon.rs,
+                    map_sheet.rs (draws the world's map), feed.rs
+assets/shaders/ui/minimap.wesl
 ```
 
 `GameUiPlugin` adds `HudPlugin`; the HUD spawns at startup and is shown in

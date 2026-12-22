@@ -147,11 +147,11 @@ def hud():
     img = backdrop(W * D, H * D)
     c = Canvas(img)
     draw_compass(c, W // 2, 22, 274)
-    draw_status(c, W - 16 - 208, 16, "06:40", "14 OCT", "overcast", "autumn")
+    draw_status(c, 16, 16, "06:40", "14 OCT", "overcast", "autumn")
     OUT.mkdir(parents=True, exist_ok=True)
     img.convert("RGB").resize((W, H), Image.LANCZOS).save(OUT / "hud_1080p.png")
     img.crop(((W // 2 - 260) * D, 0, (W // 2 + 260) * D, 90 * D)).convert("RGB").save(OUT / "hud_compass_detail.png")
-    img.crop(((W - 260) * D, 0, W * D, 90 * D)).convert("RGB").save(OUT / "hud_status_detail.png")
+    img.crop((0, 0, 260 * D, 90 * D)).convert("RGB").save(OUT / "hud_status_detail.png")
 
     # every weather state on dark and on bright sky, for the style guide
     sheet = backdrop(W * D, H * D).crop((0, 0, (3 * 224 + 16) * D, (2 * 74 + 16) * D))

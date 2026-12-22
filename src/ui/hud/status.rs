@@ -4,7 +4,7 @@
  * root directory of this project.
  */
 
-//! Status block, top right: clock and date over weather and season, on a
+//! Status block, top left: clock and date over weather and season, on a
 //! barely-there panel with shadowed text. [`super::feed`] writes
 //! [`HudStatus`]; the block redraws when it changes.
 
@@ -154,7 +154,7 @@ fn spawn_status(mut commands: Commands, ui: Res<UiAssets>, status: Res<HudStatus
         Node {
             position_type: PositionType::Absolute,
             top: px(metric::HUD_MARGIN),
-            right: px(metric::HUD_MARGIN),
+            left: px(metric::HUD_MARGIN),
             width: px(WIDTH),
             flex_direction: FlexDirection::Column,
             border: UiRect::all(px(metric::HAIRLINE)),

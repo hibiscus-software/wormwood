@@ -4,14 +4,18 @@
  * root directory of this project.
  */
 
-//! In-game HUD: the compass (top centre) and the status block (top right).
+//! In-game HUD: the status block (top left), the compass (top centre), the
+//! minimap (top right) and the weapon block (bottom right).
 //! Style rules live in `docs/ui/HUD_STYLE.md`. Each element reads one
 //! resource; [`feed`] is the only place that looks at the camera, the
 //! clock and the weather to keep those current.
 
 pub mod compass;
 mod feed;
+mod map_sheet;
+pub mod minimap;
 pub mod status;
+pub mod weapon;
 
 use bevy::prelude::*;
 
@@ -21,8 +25,13 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((compass::CompassPlugin, status::StatusPlugin))
-            .add_systems(Update, show_in_game);
+        app.add_plugins((
+            compass::CompassPlugin,
+            status::StatusPlugin,
+            minimap::MinimapPlugin,
+            weapon::WeaponPlugin,
+        ))
+        .add_systems(Update, show_in_game);
         feed::build(app);
     }
 }
