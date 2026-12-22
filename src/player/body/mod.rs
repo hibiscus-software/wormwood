@@ -19,6 +19,7 @@ use std::f32::consts::PI;
 
 use avian3d::prelude::*;
 use bevy::{
+    camera::visibility::RenderLayers,
     gltf::{Gltf, GltfNode},
     prelude::*,
 };
@@ -27,10 +28,13 @@ use super::{CameraMode, CharacterMotor, Player, PlayerLook, controller};
 use crate::{
     app::AppState,
     character::{
-        model::{Character, CharacterLibrary, Detail, part_files},
+        model::{
+            AssembleSystems, Assembled, Character, CharacterLibrary, Detail, MeshNode, part_files,
+        },
         skeleton::{BodyMeasurements, RestPose},
     },
     core::Settings,
+    render::OWN_HEAD_LAYER,
 };
 
 /// Which character the player is: an id of `characters.ron`. Follows the
@@ -63,7 +67,8 @@ pub(super) fn build(app: &mut App) {
             (follow_settings, change_character, refit, face_the_view)
                 .chain()
                 .run_if(in_state(AppState::InGame)),
-        );
+        )
+        .add_systems(Update, hide_own_head.after(AssembleSystems));
 }
 
 /// True once the player's body can be measured (the world waits for it).
@@ -231,6 +236,40 @@ fn refit(
 pub(super) fn capsule(measurements: &BodyMeasurements) -> (f32, f32) {
     let radius = measurements.capsule_radius();
     (radius, measurements.capsule_height() - 2.0 * radius)
+}
+
+/// Takes the head of the player's body (head, eyes, teeth, lashes, hair,
+/// brows, beard) out of the first-person camera's sight. It moves to the
+/// layer that the lights still draw, so the shadow keeps its head
+/// (`render::layers`).
+fn hide_own_head(
+    mut commands: Commands,
+    body: Query<Entity, (With<PlayerBody>, Added<Assembled>)>,
+    children: Query<&Children>,
+    nodes: Query<(&MeshNode, &Children)>,
+    layers: Query<Option<&RenderLayers>, With<Mesh3d>>,
+) {
+    for body in &body {
+        for entity in children.iter_descendants(body) {
+            let Ok((node, primitives)) = nodes.get(entity) else {
+                continue;
+            };
+            if !node.kind.of_head() {
+                continue;
+            }
+            for &primitive in primitives {
+                let Ok(now) = layers.get(primitive) else {
+                    continue;
+                };
+                commands.entity(primitive).insert(
+                    now.cloned()
+                        .unwrap_or_default()
+                        .without(0)
+                        .with(OWN_HEAD_LAYER),
+                );
+            }
+        }
+    }
 }
 
 /// The body turns with the view. In free-fly it stays as it was left.

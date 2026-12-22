@@ -51,6 +51,7 @@ impl Plugin for PlayerPlugin {
                     camera::mouse_look,
                     camera::free_fly,
                     camera::place_eye,
+                    camera::see_own_head,
                 )
                     .chain()
                     .run_if(in_state(AppState::InGame)),
@@ -91,6 +92,7 @@ fn spawn_player(
     character: Res<PlayerCharacter>,
     measured: Res<PlayerMeasured>,
     look: Res<PlayerLook>,
+    mode: Res<CameraMode>,
 ) {
     let _span = crate::core::profile::span("player::spawn_player");
     let measurements = &measured.0;
@@ -111,6 +113,7 @@ fn spawn_player(
             near: camera::NEAR_PLANE,
             ..default()
         }),
+        camera::layers(*mode),
         Transform::from_translation(camera::eye_offset(measurements, *look)),
         ChildOf(player),
     ));

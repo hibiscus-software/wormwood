@@ -265,6 +265,7 @@ fn spawn_light(mut commands: Commands) {
             shadow_maps_enabled: true,
             ..default()
         },
+        crate::render::light_layers(),
         Transform::from_xyz(0.0, 600.0, 0.0).looking_at(Vec3::ZERO, Vec3::X),
         Visibility::Visible,
     ));

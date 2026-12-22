@@ -62,6 +62,7 @@ fn spawn_moon(mut commands: Commands) {
             angular_size: 0.009,
             intensity: 0.0,
         },
+        crate::render::light_layers(),
         Transform::default(),
     ));
 }

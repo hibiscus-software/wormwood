@@ -9,24 +9,29 @@
 //!
 //! In first person the camera sits at the body's eye point: the point
 //! between the eye joints, carried by the head. The head takes a share of
-//! the view's pitch about the joint at the top of the neck (the rest is the
-//! eyes turning), so looking down moves the eyes forward and down as a
-//! real nod does, and the view clears the chest.
+//! the view's pitch, nodding about the joint at the base of the neck (the
+//! rest is the eyes turning), so looking down carries the eyes forward and
+//! down as a real nod does: far enough to see one's feet past one's chest.
 
 use std::f32::consts::FRAC_PI_2;
 
-use bevy::prelude::*;
+use bevy::{camera::visibility::RenderLayers, prelude::*};
 
 use super::{Player, body};
 use crate::{
-    character::skeleton::BodyMeasurements, core::Settings, input::Actions, render::MainCamera,
+    character::skeleton::BodyMeasurements,
+    core::Settings,
+    input::Actions,
+    render::{MainCamera, OWN_HEAD_LAYER},
 };
 
-/// The near plane, metres.
-pub(super) const NEAR_PLANE: f32 = 0.05;
+/// The near plane, metres: near enough that the body's own hands and
+/// chest are not cut open when they come close to the eyes (it was 0.05
+/// while there was no body).
+pub(super) const NEAR_PLANE: f32 = 0.03;
 /// The share of the view's pitch that the head makes; the eyes make the
 /// rest.
-const HEAD_PITCH_SHARE: f32 = 0.5;
+const HEAD_PITCH_SHARE: f32 = 0.6;
 
 /// Free-fly speed in m/s (multiplied while sprinting).
 const FLY_SPEED: f32 = 12.0;
@@ -66,8 +71,27 @@ impl PlayerLook {
 pub fn eye_offset(measurements: &BodyMeasurements, look: PlayerLook) -> Vec3 {
     // In the body's own space (facing +Z) a nod forward turns about +X.
     let nod = Quat::from_rotation_x(-look.pitch * HEAD_PITCH_SHARE);
-    let eye = measurements.head_pivot + nod * (measurements.eye - measurements.head_pivot);
+    let eye = measurements.neck_pivot + nod * (measurements.eye - measurements.neck_pivot);
     body::feet_offset(measurements) + body::facing(look) * eye
+}
+
+/// What the camera draws in a mode: looking out of the body, everything
+/// but the body's own head; flying free of it, the head as well.
+pub(super) fn layers(mode: CameraMode) -> RenderLayers {
+    match mode {
+        CameraMode::FirstPerson => RenderLayers::layer(0),
+        CameraMode::FreeFly => RenderLayers::layer(0).with(OWN_HEAD_LAYER),
+    }
+}
+
+/// Follows the camera mode, whoever changed it.
+pub(super) fn see_own_head(
+    mode: Res<CameraMode>,
+    mut camera: Single<&mut RenderLayers, With<PlayerCamera>>,
+) {
+    if mode.is_changed() && **camera != layers(*mode) {
+        **camera = layers(*mode);
+    }
 }
 
 /// Keeps the first-person camera at the eye point.

@@ -84,8 +84,9 @@ pub struct BodyMeasurements {
     pub height: f32,
     /// The point between the eyes.
     pub eye: Vec3,
-    /// The joint the head turns about, at the top of the neck.
-    pub head_pivot: Vec3,
+    /// The joint at the base of the neck, which a nod of the head turns
+    /// about.
+    pub neck_pivot: Vec3,
     /// Shoulder joint to shoulder joint.
     pub shoulder_width: f32,
     /// Height of the hip joints.
@@ -99,7 +100,7 @@ impl BodyMeasurements {
         Some(Self {
             height: rest.get(Bone::Socket(Socket::Crown))?.y,
             eye: rest.between(Bone::Eye)?,
-            head_pivot: rest.get(Bone::Head)?,
+            neck_pivot: rest.get(Bone::Neck(1))?,
             shoulder_width: rest
                 .get(Bone::UpperArm(Side::Left))?
                 .distance(rest.get(Bone::UpperArm(Side::Right))?),
@@ -127,13 +128,13 @@ impl std::fmt::Display for BodyMeasurements {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "height {:.3} m, eyes {:.3} m up and {:.3} m forward, head pivot {:.3} m, \
+            "height {:.3} m, eyes {:.3} m up and {:.3} m forward, neck pivot {:.3} m, \
              shoulders {:.3} m, hips {:.3} m, knees {:.3} m; capsule {:.3} x {:.3} m \
              (radius, height), step {:.3} m",
             self.height,
             self.eye.y,
             self.eye.z,
-            self.head_pivot.y,
+            self.neck_pivot.y,
             self.shoulder_width,
             self.hip_height,
             self.knee_height,
@@ -151,7 +152,7 @@ impl BodyMeasurements {
     pub const TEST_MALE: Self = Self {
         height: 1.803,
         eye: Vec3::new(0.0, 1.688, 0.103),
-        head_pivot: Vec3::new(0.0, 1.622, 0.014),
+        neck_pivot: Vec3::new(0.0, 1.512, -0.009),
         shoulder_width: 0.378,
         hip_height: 0.927,
         knee_height: 0.495,
@@ -159,7 +160,7 @@ impl BodyMeasurements {
     pub const TEST_FEMALE: Self = Self {
         height: 1.640,
         eye: Vec3::new(0.0, 1.542, 0.075),
-        head_pivot: Vec3::new(0.0, 1.502, 0.009),
+        neck_pivot: Vec3::new(0.0, 1.392, -0.014),
         shoulder_width: 0.251,
         hip_height: 0.887,
         knee_height: 0.453,

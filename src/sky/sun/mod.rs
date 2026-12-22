@@ -52,6 +52,7 @@ fn spawn_sun(mut commands: Commands) {
             angular_size: 0.009_3,
             intensity: 0.0,
         },
+        crate::render::light_layers(),
         Transform::default(),
     ));
 }

@@ -9,9 +9,12 @@
 
 mod camera;
 mod grading;
+mod layers;
 pub mod scale;
 
 use bevy::prelude::*;
+
+pub use layers::{OWN_HEAD_LAYER, light_layers};
 
 /// Marks the camera that renders the game view. Render configuration (HDR,
 /// tonemapping, anti-aliasing, bloom, grading, vignette, grain) is attached

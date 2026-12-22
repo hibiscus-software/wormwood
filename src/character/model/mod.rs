@@ -179,7 +179,9 @@ fn load_parts(
                 CharacterPart { kind, reach, path },
                 TextureFolders(vec![textures, library.shared_textures.clone()]),
                 Transform::default(),
-                Visibility::default(),
+                // Not drawn until the character is whole: a part alone
+                // stands in the rest pose of its own skeleton.
+                Visibility::Hidden,
                 ChildOf(root),
             ));
         }
@@ -246,6 +248,7 @@ fn assemble(
         };
 
         for &(part_entity, part, _) in &found {
+            commands.entity(part_entity).insert(Visibility::Inherited);
             let descendants: Vec<Entity> = children.iter_descendants(part_entity).collect();
             let mut own_joints = HashSet::new();
             for &entity in &descendants {
