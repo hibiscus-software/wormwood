@@ -14,9 +14,8 @@ Loads the finished .glb (not the Unreal exports) and the PNG sources of the
 textures its materials name, so the pictures show what the engine will be
 given. Each view is rendered twice at 2048 px with
 Cycles: `plain`, the glTF materials exactly as imported, and `sss`, the same
-with subsurface scattering switched on for the skin. Light is a soft
-overcast dome with a low sun from the side. The dome is built from nodes:
-the project has no overcast HDRI.
+with subsurface scattering switched on for the skin. Light is a CC0
+overcast sky HDRI from Poly Haven and a low sun from the side.
 """
 
 import json
@@ -30,6 +29,10 @@ from mathutils import Vector
 
 SIZE = 2048
 SAMPLES = 192
+# Poly Haven "Overcast Soil (Pure Sky)", CC0, fetched by tools/fetch_textures
+# (assets/textures/manifest.ron); credited in assets/textures/CREDITS.md.
+HDRI = ("assets", "source", "hdri", "overcast_soil_puresky", "overcast_soil_puresky_8k.exr")
+HDRI_STRENGTH = 1.0
 
 
 def log(message):
@@ -65,30 +68,22 @@ def setup_render():
     return "CPU"
 
 
-def setup_light():
-    """An overcast sky (brighter overhead, grey at the horizon) and a low sun."""
+def setup_light(root):
+    """The overcast sky HDRI and a low sun from the side."""
+    path = os.path.join(root, *HDRI)
+    if not os.path.exists(path):
+        raise RuntimeError(f"{path} is missing: run `cargo run -p fetch_textures --release`")
     world = bpy.data.worlds.new("overcast")
     bpy.context.scene.world = world
     world.use_nodes = True
     nodes, links = world.node_tree.nodes, world.node_tree.links
     nodes.clear()
-    coordinates = nodes.new("ShaderNodeTexCoord")
-    split = nodes.new("ShaderNodeSeparateXYZ")
-    ramp = nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position = 0.35
-    ramp.color_ramp.elements[0].color = (0.16, 0.17, 0.18, 1.0)
-    ramp.color_ramp.elements[1].position = 1.0
-    ramp.color_ramp.elements[1].color = (0.78, 0.82, 0.88, 1.0)
-    remap = nodes.new("ShaderNodeMapRange")
-    remap.inputs["From Min"].default_value = -1.0
-    remap.inputs["From Max"].default_value = 1.0
+    sky = nodes.new("ShaderNodeTexEnvironment")
+    sky.image = bpy.data.images.load(path)
     background = nodes.new("ShaderNodeBackground")
-    background.inputs["Strength"].default_value = 1.1
+    background.inputs["Strength"].default_value = HDRI_STRENGTH
     output = nodes.new("ShaderNodeOutputWorld")
-    links.new(coordinates.outputs["Generated"], split.inputs["Vector"])
-    links.new(split.outputs["Z"], remap.inputs["Value"])
-    links.new(remap.outputs["Result"], ramp.inputs["Fac"])
-    links.new(ramp.outputs["Color"], background.inputs["Color"])
+    links.new(sky.outputs["Color"], background.inputs["Color"])
     links.new(background.outputs["Background"], output.inputs["Surface"])
 
     sun = bpy.data.lights.new("low sun", "SUN")
@@ -250,7 +245,7 @@ def main():
             obj.hide_render = True
     device = setup_render()
     log(f"rendering on {device}")
-    setup_light()
+    setup_light(root)
     add_floor()
 
     armature = next(o for o in bpy.data.objects if o.type == "ARMATURE")

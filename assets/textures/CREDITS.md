@@ -23,6 +23,7 @@ the tools (see `docs/decisions/0006-textures-local.md`).
 | Tree Bark 03 (`tree_bark_03`), Poly Haven; 1.0 m scan. Old aspen base | https://polyhaven.com/a/tree_bark_03 | CC0 | 8k PNG: Diffuse, nor_gl, Rough, AO, Displacement (largest offered) |
 | Bark Willow 02 (`bark_willow_02`), Poly Haven; 2.15 m scan. Willow trunk | https://polyhaven.com/a/bark_willow_02 | CC0 | 8k PNG: Diffuse, nor_gl, Rough, AO, Displacement (largest offered) |
 | Pine Tree 01 (`pine_tree_01`), Poly Haven. Twig texture atlas only (no geometry): Scots pine needles | https://polyhaven.com/a/pine_tree_01 | CC0 | 8k PNG: twig_diff, twig_nor_gl, twig_rough, twig_ao, twig_alpha, twig_mask (largest offered) |
+| Overcast Soil (Pure Sky) (`overcast_soil_puresky`), Poly Haven, original by Sergej Majboroda, sky edit by Jarod Guest. Light for the character review renders (`tools/metahuman/blender/review.py`); not shipped with the game | https://polyhaven.com/a/overcast_soil_puresky | CC0 | 8k (8192 × 4096) EXR (16k is offered; 8k is enough to light by) |
 | Bark 012 (`Bark012`), ambientCG. Pedunculate oak trunk | https://ambientcg.com/a/Bark012 | CC0 | 8K-PNG (largest offered) |
 | Bark 005 (`Bark005`), ambientCG. Aspen upper trunk | https://ambientcg.com/a/Bark005 | CC0 | 8K-PNG (largest offered) |
 | Leaf Set 016 (`LeafSet016`), ambientCG. Oak leaves, green | https://ambientcg.com/a/LeafSet016 | CC0 | 8K-PNG (largest offered) |

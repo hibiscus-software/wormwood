@@ -69,7 +69,8 @@ struct Entry {
     #[serde(default)]
     url: Option<String>,
     /// Poly Haven map keys to take instead of the default PBR set, e.g. for
-    /// a model's texture atlas (`"Alpha"`, `"dry_diff"`).
+    /// a model's texture atlas (`"Alpha"`, `"dry_diff"`), or `"hdri"` for
+    /// an HDRI.
     #[serde(default)]
     maps: Option<Vec<String>>,
 }
@@ -248,10 +249,12 @@ fn polyhaven_downloads(entry: &Entry) -> Result<(String, Vec<Download>), String>
                 .cloned()
                 .ok_or_else(|| format!("{}: {map} lists no resolutions", entry.id))?,
         };
+        // Maps are taken as PNG; an HDRI (map key `hdri`) has none and is
+        // taken as EXR.
         let file = resolutions
             .get(&resolution)
-            .and_then(|formats| formats.get("png"))
-            .ok_or_else(|| format!("{}: {map} has no {resolution} PNG", entry.id))?;
+            .and_then(|formats| formats.get("png").or_else(|| formats.get("exr")))
+            .ok_or_else(|| format!("{}: {map} has no {resolution} PNG or EXR", entry.id))?;
         let url = file["url"]
             .as_str()
             .ok_or_else(|| format!("{}: {map} has no url", entry.id))?

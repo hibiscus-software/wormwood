@@ -111,3 +111,17 @@ now a child of `spine_03`, on the surface of the upper back at the same
 point as `socket_back` (which stays on `spine_04`). The fitted pack scenes
 were made for the earlier MakeHuman body, so their offsets are not matched:
 **packs need refitting to this body** before they sit right.
+
+## Review lighting (step 5)
+
+Character review renders are lit by Poly Haven's "Overcast Soil (Pure
+Sky)" (CC0), 8K EXR, plus the low side sun. It is in
+`assets/textures/manifest.ron` (category `hdri`), fetched by
+`tools/fetch_textures`, which now takes a Poly Haven HDRI as EXR when the
+map key is `hdri`, and credited in `assets/textures/CREDITS.md`. It is a
+tool input, not shipped, and stays local like the other sources. 16K is
+offered; 8K was taken because it only lights the scene.
+
+The first render under it showed the skin as metal: with the texture links
+gone from the `.glb`, the metallic factor fell back to glTF's default of 1.
+The converter now writes 0 for every material.

@@ -79,6 +79,16 @@
             category: "vegetation",
             maps: Some(["twig_diff", "twig_nor_gl", "twig_rough", "twig_ao", "twig_alpha", "twig_mask"]),
         ),
+        // Light for the character review renders
+        // (`tools/metahuman/blender/review.py`): a pure overcast sky. Not
+        // shipped with the game. 8K is enough to light by; 16K is offered.
+        (
+            source: PolyHaven,
+            id: "overcast_soil_puresky",
+            category: "hdri",
+            resolution: Some("8k"),
+            maps: Some(["hdri"]),
+        ),
         // NASA SVS CGI Moon Kit (SVS 4720), LROC WAC colour mosaic.
         // 27360 x 13680, 16-bit sRGB RGB TIFF (LZW), 2.6 GB. Largest offered.
         (

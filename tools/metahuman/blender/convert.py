@@ -960,6 +960,11 @@ def export_glb(objects, path, texture_stems):
         if "normalTexture" in material:
             maps["normal"] = stem_of(material.pop("normalTexture"))
         material.pop("occlusionTexture", None)
+        # Nothing on a character is metal. Without this the factor defaults
+        # to 1 once the texture link is gone, and a tool that does not bind
+        # the `orm` map (whose blue channel is 0) would shade the skin as
+        # metal.
+        material.setdefault("pbrMetallicRoughness", pbr)["metallicFactor"] = 0.0
         scatter = maps.get("base_color", "").replace("_BaseColor", "_Scatter")
         if material["name"] in contract.SKIN_MATERIALS and scatter in texture_stems:
             maps["scatter"] = scatter
