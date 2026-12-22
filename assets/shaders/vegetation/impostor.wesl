@@ -191,9 +191,14 @@ fn card_opacity(uv: vec2<f32>, views: vec3<f32>) -> f32 {
     return mix(first, second, crossing(views.z)) * (1.0 + COVERAGE_PER_MIP * mip);
 }
 
-// Whether the leaves drawn at `uv` have come down: the card loses the
-// share of its leaf pixels the plant has lost of its leaves, in clumps of
-// a few texels, the same ones from every side.
+fn lot(cell: vec2<f32>) -> f32 {
+    return fract(sin(dot(cell, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+}
+
+// Whether the leaves drawn at `uv` have come down. The card loses about
+// the share of its leaf pixels the plant has lost of its leaves, in gaps
+// the size of a branch (single lost pixels show as a speckle of sky), the
+// same ones from every side.
 fn shed(uv: vec2<f32>, views: vec3<f32>) -> bool {
     let density = impostor.bark_colour.w;
     if density >= 1.0 {
@@ -204,9 +209,19 @@ fn shed(uv: vec2<f32>, views: vec3<f32>) -> bool {
         textureSample(pack_map, impostor_sampler, view_uv(uv, views.y)).g,
         crossing(views.z),
     );
-    let clump = floor(uv * vec2<f32>(96.0, 192.0));
-    let lot = fract(sin(dot(clump, vec2<f32>(12.9898, 78.233))) * 43758.5453);
-    return leaf > 0.5 && lot > density;
+    // Smooth noise, about a dozen cells across the crown.
+    let at = uv * vec2<f32>(14.0, 28.0);
+    let cell = floor(at);
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), at - cell);
+    let noise = mix(
+        mix(lot(cell), lot(cell + vec2<f32>(1.0, 0.0)), f.x),
+        mix(lot(cell + vec2<f32>(0.0, 1.0)), lot(cell + vec2<f32>(1.0, 1.0)), f.x),
+        f.y,
+    );
+    // The noise gathers round 0.5: the threshold that leaves `density` of
+    // it below.
+    let threshold = 0.5 + 0.66 * (density - 0.5);
+    return leaf > 0.5 && (density <= 0.0 || noise > threshold);
 }
 
 @fragment

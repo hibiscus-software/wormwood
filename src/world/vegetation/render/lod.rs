@@ -20,7 +20,7 @@ use bevy::{
     },
     ecs::system::SystemParam,
     gltf::GltfAssetLabel,
-    light::TransmittedShadowReceiver,
+    light::{NotShadowCaster, TransmittedShadowReceiver},
     platform::collections::HashMap,
     prelude::*,
 };
@@ -263,7 +263,7 @@ impl PlantSpawner<'_> {
                     // The card turns about the trunk: its bounds are the
                     // space it can sweep.
                     let reach = extent.half_width;
-                    plant.spawn((
+                    let mut far = plant.spawn((
                         Mesh3d(card),
                         MeshMaterial3d(material),
                         Aabb::from_min_max(
@@ -274,6 +274,9 @@ impl PlantSpawner<'_> {
                         TransmittedShadowReceiver,
                         range(mesh_end, IMPOSTOR_END, false, true),
                     ));
+                    if !budget.tree_far_shadows {
+                        far.insert(NotShadowCaster);
+                    }
                 }
             })
             .id();

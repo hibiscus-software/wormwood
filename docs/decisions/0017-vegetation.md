@@ -505,6 +505,61 @@ the rest full. The turned birch still comes from its yellow leaf scan,
 not from a tint; a full spring-to-winter range would need a tint curve
 per set and is left to the system that drives the season.
 
+## Budgets (measured 2026-12-21)
+
+Machine: RTX 5070 (12 GB). Capture runs at 2560 x 1440, vsync off, 1,200
+frames of warm-up, then 600 measured. The long warm-up matters: the tree
+models and textures take some 15 s to load, and runs measured before
+that (all the earlier numbers in this file's history) read 60 to 80 FPS
+for scenes that settle near 30.
+
+What was slow: in the wood the GPU was at 99 %. Of 32 ms a frame at
+High, 14 ms were the sun's shadows of plants: about 9 ms the impostor
+cards (2,500 large cut-out quads in every cascade) and about 10 ms the
+meshes (the two overlap). The rain cover camera and the per-frame wind
+buffer, the first suspects, cost under 1 ms. The near mesh of a grown
+tree is 150,000 to 330,000 triangles, the reduced one about 20,000.
+
+What changed:
+
+| Tier   | Full mesh to | Reduced mesh to | Impostors cast shadows |
+| ------ | ------------ | --------------- | ---------------------- |
+| Low    | 7 m          | 30 m            | no                     |
+| Medium | 9 m          | 40 m            | no                     |
+| High   | 12 m         | 50 m            | no                     |
+| Ultra  | 20 m         | 90 m            | yes                    |
+
+(before: 12/50, 18/80, 25/110, 35/150 m, shadows from every impostor).
+Distances are for a plant at its grown size and scale with it. Without
+impostor shadows a tree's ground shadow fades out where its card takes
+over; the darker ground under crowns (`GroundMap::shade`) stays.
+
+Results, frame time and FPS:
+
+| View (2560 x 1440)             | Before        | After         |
+| ------------------------------ | ------------- | ------------- |
+| High, inside the wood          | 32 ms, 30 FPS | 22.6 ms, 44   |
+| High, wood, rain 6 mm/h, 8 m/s | 33 ms, 30 FPS | 21.8 ms, 46   |
+| High, open field from spawn    | not settled   | 21.8 ms, 46   |
+| Medium, inside the wood        | not settled   | 11.8 ms, 85   |
+| Ultra, inside the wood         | not settled   | 43.9 ms, 23   |
+| High, same spot, no plants     | -             | 18.9 ms, 53   |
+
+The handoff's target, High at 60 FPS at 1440p, is not met, and cannot be
+met from the vegetation alone: with no plant in the world the High scene
+takes 17 to 19 ms on this machine (terrain, grass, sky, fog, clouds).
+The plants now add about 2 to 4 ms to it; they added 13 or more. Medium
+has headroom. Run-to-run spread is a few ms, and single runs had spikes
+(p99 up to 90 ms) that did not repeat.
+
+Left for later: a shadow-only stand-in (the reduced mesh casting for the
+full one; Bevy 0.20 has no shadow-only component), a third mesh level
+between 20,000 and 200,000 triangles, cheaper impostor shadows than
+none, and vegetation's own quality tier (it follows the grass tier).
+
+Screenshots: `docs/screenshots/08/` (High, 1920 x 1080): three distances,
+three wind speeds, dry and wet.
+
 ## Cody's answers (2026-12-21)
 
 "If there's any CC0 scans or anything else we can use and recolor or
