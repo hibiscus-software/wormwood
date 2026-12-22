@@ -10,7 +10,9 @@
 //! The pose is a mix of four groups that fade into each other: upright
 //! (standing and crouched strides mixed by stance), prone, the clip of a
 //! change between the two, and the air. Within upright, a turn on the
-//! spot and a landing are laid over the rest.
+//! spot takes over from standing still, and a landing's knee bend is
+//! added on top of everything (an additive clip, so the strides under it
+//! carry on).
 
 use bevy::prelude::*;
 
@@ -29,12 +31,14 @@ const VELOCITY_FADE_S: f32 = 0.08;
 const JUMP_SKIP_S: f32 = 0.2;
 /// How long the jump clip takes to give way to the air loop, seconds.
 const JUMP_FADE_S: f32 = 0.25;
-/// The landing clips open in the air; the feet are down from here.
-const LAND_SKIP_S: f32 = 0.1;
-/// How fast a landing clip is played.
-const LAND_RATE: f32 = 1.25;
-const LAND_FADE_IN_S: f32 = 0.06;
-const LAND_FADE_OUT_S: f32 = 0.4;
+/// How fast the landing's knee bend is played: a light landing is over
+/// sooner than a heavy one.
+const LAND_RATE_LIGHT: f32 = 1.9;
+const LAND_RATE_HEAVY: f32 = 1.15;
+/// The bend comes in over this long (the clip starts with the feet just
+/// down and the knees already giving), seconds.
+const LAND_FADE_IN_S: f32 = 0.07;
+const LAND_FADE_OUT_S: f32 = 0.35;
 
 /// What a character is doing, for its animation. Whoever moves the
 /// character writes this; the animation reads nothing else.
@@ -84,7 +88,8 @@ pub struct Turning {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Landing {
     pub heavy: bool,
-    /// How much of the landing clip shows, 0 to 1.
+    /// How much of a heavy landing's knee bend is laid over the pose, 0
+    /// to 1.
     pub strength: f32,
 }
 
@@ -236,27 +241,27 @@ pub(super) fn drive(
         let cadence = standing.cadence + (crouched.cadence - standing.cadence) * stance;
         state.stride = (state.stride + cadence * dt).fract();
 
-        // A landing lies over the whole upright pose; a turn on the spot
-        // over the standing part of it.
+        // A landing's knee bend is laid over whatever the upright pose is,
+        // as much of it as the fall was hard; a turn on the spot takes
+        // over the standing part of the pose.
         if let Some(landing) = drive.landing.take() {
             state.landing = Some((landing, 0.0));
         }
-        let mut upright = state.groups[UPRIGHT];
+        let upright = state.groups[UPRIGHT];
         if let Some((landing, at)) = state.landing {
-            let clip = if landing.heavy {
-                set.land_heavy
+            let rate = if landing.heavy {
+                LAND_RATE_HEAVY
             } else {
-                set.land
+                LAND_RATE_LIGHT
             };
-            let length = (set.info(clip).duration - LAND_SKIP_S) / LAND_RATE;
+            let length = set.info(set.land_bend).duration / rate;
             if at >= length {
                 state.landing = None;
             } else {
                 let shown = landing.strength.clamp(0.0, 1.0)
                     * ease(at / LAND_FADE_IN_S)
                     * ease((length - at) / LAND_FADE_OUT_S);
-                pose.add(clip, upright * shown, LAND_SKIP_S + at * LAND_RATE);
-                upright *= 1.0 - shown;
+                pose.add(set.land_bend, upright * shown, at * rate);
                 state.landing = Some((landing, at + dt));
             }
         }

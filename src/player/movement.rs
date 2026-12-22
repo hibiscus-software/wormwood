@@ -98,6 +98,13 @@ pub struct Air {
     pub heavy_slow: f32,
     /// Seconds for it to come back.
     pub recovery: f32,
+    /// The least of a heavy landing's knee bend that a landing shows.
+    pub lightest_bend: f32,
+    /// Metres the view dips on a heavy landing, and the seconds it takes
+    /// to go down and to come back.
+    pub camera_dip: f32,
+    pub camera_dip_down: f32,
+    pub camera_dip_back: f32,
 }
 
 /// How the body crouches and lies down. Heights and lengths are shares of

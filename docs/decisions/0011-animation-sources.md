@@ -236,8 +236,11 @@ Stage 12's IK takes up what is left.
 - `Jump_Start` opens on a crouch before the feet leave the ground.
 
 **Made in the tool** (no source has them): `crouch_to_prone`,
-`prone_to_crouch` (the first played backwards) and `land_heavy`. See
-`assets/animations/CREDITS.md`.
+`prone_to_crouch` (the first played backwards) and `land_bend`: a heavy
+landing made from `Jump_Land`, stored as an additive clip (the turn of
+each joint from the standing pose it ends in) and laid over the pose
+through Bevy's additive blend node, as much of it as the fall was hard.
+See `assets/animations/CREDITS.md`.
 
 **Still to judge:** the motion on the real bodies in the engine. Stick
 figures of every clip on both bodies look right (poses, contact, arm

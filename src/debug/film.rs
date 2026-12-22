@@ -22,6 +22,8 @@
 //! - `move <right> <forward>`: hold the movement keys (-1 to 1 each)
 //! - `sprint <0|1>`: hold or let go of sprint
 //! - `jump`, `crouch` (a tap), `prone`, `walk`: press that key
+//! - `leap <metres>`: a jump that high, for a fall the level ground does
+//!   not offer
 //! - `scroll <notches>`: turn the wheel with the crouch key held
 //! - `look <azimuth> <pitch> [seconds]`: turn the view there (degrees,
 //!   azimuth clockwise from north), over that long
@@ -45,7 +47,7 @@ use bevy::{
 use super::overlay::DebugOverlay;
 use crate::{
     input::Actions,
-    player::{CameraMode, Player, PlayerCamera, PlayerLook, Puppet},
+    player::{CameraMode, Movement, Player, PlayerCamera, PlayerLook, Puppet},
 };
 
 const FILM_ENV_VAR: &str = "WORMWOOD_FILM";
@@ -58,7 +60,7 @@ const OVERLAY_ENV_VAR: &str = "WORMWOOD_FILM_OVERLAY";
 const LOOK_AT_HEIGHT: f32 = 0.9;
 /// Real seconds between the player appearing and the film starting: the
 /// body's textures are still arriving when it first shows.
-const SETTLE_S: f32 = 5.0;
+const SETTLE_S: f32 = 12.0;
 /// Frames to wait for the last pictures to be written before giving up.
 const SAVE_TIMEOUT_FRAMES: usize = 600;
 
@@ -67,6 +69,7 @@ enum Command {
     Move(Vec2),
     Sprint(bool),
     Jump,
+    Leap(f32),
     Crouch,
     Prone,
     Walk,
@@ -93,6 +96,9 @@ pub(super) struct Film {
     next: usize,
     /// Seconds into the film; `None` until it starts.
     at: Option<f32>,
+    /// The height of a jump as the game has it, while a leap has changed
+    /// it.
+    jump_height: Option<f32>,
     /// The yaw the camera's offset is measured from.
     start_yaw: f32,
     held: Vec2,
@@ -126,6 +132,7 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
             )),
             Some("sprint") => Command::Sprint(number(words.next(), line) != 0.0),
             Some("jump") => Command::Jump,
+            Some("leap") => Command::Leap(number(words.next(), line)),
             Some("crouch") => Command::Crouch,
             Some("prone") => Command::Prone,
             Some("walk") => Command::Walk,
@@ -186,6 +193,7 @@ pub(super) fn from_env() -> Option<Film> {
         overlay: std::env::var_os(OVERLAY_ENV_VAR).is_some(),
         next: 0,
         at: None,
+        jump_height: None,
         start_yaw: 0.0,
         held: Vec2::ZERO,
         sprint: false,
@@ -243,6 +251,7 @@ pub(super) fn act(
     time: Res<Time<Virtual>>,
     mut actions: ResMut<Actions>,
     mut look: ResMut<PlayerLook>,
+    mut movement: ResMut<Movement>,
 ) {
     let Some(mut film) = film else {
         return;
@@ -258,7 +267,17 @@ pub(super) fn act(
         match command {
             Command::Move(held) => film.held = held.clamp_length_max(1.0),
             Command::Sprint(held) => film.sprint = held,
-            Command::Jump => actions.jump_pressed_at = Some(time.elapsed_secs_f64()),
+            Command::Jump => {
+                if let Some(height) = film.jump_height.take() {
+                    movement.jump.height = height;
+                }
+                actions.jump_pressed_at = Some(time.elapsed_secs_f64());
+            }
+            Command::Leap(height) => {
+                film.jump_height.get_or_insert(movement.jump.height);
+                movement.jump.height = height;
+                actions.jump_pressed_at = Some(time.elapsed_secs_f64());
+            }
             Command::Crouch => actions.crouch_tap = true,
             Command::Prone => actions.prone = true,
             Command::Walk => actions.toggle_walk = true,

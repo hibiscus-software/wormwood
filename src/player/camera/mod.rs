@@ -17,7 +17,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 
-use super::{BodyShape, Facing, Movement, Player};
+use super::{BodyShape, Facing, Locomotion, Movement, Player};
 use crate::{
     character::{debug::DrawHead, skeleton::BodyMeasurements},
     core::Settings,
@@ -148,13 +148,20 @@ pub(super) fn place_eye(
     mode: Res<CameraMode>,
     look: Res<PlayerLook>,
     movement: Res<Movement>,
-    player: Single<Seen, ThePlayer>,
+    fixed: Res<Time<Fixed>>,
+    player: Single<(Seen, &Locomotion), ThePlayer>,
     mut camera: Single<&mut Transform, With<PlayerCamera>>,
 ) {
     if *mode == CameraMode::FirstPerson {
-        let (_, measurements, shape, facing) = *player;
+        let ((_, measurements, shape, facing), locomotion) = *player;
         let lowered = lowered(shape, &movement, measurements);
-        camera.translation = eye_offset(measurements, *look, *facing, lowered);
+        // A landing dips the view. Landings are timed on the fixed step;
+        // the frame is some way past the last one.
+        let now = fixed.elapsed_secs() + fixed.overstep().as_secs_f32();
+        let dip = locomotion
+            .landed
+            .map_or(0.0, |landed| landed.dip(&movement.air, now - landed.at));
+        camera.translation = eye_offset(measurements, *look, *facing, lowered) - Vec3::Y * dip;
     }
 }
 

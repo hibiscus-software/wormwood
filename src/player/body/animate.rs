@@ -25,8 +25,6 @@ const STILL: f32 = 1e-4;
 /// How long a turn left half done takes to finish, seconds for the whole
 /// clip.
 const TURN_FINISH_S: f32 = 0.7;
-/// The least a landing shows, at the speed where landings begin.
-const LIGHTEST_LANDING: f32 = 0.35;
 
 /// What is carried from frame to frame.
 #[derive(Default)]
@@ -90,11 +88,9 @@ pub(super) fn animate(
         .filter(|landed| landed.at > seen.landed_at)
     {
         seen.landed_at = landed.at;
-        let air = &movement.air;
-        let hard = (landed.speed - air.light_landing) / (air.heavy_landing - air.light_landing);
         drive.landing = Some(Landing {
             heavy: landed.heavy,
-            strength: LIGHTEST_LANDING + (1.0 - LIGHTEST_LANDING) * hard.clamp(0.0, 1.0),
+            strength: landed.strength(&movement.air),
         });
     }
 

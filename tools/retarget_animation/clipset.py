@@ -55,7 +55,15 @@ CLIPS["crouch_walk_br"] = ("ual1", "Crouch_Bwd_L_Loop", True, "mirror")
 FEET_AS_STATED = ("crawl_f", "crawl_b", "crawl_l", "crawl_r")
 
 # Clips made here from the ones above (see `derive` in retarget.py).
-DERIVED = ("crouch_to_prone", "prone_to_crouch", "land_heavy")
+DERIVED = ("crouch_to_prone", "prone_to_crouch", "land_heavy", "land_bend")
+
+# Clips that others are made from and that the game does not play: they are
+# left out of the clip file.
+WORKING = ("land", "land_heavy")
+
+# Where the heavy landing's feet are down, seconds into it: the knee bend
+# starts there.
+LAND_IMPACT_S = 0.16
 
 _SIDES = ("l", "r")
 

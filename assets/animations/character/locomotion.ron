@@ -224,24 +224,16 @@
             turn: 0.0000,
             footfalls: (left: [], right: []),
         ),
-        "land": (
+        "land_bend": (
             index: 25,
-            duration: 1.2667,
-            looping: false,
-            travel: (0.0000, 0.0000),
-            turn: 0.0000,
-            footfalls: (left: [], right: []),
-        ),
-        "land_heavy": (
-            index: 26,
-            duration: 2.0333,
+            duration: 1.8667,
             looping: false,
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
         ),
         "prone_idle": (
-            index: 27,
+            index: 26,
             duration: 2.3333,
             looping: true,
             travel: (0.0000, 0.0000),
@@ -249,7 +241,7 @@
             footfalls: (left: [], right: []),
         ),
         "prone_to_crouch": (
-            index: 28,
+            index: 27,
             duration: 1.7667,
             looping: false,
             travel: (0.0000, 0.0000),
@@ -257,7 +249,7 @@
             footfalls: (left: [], right: []),
         ),
         "prone_to_stand": (
-            index: 29,
+            index: 28,
             duration: 2.0000,
             looping: false,
             travel: (0.0000, 0.0000),
@@ -265,7 +257,7 @@
             footfalls: (left: [], right: []),
         ),
         "sprint": (
-            index: 30,
+            index: 29,
             duration: 0.6667,
             looping: true,
             travel: (0.0000, 6.0175),
@@ -273,7 +265,7 @@
             footfalls: (left: [0.0000], right: [0.5500]),
         ),
         "stand_to_prone": (
-            index: 31,
+            index: 30,
             duration: 2.1333,
             looping: false,
             travel: (0.0000, 0.0000),
@@ -281,7 +273,7 @@
             footfalls: (left: [], right: []),
         ),
         "turn_l": (
-            index: 32,
+            index: 31,
             duration: 2.0000,
             looping: false,
             travel: (0.0000, 0.0000),
@@ -289,7 +281,7 @@
             footfalls: (left: [], right: []),
         ),
         "turn_r": (
-            index: 33,
+            index: 32,
             duration: 2.0000,
             looping: false,
             travel: (0.0000, 0.0000),
@@ -297,7 +289,7 @@
             footfalls: (left: [], right: []),
         ),
         "walk_b": (
-            index: 34,
+            index: 33,
             duration: 1.3333,
             looping: true,
             travel: (0.0000, -1.5341),
@@ -305,7 +297,7 @@
             footfalls: (left: [0.0000], right: [0.5000]),
         ),
         "walk_bl": (
-            index: 35,
+            index: 34,
             duration: 1.3333,
             looping: true,
             travel: (1.0847, -1.0847),
@@ -313,7 +305,7 @@
             footfalls: (left: [0.0000], right: [0.5000]),
         ),
         "walk_br": (
-            index: 36,
+            index: 35,
             duration: 1.3333,
             looping: true,
             travel: (-1.0848, -1.0848),
@@ -321,7 +313,7 @@
             footfalls: (left: [0.0000], right: [0.5000]),
         ),
         "walk_f": (
-            index: 37,
+            index: 36,
             duration: 1.3333,
             looping: true,
             travel: (0.0000, 1.3237),
@@ -329,7 +321,7 @@
             footfalls: (left: [0.0000], right: [0.5250]),
         ),
         "walk_fl": (
-            index: 38,
+            index: 37,
             duration: 1.3333,
             looping: true,
             travel: (0.9360, 0.9360),
@@ -337,7 +329,7 @@
             footfalls: (left: [0.0000], right: [0.5250]),
         ),
         "walk_fr": (
-            index: 39,
+            index: 38,
             duration: 1.3333,
             looping: true,
             travel: (-0.9360, 0.9360),
@@ -345,7 +337,7 @@
             footfalls: (left: [0.0000], right: [0.5250]),
         ),
         "walk_l": (
-            index: 40,
+            index: 39,
             duration: 1.3333,
             looping: true,
             travel: (0.8110, 0.0000),
@@ -353,7 +345,7 @@
             footfalls: (left: [0.0000], right: [0.5000]),
         ),
         "walk_r": (
-            index: 41,
+            index: 40,
             duration: 1.3333,
             looping: true,
             travel: (-0.8109, 0.0000),

@@ -20,7 +20,8 @@ use bevy::prelude::*;
 use super::{
     CameraMode, Movement, Player, PlayerLook, Puppet,
     controller::CharacterState,
-    stance::{Posture, STANDING, Stance},
+    movement::Air,
+    stance::{Posture, STANDING, Stance, ease},
 };
 use crate::input::Actions;
 
@@ -50,6 +51,29 @@ pub struct Landed {
     pub heavy: bool,
     /// Fixed-time seconds when the feet came down.
     pub at: f32,
+}
+
+impl Landed {
+    /// How hard the landing was: the share of a heavy landing's knee bend
+    /// that it shows.
+    pub fn strength(&self, air: &Air) -> f32 {
+        let hard = (self.speed - air.light_landing) / (air.heavy_landing - air.light_landing);
+        air.lightest_bend + (1.0 - air.lightest_bend) * hard.clamp(0.0, 1.0)
+    }
+
+    /// How far the view is dipped `since` seconds after the landing,
+    /// metres: quickly down, slowly back.
+    pub fn dip(&self, air: &Air, since: f32) -> f32 {
+        if since < 0.0 || air.camera_dip_down <= 0.0 || air.camera_dip_back <= 0.0 {
+            return 0.0;
+        }
+        let shape = if since < air.camera_dip_down {
+            ease(since / air.camera_dip_down)
+        } else {
+            1.0 - ease((since - air.camera_dip_down) / air.camera_dip_back)
+        };
+        air.camera_dip * self.strength(air) * shape
+    }
 }
 
 /// Takes what the player asks for.

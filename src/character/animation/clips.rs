@@ -89,8 +89,9 @@ pub struct ClipSet {
     pub prone_to_crouch: ClipId,
     pub jump_start: ClipId,
     pub air: ClipId,
-    pub land: ClipId,
-    pub land_heavy: ClipId,
+    /// The knee bend of a heavy landing, an additive clip: laid over the
+    /// pose at a weight, not blended into it.
+    pub land_bend: ClipId,
 }
 
 impl ClipSet {
@@ -143,8 +144,7 @@ impl ClipSet {
             prone_to_crouch: find("prone_to_crouch")?,
             jump_start: find("jump_start")?,
             air: find("air")?,
-            land: find("land")?,
-            land_heavy: find("land_heavy")?,
+            land_bend: find("land_bend")?,
             clips,
         })
     }
@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn data_file_has_the_set() {
         let set = ClipSet::from_repository();
-        assert_eq!(set.clips.len(), 42);
+        assert_eq!(set.clips.len(), 41);
         for (_, info) in &set.clips {
             assert!(info.duration > 0.0);
         }

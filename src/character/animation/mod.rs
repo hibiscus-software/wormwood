@@ -66,7 +66,8 @@ pub enum AnimationStages {
     AfterPose,
 }
 
-/// The graph every character plays: one node a clip, under one root.
+/// The graph every character plays: a node for each clip. The pose clips
+/// are blended; the additive ones are laid over the blend.
 #[derive(Resource, Clone, Debug)]
 pub struct LocomotionGraph {
     pub graph: Handle<AnimationGraph>,
@@ -172,8 +173,12 @@ fn build_graph(
     let Some(gltf) = files.get(&file.0) else {
         return;
     };
+    // Every pose clip is blended under one node; the additive clip is
+    // laid over the result.
     let mut graph = AnimationGraph::new();
-    let root = graph.root;
+    let layers = graph.add_additive_blend(1.0, graph.root);
+    let poses = graph.add_blend(1.0, layers);
+    let additive = set.name(set.land_bend);
     let nodes = set
         .clips
         .iter()
@@ -182,7 +187,8 @@ fn build_graph(
                 .named_animations
                 .get(name.as_str())
                 .unwrap_or_else(|| panic!("animation: {} has no clip {name}", set.file));
-            graph.add_clip(clip.clone(), 1.0, root)
+            let parent = if name == additive { layers } else { poses };
+            graph.add_clip(clip.clone(), 1.0, parent)
         })
         .collect();
     for bone in Bone::all().into_iter().filter(|bone| !bone.is_socket()) {

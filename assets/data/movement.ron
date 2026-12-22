@@ -74,6 +74,15 @@
         // long it takes to come back.
         heavy_slow: 0.3,
         recovery: 0.9,
+        // The least of a heavy landing's knee bend that a landing shows
+        // (at light_landing; all of it from heavy_landing).
+        lightest_bend: 0.35,
+        // How far the view dips on a heavy landing, metres (less on a
+        // lighter one; 0 for none), how long it takes to go down and how
+        // long to come back.
+        camera_dip: 0.07,
+        camera_dip_down: 0.09,
+        camera_dip_back: 0.45,
     ),
 
     // Stance: 0 is standing, 1 is the full crouch; prone is apart from both.

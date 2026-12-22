@@ -368,6 +368,12 @@ def derive(clips, retargeter):
       through the ground; going down in reverse does not.
     - `land_heavy`: `land` slowed to 1.6 times its length, sunk towards
       the crouched pose around its lowest frame.
+    - `land_bend`: the knee bend of `land_heavy` on its own, as an additive
+      clip: each joint's turn from the standing pose the landing ends in
+      (in its parent's space, to be applied before the pose it is laid
+      over), and how far the pelvis is from where it ends. It starts where
+      the feet come down. Laid over any pose at a weight, it bends the
+      body that share of a heavy landing.
     """
     crouch_local, crouch_root = clips["crouch_idle"]
     pose_local, pose_root = crouch_local[0], crouch_root[0]
@@ -404,6 +410,13 @@ def derive(clips, retargeter):
     # pose had there: lift the body off it.
     for local, root in made.values():
         root[:, 1] += np.maximum(-retargeter.clearance_of(local, root), 0.0)
+
+    local, root = made["land_heavy"]
+    start = int(round(clipset.LAND_IMPACT_S * RATE))
+    bend = g.multiply(local[start:], g.conjugate(local[-1])[None])
+    for joint in range(bend.shape[1]):
+        bend[:, joint] = g.continuous(bend[:, joint])
+    made["land_bend"] = (bend, root[start:] - root[-1])
     return made
 
 
@@ -600,7 +613,7 @@ def main():
     for body_name, error in worst.items():
         log(f"{body_name}: ground contact within {error * 100:.1f} cm of the reference on every clip")
 
-    order = sorted(clips)
+    order = sorted(name for name in clips if name not in clipset.WORKING)
     out_dir = os.path.join(root_dir, OUT_DIR)
     os.makedirs(out_dir, exist_ok=True)
     g.write_clips(
