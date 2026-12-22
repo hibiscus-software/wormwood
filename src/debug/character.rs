@@ -9,6 +9,9 @@
 //! follow after `;` (`a,<x>,<z>;b,<x>,<z>`); `<id>:far` loads a character
 //! the way a distant one is loaded, without its first level of detail.
 //!
+//! `WORMWOOD_CHARACTER_MORPH=<name>:<weight>[,...]` sets morph targets on
+//! every character (`jaw_open:0.7,blink_l:1`).
+//!
 //! Every character, these and the player's, gets a summary in the log once
 //! it and its textures have loaded: triangles by level of detail, joints,
 //! morph targets and their memory, texture memory. Anything the loader
@@ -31,12 +34,14 @@ use crate::{
     character::{
         materials::BoundTextures,
         model::{Assembled, Character, CharacterPart, Detail, MeshNode},
+        morphs::CharacterMorphs,
         skeleton::BodyMeasurements,
     },
     world::terrain::Heightmap,
 };
 
 const ENV_VAR: &str = "WORMWOOD_CHARACTER";
+const MORPH_ENV_VAR: &str = "WORMWOOD_CHARACTER_MORPH";
 
 #[derive(Clone, Debug)]
 struct CharacterAt {
@@ -61,6 +66,7 @@ pub(super) fn build(app: &mut App) {
             Update,
             (
                 report,
+                force_morphs,
                 rejected::<Gltf>,
                 rejected::<Image>,
                 rejected::<Mesh>,
@@ -134,12 +140,21 @@ const MIB: f64 = 1_048_576.0;
 /// A character that is whole and has no summary yet.
 type Unreported = (With<Assembled>, Without<Reported>);
 
+/// What the summary of a character reads from it.
+type Summary<'a> = (
+    Entity,
+    &'a Character,
+    &'a Children,
+    Option<&'a BodyMeasurements>,
+    Option<&'a CharacterMorphs>,
+);
+
 /// Logs what was loaded, once a character and its textures are in.
 #[allow(clippy::too_many_arguments)]
 fn report(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    characters: Query<(Entity, &Character, &Children, Option<&BodyMeasurements>), Unreported>,
+    characters: Query<Summary, Unreported>,
     parts: Query<&BoundTextures, With<CharacterPart>>,
     children: Query<&Children>,
     nodes: Query<&MeshNode>,
@@ -147,7 +162,7 @@ fn report(
     meshes: Res<Assets<Mesh>>,
     images: Res<Assets<Image>>,
 ) {
-    for (root, character, part_entities, measurements) in &characters {
+    for (root, character, part_entities, measurements, morphs) in &characters {
         let bound: Vec<&BoundTextures> = part_entities
             .iter()
             .filter_map(|part| parts.get(part).ok())
@@ -251,11 +266,39 @@ fn report(
             morph_bytes.values().sum::<u64>() as f64 / MIB,
             by_level.join(", ")
         );
+        match morphs {
+            Some(morphs) => {
+                let names: Vec<&str> = morphs.names().collect();
+                info!("  morphs by name: {}", names.join(", "));
+            }
+            None => warn!("  no named morphs"),
+        }
         match measurements {
             Some(measurements) => info!("  measured: {measurements}"),
             None => warn!("  not measured: the skeleton lacks a joint"),
         }
         commands.entity(root).insert(Reported);
+    }
+}
+
+/// Sets the morph targets `WORMWOOD_CHARACTER_MORPH` names on every
+/// character as it becomes ready.
+fn force_morphs(mut characters: Query<&mut CharacterMorphs, Added<CharacterMorphs>>) {
+    let Ok(spec) = std::env::var(MORPH_ENV_VAR) else {
+        return;
+    };
+    for mut morphs in &mut characters {
+        for entry in spec.split(',') {
+            let (name, weight) = entry
+                .split_once(':')
+                .and_then(|(name, weight)| Some((name.trim(), weight.trim().parse::<f32>().ok()?)))
+                .unwrap_or_else(|| {
+                    panic!("{MORPH_ENV_VAR} must be <name>:<weight>, got {entry:?}")
+                });
+            if !morphs.set(name, weight) {
+                warn!("character: no morph target {name:?}");
+            }
+        }
     }
 }
 
