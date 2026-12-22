@@ -4,8 +4,8 @@ Handoff 09c. Written before the code; each section is corrected as its step
 is built. The number follows the handoff, not the sequence of this folder
 (`0009` is the clouds note).
 
-Status: **steps 1 and 2 done** (plan; the character builds from the preset
-with one command). Steps 3 to 6 not started.
+Status: **steps 1 to 3 done** (plan; the character builds from the preset
+and exports with one command). Steps 4 to 6 not started.
 
 ## Why
 
@@ -193,6 +193,73 @@ handoff's "keep them gitignored until Cody answers". Consequences:
 - **Sign-in order.** The engine's own message says to auto-rig before
   downloading textures, because the first rigging request is what starts
   the sign-in. The script rigs first.
+
+## What leaves Unreal (step 3)
+
+`python tools/metahuman/run.py export` wrote 205 files, 2.0 GB, to
+`assets/source/metahuman/pilot_male/` in about two minutes, first run, no
+clicks. `export_report.json` lists every file with its size and every asset
+that has no file form (materials, material functions, Control Rigs, anim
+blueprints: 144 of them). All figures below were read back by importing the
+FBX files into Blender 4.4.3 headless.
+
+- **Hair: cards and meshes leave, strands do not.** The engine has no groom
+  exporter (the HairStrands plugin only imports Alembic), and the export
+  task for a `GroomAsset` to `.abc` wrote nothing. What does leave, as FBX:
+
+  | groom | cards LOD0 to LOD4 (triangles at LOD0, LOD2, LOD4) | meshes LOD5 to LOD7 | textures |
+  | --- | --- | --- | --- |
+  | hair | 31,488 / 11,342 / 3,694 | "helmet", 940 at LOD5 | 5 |
+  | beard | 9,962 at LOD0 | helmet | 5 |
+  | moustache | 9,573 at LOD0 | helmet | 5 |
+  | brows | 2,570 at LOD0 | none | 2 |
+  | lashes | none: they are part of the face mesh, with `Eyelashes_Color.png` | | |
+  | peachfuzz | nothing built, nothing exported | | |
+
+  Card textures are not colour maps. Hair has a 4096 px `CardsAtlas_Attribute`
+  (coverage, depth and strand attributes in channels), a 512 px
+  `CardsAtlas_Tangent`, and three maps for the helmet meshes
+  (`ColorXYDepthGroupID`, `RootUVSeedCoverage`, `TangentStrandU`). Hair
+  colour is computed by Epic's hair material from melanin and redness, so
+  step 4 has to unpack the atlas into coverage (alpha) and build base colour
+  from the preset. That also means **hair colour stays a material
+  parameter**. The card meshes are static, unskinned and already in head
+  space; step 4 binds hair to `head` and takes beard and moustache weights
+  from the face under them.
+- **Body** (`SKM_pilot_male_BodyMesh.fbx`): 341 joints, 4 LODs of 60,816 /
+  15,196 / 6,632 / 1,952 triangles, up to 8 influences per vertex (4 at
+  LOD3), one material, no morph targets. It ends at the neck.
+- **Face** as built by the `OPTIMIZED` pipeline
+  (`SKM_pilot_male_FaceMesh.fbx`): 874 joints, 4 LODs of 34,514 / 6,872 /
+  1,524 / 356 triangles, 12 material slots (skin per LOD band, teeth, two
+  eyes, eye shell, lashes, lacrimal fluid, two hidden), up to 8 influences,
+  **no morph targets**: this pipeline drives the face with joints only.
+- **Face from `export_geometry`** (`Export/Geometry/pilot_male_Head.fbx`,
+  47 MB): the full 8 LODs (64,094 triangles at LOD0, which the optimized
+  build drops), the same 874 joints, up to 12 influences and **859 morph
+  targets** named like `brow_down_L`. This is the source for the 40 named
+  morphs in step 4. `pilot_male_FullBody.fbx` is body and head as one
+  95,330-triangle mesh on the 341-joint body skeleton, clay material only.
+- **Joint budget.** 341 body joints and 874 face joints against Bevy's 256
+  per skin. Step 4 must drop the face joints except `eye_l`, `eye_r` and
+  `jaw` (the handoff's list) and the body's corrective and twist helpers.
+- **Textures.** Baked by the build: body base colour 4096, normal and
+  packed specular/roughness (`SRMF`) 8192, scatter 512; head base colour
+  2048, normal and `SRMF` 4096, scatter 512; iris and sclera 2048 per eye;
+  teeth 1024 to 2048. The DCC export (`dcc/pilot_male/Maps`) carries the
+  unbaked sets, including the three animated colour and wrinkle normal
+  sets with their masks, plus `head.dna` and `body.dna`, but only at 2048
+  px. There is no metallic-roughness set as such: `SRMF` has to be repacked
+  to ORM in step 4.
+- **Resolution falls short of the request.** The preset asks the cloud for
+  8K sources and the character asset holds them (1.3 GB), yet the largest
+  base colour that leaves is 4096 (body) and 2048 (head); only the body
+  normal and `SRMF` come out at 8192. The sizes are set by the build
+  pipeline's quality (`HIGH` here). Whether `CINEMATIC` quality bakes
+  larger maps is to be tried in step 4; until then the project's "8K where
+  available" texture rule is not met for the head.
+- Grooms are written twice (under `built/` with the build, and under
+  `grooms/<slot>/` from the wardrobe item). 52 MB, left as is for the pilot.
 
 ## Limits read from Bevy 0.20.1 (for step 4)
 
