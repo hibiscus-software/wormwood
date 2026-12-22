@@ -17,7 +17,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 
-use super::{Player, body};
+use super::{BodyShape, Facing, Movement, Player};
 use crate::{
     character::{debug::DrawHead, skeleton::BodyMeasurements},
     core::Settings,
@@ -69,13 +69,40 @@ impl PlayerLook {
     }
 }
 
-/// The eye point relative to the capsule's centre, for a view direction.
-pub fn eye_offset(measurements: &BodyMeasurements, look: PlayerLook) -> Vec3 {
+/// The eye point from the point under the feet, for a view direction and
+/// the way the body faces. `lowered` is how tall the body holds itself, as
+/// a share of its standing height.
+pub fn eye_offset(
+    measurements: &BodyMeasurements,
+    look: PlayerLook,
+    facing: Facing,
+    lowered: f32,
+) -> Vec3 {
     // In the body's own space (facing +Z) a nod forward turns about +X.
     let nod = Quat::from_rotation_x(-look.pitch * HEAD_PITCH_SHARE);
-    let eye = measurements.neck_pivot + nod * (measurements.eye - measurements.neck_pivot);
-    body::feet_offset(measurements) + body::facing(look) * eye
+    let sunk = Vec3::Y * (measurements.eye.y * (lowered - 1.0));
+    let pivot = measurements.neck_pivot + sunk;
+    let eye = pivot + nod * (measurements.eye - measurements.neck_pivot);
+    facing.rotation() * eye
 }
+
+/// How tall the body holds itself, as a share of its standing height: the
+/// shape's own height over the body's.
+fn lowered(shape: &BodyShape, movement: &Movement, measurements: &BodyMeasurements) -> f32 {
+    let top = shape.centre.y
+        + shape
+            .radius
+            .max(shape.rotation.mul_vec3(Vec3::Y).y * shape.length * 0.5);
+    top / movement.capsule_height(measurements, 0.0)
+}
+
+/// The player's place, size, shape and facing.
+type Seen<'a> = (
+    &'a Transform,
+    &'a BodyMeasurements,
+    &'a BodyShape,
+    &'a Facing,
+);
 
 /// What the camera draws in a mode: looking out of the body, everything
 /// but the body's own head; flying free of it, the head as well.
@@ -96,12 +123,14 @@ pub(super) fn see_own_head(
     mode: Res<CameraMode>,
     look: Res<PlayerLook>,
     draw_head: Res<DrawHead>,
-    player: Single<(&Transform, &BodyMeasurements), ThePlayer>,
+    movement: Res<Movement>,
+    player: Single<Seen, ThePlayer>,
     camera: Single<(&Transform, &mut RenderLayers), With<PlayerCamera>>,
 ) {
-    let (player, measurements) = *player;
+    let (player, measurements, shape, facing) = *player;
     let (transform, mut drawn) = camera.into_inner();
-    let eye = player.translation + eye_offset(measurements, *look);
+    let lowered = lowered(shape, &movement, measurements);
+    let eye = player.translation + eye_offset(measurements, *look, *facing, lowered);
     let inside = transform.translation.distance(eye) < OWN_HEAD_CLEARANCE;
     let wanted = match *mode {
         // The character panel asks for the head whatever the camera.
@@ -118,11 +147,14 @@ pub(super) fn see_own_head(
 pub(super) fn place_eye(
     mode: Res<CameraMode>,
     look: Res<PlayerLook>,
-    measurements: Single<&BodyMeasurements, With<Player>>,
+    movement: Res<Movement>,
+    player: Single<Seen, ThePlayer>,
     mut camera: Single<&mut Transform, With<PlayerCamera>>,
 ) {
     if *mode == CameraMode::FirstPerson {
-        camera.translation = eye_offset(&measurements, *look);
+        let (_, measurements, shape, facing) = *player;
+        let lowered = lowered(shape, &movement, measurements);
+        camera.translation = eye_offset(measurements, *look, *facing, lowered);
     }
 }
 

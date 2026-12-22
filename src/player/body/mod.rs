@@ -12,10 +12,9 @@
 //! Its files are loaded while the world loads, so the capsule and the eye
 //! height are those of the body from the first frame: its height and eye
 //! point are measured from the skeleton ([`BodyMeasurements`]); the
-//! capsule's radius is the same for every body ([`Movement`]). When the character changes while playing, the
-//! capsule is refitted with the feet where they were.
-
-use std::f32::consts::PI;
+//! capsule's radius is the same for every body ([`Movement`]). When the
+//! character changes while playing, the capsule is refitted with the feet
+//! where they were.
 
 use avian3d::prelude::*;
 use bevy::{
@@ -24,7 +23,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::{CameraMode, Movement, Player, PlayerLook, controller};
+use super::{BodyShape, Facing, Form, Movement, Player, PlayerLook, Posture, Stance};
 use crate::{
     app::AppState,
     character::{
@@ -166,11 +165,7 @@ fn preload(
 }
 
 /// The player's body as a child of the player: feet at the capsule's base.
-pub(super) fn player_character(
-    id: &str,
-    measurements: &BodyMeasurements,
-    look: PlayerLook,
-) -> impl Bundle {
+pub(super) fn player_character(id: &str, look: PlayerLook) -> impl Bundle {
     (
         PlayerBody,
         // The character panel (F5) looks at the player's own body.
@@ -182,22 +177,9 @@ pub(super) fn player_character(
         },
         // The body the camera looks out of is never seen from far away.
         CharacterLod::Fixed(0),
-        Transform {
-            translation: feet_offset(measurements),
-            rotation: facing(look),
-            ..default()
-        },
+        // The player's transform is the point under the body's feet.
+        Transform::from_rotation(Facing { yaw: look.yaw }.rotation()),
     )
-}
-
-/// The soles, from the capsule's centre.
-pub(super) fn feet_offset(measurements: &BodyMeasurements) -> Vec3 {
-    Vec3::NEG_Y * (measurements.capsule_height() * 0.5)
-}
-
-/// Characters face +Z; a yaw of 0 looks down -Z.
-pub(super) fn facing(look: PlayerLook) -> Quat {
-    Quat::from_rotation_y(look.yaw + PI)
 }
 
 /// The body was made another character directly (the character panel):
@@ -225,10 +207,11 @@ fn change_character(
 type Remeasured = (With<PlayerBody>, Changed<BodyMeasurements>);
 
 type Refitted<'a> = (
-    &'a mut Transform,
     &'a mut BodyMeasurements,
     &'a mut Collider,
-    &'a mut controller::GroundProbe,
+    &'a mut BodyShape,
+    &'a mut Stance,
+    &'a mut Posture,
 );
 
 /// Fits the capsule to a body that has turned out to be of another height
@@ -236,20 +219,26 @@ type Refitted<'a> = (
 fn refit(
     mut commands: Commands,
     movement: Res<Movement>,
-    body: Single<(&BodyMeasurements, &mut Transform), Remeasured>,
+    body: Single<&BodyMeasurements, Remeasured>,
     player: Single<Refitted, (With<Player>, Without<PlayerBody>)>,
 ) {
-    let (new, mut body_transform) = body.into_inner();
-    let (mut transform, mut measurements, mut collider, mut probe) = player.into_inner();
+    let new = *body;
+    let (mut measurements, mut collider, mut shape, mut stance, mut posture) = player.into_inner();
     if *measurements == *new {
         return;
     }
-    transform.translation.y += (new.capsule_height() - measurements.capsule_height()) * 0.5;
-    let (radius, segment) = movement.capsule(new);
-    *collider = Collider::capsule(radius, segment);
-    *probe = controller::ground_probe(radius, segment);
+    // The new body starts on its feet, at the stance the old one held.
+    stance.prone = false;
+    *posture = Posture::Upright;
+    *shape = BodyShape::new(
+        &movement,
+        new,
+        Form::Upright {
+            height: movement.capsule_height(new, stance.height),
+        },
+    );
+    *collider = shape.collider();
     *measurements = *new;
-    body_transform.translation = feet_offset(new);
     commands.insert_resource(PlayerMeasured(*new));
     info!("player: refitted: {new}");
 }
@@ -288,13 +277,14 @@ fn hide_own_head(
     }
 }
 
-/// The body turns with the view. In free-fly it stays as it was left.
+/// The body faces where the player does (`stance::turn`): with the view,
+/// and in free-fly as it was left.
 fn face_the_view(
-    mode: Res<CameraMode>,
-    look: Res<PlayerLook>,
+    facing: Single<&Facing, With<Player>>,
     mut body: Single<&mut Transform, With<PlayerBody>>,
 ) {
-    if *mode == CameraMode::FirstPerson {
-        body.rotation = facing(*look);
+    let rotation = facing.rotation();
+    if body.rotation != rotation {
+        body.rotation = rotation;
     }
 }

@@ -19,13 +19,13 @@ use bevy::{
 use super::generation::{GRASS_SEED, GrassField, PatchMeshes};
 use super::settings::GrassSettings;
 use crate::core::TextureQuality;
+use crate::player::Player;
 use crate::render::MainCamera;
 use crate::world::terrain::{
     Heightmap, TerrainChunk,
     ground::{GroundMap, GroundMapImage, GroundMaterial, GroundMaterialHandle, SurfaceWater},
 };
 use crate::world::wind::{Wind, WindGusts, WindSystems};
-use crate::{character::skeleton::BodyMeasurements, player::Player};
 use material::{BodyPush, GrassMaterial, GrassParams, frame_data};
 use patches::GrassPatch;
 
@@ -190,7 +190,7 @@ fn follow_settings(
 fn update(
     mut commands: Commands,
     camera: Query<(&GlobalTransform, &Camera, &Projection), With<MainCamera>>,
-    player: Query<(&GlobalTransform, &BodyMeasurements), With<Player>>,
+    player: Query<&GlobalTransform, With<Player>>,
     mut last_body: Local<Vec4>,
     (wind, water): (Res<Wind>, Res<SurfaceWater>),
     settings: Res<GrassSettings>,
@@ -211,9 +211,9 @@ fn update(
         }
         _ => 0.0,
     };
-    let body = player.single().map_or(Vec4::ZERO, |(transform, body)| {
-        let feet = transform.translation() - Vec3::Y * (body.capsule_height() * 0.5);
-        feet.extend(PUSH_RADIUS)
+    // The player's transform is the point under its feet.
+    let body = player.single().map_or(Vec4::ZERO, |transform| {
+        transform.translation().extend(PUSH_RADIUS)
     });
     let push = BodyPush {
         now: body,

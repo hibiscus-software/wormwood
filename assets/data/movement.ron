@@ -9,4 +9,30 @@
     // The highest step taken without a jump; also how far a walking capsule
     // is pulled down to stay on the ground.
     step_height: 0.450,
+
+    // Stance: 0 is standing, 1 is the full crouch; prone is apart from both.
+    stance: (
+        // Notches of the wheel (crouch key held) from standing to the full
+        // crouch.
+        steps: 6,
+        // The capsule's height at the full crouch, as a share of the body's
+        // height: the crown of the crouched body, with room for its sway.
+        crouch_height: 0.64,
+        // How long the capsule takes to follow a change of stance, seconds
+        // (it eases in and out; a whole sweep takes about three times this).
+        change_time: 0.14,
+        // The prone collider is a capsule lying along the body. Its radius,
+        // its whole length and how far its middle is ahead of the hips, as
+        // shares of the body's height.
+        prone_radius: 0.133,
+        prone_length: 1.0,
+        prone_centre: -0.14,
+        // How fast a prone body turns to follow the view, degrees a second.
+        prone_turn_rate: 150.0,
+        // Seconds from standing or the crouch down to prone, and back up.
+        stand_to_prone: 1.3,
+        crouch_to_prone: 0.9,
+        prone_to_crouch: 0.9,
+        prone_to_stand: 1.4,
+    ),
 )

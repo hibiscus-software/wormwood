@@ -22,16 +22,22 @@ pub enum BindAction {
     Right,
     Sprint,
     Jump,
+    Crouch,
+    Prone,
+    Walk,
 }
 
 impl BindAction {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Forward,
         Self::Back,
         Self::Left,
         Self::Right,
         Self::Sprint,
         Self::Jump,
+        Self::Crouch,
+        Self::Prone,
+        Self::Walk,
     ];
 
     pub fn label(self) -> &'static str {
@@ -42,6 +48,9 @@ impl BindAction {
             Self::Right => "Right",
             Self::Sprint => "Sprint",
             Self::Jump => "Jump",
+            Self::Crouch => "Crouch",
+            Self::Prone => "Prone",
+            Self::Walk => "Walk",
         }
     }
 
@@ -53,6 +62,9 @@ impl BindAction {
             Self::Right => keys.right,
             Self::Sprint => keys.sprint,
             Self::Jump => keys.jump,
+            Self::Crouch => keys.crouch,
+            Self::Prone => keys.prone,
+            Self::Walk => keys.walk,
         }
     }
 
@@ -64,6 +76,9 @@ impl BindAction {
             Self::Right => &mut keys.right,
             Self::Sprint => &mut keys.sprint,
             Self::Jump => &mut keys.jump,
+            Self::Crouch => &mut keys.crouch,
+            Self::Prone => &mut keys.prone,
+            Self::Walk => &mut keys.walk,
         }
     }
 }

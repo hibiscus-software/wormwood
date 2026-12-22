@@ -6,6 +6,10 @@
 
 //! Kinematic character controller built on Avian's move-and-slide.
 //!
+//! The player's transform is the point under its feet. The shape that is
+//! moved ([`BodyShape`]) stands on that point: an upright capsule whose
+//! height follows the stance, or a capsule lying along a prone body.
+//!
 //! Runs in `FixedUpdate`, before the physics step. Per tick:
 //! 1. probe for ground under the capsule,
 //! 2. turn input into velocity (walk, sprint, jump, gravity),
@@ -19,8 +23,11 @@
 use avian3d::{math::*, prelude::*};
 use bevy::{ecs::schedule::ScheduleConfigs, ecs::system::ScheduleSystem, prelude::*};
 
-use super::{CameraMode, Movement, Player, PlayerLook};
-use crate::{input::Actions, physics::GameLayer};
+use super::{
+    CameraMode, Movement, Player, PlayerLook,
+    stance::{Posture, STANDING, Stance},
+};
+use crate::{character::skeleton::BodyMeasurements, input::Actions, physics::GameLayer};
 
 /// Movement tuning.
 #[derive(Component, Clone, Debug)]
@@ -108,13 +115,84 @@ struct Contact {
     velocity: Vec3,
 }
 
-/// Slightly slimmer copy of the capsule used for ground probing, so the probe
-/// does not start inside surfaces the capsule is touching.
-#[derive(Component, Debug)]
-pub struct GroundProbe(Collider);
+/// What the body's shape is at the moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Form {
+    /// A capsule standing on the feet, `height` metres tall.
+    Upright { height: f32 },
+    /// A capsule lying along the body, which faces along `rotation`'s +Z
+    /// with `rotation`'s +Y away from the ground.
+    Prone { rotation: Quat },
+}
 
-pub fn ground_probe(radius: f32, segment: f32) -> GroundProbe {
-    GroundProbe(Collider::capsule(radius * 0.95, segment))
+/// The shape the controller moves, standing on the player's transform (the
+/// point under the feet). The player's [`Collider`] is the same shape, for
+/// everything else in the world.
+#[derive(Component, Debug)]
+pub struct BodyShape {
+    pub form: Form,
+    collider: Collider,
+    /// A slightly slimmer copy used for ground probing, so the probe does
+    /// not start inside surfaces the shape is touching.
+    probe: Collider,
+    /// The shape's middle, from the feet.
+    pub centre: Vec3,
+    pub rotation: Quat,
+    pub radius: f32,
+    /// The capsule's whole length, ends included.
+    pub length: f32,
+}
+
+impl BodyShape {
+    pub fn new(movement: &Movement, measurements: &BodyMeasurements, form: Form) -> Self {
+        let (radius, length, centre, rotation) = match form {
+            Form::Upright { height } => (
+                movement.capsule_radius,
+                height,
+                Vec3::Y * (height * 0.5),
+                Quat::IDENTITY,
+            ),
+            Form::Prone { rotation } => {
+                let tall = measurements.capsule_height();
+                let radius = movement.stance.prone_radius * tall;
+                (
+                    radius,
+                    movement.stance.prone_length * tall,
+                    rotation * Vec3::new(0.0, radius, movement.stance.prone_centre * tall),
+                    // A capsule's length is its +Y: laid along the body.
+                    rotation * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+                )
+            }
+        };
+        let straight = (length - 2.0 * radius).max(0.0);
+        Self {
+            form,
+            collider: Collider::capsule(radius, straight),
+            probe: Collider::capsule(radius * 0.95, straight),
+            centre,
+            rotation,
+            radius,
+            length,
+        }
+    }
+
+    /// The shape as the player's collider: placed from the feet.
+    pub fn collider(&self) -> Collider {
+        Collider::compound(vec![(
+            Position(self.centre),
+            Rotation::from(self.rotation),
+            self.collider.clone(),
+        )])
+    }
+
+    /// A copy `shrink` times as thick, for asking whether the shape would
+    /// fit somewhere without counting what it merely touches.
+    pub fn slimmer(&self, shrink: f32) -> Collider {
+        Collider::capsule(
+            self.radius * shrink,
+            (self.length - 2.0 * self.radius).max(0.0),
+        )
+    }
 }
 
 pub fn systems() -> ScheduleConfigs<ScheduleSystem> {
@@ -130,22 +208,30 @@ pub fn systems() -> ScheduleConfigs<ScheduleSystem> {
 type GroundProbeData<'a> = (
     Entity,
     &'a Transform,
-    &'a GroundProbe,
+    &'a BodyShape,
     &'a CharacterMotor,
     &'a mut CharacterState,
     &'a LinearVelocity,
 );
 
+type InputData<'a> = (
+    &'a CharacterMotor,
+    &'a mut CharacterState,
+    &'a mut LinearVelocity,
+    &'a mut Stance,
+    &'a Posture,
+);
+
 type SlideData<'a> = (
     Entity,
-    &'a Collider,
+    &'a BodyShape,
     &'a CharacterMotor,
     &'a mut CharacterState,
     &'a mut Transform,
     &'a mut LinearVelocity,
 );
 
-fn query_filter(entity: Entity) -> SpatialQueryFilter {
+pub fn query_filter(entity: Entity) -> SpatialQueryFilter {
     SpatialQueryFilter::from_mask(GameLayer::player_query_mask()).with_excluded_entities([entity])
 }
 
@@ -155,11 +241,11 @@ fn detect_ground(
     mut query: Query<GroundProbeData, With<Player>>,
 ) {
     let now = time.elapsed_secs();
-    for (entity, transform, probe, motor, mut state, velocity) in &mut query {
+    for (entity, transform, shape, motor, mut state, velocity) in &mut query {
         let hit = spatial.cast_shape(
-            &probe.0,
-            transform.translation.real(),
-            transform.rotation,
+            &shape.probe,
+            (transform.translation + shape.centre).real(),
+            shape.rotation,
             Dir3::NEG_Y,
             &ShapeCastConfig::from_max_distance(motor.ground_probe_distance),
             &query_filter(entity),
@@ -167,7 +253,7 @@ fn detect_ground(
         // Moving up fast (just jumped) never counts as grounded.
         let rising = velocity.y > 0.5 && now - state.jumped_at < 0.3;
         let ground = hit
-            .map(|hit| (transform.rotation * hit.normal1).normalize())
+            .map(|hit| hit.normal1.normalize())
             .filter(|normal| normal.angle_between(Vec3::Y) <= motor.max_slope && !rising);
 
         state.grounded = ground.is_some();
@@ -185,7 +271,7 @@ fn apply_input(
     mode: Res<CameraMode>,
     look: Res<PlayerLook>,
     mut actions: ResMut<Actions>,
-    mut query: Query<(&CharacterMotor, &mut CharacterState, &mut LinearVelocity), With<Player>>,
+    mut query: Query<InputData, With<Player>>,
 ) {
     let dt = time.delta_secs();
     let now = time.elapsed_secs();
@@ -200,13 +286,37 @@ fn apply_input(
         .jump_pressed_at
         .map(|at| (virtual_time.elapsed_secs_f64() - at) as f32);
 
-    for (motor, mut state, mut velocity) in &mut query {
+    for (motor, mut state, mut velocity, mut stance, posture) in &mut query {
         state.jumping = false;
-        let jump_requested =
+        let mut jump_requested =
             in_control && jump_age.is_some_and(|age| age <= motor.jump_buffer + dt);
+        // Only a standing body jumps. The key stands a crouched one up and
+        // raises a prone one to the crouch.
+        if jump_requested {
+            let standing = stance.wanted <= 0.0 && stance.height < STANDING;
+            match *posture {
+                Posture::Upright | Posture::Airborne if standing => {}
+                Posture::Upright | Posture::Airborne => {
+                    stance.wanted = 0.0;
+                    jump_requested = false;
+                }
+                Posture::Prone => {
+                    stance.prone = false;
+                    stance.wanted = stance.crouch;
+                    jump_requested = false;
+                }
+                Posture::ToProne { .. } | Posture::FromProne { .. } => jump_requested = false,
+            }
+            if !jump_requested {
+                actions.jump_pressed_at = None;
+            }
+        }
 
         let wish = Quat::from_rotation_y(look.yaw) * Vec3::new(input.x, 0.0, -input.y);
-        let speed = if actions.sprint {
+        let speed = if posture.changing() {
+            // Lying down and getting up are done on the spot.
+            0.0
+        } else if actions.sprint {
             motor.sprint_speed
         } else {
             motor.walk_speed
@@ -254,8 +364,9 @@ fn move_and_slide(
     mut query: Query<SlideData, With<Player>>,
 ) {
     let config = MoveAndSlideConfig::default();
-    for (entity, collider, motor, mut state, mut transform, mut velocity) in &mut query {
+    for (entity, shape, motor, mut state, mut transform, mut velocity) in &mut query {
         let filter = query_filter(entity);
+        let collider = &shape.collider;
         let input_velocity = velocity.0;
         let max_slope = motor.max_slope;
         let mut contacts = std::mem::take(&mut state.contacts);
@@ -266,8 +377,8 @@ fn move_and_slide(
             projected_velocity,
         } = move_and_slide.move_and_slide(
             collider,
-            transform.translation.real(),
-            transform.rotation,
+            (transform.translation + shape.centre).real(),
+            shape.rotation,
             input_velocity,
             time.delta(),
             &config,
@@ -295,7 +406,7 @@ fn move_and_slide(
         );
         state.contacts = contacts;
 
-        let mut translation = position.f32();
+        let mut translation = position.f32() - shape.centre;
         let mut new_velocity = projected_velocity;
 
         // Ground snapping: keep a walking capsule glued to the ground over
@@ -304,14 +415,14 @@ fn move_and_slide(
             && !state.jumping
             && let Some(hit) = spatial.cast_shape(
                 collider,
-                translation.real(),
-                transform.rotation,
+                (translation + shape.centre).real(),
+                shape.rotation,
                 Dir3::NEG_Y,
                 &ShapeCastConfig::from_max_distance(motor.snap_distance),
                 &filter,
             )
         {
-            let normal = (transform.rotation * hit.normal1).normalize();
+            let normal = hit.normal1.normalize();
             if normal.angle_between(Vec3::Y) <= motor.max_slope {
                 translation.y -= (hit.distance - config.skin_width).max(0.0);
                 new_velocity.y = new_velocity.y.min(0.0);

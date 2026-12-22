@@ -1,0 +1,542 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Stance and posture: how tall the body is holding itself.
+//!
+//! [`Stance::height`] runs from 0 (standing) to 1 (the full crouch) and is
+//! the one value that the capsule, the eye height, the speed and the
+//! animation follow. [`Posture`] says whether the body is on its feet at
+//! that stance, prone, in the air, or changing between them.
+//!
+//! What the player asks for is taken each frame ([`intent`]); what the body
+//! does about it is worked out on the fixed step ([`update`]), where the
+//! shape is changed with the feet where they are:
+//!
+//! - the capsule follows the stance smoothly, its base staying put;
+//! - before it grows, the room above is measured, and it stops at the
+//!   highest height that fits and stays there until asked again;
+//! - a body lies down, turns while prone, or gets up only where the shape
+//!   it would take fits.
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+
+use super::{
+    CameraMode, Movement, Player, PlayerLook,
+    controller::{self, BodyShape, CharacterState, Form},
+};
+use crate::{
+    character::skeleton::BodyMeasurements, input::Actions, world::terrain::TerrainCollider,
+};
+
+/// Below this stance height the body counts as standing.
+pub const STANDING: f32 = 0.02;
+/// The gap left between the shape and what is above it, metres.
+const SKIN: f32 = 0.02;
+/// How much thinner than the shape the copy is that asks whether a shape
+/// fits: what the body merely touches does not stop it.
+const FIT_SHRINK: f32 = 0.85;
+
+/// How tall the body is holding itself while on its feet.
+#[derive(Component, Clone, Debug)]
+pub struct Stance {
+    /// 0 standing to 1 the full crouch, as the body is now.
+    pub height: f32,
+    /// The height asked for.
+    pub wanted: f32,
+    /// The last crouch height used; the full crouch until one is.
+    pub crouch: f32,
+    /// Prone is asked for.
+    pub prone: bool,
+    /// What the last look for room found.
+    pub clearance: Clearance,
+    /// How fast `height` is changing, a second.
+    rate: f32,
+}
+
+impl Default for Stance {
+    fn default() -> Self {
+        Self {
+            height: 0.0,
+            wanted: 0.0,
+            crouch: 1.0,
+            prone: false,
+            clearance: Clearance::Clear,
+            rate: 0.0,
+        }
+    }
+}
+
+/// The result of the last look for room to change shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Clearance {
+    /// Nothing was in the way.
+    #[default]
+    Clear,
+    /// Something above stopped the body rising: the capsule can be this
+    /// tall, metres.
+    Low(f32),
+    /// There is no room to lie down here.
+    NoRoomToLie,
+    /// There is no room to turn any further.
+    NoRoomToTurn,
+}
+
+/// What the body is doing with itself.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub enum Posture {
+    /// On its feet, at any stance.
+    #[default]
+    Upright,
+    /// Going down to prone, `progress` 0 to 1.
+    ToProne {
+        progress: f32,
+        from_crouch: bool,
+    },
+    Prone,
+    /// Getting up from prone, `progress` 0 to 1, to the stance `to`.
+    FromProne {
+        progress: f32,
+        to_crouch: bool,
+        to: f32,
+    },
+    /// Off the ground, having been upright.
+    Airborne,
+}
+
+impl Posture {
+    /// Lying down or getting up.
+    pub fn changing(self) -> bool {
+        matches!(self, Self::ToProne { .. } | Self::FromProne { .. })
+    }
+
+    /// On the ground along its length, or on the way there or back.
+    pub fn low(self) -> bool {
+        matches!(self, Self::Prone) || self.changing()
+    }
+}
+
+/// Which way the body faces: radians around +Y, 0 facing -Z, as
+/// [`PlayerLook::yaw`]. On its feet the body faces the view; prone, it
+/// turns after the view as fast as it can and only where it fits.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Facing {
+    pub yaw: f32,
+}
+
+impl Facing {
+    /// Characters face +Z; a yaw of 0 looks down -Z.
+    pub fn rotation(self) -> Quat {
+        Quat::from_rotation_y(self.yaw + std::f32::consts::PI)
+    }
+}
+
+/// Takes what the player asks for.
+pub(super) fn intent(
+    actions: Res<Actions>,
+    mode: Res<CameraMode>,
+    movement: Res<Movement>,
+    player: Single<(&mut Stance, &Posture), With<Player>>,
+) {
+    if *mode != CameraMode::FirstPerson {
+        return;
+    }
+    let (mut stance, posture) = player.into_inner();
+    let upright = !posture.low() && !stance.prone;
+    let steps = movement.stance.steps as f32;
+
+    if actions.crouch_scroll != 0.0 && upright {
+        // A notch at a time, whatever the device reports; the wheel turned
+        // up stands the body taller.
+        let notches = actions.crouch_scroll.signum() * actions.crouch_scroll.abs().round().max(1.0);
+        let step = ((stance.wanted * steps).round() - notches).clamp(0.0, steps);
+        stance.wanted = step / steps;
+        if stance.wanted > 0.0 {
+            stance.crouch = stance.wanted;
+        }
+    }
+    if actions.crouch_tap {
+        if stance.prone {
+            stance.prone = false;
+            stance.wanted = stance.crouch;
+        } else if stance.wanted > 0.0 {
+            stance.wanted = 0.0;
+        } else {
+            stance.wanted = stance.crouch;
+        }
+    }
+    if actions.prone {
+        stance.prone = !stance.prone;
+    }
+    // Sprinting is done standing.
+    if actions.sprint && actions.movement.y > 0.0 && upright && stance.wanted > 0.0 {
+        stance.wanted = 0.0;
+    }
+}
+
+type Shaped<'a> = (
+    Entity,
+    &'a Transform,
+    &'a BodyMeasurements,
+    &'a CharacterState,
+    &'a Facing,
+    &'a mut Stance,
+    &'a mut Posture,
+    &'a mut BodyShape,
+);
+
+/// Moves the stance towards what is asked for and gives the body the
+/// shape of it, as far as there is room.
+pub(super) fn update(
+    mut commands: Commands,
+    time: Res<Time>,
+    movement: Res<Movement>,
+    spatial: SpatialQuery,
+    ground: Query<Entity, With<TerrainCollider>>,
+    mut players: Query<Shaped, With<Player>>,
+) {
+    let dt = time.delta_secs();
+    let tuning = &movement.stance;
+    for (entity, transform, body, state, facing, mut stance, mut posture, mut shape) in &mut players
+    {
+        let feet = transform.translation;
+        let room = Room {
+            spatial: &spatial,
+            entity,
+            ground: &ground,
+            movement: &movement,
+            body,
+        };
+        let stance = &mut *stance;
+        let form = match *posture {
+            Posture::Upright | Posture::Airborne => {
+                let lying = Form::Prone {
+                    rotation: facing.rotation(),
+                };
+                if stance.prone && *posture == Posture::Upright && state.grounded {
+                    if room.fits(feet, lying) {
+                        stance.clearance = Clearance::Clear;
+                        *posture = Posture::ToProne {
+                            progress: 0.0,
+                            from_crouch: stance.height > 0.5,
+                        };
+                    } else {
+                        stance.prone = false;
+                        stance.clearance = Clearance::NoRoomToLie;
+                    }
+                }
+                if posture.low() {
+                    lying
+                } else {
+                    let next = smooth_damp(
+                        stance.height,
+                        stance.wanted,
+                        &mut stance.rate,
+                        tuning.change_time,
+                        dt,
+                    );
+                    let now = stance.height;
+                    let height = room.rise(feet, stance, now, next);
+                    // Off the ground and back on it.
+                    *posture = if state.grounded {
+                        Posture::Upright
+                    } else {
+                        Posture::Airborne
+                    };
+                    Form::Upright { height }
+                }
+            }
+            Posture::ToProne {
+                progress,
+                from_crouch,
+            } => {
+                let time = if from_crouch {
+                    tuning.crouch_to_prone
+                } else {
+                    tuning.stand_to_prone
+                };
+                let progress = progress + dt / time;
+                *posture = if progress >= 1.0 {
+                    Posture::Prone
+                } else {
+                    Posture::ToProne {
+                        progress,
+                        from_crouch,
+                    }
+                };
+                shape.form
+            }
+            Posture::Prone => {
+                // The collider follows the body as it turns (`turn`).
+                let lying = Form::Prone {
+                    rotation: facing.rotation(),
+                };
+                if stance.prone {
+                    lying
+                } else {
+                    // Up to where it was before, or as high as fits; not
+                    // at all where even the full crouch does not.
+                    let crouched = movement.capsule_height(body, 1.0);
+                    let wanted = movement.capsule_height(body, stance.wanted);
+                    let fits = room.headroom(feet, 2.0 * movement.capsule_radius, wanted);
+                    if fits + 1e-3 < crouched {
+                        stance.prone = true;
+                        stance.clearance = Clearance::Low(fits);
+                        lying
+                    } else {
+                        if fits + 1e-3 < wanted {
+                            stance.wanted = movement.stance_of(body, fits);
+                            stance.clearance = Clearance::Low(fits);
+                        } else {
+                            stance.clearance = Clearance::Clear;
+                        }
+                        stance.height = 1.0;
+                        stance.rate = 0.0;
+                        *posture = Posture::FromProne {
+                            progress: 0.0,
+                            to_crouch: stance.wanted >= 0.5,
+                            to: stance.wanted,
+                        };
+                        Form::Upright { height: crouched }
+                    }
+                }
+            }
+            Posture::FromProne {
+                progress,
+                to_crouch,
+                to,
+            } => {
+                let time = if to_crouch {
+                    tuning.prone_to_crouch
+                } else {
+                    tuning.prone_to_stand
+                };
+                let progress = (progress + dt / time).min(1.0);
+                // The capsule grows from the full crouch as the body
+                // straightens.
+                let next = 1.0 + (to - 1.0) * ease(progress);
+                let now = stance.height;
+                let height = room.rise(feet, stance, now, next);
+                *posture = if progress >= 1.0 {
+                    Posture::Upright
+                } else {
+                    Posture::FromProne {
+                        progress,
+                        to_crouch,
+                        // Stopped by something above: no further than that.
+                        to: to.max(stance.wanted),
+                    }
+                };
+                Form::Upright { height }
+            }
+        };
+        if differs(shape.form, form) {
+            *shape = BodyShape::new(&movement, body, form);
+            // The spatial query holds the colliders: the new one goes in
+            // once this system is done.
+            commands.entity(entity).insert(shape.collider());
+        }
+    }
+}
+
+type Turned<'a> = (
+    Entity,
+    &'a Transform,
+    &'a BodyMeasurements,
+    &'a Posture,
+    &'a mut Stance,
+    &'a mut Facing,
+);
+
+/// Turns the body after the view. On its feet it faces the view; prone, it
+/// turns no faster than a body can and no further than there is room.
+pub(super) fn turn(
+    time: Res<Time>,
+    mode: Res<CameraMode>,
+    look: Res<PlayerLook>,
+    movement: Res<Movement>,
+    spatial: SpatialQuery,
+    ground: Query<Entity, With<TerrainCollider>>,
+    player: Single<Turned, With<Player>>,
+) {
+    if *mode != CameraMode::FirstPerson {
+        return;
+    }
+    let (entity, transform, body, posture, mut stance, mut facing) = player.into_inner();
+    match *posture {
+        Posture::Upright | Posture::Airborne => facing.yaw = look.yaw,
+        Posture::ToProne { .. } | Posture::FromProne { .. } => {}
+        Posture::Prone => {
+            let reach = movement.stance.prone_turn_rate.to_radians() * time.delta_secs();
+            let step = angle_between(facing.yaw, look.yaw).clamp(-reach, reach);
+            if step.abs() < 1e-5 {
+                return;
+            }
+            let turned = Facing {
+                yaw: (facing.yaw + step).rem_euclid(std::f32::consts::TAU),
+            };
+            let room = Room {
+                spatial: &spatial,
+                entity,
+                ground: &ground,
+                movement: &movement,
+                body,
+            };
+            let lying = Form::Prone {
+                rotation: turned.rotation(),
+            };
+            if room.fits(transform.translation, lying) {
+                *facing = turned;
+                if stance.clearance == Clearance::NoRoomToTurn {
+                    stance.clearance = Clearance::Clear;
+                }
+            } else if stance.clearance != Clearance::NoRoomToTurn {
+                stance.clearance = Clearance::NoRoomToTurn;
+            }
+        }
+    }
+}
+
+/// The room around a body, for asking what shape fits.
+struct Room<'a, 'w, 's> {
+    spatial: &'a SpatialQuery<'w, 's>,
+    entity: Entity,
+    ground: &'a Query<'w, 's, Entity, With<TerrainCollider>>,
+    movement: &'a Movement,
+    body: &'a BodyMeasurements,
+}
+
+impl Room<'_, '_, '_> {
+    /// How tall a capsule standing at `feet` can be: from `from` metres,
+    /// which is known to fit, up to `to`.
+    fn headroom(&self, feet: Vec3, from: f32, to: f32) -> f32 {
+        if to <= from {
+            return to;
+        }
+        let radius = self.movement.capsule_radius;
+        // A ball in the capsule's top, a little thinner so that a wall the
+        // body leans on is not taken for a roof, cast up. It may start in
+        // the slope the body stands on; that is not what is looked for.
+        let ball = radius * 0.95;
+        let hit = self.spatial.cast_shape(
+            &Collider::sphere(ball),
+            feet + Vec3::Y * (from - ball),
+            Quat::IDENTITY,
+            Dir3::Y,
+            &ShapeCastConfig {
+                ignore_origin_penetration: true,
+                ..ShapeCastConfig::from_max_distance(to - from + SKIN)
+            },
+            &controller::query_filter(self.entity),
+        );
+        match hit {
+            Some(hit) => (from + hit.distance - SKIN).clamp(from, to),
+            None => to,
+        }
+    }
+
+    /// Takes the stance from `now` to `next`, as far as there is room
+    /// above, and gives the capsule's height. Stopped, the stance stays
+    /// where it got to.
+    fn rise(&self, feet: Vec3, stance: &mut Stance, now: f32, next: f32) -> f32 {
+        let from = self.movement.capsule_height(self.body, now);
+        let to = self.movement.capsule_height(self.body, next);
+        let fits = self.headroom(feet, from, to);
+        if fits + 1e-4 < to {
+            stance.height = self.movement.stance_of(self.body, fits);
+            stance.wanted = stance.height;
+            stance.rate = 0.0;
+            stance.clearance = Clearance::Low(fits);
+            fits
+        } else {
+            if next < now && matches!(stance.clearance, Clearance::Low(_)) {
+                stance.clearance = Clearance::Clear;
+            }
+            stance.height = next;
+            to
+        }
+    }
+
+    /// True if the body can take `form` at `feet`: nothing but the ground
+    /// it lies on is in the shape's place.
+    fn fits(&self, feet: Vec3, form: Form) -> bool {
+        let shape = BodyShape::new(self.movement, self.body, form);
+        let filter = controller::query_filter(self.entity)
+            .with_excluded_entities(self.ground.iter().chain([self.entity]));
+        self.spatial
+            .shape_intersections(
+                &shape.slimmer(FIT_SHRINK),
+                feet + shape.centre,
+                shape.rotation,
+                &filter,
+            )
+            .is_empty()
+    }
+}
+
+/// True if a shape has to be rebuilt to become `to`.
+fn differs(from: Form, to: Form) -> bool {
+    match (from, to) {
+        (Form::Upright { height: a }, Form::Upright { height: b }) => (a - b).abs() > 1e-4,
+        (Form::Prone { rotation: a }, Form::Prone { rotation: b }) => a.angle_between(b) > 1e-4,
+        _ => true,
+    }
+}
+
+/// The shortest way round from one yaw to another, radians.
+fn angle_between(from: f32, to: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    (to - from + PI).rem_euclid(TAU) - PI
+}
+
+pub fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Moves `current` towards `target` like a critically damped spring that
+/// takes about `time` seconds to get there: no step at either end.
+pub fn smooth_damp(current: f32, target: f32, rate: &mut f32, time: f32, dt: f32) -> f32 {
+    let omega = 2.0 / time;
+    let x = omega * dt;
+    let decay = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x);
+    let change = current - target;
+    let carried = (*rate + omega * change) * dt;
+    *rate = (*rate - omega * carried) * decay;
+    let next = target + (change + carried) * decay;
+    // Never past the target.
+    if (target - current > 0.0) == (next > target) || (next - target).abs() < 1e-4 {
+        *rate = 0.0;
+        return target;
+    }
+    next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stance_eases_without_overshoot() {
+        let (mut height, mut rate) = (0.0, 0.0);
+        let mut largest = 0.0f32;
+        for tick in 0..60 {
+            let next = smooth_damp(height, 1.0, &mut rate, 0.11, 1.0 / 60.0);
+            assert!(next >= height && next <= 1.0, "tick {tick}: {next}");
+            largest = largest.max(next - height);
+            height = next;
+        }
+        assert_eq!(height, 1.0);
+        // No tick takes more than a seventh of the way.
+        assert!(largest < 0.15, "a step of {largest}");
+    }
+
+    #[test]
+    fn yaw_turns_the_short_way() {
+        assert!((angle_between(0.1, 6.2) + 0.1832).abs() < 1e-3);
+        assert!((angle_between(6.2, 0.1) - 0.1832).abs() < 1e-3);
+    }
+}

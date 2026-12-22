@@ -161,6 +161,11 @@ pub struct KeySettings {
     pub right: KeyCode,
     pub sprint: KeyCode,
     pub jump: KeyCode,
+    /// Tapped: crouch or stand. Held, the scroll wheel sets the height.
+    pub crouch: KeyCode,
+    pub prone: KeyCode,
+    /// Switches the slow walk on and off.
+    pub walk: KeyCode,
 }
 
 impl Default for KeySettings {
@@ -172,6 +177,9 @@ impl Default for KeySettings {
             right: KeyCode::KeyD,
             sprint: KeyCode::ShiftLeft,
             jump: KeyCode::Space,
+            crouch: KeyCode::KeyC,
+            prone: KeyCode::KeyX,
+            walk: KeyCode::CapsLock,
         }
     }
 }

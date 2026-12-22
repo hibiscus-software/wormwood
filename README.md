@@ -22,8 +22,12 @@ without them, using procedural stand-ins).
 | Esc               | Pause menu (again: resume)          |
 | Mouse             | Look                                |
 | W A S D           | Move                                |
-| Shift             | Sprint (or fly faster)              |
-| Space             | Jump (free-fly: up)                 |
+| Shift             | Sprint, standing and forward only (or fly faster) |
+| Space             | Jump; stands a crouched body up, raises a prone one to the crouch (free-fly: up) |
+| C                 | Crouch or stand (to the last crouch height used) |
+| C held + wheel    | Set the crouch height, a step a notch |
+| X                 | Prone, and back to the stance before |
+| Caps Lock         | Slow walk on / off                  |
 | Ctrl              | Free-fly: down                      |
 | F1                | Toggle free-fly camera              |
 | F2                | Toggle physics debug rendering      |

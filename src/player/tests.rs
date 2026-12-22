@@ -11,12 +11,16 @@ use std::time::Duration;
 use avian3d::prelude::*;
 use bevy::{mesh::MeshPlugin, prelude::*, time::TimeUpdateStrategy};
 
-use super::{CameraMode, CharacterState, Movement, Player, PlayerLook, controller, player_body};
+use super::{
+    BodyShape, CameraMode, CharacterState, Form, Movement, Player, PlayerLook, Posture, Stance,
+    controller, player_body,
+    stance::{self, Clearance},
+};
 use crate::{
     character::skeleton::BodyMeasurements,
     input::Actions,
     physics::{FIXED_HZ, GRAVITY, GameLayer},
-    world::terrain::{self, Heightmap, HillParams},
+    world::terrain::{self, Heightmap, HillParams, TerrainCollider},
 };
 
 struct Sim {
@@ -48,12 +52,16 @@ impl Sim {
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / FIXED_HZ,
         )))
+        .insert_resource(Movement::from_repository())
         .init_resource::<Actions>()
         .init_resource::<CameraMode>()
         .init_resource::<PlayerLook>()
-        .add_systems(FixedUpdate, controller::systems());
+        .add_systems(PreUpdate, stance::intent)
+        .add_systems(Update, stance::turn)
+        .add_systems(FixedUpdate, (stance::update, controller::systems()).chain());
 
         app.world_mut().spawn((
+            TerrainCollider,
             RigidBody::Static,
             terrain::heightfield_collider(&heightmap),
             GameLayer::terrain(),
@@ -94,14 +102,12 @@ impl Sim {
         (transform.translation, state.grounded)
     }
 
-    /// Height of the capsule's lowest point above the terrain right below its
-    /// centre. On a slope the sphere touches uphill of the centre, so this is
+    /// Height of the point under the feet above the terrain right below
+    /// it. On a slope the sphere touches uphill of the centre, so this is
     /// a little positive even when standing; never negative.
     fn clearance(&mut self) -> f32 {
         let (position, _) = self.player();
-        position.y
-            - self.body.capsule_height() * 0.5
-            - self.heightmap.height_at(position.x, position.z)
+        position.y - self.heightmap.height_at(position.x, position.z)
     }
 
     fn settle(&mut self) {
@@ -248,5 +254,268 @@ fn pushes_dynamic_bodies() {
         let pushed = start.z - end.z;
         println!("crate pushed {pushed:.2} m");
         assert!(pushed > 2.0, "crate only moved {pushed} m");
+    }
+}
+
+impl Sim {
+    fn stance(&mut self) -> (Stance, Posture, Form) {
+        let world = self.app.world_mut();
+        let mut query = world.query_filtered::<(&Stance, &Posture, &BodyShape), With<Player>>();
+        let (stance, posture, shape) = query.single(world).unwrap();
+        (stance.clone(), *posture, shape.form)
+    }
+
+    /// One frame with the keys as `press` leaves them, then let go.
+    fn press(&mut self, press: impl FnOnce(&mut Actions)) {
+        press(&mut self.actions());
+        self.step();
+        let mut actions = self.actions();
+        actions.crouch_tap = false;
+        actions.crouch_scroll = 0.0;
+        actions.prone = false;
+    }
+
+    fn run(&mut self, seconds: f32) {
+        for _ in 0..(seconds * FIXED_HZ as f32) as usize {
+            self.step();
+        }
+    }
+
+    /// A slab over the player's head, its underside `above` metres over
+    /// the feet.
+    fn ceiling(&mut self, above: f32) {
+        let feet = self.player().0;
+        self.app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(4.0, 0.2, 4.0),
+            GameLayer::terrain(),
+            Transform::from_translation(feet + Vec3::Y * (above + 0.1)),
+        ));
+        self.step();
+    }
+
+    fn height(&mut self) -> f32 {
+        match self.stance().2 {
+            Form::Upright { height } => height,
+            Form::Prone { .. } => panic!("prone"),
+        }
+    }
+}
+
+/// The wheel with the crouch key held moves the capsule in even steps from
+/// standing to the full crouch, the feet staying where they are.
+#[test]
+fn the_wheel_steps_the_stance() {
+    let movement = Movement::from_repository();
+    let steps = movement.stance.steps;
+    for (name, body) in BODIES {
+        println!("{name}:");
+        let mut sim = Sim::new(Vec2::new(10.0, 10.0), body);
+        sim.settle();
+        let feet = sim.player().0;
+        let mut last = sim.height();
+        assert!((last - body.height).abs() < 1e-3);
+        for step in 1..=steps {
+            sim.press(|actions| actions.crouch_scroll = -1.0);
+            sim.run(1.0);
+            let height = sim.height();
+            let wanted = movement.capsule_height(&body, step as f32 / steps as f32);
+            println!("step {step}: {height:.3} m");
+            assert!((height - wanted).abs() < 1e-3, "step {step}: {height} m");
+            assert!(height < last);
+            last = height;
+        }
+        // Past the full crouch nothing more happens.
+        sim.press(|actions| actions.crouch_scroll = -1.0);
+        sim.run(0.5);
+        assert!((sim.height() - last).abs() < 1e-3);
+        assert!(
+            sim.player().0.distance(feet) < 0.01,
+            "the feet moved {} m",
+            sim.player().0.distance(feet)
+        );
+        // Two notches up, then a tap stands and a tap returns there.
+        sim.press(|actions| actions.crouch_scroll = 2.0);
+        sim.run(1.0);
+        let chosen = sim.height();
+        sim.press(|actions| actions.crouch_tap = true);
+        sim.run(1.0);
+        assert!((sim.height() - body.height).abs() < 1e-3);
+        sim.press(|actions| actions.crouch_tap = true);
+        sim.run(1.0);
+        assert!((sim.height() - chosen).abs() < 1e-3);
+    }
+}
+
+/// The capsule follows the stance without a step: no tick moves its top
+/// more than a few centimetres.
+#[test]
+fn the_capsule_follows_smoothly() {
+    for (_, body) in BODIES {
+        let mut sim = Sim::new(Vec2::new(10.0, 10.0), body);
+        sim.settle();
+        sim.press(|actions| actions.crouch_tap = true);
+        let mut last = sim.height();
+        let mut largest = 0.0f32;
+        for _ in 0..120 {
+            sim.step();
+            let height = sim.height();
+            largest = largest.max((height - last).abs());
+            last = height;
+        }
+        println!("largest step {largest:.4} m");
+        assert!(largest < 0.08, "the top moved {largest} m in a tick");
+        assert!((last - Movement::from_repository().capsule_height(&body, 1.0)).abs() < 1e-3);
+    }
+}
+
+/// Under something low the body rises only as far as fits and stays
+/// there; once clear it rises when asked, not before.
+#[test]
+fn stands_no_higher_than_fits() {
+    let movement = Movement::from_repository();
+    for (name, body) in BODIES {
+        println!("{name}:");
+        let mut sim = Sim::new(Vec2::new(10.0, 10.0), body);
+        sim.settle();
+        sim.press(|actions| actions.crouch_tap = true);
+        sim.run(1.0);
+        let low = body.height * 0.8;
+        sim.ceiling(low);
+        let feet = sim.player().0;
+        sim.press(|actions| actions.crouch_tap = true);
+        sim.run(1.0);
+        assert!(
+            sim.player().0.distance(feet) < 0.002,
+            "pushed {} m by what is above",
+            sim.player().0.distance(feet)
+        );
+        let height = sim.height();
+        println!(
+            "under {low:.3} m: {height:.3} m, {:?}",
+            sim.stance().0.clearance
+        );
+        assert!(
+            height < low && height > low - 0.06,
+            "{height} m under {low} m"
+        );
+        assert!(matches!(sim.stance().0.clearance, Clearance::Low(_)));
+        // Walk out from under it: still as low as it was.
+        sim.actions().movement = Vec2::Y;
+        sim.run(2.0);
+        sim.actions().movement = Vec2::ZERO;
+        sim.run(0.5);
+        assert!((sim.height() - height).abs() < 1e-3, "rose unasked");
+        // Asked, it stands.
+        sim.press(|actions| actions.crouch_tap = true);
+        sim.run(1.0);
+        assert!((sim.height() - movement.capsule_height(&body, 0.0)).abs() < 1e-3);
+    }
+}
+
+/// Prone and back: down where there is room, up to the stance it had; a
+/// prone body under something too low for the crouch stays down.
+#[test]
+fn lies_down_and_gets_up() {
+    let movement = Movement::from_repository();
+    for (name, body) in BODIES {
+        println!("{name}:");
+        let mut sim = Sim::new(Vec2::new(10.0, 10.0), body);
+        sim.settle();
+        let feet = sim.player().0;
+        sim.press(|actions| actions.prone = true);
+        sim.run(2.0);
+        assert_eq!(sim.stance().1, Posture::Prone);
+        assert!(matches!(sim.stance().2, Form::Prone { .. }));
+        assert!(sim.player().1, "prone and not on the ground");
+        let moved = sim.player().0.distance(feet);
+        assert!(moved < 0.25, "moved {moved} m lying down");
+
+        // Something too low to crouch under: it stays prone.
+        sim.ceiling(movement.capsule_height(&body, 1.0) - 0.2);
+        sim.press(|actions| actions.prone = true);
+        sim.run(2.0);
+        assert_eq!(sim.stance().1, Posture::Prone);
+        assert!(sim.stance().0.prone);
+    }
+    for (_, body) in BODIES {
+        let mut sim = Sim::new(Vec2::new(10.0, 10.0), body);
+        sim.settle();
+        sim.press(|actions| actions.prone = true);
+        sim.run(2.0);
+        // Jump raises a prone body to the crouch.
+        let now = sim
+            .app
+            .world()
+            .resource::<Time<Virtual>>()
+            .elapsed_secs_f64();
+        sim.actions().jump_pressed_at = Some(now);
+        sim.run(2.5);
+        assert_eq!(sim.stance().1, Posture::Upright);
+        assert!((sim.height() - movement.capsule_height(&body, 1.0)).abs() < 1e-3);
+        // And stands a crouched one up, without a jump.
+        let ground = sim.player().0.y;
+        let now = sim
+            .app
+            .world()
+            .resource::<Time<Virtual>>()
+            .elapsed_secs_f64();
+        sim.actions().jump_pressed_at = Some(now);
+        let mut top = ground;
+        for _ in 0..90 {
+            sim.step();
+            top = top.max(sim.player().0.y);
+        }
+        assert!(
+            top - ground < 0.05,
+            "jumped {} m from a crouch",
+            top - ground
+        );
+        assert!((sim.height() - body.height).abs() < 1e-3);
+    }
+}
+
+/// Crouched and prone, the body crosses hills and chunk seams as it does
+/// standing: on the ground, not in it, no jitter.
+#[test]
+fn low_stances_cross_hills() {
+    for (name, body) in BODIES {
+        for prone in [false, true] {
+            let mut sim = Sim::new(Vec2::new(-37.0, 200.0), body);
+            sim.settle();
+            if prone {
+                sim.press(|actions| actions.prone = true);
+            } else {
+                sim.press(|actions| actions.crouch_tap = true);
+            }
+            sim.run(2.0);
+            sim.actions().movement = Vec2::Y;
+            let ticks = 40 * FIXED_HZ as usize;
+            let mut heights = Vec::with_capacity(ticks);
+            let (mut airborne, mut lowest, mut highest) = (0, f32::MAX, f32::MIN);
+            let start = sim.player().0;
+            for _ in 0..ticks {
+                sim.step();
+                let (position, grounded) = sim.player();
+                let clearance = sim.clearance();
+                lowest = lowest.min(clearance);
+                highest = highest.max(clearance);
+                airborne += !grounded as usize;
+                heights.push(position.y);
+            }
+            let travelled = sim.player().0.distance(start);
+            let jerk = heights
+                .windows(3)
+                .map(|w| (w[2] - 2.0 * w[1] + w[0]).abs())
+                .fold(0.0, f32::max);
+            println!(
+                "{name} prone {prone}: {travelled:.1} m, airborne {airborne}, clearance {lowest:.4}..{highest:.4} m, max d2y {jerk:.5} m"
+            );
+            assert!(travelled > 20.0, "only travelled {travelled} m");
+            assert_eq!(airborne, 0, "lost the ground on {airborne} ticks");
+            assert!(lowest > -0.01, "sank {lowest} m");
+            assert!(highest < 0.5, "floated {highest} m");
+            assert!(jerk < 0.01, "vertical jitter {jerk} m");
+        }
     }
 }

@@ -4,15 +4,16 @@
  * root directory of this project.
  */
 
-//! The player: kinematic capsule controller, the body that stands in it
-//! and the first-person / free-fly camera rig. Every size (capsule, eye
-//! height) is measured from the body's skeleton or read from
-//! `assets/data/movement.ron`.
+//! The player: kinematic capsule controller, the stance it holds, the body
+//! that stands in it and the first-person / free-fly camera rig. Every
+//! size (capsule, eye height) is measured from the body's skeleton or read
+//! from `assets/data/movement.ron`.
 
 mod body;
 mod camera;
 mod controller;
 mod movement;
+mod stance;
 #[cfg(test)]
 mod tests;
 
@@ -20,17 +21,18 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use crate::{
-    app::AppState, character::skeleton::BodyMeasurements, core::Settings, physics::GameLayer,
-    render::MainCamera, world::terrain::Heightmap,
+    app::AppState, character::skeleton::BodyMeasurements, core::Settings,
+    input::InputActionSystems, physics::GameLayer, render::MainCamera, world::terrain::Heightmap,
 };
 
 pub use body::{PlayerCharacter, PlayerMeasured, measured};
 pub use camera::{CameraMode, PlayerCamera, PlayerLook};
-pub use controller::{CharacterMotor, CharacterState};
+pub use controller::{BodyShape, CharacterMotor, CharacterState, Form};
 pub use movement::Movement;
+pub use stance::{Facing, Posture, Stance};
 
-/// Marks the player: the controller's capsule. Its [`BodyMeasurements`]
-/// are those of the body standing in it.
+/// Marks the player. Its transform is the point under its feet; its
+/// [`BodyMeasurements`] are those of the body standing there.
 #[derive(Component, Debug)]
 #[require(
     RigidBody::Kinematic,
@@ -49,10 +51,17 @@ impl Plugin for PlayerPlugin {
             .init_resource::<PlayerLook>()
             .add_systems(OnEnter(AppState::InGame), spawn_player)
             .add_systems(
+                PreUpdate,
+                stance::intent
+                    .after(InputActionSystems)
+                    .run_if(in_state(AppState::InGame)),
+            )
+            .add_systems(
                 Update,
                 (
                     camera::toggle_free_fly,
                     camera::mouse_look,
+                    stance::turn,
                     camera::free_fly,
                     camera::place_eye,
                     camera::see_own_head,
@@ -66,29 +75,39 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 FixedUpdate,
-                controller::systems().run_if(in_state(AppState::InGame)),
+                (stance::update, controller::systems())
+                    .chain()
+                    .run_if(in_state(AppState::InGame)),
             );
     }
 }
 
 /// The player's physics body, standing with its feet at `feet`: a capsule
-/// as tall as the body measured, of the radius every body has.
+/// as tall as the body measured, of the radius every body has, until the
+/// stance changes it.
 pub fn player_body(
     feet: Vec3,
     measurements: &BodyMeasurements,
     movement: &Movement,
 ) -> impl Bundle {
-    let (radius, segment) = movement.capsule(measurements);
+    let shape = BodyShape::new(
+        movement,
+        measurements,
+        Form::Upright {
+            height: movement.capsule_height(measurements, 0.0),
+        },
+    );
     (
         Player,
         Name::new("Player"),
         *measurements,
-        Collider::capsule(radius, segment),
+        shape.collider(),
+        shape,
         GameLayer::player(),
-        controller::ground_probe(radius, segment),
         CharacterMotor::new(movement),
         CharacterState::default(),
-        Transform::from_translation(feet - body::feet_offset(measurements)),
+        (Stance::default(), Posture::default(), Facing::default()),
+        Transform::from_translation(feet),
         Visibility::default(),
     )
 }
@@ -110,10 +129,7 @@ fn spawn_player(
     let player = commands
         .spawn(player_body(feet, measurements, &movement))
         .id();
-    commands.spawn((
-        body::player_character(&character.0, measurements, *look),
-        ChildOf(player),
-    ));
+    commands.spawn((body::player_character(&character.0, *look), ChildOf(player)));
 
     commands.spawn((
         MainCamera,
@@ -126,7 +142,12 @@ fn spawn_player(
             ..default()
         }),
         camera::layers(*mode),
-        Transform::from_translation(camera::eye_offset(measurements, *look)),
+        Transform::from_translation(camera::eye_offset(
+            measurements,
+            *look,
+            Facing { yaw: look.yaw },
+            1.0,
+        )),
         ChildOf(player),
     ));
 }

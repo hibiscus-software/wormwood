@@ -21,8 +21,9 @@ use crate::{
 /// notch of a wheel.
 const SCROLL_PIXELS_PER_NOTCH: f32 = 100.0;
 
-/// Which physical keys drive which actions. Movement, sprint and jump come
-/// from the settings (rebindable in the menu); the rest are fixed.
+/// Which physical keys drive which actions. Movement, sprint, jump, crouch,
+/// prone and walk come from the settings (rebindable in the menu); the rest
+/// are fixed.
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct KeyBindings {
     pub forward: KeyCode,
@@ -31,6 +32,12 @@ pub struct KeyBindings {
     pub right: KeyCode,
     pub sprint: KeyCode,
     pub jump: KeyCode,
+    /// Tapped, crouch or stand; held, the scroll wheel sets the crouch's
+    /// height.
+    pub crouch: KeyCode,
+    pub prone: KeyCode,
+    /// Switches the slow walk on and off.
+    pub walk: KeyCode,
     pub descend: KeyCode,
     pub toggle_free_fly: KeyCode,
     pub toggle_physics_debug: KeyCode,
@@ -78,6 +85,9 @@ impl Default for KeyBindings {
             right: KeyCode::KeyD,
             sprint: KeyCode::ShiftLeft,
             jump: KeyCode::Space,
+            crouch: KeyCode::KeyC,
+            prone: KeyCode::KeyX,
+            walk: KeyCode::CapsLock,
             descend: KeyCode::ControlLeft,
             toggle_free_fly: KeyCode::F1,
             toggle_physics_debug: KeyCode::F2,
@@ -138,6 +148,16 @@ pub struct Actions {
     /// Elapsed time (seconds) of the most recent jump press, for buffering.
     /// The fixed-step controller clears it once the jump is used.
     pub jump_pressed_at: Option<f64>,
+    /// The crouch key was let go without the wheel having been turned
+    /// while it was down.
+    pub crouch_tap: bool,
+    /// Scroll wheel notches turned while the crouch key is held: up is
+    /// positive. Zero while the key is up.
+    pub crouch_scroll: f32,
+    /// The prone key was pressed this frame.
+    pub prone: bool,
+    /// The walk key was pressed this frame.
+    pub toggle_walk: bool,
     /// Free-fly down is held.
     pub descend: bool,
     pub toggle_free_fly: bool,
@@ -208,6 +228,9 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
         right,
         sprint,
         jump,
+        crouch,
+        prone,
+        walk,
     } = settings.controls.keys;
     let next = KeyBindings {
         forward,
@@ -216,6 +239,9 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
         right,
         sprint,
         jump,
+        crouch,
+        prone,
+        walk,
         ..bindings.clone()
     };
     bindings.set_if_neq(next);
@@ -224,11 +250,11 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
 pub(super) fn collect_actions(
     keys: Res<ButtonInput<KeyCode>>,
     (mouse_motion, mouse_scroll): (Res<AccumulatedMouseMotion>, Res<AccumulatedMouseScroll>),
-    bindings: Res<KeyBindings>,
-    grab: Res<CursorGrab>,
+    (bindings, grab): (Res<KeyBindings>, Res<CursorGrab>),
     time: Res<Time>,
     pause: Option<Res<State<PauseState>>>,
     mut actions: ResMut<Actions>,
+    mut crouch_scrolled: Local<bool>,
 ) {
     // The pause menu owns the keyboard and mouse while it is open.
     if pause.is_some_and(|state| *state.get() == PauseState::Paused) {
@@ -236,6 +262,7 @@ pub(super) fn collect_actions(
             jump_pressed_at: actions.jump_pressed_at,
             ..default()
         };
+        *crouch_scrolled = true;
         return;
     }
     let axis = |positive: KeyCode, negative: KeyCode| {
@@ -256,6 +283,24 @@ pub(super) fn collect_actions(
     if keys.just_pressed(bindings.jump) {
         actions.jump_pressed_at = Some(time.elapsed_secs_f64());
     }
+    // The wheel belongs to whichever key is held with it; turned on its
+    // own it does nothing here (it is the stage 13 camera's).
+    let notches = match mouse_scroll.unit {
+        MouseScrollUnit::Line => mouse_scroll.delta.y,
+        MouseScrollUnit::Pixel => mouse_scroll.delta.y / SCROLL_PIXELS_PER_NOTCH,
+    };
+    if keys.just_pressed(bindings.crouch) {
+        *crouch_scrolled = false;
+    }
+    actions.crouch_scroll = if keys.pressed(bindings.crouch) {
+        notches
+    } else {
+        0.0
+    };
+    *crouch_scrolled |= actions.crouch_scroll != 0.0;
+    actions.crouch_tap = keys.just_released(bindings.crouch) && !*crouch_scrolled;
+    actions.prone = keys.just_pressed(bindings.prone);
+    actions.toggle_walk = keys.just_pressed(bindings.walk);
     actions.descend = keys.pressed(bindings.descend);
     actions.toggle_free_fly = keys.just_pressed(bindings.toggle_free_fly);
     actions.toggle_physics_debug = keys.just_pressed(bindings.toggle_physics_debug);
@@ -263,10 +308,7 @@ pub(super) fn collect_actions(
     actions.toggle_weather_panel = keys.just_pressed(bindings.toggle_weather_panel);
     actions.toggle_character_panel = keys.just_pressed(bindings.toggle_character_panel);
     actions.map_zoom = if keys.pressed(bindings.map) {
-        match mouse_scroll.unit {
-            MouseScrollUnit::Line => mouse_scroll.delta.y,
-            MouseScrollUnit::Pixel => mouse_scroll.delta.y / SCROLL_PIXELS_PER_NOTCH,
-        }
+        notches
     } else {
         0.0
     };
