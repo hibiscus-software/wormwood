@@ -35,6 +35,8 @@ import super::super::wind::field::{WindField, gust_noise, gust_speed};
 struct PlantFrame {
     wind: WindField,
     water: vec4<f32>,
+    // x, y: where this frame's fade pattern starts, in pixels (`fade.wesl`).
+    fade: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<storage, read> frame: PlantFrame;
@@ -42,6 +44,11 @@ struct PlantFrame {
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var gust_sampler: sampler;
 
 const TAU: f32 = 6.2831853;
+
+// This frame's shift of the fade pattern, in whole pixels.
+fn fade_shift() -> vec2<u32> {
+    return vec2<u32>(frame.fade.xy);
+}
 
 // Trunk: tip deflection as a share of the height, per (m/s)^2, and the
 // share it levels off at.

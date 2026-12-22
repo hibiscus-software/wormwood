@@ -34,6 +34,7 @@
 import bevy_pbr::render::mesh_bindings::mesh;
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
+import super::fade::range_fade;
 import super::wind::{WindVertex, plant_motion};
 import super::water::{surface_water, wet_bark_albedo, wet_bark_roughness, wet_leaf_albedo, wet_leaf_roughness};
 import bevy_pbr::render::pbr_types;
@@ -164,7 +165,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
 
     // The hand-over between levels of detail.
     @if(VISIBILITY_RANGE_DITHER)
-    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
+    range_fade(in.position, in.visibility_range_dither);
 
     if leaf && leaf_opacity(pack.b, uv) < plant.surface.w {
         discard;

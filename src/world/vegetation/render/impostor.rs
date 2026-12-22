@@ -222,7 +222,13 @@ pub fn material(
     frame: &PlantFrame,
     asset_server: &AssetServer,
 ) -> Result<ImpostorMaterial, String> {
-    let tier = tier_name(quality);
+    // One view is a sixteenth of the texture, and a tree fills more of the
+    // screen at the hand-over than its view has pixels in the lower sizes:
+    // impostors take the largest size but on Low.
+    let tier = tier_name(match quality {
+        GraphicsQuality::Low => GraphicsQuality::High,
+        _ => GraphicsQuality::Ultra,
+    });
     let get = |map: &str, srgb: bool| {
         let prefix = format!("textures/vegetation/impostors/{stem}_{map}");
         load_tier(asset_server, &prefix, tier, srgb, sampler())

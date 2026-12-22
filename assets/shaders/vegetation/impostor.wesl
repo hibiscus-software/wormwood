@@ -28,6 +28,7 @@ import bevy_pbr::render::pbr_types;
 import bevy_pbr::render::pbr_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 
+import super::fade::range_fade;
 import super::wind::{plant_wind, trunk_sway};
 import super::water::{surface_water, wet_bark_albedo, wet_bark_roughness, wet_leaf_albedo, wet_leaf_roughness};
 
@@ -58,6 +59,9 @@ const COVERAGE_PER_MIP: f32 = 0.22;
 const CROWN_FLOOR: f32 = 0.18;
 const LEAF_THICKNESS: f32 = 0.001;
 const ROUGHNESS: f32 = 0.6;
+// A card has no leaves to shadow one another: the inside of the crown,
+// where little sky reaches, is darkened to this share in all light.
+const CROWN_SHADE: f32 = 0.45;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -206,7 +210,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let opacity = card_opacity(in.uv, in.views);
 
     @if(VISIBILITY_RANGE_DITHER)
-    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
+    range_fade(in.position, in.visibility_range_dither);
     if opacity < impostor.extent.w {
         discard;
     }
@@ -228,9 +232,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let roughness = mix(wet_bark_roughness(ROUGHNESS, water), wet_leaf_roughness(ROUGHNESS, water), leaf);
     let transmission = impostor.leaf_colour.w * leaf;
     let occlusion = mix(CROWN_FLOOR, 1.0, pack.r);
+    let shade = mix(CROWN_SHADE, 1.0, smoothstep(0.15, 0.85, pack.r));
 
     var pbr = pbr_types::pbr_input_new();
-    pbr.material.base_color = vec4<f32>(min(albedo / (1.0 - transmission), vec3<f32>(0.95)), 1.0);
+    pbr.material.base_color = vec4<f32>(min(shade * albedo / (1.0 - transmission), vec3<f32>(0.95)), 1.0);
     pbr.material.perceptual_roughness = roughness;
     pbr.material.metallic = 0.0;
     pbr.material.reflectance = vec3<f32>(0.5);

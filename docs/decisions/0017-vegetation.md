@@ -417,6 +417,26 @@ refuses those and the game quit at any tier but Ultra. `compress_textures`
 now rounds every tier to whole blocks (`job::tier_size`, tested) and the
 54 files were rebuilt.
 
+## Impostor look and the fade (after Cody's screenshots, 2026-12-21)
+
+Cody's first in-game screenshots (Medium) showed the far birches as pale,
+flat blobs and a dot screen on every tree in a hand-over band.
+
+- Impostor textures no longer follow the texture tier one to one. A view
+  is a sixteenth of the texture (64 x 128 pixels at Medium), fewer pixels
+  than the tree covers on screen where the card takes over. Low now loads
+  the `high` files (79 MB for all plants) and every other tier `ultra`
+  (313 MB).
+- A card has no leaves to shadow each other, so in sun it was evenly lit.
+  The baked sky share now also darkens the inside of the crown in direct
+  light (`CROWN_SHADE` in `impostor.wesl`).
+- The fade between levels is our own (`fade.wesl`): Bevy's 4 x 4 pattern,
+  started at a different pixel each frame so temporal anti-aliasing adds
+  it up to a blend. With TAA off, and in shadow maps, it stays fixed.
+
+Still open: far crowns are fuller than the meshes (the coverage gain per
+mip that keeps thin leaves from vanishing).
+
 ## Cody's answers (2026-12-21)
 
 "If there's any CC0 scans or anything else we can use and recolor or
