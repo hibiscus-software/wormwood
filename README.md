@@ -69,8 +69,9 @@ The panel looks at the player's body. Its rows switch the character
 put it on, hold a level of detail or leave it to the distance, draw the
 head for the first-person camera too, draw the skeleton and its sockets,
 and set the skin tint and the eye colour. Below them it lists what was
-measured from the body: height, eyes, shoulders, hips, knees, and the
-capsule and step height made from them.
+measured from the body: height, eyes, shoulder joints, hips and knees.
+The capsule's radius and the step height are the same for every body
+(`assets/data/movement.ron`).
 
 ## Settings
 

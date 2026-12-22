@@ -5,9 +5,10 @@
  */
 
 //! The size of a body, measured from its skeleton at rest. Nothing about a
-//! body is a constant in code: the controller's capsule, the eye point and
-//! the step it can take all come from here, so a body of another height or
-//! build needs no change anywhere.
+//! body's height is a constant in code: the height of the controller's
+//! capsule and the eye point come from here, so a body of another height
+//! needs no change anywhere. The capsule's radius and the step are not
+//! measured: they are the same for every body (`assets/data/movement.ron`).
 
 use std::collections::HashMap;
 
@@ -18,12 +19,6 @@ use bevy::{
 };
 
 use super::{Bone, Side, Socket};
-
-/// The capsule's radius as a share of the shoulder width (joint to joint):
-/// room for the arms at the sides and a hand's breadth around them.
-const CAPSULE_RADIUS_PER_SHOULDER_WIDTH: f32 = 0.926;
-/// The highest step taken without a jump, as a share of the knee's height.
-const STEP_PER_KNEE_HEIGHT: f32 = 0.91;
 
 /// Where each bone is when nothing poses the skeleton, in the character's
 /// own space: metres, +Y up, feet at the origin, facing +Z.
@@ -87,7 +82,9 @@ pub struct BodyMeasurements {
     /// The joint at the base of the neck, which a nod of the head turns
     /// about.
     pub neck_pivot: Vec3,
-    /// Shoulder joint to shoulder joint.
+    /// Between the centres of the two shoulder joints (`upperarm_l`,
+    /// `upperarm_r`), which lie well inside the body: the shoulders
+    /// themselves are 0.15 to 0.22 m wider than this.
     pub shoulder_width: f32,
     /// Height of the hip joints.
     pub hip_height: f32,
@@ -113,15 +110,6 @@ impl BodyMeasurements {
     pub fn capsule_height(&self) -> f32 {
         self.height
     }
-
-    pub fn capsule_radius(&self) -> f32 {
-        self.shoulder_width * CAPSULE_RADIUS_PER_SHOULDER_WIDTH
-    }
-
-    /// The highest step the body takes in its stride.
-    pub fn step_height(&self) -> f32 {
-        self.knee_height * STEP_PER_KNEE_HEIGHT
-    }
 }
 
 impl std::fmt::Display for BodyMeasurements {
@@ -129,18 +117,14 @@ impl std::fmt::Display for BodyMeasurements {
         write!(
             f,
             "height {:.3} m, eyes {:.3} m up and {:.3} m forward, neck pivot {:.3} m, \
-             shoulders {:.3} m, hips {:.3} m, knees {:.3} m; capsule {:.3} x {:.3} m \
-             (radius, height), step {:.3} m",
+             shoulder joints {:.3} m apart, hips {:.3} m, knees {:.3} m",
             self.height,
             self.eye.y,
             self.eye.z,
             self.neck_pivot.y,
             self.shoulder_width,
             self.hip_height,
-            self.knee_height,
-            self.capsule_radius(),
-            self.capsule_height(),
-            self.step_height()
+            self.knee_height
         )
     }
 }

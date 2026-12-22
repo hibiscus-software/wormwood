@@ -403,16 +403,9 @@ fn show_panel(
                 "neck pivot         {:.3} m up, {:.3} m forward",
                 body.neck_pivot.y, body.neck_pivot.z
             );
-            let _ = writeln!(out, "shoulder width     {:.3} m", body.shoulder_width);
+            let _ = writeln!(out, "shoulder joints    {:.3} m apart", body.shoulder_width);
             let _ = writeln!(out, "hip height         {:.3} m", body.hip_height);
             let _ = writeln!(out, "knee height        {:.3} m", body.knee_height);
-            let _ = writeln!(
-                out,
-                "capsule            {:.3} m radius, {:.3} m high",
-                body.capsule_radius(),
-                body.capsule_height()
-            );
-            let _ = writeln!(out, "step height        {:.3} m", body.step_height());
         }
         None => out.push_str("not measured yet\n"),
     }

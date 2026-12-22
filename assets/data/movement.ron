@@ -1,0 +1,12 @@
+// How the player moves (`src/player`). Lengths in metres.
+//
+// The capsule's radius and the step are the same for every body, so that
+// doorways, cover and gaps behave the same for every player. The capsule's
+// height and the eye height are each body's own, measured from its skeleton.
+(
+    // Radius of the controller's capsule.
+    capsule_radius: 0.350,
+    // The highest step taken without a jump; also how far a walking capsule
+    // is pulled down to stay on the ground.
+    step_height: 0.450,
+)

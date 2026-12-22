@@ -10,9 +10,9 @@
 //!
 //! Which character it is comes from the settings (`player_character`).
 //! Its files are loaded while the world loads, so the capsule and the eye
-//! height are those of the body from the first frame: every size the
-//! player has is measured from the skeleton
-//! ([`BodyMeasurements`]). When the character changes while playing, the
+//! height are those of the body from the first frame: its height and eye
+//! point are measured from the skeleton ([`BodyMeasurements`]); the
+//! capsule's radius is the same for every body ([`Movement`]). When the character changes while playing, the
 //! capsule is refitted with the feet where they were.
 
 use std::f32::consts::PI;
@@ -24,7 +24,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::{CameraMode, CharacterMotor, Player, PlayerLook, controller};
+use super::{CameraMode, Movement, Player, PlayerLook, controller};
 use crate::{
     app::AppState,
     character::{
@@ -229,36 +229,29 @@ type Refitted<'a> = (
     &'a mut BodyMeasurements,
     &'a mut Collider,
     &'a mut controller::GroundProbe,
-    &'a mut CharacterMotor,
 );
 
-/// Fits the capsule to a body that has turned out to be of another size
+/// Fits the capsule to a body that has turned out to be of another height
 /// (the character was changed), keeping the feet where they are.
 fn refit(
     mut commands: Commands,
+    movement: Res<Movement>,
     body: Single<(&BodyMeasurements, &mut Transform), Remeasured>,
     player: Single<Refitted, (With<Player>, Without<PlayerBody>)>,
 ) {
     let (new, mut body_transform) = body.into_inner();
-    let (mut transform, mut measurements, mut collider, mut probe, mut motor) = player.into_inner();
+    let (mut transform, mut measurements, mut collider, mut probe) = player.into_inner();
     if *measurements == *new {
         return;
     }
     transform.translation.y += (new.capsule_height() - measurements.capsule_height()) * 0.5;
-    let (radius, segment) = capsule(new);
+    let (radius, segment) = movement.capsule(new);
     *collider = Collider::capsule(radius, segment);
     *probe = controller::ground_probe(radius, segment);
-    *motor = CharacterMotor::for_body(new);
     *measurements = *new;
     body_transform.translation = feet_offset(new);
     commands.insert_resource(PlayerMeasured(*new));
     info!("player: refitted: {new}");
-}
-
-/// The capsule of a body: its radius and the length of its straight part.
-pub(super) fn capsule(measurements: &BodyMeasurements) -> (f32, f32) {
-    let radius = measurements.capsule_radius();
-    (radius, measurements.capsule_height() - 2.0 * radius)
 }
 
 /// Takes the head of the player's body (head, eyes, teeth, lashes, hair,

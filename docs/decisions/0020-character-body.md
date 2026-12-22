@@ -204,3 +204,46 @@ already uses 4096.
   and spine do not follow the view yet.
 - Parts other than the body have no joints of their own after assembly, so
   one animated skeleton moves everything.
+
+## Corrections in stage 11
+
+**The female shoulder width is right; the capsule made from it was not.**
+Both bodies are measured between the same joints, `upperarm_l` and
+`upperarm_r`, read from the body file's rest pose. Those are the centres
+of the shoulder joints, which lie inside the body, so the figure is
+narrower than a shoulder breadth taken on the skin or on the bone ends:
+
+| | pilot_male | pilot_female |
+| --- | --- | --- |
+| shoulder joints apart | 0.378 m | 0.251 m |
+| skin across the shoulders at joint height | 0.596 m | 0.447 m |
+| joint inside the skin | 0.087 m | 0.073 m |
+| clavicle length (`clavicle` to `upperarm`) | 0.178 m | 0.120 m |
+
+The joints sit in her mesh as they sit in his, so the skeleton fits the
+body and the converter did not move them. 0.447 m across the skin is an
+ordinary adult woman; the preset is narrow in the frame (short clavicles),
+not mis-measured. Her preset also asks for 1.66 m and the body built is
+1.640 m.
+
+What was wrong was making the capsule from that number: it gave her a
+capsule 0.464 m wide against 0.700 m for him. **The radius (0.350 m) and
+the step (0.450 m) are now the same for every body** and live in
+`assets/data/movement.ron` (`player::Movement`); `BodyMeasurements` no
+longer makes either. Capsule height and eye height stay each body's own:
+
+| | pilot_male | pilot_female |
+| --- | --- | --- |
+| capsule, radius × height | 0.350 × 1.803 m | 0.350 × 1.640 m |
+| step height | 0.450 m | 0.450 m |
+
+The crate test's bar went from 3.0 m to 2.0 m: the crate tumbles off the
+player's line and the distance it covers varies with body height in no
+order (3.1 to 5.6 m), so 3.0 m was passed by chance.
+
+**Pack.** There is still no `GEAR_PACK_RD54_WORN` (or any RD-54 or BB-102
+model) under `assets/`, so no pack offsets were measured.
+
+**Resolution.** The budgets above were taken at 1920×1080, which is what
+Cody plays at; stage 11's numbers are taken there too, not at the
+handoff's 1440p.

@@ -6,11 +6,13 @@
 
 //! The player: kinematic capsule controller, the body that stands in it
 //! and the first-person / free-fly camera rig. Every size (capsule, eye
-//! height, step) is measured from the body's skeleton.
+//! height) is measured from the body's skeleton or read from
+//! `assets/data/movement.ron`.
 
 mod body;
 mod camera;
 mod controller;
+mod movement;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +27,7 @@ use crate::{
 pub use body::{PlayerCharacter, PlayerMeasured, measured};
 pub use camera::{CameraMode, PlayerCamera, PlayerLook};
 pub use controller::{CharacterMotor, CharacterState};
+pub use movement::Movement;
 
 /// Marks the player: the controller's capsule. Its [`BodyMeasurements`]
 /// are those of the body standing in it.
@@ -41,7 +44,8 @@ pub struct PlayerPlugin;
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         body::build(app);
-        app.init_resource::<CameraMode>()
+        app.insert_resource(Movement::load())
+            .init_resource::<CameraMode>()
             .init_resource::<PlayerLook>()
             .add_systems(OnEnter(AppState::InGame), spawn_player)
             .add_systems(
@@ -68,9 +72,13 @@ impl Plugin for PlayerPlugin {
 }
 
 /// The player's physics body, standing with its feet at `feet`: a capsule
-/// the size of the body measured.
-pub fn player_body(feet: Vec3, measurements: &BodyMeasurements) -> impl Bundle {
-    let (radius, segment) = body::capsule(measurements);
+/// as tall as the body measured, of the radius every body has.
+pub fn player_body(
+    feet: Vec3,
+    measurements: &BodyMeasurements,
+    movement: &Movement,
+) -> impl Bundle {
+    let (radius, segment) = movement.capsule(measurements);
     (
         Player,
         Name::new("Player"),
@@ -78,26 +86,30 @@ pub fn player_body(feet: Vec3, measurements: &BodyMeasurements) -> impl Bundle {
         Collider::capsule(radius, segment),
         GameLayer::player(),
         controller::ground_probe(radius, segment),
-        CharacterMotor::for_body(measurements),
+        CharacterMotor::new(movement),
         CharacterState::default(),
         Transform::from_translation(feet - body::feet_offset(measurements)),
         Visibility::default(),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_player(
     mut commands: Commands,
     heightmap: Res<Heightmap>,
     settings: Res<Settings>,
     character: Res<PlayerCharacter>,
     measured: Res<PlayerMeasured>,
+    movement: Res<Movement>,
     look: Res<PlayerLook>,
     mode: Res<CameraMode>,
 ) {
     let _span = crate::core::profile::span("player::spawn_player");
     let measurements = &measured.0;
     let feet = Vec3::new(0.0, heightmap.height_at(0.0, 0.0) + 0.05, 0.0);
-    let player = commands.spawn(player_body(feet, measurements)).id();
+    let player = commands
+        .spawn(player_body(feet, measurements, &movement))
+        .id();
     commands.spawn((
         body::player_character(&character.0, measurements, *look),
         ChildOf(player),
