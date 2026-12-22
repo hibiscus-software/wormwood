@@ -133,6 +133,26 @@ stage and take precedence over any tool default.
 - Do not use MetaHuman content to train AI models.
 - See `docs/decisions/0009c-metahuman.md`.
 
+## Animation
+
+- Animation clips are CC0 or made in-project on the project rig by default.
+  Cody has accepted Epic-licensed MetaHuman content for characters, so an
+  inventory may also list non-CC0 clip sources whose licence clearly allows
+  use in a non-Unreal engine; those are used only after Cody approves each
+  source. Sets with non-commercial terms, or content licensed for use in
+  Unreal Engine only, are not allowed.
+- Every clip is listed in `assets/animations/CREDITS.md`: name, source,
+  licence, what was changed.
+- Clips are retargeted and cleaned by a tool under `tools/`, from untouched
+  sources in `assets/source/animations/`, so the set can be rebuilt.
+- Clips are in-place (no root motion). The physics capsule moves the
+  character; animation never does.
+- The characters are MetaHumans (101 contract joints, see 0009d). One clip
+  set serves the male and female bodies, which share a rig. Retargeting must
+  account for their different proportions so that neither body shows sliding
+  feet, clipping arms or broken poses.
+- See `docs/decisions/0011-animation-sources.md`.
+
 ## Art direction
 
 - The look of the project is fixed in `docs/art-direction.md`: photorealistic
