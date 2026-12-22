@@ -16,10 +16,12 @@
 //!
 //! At the end of a capture run (`WORMWOOD_CAPTURE`) it adds the entities
 //! in the world, the mesh entities each view holds after culling on the
-//! CPU, and their triangles.
+//! CPU, and their triangles, and what the player's controller and the
+//! animation cost on the CPU (`locomotion`).
 
 mod assets;
 mod frame;
+mod locomotion;
 mod pipelines;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,6 +58,7 @@ pub(super) fn build(app: &mut App) {
     assets::build(app);
     pipelines::build(app);
     frame::build(app);
+    locomotion::build(app);
 }
 
 /// Marks the first frame drawn, and the first drawn in the game.

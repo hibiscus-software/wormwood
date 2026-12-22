@@ -44,7 +44,7 @@ use bevy::{
     transform::TransformSystems,
 };
 
-use super::overlay::DebugOverlay;
+use super::{overlay::DebugOverlay, profile::FrameReport};
 use crate::{
     input::Actions,
     player::{CameraMode, Movement, Player, PlayerCamera, PlayerLook, Puppet},
@@ -61,6 +61,8 @@ const LOOK_AT_HEIGHT: f32 = 0.9;
 /// Real seconds between the player appearing and the film starting: the
 /// body's textures are still arriving when it first shows.
 const SETTLE_S: f32 = 12.0;
+/// Frames stepped, unfilmed, before the script starts.
+const LEAD_IN_FRAMES: usize = 90;
 /// Frames to wait for the last pictures to be written before giving up.
 const SAVE_TIMEOUT_FRAMES: usize = 600;
 
@@ -110,6 +112,8 @@ pub(super) struct Film {
     asked: usize,
     saved: usize,
     waited: usize,
+    /// Frames stepped before the first picture.
+    led_in: usize,
 }
 
 fn parse(text: &str) -> Vec<(f32, Command)> {
@@ -202,6 +206,7 @@ pub(super) fn from_env() -> Option<Film> {
         asked: 0,
         saved: 0,
         waited: 0,
+        led_in: 0,
     })
 }
 
@@ -357,7 +362,18 @@ fn roll(
             }
         }
     }
+    // The film's camera and its clock have only just taken over: the
+    // first frames (a body seen for the first time, the view not yet
+    // turned) are not for the film. The script waits at its start.
+    if film.led_in < LEAD_IN_FRAMES {
+        film.led_in += 1;
+        return;
+    }
     if film.ended {
+        if film.waited == 0 {
+            // With `WORMWOOD_PROFILE`, what the run cost is logged.
+            commands.insert_resource(FrameReport);
+        }
         film.waited += 1;
         if film.saved >= film.asked || film.waited > SAVE_TIMEOUT_FRAMES {
             info!("film: {} frames, {:.2} s", film.saved, at);

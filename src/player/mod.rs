@@ -63,6 +63,10 @@ pub fn in_control(mode: CameraMode, puppet: Puppet) -> bool {
     mode == CameraMode::FirstPerson || puppet.0
 }
 
+/// The player's fixed step: every system that moves the body.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PlayerStep;
+
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
@@ -131,6 +135,7 @@ fn fixed_systems() -> ScheduleConfigs<ScheduleSystem> {
         controller::push_dynamic_bodies,
     )
         .chain()
+        .in_set(PlayerStep)
 }
 
 /// The player's physics body, standing with its feet at `feet`: a capsule
