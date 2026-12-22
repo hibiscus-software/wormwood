@@ -13,6 +13,10 @@
 //! distance or held), whether its head is drawn for the camera inside it,
 //! the skeleton drawn over it, the skin tint and the eye colour.
 //!
+//! Below those, how the character is moving: what its owner says of it
+//! ([`OwnerNotes`]: stance, posture, capsule, clearance, speed) and what
+//! its animation is playing (the groups and clips with their weights).
+//!
 //! Nothing here knows whose body it is. Changing the character changes
 //! [`Character`] on the inspected entity and whoever owns it follows; the
 //! head row only sets [`DrawHead`], which the owner of the camera reads.
@@ -22,6 +26,7 @@ use std::fmt::Write;
 use bevy::prelude::*;
 
 use super::{
+    animation::AnimationReport,
     materials::CharacterColours,
     model::{Character, CharacterLibrary, CharacterLod},
     skeleton::{BodyMeasurements, Bone, CharacterSkeleton},
@@ -46,6 +51,16 @@ const SOCKET_MARK: f32 = 0.02;
 /// The character the panel shows and steers.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Inspected;
+
+/// Lines the owner of a character writes for the panel: a label and what
+/// to say of it. The panel knows nothing about who moves a character.
+#[derive(Component, Clone, Debug, Default)]
+pub struct OwnerNotes {
+    pub lines: Vec<(&'static str, String)>,
+}
+
+/// How many clips the panel lists, heaviest first.
+const CLIPS_SHOWN: usize = 6;
 
 /// Draw the head of the inspected character even for the camera that
 /// looks out of it.
@@ -300,6 +315,8 @@ type Shown<'a> = (
     Option<&'a CharacterColours>,
     Option<&'a BodyMeasurements>,
     Option<&'a CharacterSkeleton>,
+    Option<&'a OwnerNotes>,
+    Option<&'a AnimationReport>,
 );
 
 fn show_panel(
@@ -321,7 +338,8 @@ fn show_panel(
         return;
     };
     let mut out = String::from("Character (F5)\n");
-    let Some((character, wearing, lod, colours, measurements, skeleton)) = inspected.iter().next()
+    let Some((character, wearing, lod, colours, measurements, skeleton, notes, report)) =
+        inspected.iter().next()
     else {
         out.push_str("no character to look at");
         if **text != out {
@@ -411,11 +429,31 @@ fn show_panel(
     }
     if let Some(skeleton) = skeleton {
         let sockets = skeleton.iter().filter(|(bone, _)| bone.is_socket()).count();
-        let _ = write!(
+        let _ = writeln!(
             out,
             "skeleton           {} joints, {sockets} sockets",
             skeleton.iter().count() - sockets
         );
+    }
+    if let Some(notes) = notes.filter(|notes| !notes.lines.is_empty()) {
+        out.push('\n');
+        for (label, value) in &notes.lines {
+            let _ = writeln!(out, "{label:<18} {value}");
+        }
+    }
+    if let Some(report) = report {
+        let [upright, prone, changing, air] = report.groups;
+        let _ = writeln!(
+            out,
+            "\nanimation          upright {upright:.2}, prone {prone:.2}, changing {changing:.2}, air {air:.2}"
+        );
+        let _ = writeln!(out, "stride             {:.2}", report.stride);
+        for (clip, weight) in report.weights.iter().take(CLIPS_SHOWN) {
+            let _ = writeln!(out, "  {clip:<16} {weight:.2}");
+        }
+        if report.weights.len() > CLIPS_SHOWN {
+            let _ = writeln!(out, "  and {} more", report.weights.len() - CLIPS_SHOWN);
+        }
     }
     if **text != out {
         **text = out;

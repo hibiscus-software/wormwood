@@ -17,6 +17,7 @@
 //! where they were.
 
 mod animate;
+mod notes;
 
 use avian3d::prelude::*;
 use bevy::{
@@ -31,7 +32,7 @@ use super::{
 use crate::{
     app::AppState,
     character::{
-        debug::Inspected,
+        debug::{Inspected, OwnerNotes},
         model::{
             AssembleSystems, Assembled, Character, CharacterLibrary, CharacterLod, Detail,
             MeshNode, part_files,
@@ -76,6 +77,7 @@ pub(super) fn build(app: &mut App) {
                 refit,
                 face_the_view,
                 animate::animate,
+                notes::write_notes,
             )
                 .chain()
                 .run_if(in_state(AppState::InGame)),
@@ -175,6 +177,7 @@ pub(super) fn player_character(id: &str, look: PlayerLook) -> impl Bundle {
         PlayerBody,
         // The character panel (F5) looks at the player's own body.
         Inspected,
+        OwnerNotes::default(),
         Name::new("Player body"),
         Character {
             id: id.to_owned(),
