@@ -23,7 +23,7 @@
       "face_texture_index": 0,
       "body_texture_index": 0,
       "roughness": 1.06,
-      "show_top_underwear": true
+      "show_top_underwear": false
     },
     "freckles": {
       "density": 0.3,
@@ -56,23 +56,37 @@
   "grooms": {
     "Hair": {
       "item": "Hair/WI_Hair_S_SideSweptFringe",
-      "parameters": { "Melanin": 0.78, "Redness": 0.32 }
+      "parameters": {
+        "Melanin": 0.78,
+        "Redness": 0.32
+      }
     },
     "Eyebrows": {
       "item": "Eyebrows/WI_Eyebrows_M_Natural",
-      "parameters": { "Melanin": 0.8, "Redness": 0.3 }
+      "parameters": {
+        "Melanin": 0.8,
+        "Redness": 0.3
+      }
     },
     "Beard": {
       "item": "Beards/WI_Beard_S_Full",
-      "parameters": { "Melanin": 0.78, "Redness": 0.36 }
+      "parameters": {
+        "Melanin": 0.78,
+        "Redness": 0.36
+      }
     },
     "Mustache": {
       "item": "Mustaches/WI_Mustache_S_Full",
-      "parameters": { "Melanin": 0.78, "Redness": 0.36 }
+      "parameters": {
+        "Melanin": 0.78,
+        "Redness": 0.36
+      }
     },
     "Eyelashes": {
       "item": "Eyelashes/WI_Eyelashes_S_Fine",
-      "parameters": { "Melanin": 0.85 }
+      "parameters": {
+        "Melanin": 0.85
+      }
     },
     "Peachfuzz": {
       "item": "Peachfuzz/WI_Peachfuzz_M_Thin",
@@ -84,7 +98,26 @@
   },
   "build": {
     "pipeline_type": "OPTIMIZED",
-    "pipeline_quality": "HIGH",
+    "pipeline_quality": "CINEMATIC",
     "enable_wardrobe_item_validation": false
+  },
+  "convert": {
+    "lods": [
+      {
+        "body": 0,
+        "head": 0,
+        "groom": 0
+      },
+      {
+        "body": 1,
+        "head": 3,
+        "groom": 2
+      },
+      {
+        "body": 2,
+        "head": 5,
+        "groom": 4
+      }
+    ]
   }
 }

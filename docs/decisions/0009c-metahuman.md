@@ -4,8 +4,8 @@ Handoff 09c. Written before the code; each section is corrected as its step
 is built. The number follows the handoff, not the sequence of this folder
 (`0009` is the clouds note).
 
-Status: **steps 1 to 3 done** (plan; the character builds from the preset
-and exports with one command). Steps 4 to 6 not started.
+Status: **steps 1 to 4 done** (plan; the character builds from the preset,
+exports and converts to `.glb` with one command). Steps 5 and 6 follow.
 
 ## Why
 
@@ -254,12 +254,12 @@ FBX files into Blender 4.4.3 headless.
 - **Resolution falls short of the request.** The preset asks the cloud for
   8K sources and the character asset holds them (1.3 GB), yet the largest
   base colour that leaves is 4096 (body) and 2048 (head); only the body
-  normal and `SRMF` come out at 8192. The sizes are set by the build
-  pipeline's quality (`HIGH` here). Whether `CINEMATIC` quality bakes
-  larger maps is to be tried in step 4; until then the project's "8K where
-  available" texture rule is not met for the head.
-- Grooms are written twice (under `built/` with the build, and under
-  `grooms/<slot>/` from the wardrobe item). 52 MB, left as is for the pilot.
+  normal and `SRMF` come out at 8192. `CINEMATIC` quality was tried in
+  step 4 and bakes the same sizes, so the project's "8K where available"
+  texture rule is not met for the head.
+- Grooms are written twice: under `built/` with the build (fitted to this
+  head) and under `grooms/<slot>/` from the wardrobe item (the unfitted
+  original). 52 MB, left as is for the pilot.
 
 ## Limits read from Bevy 0.20.1 (for step 4)
 
@@ -310,6 +310,93 @@ assets/source/metahuman/      raw Unreal exports (ignored)
 4. **Review renders**, then the **load test** in the engine.
 5. **One command.** A driver script in `tools/metahuman/` reads `local.ron`
    and runs build, export and convert in order.
+
+## The glTF contract (step 4)
+
+`python tools/metahuman/run.py convert` runs `blender/convert.py` headless
+(about 35 s) and writes `assets/models/character/<name>/<name>.glb`, the
+textures beside it under `assets/textures/character/<name>/`, and
+`tools/metahuman/manifest.ron`, which lists the joints, morph targets,
+sockets, triangle counts and files of the last conversion. The names live in
+`blender/contract.py`; the expressions in `blender/expressions.json`.
+
+- **Space.** Metres, glTF axes (+Y up, the character faces +Z), feet at the
+  origin. The pilot's lowest vertex is 1.3 mm below zero (the sole in the
+  A-pose); it is not shifted.
+- **Skeleton.** One skin of 102 joints, root `pelvis`, MetaHuman names kept:
+  spine, neck, head, clavicles, arms with two twist joints per segment, all
+  finger joints with metacarpals, legs with twist joints, feet, toes, and
+  `eye_l`, `eye_r`, `jaw`. The other 239 body joints (correctives, helpers)
+  and 867 face joints are dropped; their weights go to the nearest kept
+  ancestor, then the four largest are kept and normalised. Joint axes are
+  what Blender's FBX importer and glTF exporter make of Unreal's, not a
+  convention of our own: retargeting must go by name and rest pose.
+- **Eyes and jaw.** The eyeballs are weighted wholly to `eye_l` / `eye_r`
+  (placed on `FACIAL_L_Eye` / `FACIAL_R_Eye`). `jaw` sits on `FACIAL_C_Jaw`
+  but carries no weights: the jaw moves with the `jaw_open` morph, because a
+  single joint cannot reproduce what the rig does with it (opening the jaw
+  moves 667 face joints). It
+  is there to attach things to and for a later weighted jaw if wanted.
+- **Morph targets.** 40, on the head at every LOD and on beard, moustache
+  and brows, in the order of `expressions.json`: blink, squint and wide per
+  eye, brows (5), jaw (4), smile, frown and stretch per side, nose wrinkle,
+  lips (5), cheek puff, and 12 visemes. Each is a set of MetaHuman rig
+  controls. The converter reads `head.dna` with its own reader
+  (`blender/dna.py`, standard library only, checked against the FBX rest
+  pose to 0.002 mm), evaluates the rig for those controls, skins the head
+  with all 874 joints and adds the corrective blend shapes, and stores the
+  difference from rest. The 859 morphs in Epic's FBX are only correctives
+  (a blink moves 2.5 mm there); the motion is in the joints, so they cannot
+  be used directly. Hair on the face gets the displacement of the skin
+  under it. Largest reach: `jaw_open` 35 mm, `blink` 17 mm.
+- **Parts.** `Head`, `Torso`, `Arms`, `Hands`, `Legs`, `Feet`, each its own
+  mesh node per LOD (`Torso_LOD1` and so on; LOD0 has no suffix). The body
+  is cut by each face's dominant joint, borders are shared vertex for
+  vertex and keep the original normals, so hiding a part leaves a clean
+  edge and showing all leaves no visible seam. `Head` is Epic's head mesh
+  and meets `Torso` at the neck. Hair parts: `Hair`, `Beard`, `Moustache`,
+  `Brows`; lashes are inside `Head`.
+- **Sockets.** Empty nodes parented to joints: `socket_head` (head, crown),
+  `socket_back` and `socket_chest` (`spine_04`, on the surface),
+  `socket_belt` (pelvis, front), `socket_hand_l` / `_r` (palms),
+  `socket_thigh_l` / `_r` (outer thigh), found by ray casts against the
+  mesh. `BB102_Socket` is placed with `socket_hand_r`: nothing in this
+  repository says what it is, so that is a guess for Cody to correct.
+- **Materials.** glTF metallic-roughness, nine: `skin_body`, `skin_head`,
+  `eye`, `teeth`, `lashes`, `hair`, `beard`, `moustache`, `brows`. Textures
+  are external PNG files referenced by relative URI: `_BaseColor`,
+  `_Normal` (green flipped to the glTF convention), `_ORM` for skin
+  (occlusion 1, roughness from Epic's packed map, metallic 0) and a loose
+  `_Scatter` map for body and head that no material references yet. Epic's
+  eye shell, lacrimal fluid and two hidden face slots are left out.
+- **Hair.** Cards. Coverage comes from Epic's attribute atlas (red), shade
+  variation from its root-to-tip and per-strand channels; the colour is the
+  material's base colour factor, computed from the preset's melanin and
+  redness. Cards are alpha-masked at 0.3 and double-sided. The fitted cards
+  are the ones under `built/<name>/Grooms/`; the copies under
+  `grooms/<slot>/` are the unfitted originals and only their atlases are
+  used. The atlas is the first UV layer.
+- **LODs.** Three, chosen in the preset (`convert.lods`): Epic's body LOD
+  0 / 1 / 2, head LOD 0 / 3 / 5, groom LOD 0 / 2 / 4. Triangles in all:
+  175,557 / 39,168 / 13,466, of which hair, beard, moustache and brows are
+  53,593 / 17,566 / 5,390.
+- **Size.** The `.glb` is 75 MB (most of it morph data: 40 targets on
+  61,000 head triangles and on three hair meshes, three LODs). The 17
+  textures are 245 MB as PNG.
+
+Not to the project's rules yet, and why:
+
+- **PNG, not KTX2.** The texture rule asks for KTX2 with mips and quality
+  tiers. The pilot ships PNG so Blender and the engine read the same files;
+  the engine therefore loads them uncompressed and without mips. The
+  compression step belongs with the tier work once Cody approves the route.
+- **Resolution.** `CINEMATIC` build quality was tried and gives the same
+  sizes as `HIGH`: head base colour 2048, head normal 4096, body base
+  colour 4096, body normal 8192. The 8K sources are in the character asset
+  but the bake does not use them at full size. The unbaked DCC maps are
+  2048. So "8K where available" is met only for the body normal and
+  roughness.
+- **Peach fuzz** is not built by Unreal and is absent.
 
 ## Where the handoff and the repository differ
 

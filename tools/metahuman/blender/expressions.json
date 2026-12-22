@@ -1,0 +1,194 @@
+{
+  "note": "Morph targets of the character .glb, in file order. Each is a set of MetaHuman raw controls (CTRL_expressions.<name>) and their values, baked from the rig by convert.py. At most 40.",
+  "expressions": {
+    "blink_l": {
+      "eyeBlinkL": 1
+    },
+    "blink_r": {
+      "eyeBlinkR": 1
+    },
+    "squint_l": {
+      "eyeSquintInnerL": 1,
+      "eyeCheekRaiseL": 0.6
+    },
+    "squint_r": {
+      "eyeSquintInnerR": 1,
+      "eyeCheekRaiseR": 0.6
+    },
+    "eye_wide_l": {
+      "eyeWidenL": 1
+    },
+    "eye_wide_r": {
+      "eyeWidenR": 1
+    },
+    "brow_down_l": {
+      "browDownL": 1
+    },
+    "brow_down_r": {
+      "browDownR": 1
+    },
+    "brow_inner_up": {
+      "browRaiseInL": 1.0,
+      "browRaiseInR": 1.0
+    },
+    "brow_outer_up_l": {
+      "browRaiseOuterL": 1
+    },
+    "brow_outer_up_r": {
+      "browRaiseOuterR": 1
+    },
+    "jaw_open": {
+      "jawOpen": 1
+    },
+    "jaw_left": {
+      "jawLeft": 1
+    },
+    "jaw_right": {
+      "jawRight": 1
+    },
+    "jaw_forward": {
+      "jawFwd": 1
+    },
+    "smile_l": {
+      "mouthCornerPullL": 1
+    },
+    "smile_r": {
+      "mouthCornerPullR": 1
+    },
+    "frown_l": {
+      "mouthCornerDepressL": 1
+    },
+    "frown_r": {
+      "mouthCornerDepressR": 1
+    },
+    "mouth_stretch_l": {
+      "mouthStretchL": 1
+    },
+    "mouth_stretch_r": {
+      "mouthStretchR": 1
+    },
+    "nose_wrinkle": {
+      "noseWrinkleL": 1.0,
+      "noseWrinkleR": 1.0
+    },
+    "upper_lip_raise": {
+      "mouthUpperLipRaiseL": 1.0,
+      "mouthUpperLipRaiseR": 1.0
+    },
+    "lower_lip_depress": {
+      "mouthLowerLipDepressL": 1.0,
+      "mouthLowerLipDepressR": 1.0
+    },
+    "lips_press": {
+      "mouthPressUL": 1.0,
+      "mouthPressUR": 1.0,
+      "mouthPressDL": 1.0,
+      "mouthPressDR": 1.0
+    },
+    "lips_pucker": {
+      "mouthLipsPurseUL": 1.0,
+      "mouthLipsPurseUR": 1.0,
+      "mouthLipsPurseDL": 1.0,
+      "mouthLipsPurseDR": 1.0
+    },
+    "lips_funnel": {
+      "mouthFunnelUL": 1.0,
+      "mouthFunnelUR": 1.0,
+      "mouthFunnelDL": 1.0,
+      "mouthFunnelDR": 1.0
+    },
+    "cheek_puff": {
+      "mouthCheekBlowL": 1.0,
+      "mouthCheekBlowR": 1.0
+    },
+    "viseme_aa": {
+      "jawOpen": 0.6,
+      "mouthLowerLipDepressL": 0.2,
+      "mouthLowerLipDepressR": 0.2
+    },
+    "viseme_ee": {
+      "jawOpen": 0.2,
+      "mouthStretchL": 0.5,
+      "mouthStretchR": 0.5,
+      "mouthCornerPullL": 0.3,
+      "mouthCornerPullR": 0.3
+    },
+    "viseme_ih": {
+      "jawOpen": 0.25,
+      "mouthStretchL": 0.25,
+      "mouthStretchR": 0.25,
+      "mouthUpperLipRaiseL": 0.2,
+      "mouthUpperLipRaiseR": 0.2
+    },
+    "viseme_oh": {
+      "jawOpen": 0.45,
+      "mouthFunnelUL": 0.7,
+      "mouthFunnelUR": 0.7,
+      "mouthFunnelDL": 0.7,
+      "mouthFunnelDR": 0.7
+    },
+    "viseme_ou": {
+      "jawOpen": 0.2,
+      "mouthLipsPurseUL": 0.9,
+      "mouthLipsPurseUR": 0.9,
+      "mouthLipsPurseDL": 0.9,
+      "mouthLipsPurseDR": 0.9,
+      "mouthFunnelUL": 0.3,
+      "mouthFunnelUR": 0.3,
+      "mouthFunnelDL": 0.3,
+      "mouthFunnelDR": 0.3
+    },
+    "viseme_fv": {
+      "jawOpen": 0.1,
+      "mouthLowerLipBiteL": 0.7,
+      "mouthLowerLipBiteR": 0.7,
+      "mouthUpperLipRaiseL": 0.3,
+      "mouthUpperLipRaiseR": 0.3
+    },
+    "viseme_mbp": {
+      "mouthLipsTogetherUL": 1.0,
+      "mouthLipsTogetherUR": 1.0,
+      "mouthLipsTogetherDL": 1.0,
+      "mouthLipsTogetherDR": 1.0,
+      "mouthPressUL": 0.4,
+      "mouthPressUR": 0.4,
+      "mouthPressDL": 0.4,
+      "mouthPressDR": 0.4
+    },
+    "viseme_th": {
+      "jawOpen": 0.2,
+      "tongueOut": 0.6
+    },
+    "viseme_dd": {
+      "jawOpen": 0.2,
+      "tongueUp": 0.7
+    },
+    "viseme_ss": {
+      "jawOpen": 0.08,
+      "mouthStretchL": 0.4,
+      "mouthStretchR": 0.4
+    },
+    "viseme_ch": {
+      "jawOpen": 0.15,
+      "mouthFunnelUL": 0.6,
+      "mouthFunnelUR": 0.6,
+      "mouthFunnelDL": 0.6,
+      "mouthFunnelDR": 0.6,
+      "mouthLipsPurseUL": 0.2,
+      "mouthLipsPurseUR": 0.2,
+      "mouthLipsPurseDL": 0.2,
+      "mouthLipsPurseDR": 0.2
+    },
+    "viseme_rr": {
+      "jawOpen": 0.2,
+      "mouthLipsPurseUL": 0.4,
+      "mouthLipsPurseUR": 0.4,
+      "mouthLipsPurseDL": 0.4,
+      "mouthLipsPurseDR": 0.4,
+      "mouthFunnelUL": 0.3,
+      "mouthFunnelUR": 0.3,
+      "mouthFunnelDL": 0.3,
+      "mouthFunnelDR": 0.3
+    }
+  }
+}

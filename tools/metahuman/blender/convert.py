@@ -1,0 +1,1112 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+"""Turns the raw Unreal exports of one MetaHuman into the project's .glb.
+
+Run by `tools/metahuman/run.py convert`, headless:
+
+    blender --background --factory-startup --python convert.py -- \
+        <preset.json> <source dir> <repo root>
+
+Reads `assets/source/metahuman/<name>/` (written by the export stage) and
+writes
+
+    assets/models/character/<name>/<name>.glb
+    assets/textures/character/<name>/*.png
+    tools/metahuman/manifest.ron
+
+The contract the file meets is written out in
+`docs/decisions/0009c-metahuman.md` ("The glTF contract"). In short: metres,
+glTF axes, feet at the origin; one skeleton of named joints (`JOINTS` in
+contract.py); the face animated by the morph targets of expressions.json,
+baked from the MetaHuman rig; the body cut into hideable parts; socket nodes;
+at most four joint influences; metallic-roughness materials whose textures
+stay outside the file; hair as cards; three levels of detail.
+"""
+
+import json
+import os
+import shutil
+import struct
+import sys
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector, kdtree
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import contract  # noqa: E402
+import dna as dna_reader  # noqa: E402
+
+CONTROL_PREFIX = "CTRL_expressions."
+
+
+def log(message):
+    print(f"[wormwood] {message}", flush=True)
+
+
+# --------------------------------------------------------------------------
+# Import
+
+
+def import_fbx(path):
+    """Imports one FBX and returns its objects brought to metres.
+
+    Unreal writes centimetres and the importer keeps that as a 0.01 scale on
+    an empty above everything. The scale is pushed into the data so that
+    every object sits at the origin with an identity transform.
+    """
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.fbx(filepath=path, use_custom_normals=True)
+    bpy.context.view_layer.update()
+    created = [o for o in bpy.data.objects if o not in before]
+    worlds = {o: o.matrix_world.copy() for o in created}
+    armature = None
+    meshes = []
+    for obj in created:
+        if obj.type == "MESH":
+            obj.parent = None
+            obj.matrix_world = Matrix.Identity(4)
+            obj.data.transform(worlds[obj], shape_keys=True)
+            meshes.append(obj)
+        elif obj.type == "ARMATURE":
+            armature = obj
+    if armature is not None:
+        armature.parent = None
+        armature.matrix_world = Matrix.Identity(4)
+        armature.data.transform(worlds[armature])
+    for obj in created:
+        if obj.type == "EMPTY":
+            bpy.data.objects.remove(obj)
+    bpy.context.view_layer.update()
+    return armature, meshes
+
+
+def lod_of(meshes, lod):
+    for obj in meshes:
+        if obj.name.split(".")[0].endswith(f"_LOD{lod}"):
+            return obj
+    raise RuntimeError(f"no LOD{lod} among {[o.name for o in meshes]}")
+
+
+def remove_objects(objects):
+    for obj in objects:
+        data = obj.data
+        bpy.data.objects.remove(obj)
+        if data is not None and data.users == 0:
+            if isinstance(data, bpy.types.Mesh):
+                bpy.data.meshes.remove(data)
+
+
+# --------------------------------------------------------------------------
+# Mesh helpers
+
+
+def positions(mesh):
+    out = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", out)
+    return out.reshape(-1, 3)
+
+
+def key_positions(key):
+    out = np.empty(len(key.data) * 3, dtype=np.float32)
+    key.data.foreach_get("co", out)
+    return out.reshape(-1, 3)
+
+
+def weights_of(obj):
+    """Vertex weights as (group names, index array, weight array)."""
+    mesh = obj.data
+    width = max((len(v.groups) for v in mesh.vertices), default=1)
+    index = np.zeros((len(mesh.vertices), width), dtype=np.int32)
+    weight = np.zeros((len(mesh.vertices), width), dtype=np.float32)
+    for vertex in mesh.vertices:
+        for slot, group in enumerate(vertex.groups):
+            index[vertex.index, slot] = group.group
+            weight[vertex.index, slot] = group.weight
+    return [g.name for g in obj.vertex_groups], index, weight
+
+
+def set_weights(obj, names, index, weight, target_of, fallback):
+    """Replaces the vertex groups by the merged ones, at most four a vertex.
+
+    `target_of` maps every source group to the joint that takes its weight.
+    """
+    targets = sorted({target_of(name) for name in names} | {fallback})
+    column = {name: i for i, name in enumerate(targets)}
+    to_column = np.array([column[target_of(name)] for name in names], dtype=np.int32)
+    count = len(obj.data.vertices)
+    merged = np.zeros((count, len(targets)), dtype=np.float32)
+    rows = np.arange(count)
+    for slot in range(index.shape[1]):
+        np.add.at(merged, (rows, to_column[index[:, slot]]), weight[:, slot])
+    top = np.argsort(-merged, axis=1)[:, : contract.MAX_INFLUENCES]
+    top_weight = np.take_along_axis(merged, top, axis=1)
+    total = top_weight.sum(axis=1)
+    empty = total < 1e-6
+    top[empty, 0] = column[fallback]
+    top_weight[empty, 0] = 1.0
+    top_weight /= top_weight.sum(axis=1, keepdims=True)
+
+    obj.vertex_groups.clear()
+    groups = [obj.vertex_groups.new(name=name) for name in targets]
+    for vertex in range(count):
+        for slot in range(top.shape[1]):
+            value = float(top_weight[vertex, slot])
+            if value > 1e-4:
+                groups[top[vertex, slot]].add([vertex], value, "REPLACE")
+    for group in list(obj.vertex_groups):
+        used = merged[:, column[group.name]].any() or group.name == fallback
+        if not used:
+            obj.vertex_groups.remove(group)
+    dominant = np.array(targets, dtype=object)[top[:, 0]]
+    return dominant
+
+
+def corner_normals(mesh):
+    out = np.empty(len(mesh.loops) * 3, dtype=np.float32)
+    mesh.corner_normals.foreach_get("vector", out)
+    return out.reshape(-1, 3)
+
+
+def keep_faces(obj, keep, name):
+    """A copy of `obj` holding only the faces where `keep` is true.
+
+    Custom normals are stored relative to the automatic normal, which
+    changes at a vertex once its neighbours are cut away. They are read
+    before the cut and written back after it, so the two sides of a seam
+    keep exactly the same normals and shade as one surface.
+    """
+    source = obj.data
+    normals = corner_normals(source)
+    tag = source.attributes.new("orig_corner", "INT", "CORNER")
+    tag.data.foreach_set("value", np.arange(len(source.loops), dtype=np.int32))
+
+    copy = obj.copy()
+    copy.data = source.copy()
+    copy.name = name
+    copy.data.name = name
+    for collection in obj.users_collection:
+        collection.objects.link(copy)
+    source.attributes.remove(source.attributes["orig_corner"])
+
+    mesh = copy.data
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.faces.ensure_lookup_table()
+    doomed = [face for face in bm.faces if not keep[face.index]]
+    bmesh.ops.delete(bm, geom=doomed, context="FACES")
+    bm.to_mesh(mesh)
+    bm.free()
+
+    origin = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.attributes["orig_corner"].data.foreach_get("value", origin)
+    mesh.attributes.remove(mesh.attributes["orig_corner"])
+    mesh.normals_split_custom_set(normals[origin].tolist())
+    return copy
+
+
+def polygon_array(mesh, attribute, dtype=np.int32):
+    out = np.empty(len(mesh.polygons), dtype=dtype)
+    mesh.polygons.foreach_get(attribute, out)
+    return out
+
+
+def triangle_count(obj):
+    obj.data.calc_loop_triangles()
+    return len(obj.data.loop_triangles)
+
+
+# --------------------------------------------------------------------------
+# Face expressions: MetaHuman rig -> morph targets
+
+
+def similarity(source, target):
+    """The 4x4 that best maps `source` points onto `target` (Umeyama)."""
+    mean_s = source.mean(axis=0)
+    mean_t = target.mean(axis=0)
+    s = source - mean_s
+    t = target - mean_t
+    u, d, vt = np.linalg.svd(t.T @ s / len(source))
+    sign = np.eye(3)
+    if np.linalg.det(u) * np.linalg.det(vt) < 0:
+        sign[2, 2] = -1.0
+    rotation = u @ sign @ vt
+    scale = np.trace(np.diag(d) @ sign) / (s**2).sum(axis=1).mean()
+    out = np.eye(4)
+    out[:3, :3] = scale * rotation
+    out[:3, 3] = mean_t - scale * rotation @ mean_s
+    return out
+
+
+def rotation_xyz(degrees):
+    """DNA rotations: degrees, X applied first (R = Rz Ry Rx)."""
+    x, y, z = np.radians(degrees)
+    cx, sx, cy, sy, cz, sz = np.cos(x), np.sin(x), np.cos(y), np.sin(y), np.cos(z), np.sin(z)
+    rx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
+    ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+    return rz @ ry @ rx
+
+
+def joint_matrix(translation, rotation, delta=None):
+    """A joint's matrix in its parent's frame, neutral or posed.
+
+    RigLogic outputs deltas: translation is added, rotation is applied
+    before the neutral one (neutral * delta, as RigUnit_RigLogic.cpp does
+    with quaternions), scale is one plus the delta.
+    """
+    out = np.eye(4)
+    out[:3, :3] = rotation_xyz(rotation)
+    out[:3, 3] = translation
+    if delta is not None:
+        out[:3, 3] += delta[0:3]
+        scale = np.diag(1.0 + np.asarray(delta[6:9]))
+        out[:3, :3] = out[:3, :3] @ rotation_xyz(delta[3:6]) @ scale
+    return out
+
+
+class FaceRig:
+    """Evaluates the head's DNA and skins a head mesh with the result.
+
+    The morph targets that leave Unreal are only small correctives; the
+    motion itself is in the DNA's joint behaviour. This poses the 874 face
+    joints for a set of raw control weights, skins the mesh the way the
+    engine would (linear blend), adds the correctives and returns the
+    deformed points, which become one morph target.
+    """
+
+    def __init__(self, dna_path, armature):
+        self.dna = dna_reader.read(dna_path)
+        dna = self.dna
+        self.neutral_local = [
+            joint_matrix(dna.neutral_translations[j], dna.neutral_rotations[j])
+            for j in range(len(dna.joint_names))
+        ]
+        self.neutral_world = self.world(self.neutral_local)
+        # The DNA has its own axes and unit. Find them from the joints both
+        # sides know instead of assuming.
+        bones = armature.data.bones
+        shared = [j for j, name in enumerate(dna.joint_names) if name in bones]
+        source = np.array([self.neutral_world[j][:3, 3] for j in shared])
+        target = np.array([bones[dna.joint_names[j]].head_local for j in shared])
+        self.to_blender = similarity(source, target)
+        self.from_blender = np.linalg.inv(self.to_blender)
+        fitted = (self.to_blender[:3, :3] @ source.T).T + self.to_blender[:3, 3]
+        self.fit_error = float(np.abs(fitted - target).max())
+        self.shared = len(shared)
+        self.neutral_world_inverse = [np.linalg.inv(m) for m in self.neutral_world]
+
+    def world(self, local):
+        dna = self.dna
+        out = [None] * len(local)
+
+        def resolve(joint):
+            if out[joint] is None:
+                parent = dna.joint_parents[joint]
+                if parent == joint or parent < 0:
+                    out[joint] = local[joint]
+                else:
+                    out[joint] = resolve(parent) @ local[joint]
+            return out[joint]
+
+        for joint in range(len(local)):
+            resolve(joint)
+        return out
+
+    def deform(self, obj, names, index, weight, base, keys, controls):
+        """Points of `obj` under the given raw control weights."""
+        dna = self.dna
+        pose = dna.evaluate({CONTROL_PREFIX + name: value for name, value in controls.items()})
+        local = list(self.neutral_local)
+        for joint, delta in pose.joint_deltas.items():
+            local[joint] = joint_matrix(
+                dna.neutral_translations[joint], dna.neutral_rotations[joint], delta
+            )
+        world = self.world(local)
+
+        points = base.copy()
+        for channel, value in pose.blend_shapes.items():
+            for key in keys.get(channel, ()):
+                points += value * (key_positions(key) - base)
+
+        joint_of = {name: j for j, name in enumerate(dna.joint_names)}
+        transforms = np.tile(np.eye(4), (len(names), 1, 1))
+        for group, name in enumerate(names):
+            joint = joint_of.get(name)
+            if joint is None:
+                continue
+            transforms[group] = (
+                self.to_blender
+                @ world[joint]
+                @ self.neutral_world_inverse[joint]
+                @ self.from_blender
+            )
+        homogeneous = np.concatenate([points, np.ones((len(points), 1))], axis=1)
+        out = np.zeros((len(points), 3))
+        total = weight.sum(axis=1)
+        total[total < 1e-6] = 1.0
+        for slot in range(index.shape[1]):
+            moved = np.einsum("nij,nj->ni", transforms[index[:, slot]], homogeneous)
+            out += (weight[:, slot] / total)[:, None] * moved[:, :3]
+        return out.astype(np.float32)
+
+
+def corrective_keys(obj, dna):
+    """The exported corrective morphs by DNA channel name.
+
+    The FBX holds one morph for every (mesh, channel) pair of the DNA, in
+    the DNA's order, named `<mesh>__<channel>`. Blender cuts long names
+    short, so they are matched by position; by name only if the counts
+    differ.
+    """
+    keys = {}
+    if obj.data.shape_keys is None:
+        return keys
+    blocks = obj.data.shape_keys.key_blocks[1:]
+    lod0 = set(dna.lod_mesh_indices[0])
+    pairs = [(m, c) for m, c in dna.mesh_blend_shape_channels if m in lod0]
+    if len(pairs) == len(blocks):
+        for key, (_, channel) in zip(blocks, pairs):
+            keys.setdefault(dna.blend_shape_names[channel], []).append(key)
+    else:
+        for key in blocks:
+            keys.setdefault(key.name.split("__", 1)[-1], []).append(key)
+    return keys
+
+
+def bake_expressions(rig, obj, expressions):
+    """Replaces the correctives of `obj` by one morph target an expression."""
+    names, index, weight = weights_of(obj)
+    base = positions(obj.data)
+    keys = corrective_keys(obj, rig.dna)
+    baked = {}
+    for name, controls in expressions.items():
+        baked[name] = rig.deform(obj, names, index, weight, base, keys, controls)
+    obj.shape_key_clear()
+    obj.shape_key_add(name="Basis", from_mix=False)
+    for name, points in baked.items():
+        key = obj.shape_key_add(name=name, from_mix=False)
+        key.data.foreach_set("co", points.ravel())
+    return {name: float(np.linalg.norm(points - base, axis=1).max()) for name, points in baked.items()}
+
+
+def copy_expressions(source, skin_mask, target, expressions):
+    """Gives a groom mesh the face's morph targets.
+
+    Each groom point takes the displacement of the skin points nearest to
+    it, so a beard follows the jaw and brows follow the forehead.
+    """
+    skin = positions(source.data)
+    chosen = np.nonzero(skin_mask)[0]
+    tree = kdtree.KDTree(len(chosen))
+    for i, vertex in enumerate(chosen):
+        tree.insert(Vector(skin[vertex]), i)
+    tree.balance()
+    points = positions(target.data)
+    near = np.zeros((len(points), 4), dtype=np.int32)
+    share = np.zeros((len(points), 4), dtype=np.float32)
+    for i, point in enumerate(points):
+        for slot, (_, found, distance) in enumerate(tree.find_n(Vector(point), 4)):
+            near[i, slot] = chosen[found]
+            share[i, slot] = 1.0 / max(distance, 1e-5)
+    share /= share.sum(axis=1, keepdims=True)
+
+    blocks = source.data.shape_keys.key_blocks
+    target.shape_key_add(name="Basis", from_mix=False)
+    for name in expressions:
+        delta = key_positions(blocks[name]) - skin
+        moved = points + (delta[near] * share[:, :, None]).sum(axis=1)
+        key = target.shape_key_add(name=name, from_mix=False)
+        key.data.foreach_set("co", moved.astype(np.float32).ravel())
+
+
+# --------------------------------------------------------------------------
+# Skeleton
+
+
+def build_skeleton(body_armature, head_armature, name):
+    """One armature holding only the joints of the contract.
+
+    Returns it with a function mapping any source joint to the kept joint
+    that takes over its weights (itself, or its nearest kept ancestor).
+    """
+    keep = set(contract.JOINTS)
+    parent_of = {}
+    for armature in (head_armature, body_armature):
+        for bone in armature.data.bones:
+            parent_of[bone.name] = bone.parent.name if bone.parent else None
+
+    def target_of(source):
+        renamed = contract.FACE_JOINTS.get(source)
+        if renamed:
+            return renamed
+        current = source
+        while current is not None and current not in keep:
+            current = parent_of.get(current)
+        if current is None:
+            return "head" if source.startswith("FACIAL_") else contract.ROOT_JOINT
+        return current
+
+    face = {}
+    for renamed, source in contract.FACE_BONE_SOURCES.items():
+        bone = head_armature.data.bones[source]
+        face[renamed] = (bone.head_local.copy(), bone.tail_local.copy(), bone.matrix_local.copy())
+
+    bpy.context.view_layer.objects.active = body_armature
+    bpy.ops.object.mode_set(mode="EDIT")
+    edit = body_armature.data.edit_bones
+    for bone in list(edit):
+        if bone.name not in keep:
+            edit.remove(bone)
+    for renamed, (head, tail, matrix) in face.items():
+        bone = edit.new(renamed)
+        bone.head = head
+        bone.tail = tail
+        bone.matrix = matrix
+        bone.parent = edit["head"]
+        bone.use_connect = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    missing = [j for j in contract.JOINTS if j not in body_armature.data.bones]
+    if missing:
+        raise RuntimeError(f"joints of the contract missing from the export: {missing}")
+    body_armature.name = name
+    body_armature.data.name = name
+    return body_armature, target_of
+
+
+def bind(obj, armature):
+    for modifier in list(obj.modifiers):
+        if modifier.type == "ARMATURE":
+            obj.modifiers.remove(modifier)
+    modifier = obj.modifiers.new("Armature", "ARMATURE")
+    modifier.object = armature
+    obj.parent = armature
+    obj.matrix_parent_inverse = Matrix.Identity(4)
+
+
+# --------------------------------------------------------------------------
+# Body parts and sockets
+
+
+def split_body(obj, dominant, lod):
+    """Cuts the body into the hideable parts of the contract.
+
+    Every face goes to the part most of its corners are weighted to, then
+    lone faces are handed to their neighbours so the cut is one clean line.
+    The cut follows existing edges, so both sides keep the same points.
+    """
+    mesh = obj.data
+    part_names = list(contract.BODY_PARTS)
+    part_of_joint = {
+        joint: index for index, part in enumerate(part_names) for joint in contract.BODY_PARTS[part]
+    }
+    vertex_part = np.array([part_of_joint[j] for j in dominant], dtype=np.int32)
+
+    label = np.zeros(len(mesh.polygons), dtype=np.int32)
+    for polygon in mesh.polygons:
+        votes = np.bincount(vertex_part[list(polygon.vertices)], minlength=len(part_names))
+        label[polygon.index] = int(votes.argmax())
+
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.faces.ensure_lookup_table()
+    neighbours = [
+        [other.index for edge in face.edges for other in edge.link_faces if other is not face]
+        for face in bm.faces
+    ]
+    bm.free()
+    for _ in range(3):
+        updated = label.copy()
+        for face, around in enumerate(neighbours):
+            if not around:
+                continue
+            votes = np.bincount(label[around], minlength=len(part_names))
+            if votes[label[face]] * 2 < len(around):
+                updated[face] = int(votes.argmax())
+        label = updated
+
+    parts = {}
+    for index, part in enumerate(part_names):
+        keep = label == index
+        if keep.any():
+            parts[part] = keep_faces(obj, keep, f"{part}_LOD{lod}")
+    return parts
+
+
+def surface_point(obj, origin, direction, fallback):
+    hit, location, _, _ = obj.ray_cast(Vector(origin) + Vector(direction) * 1.0, -Vector(direction))
+    return location if hit else Vector(origin) + Vector(direction) * fallback
+
+
+def add_sockets(armature, body, head):
+    """Empty nodes on joints, where things are attached to the character.
+
+    The character faces -Y in Blender (+Z in glTF) with its left hand at +X.
+    Positions are found on the mesh so they follow any body shape.
+    """
+    bones = armature.data.bones
+    at = {name: bones[name].head_local.copy() for name in bones.keys()}
+    front, back = (0.0, -1.0, 0.0), (0.0, 1.0, 0.0)
+    crown = max(v.co.z for v in head.data.vertices)
+    thigh = {}
+    for side, outward in (("l", (1.0, 0.0, 0.0)), ("r", (-1.0, 0.0, 0.0))):
+        along = at[f"thigh_{side}"].lerp(at[f"calf_{side}"], 0.35)
+        thigh[side] = surface_point(body, along, outward, 0.09)
+    palm = {
+        side: at[f"hand_{side}"].lerp(at[f"middle_01_{side}"], 0.6) for side in ("l", "r")
+    }
+    sockets = {
+        "socket_head": ("head", Vector((0.0, at["head"].y, crown))),
+        "socket_back": ("spine_04", surface_point(body, at["spine_04"], back, 0.12)),
+        "socket_chest": ("spine_04", surface_point(body, at["spine_04"], front, 0.12)),
+        "socket_belt": ("pelvis", surface_point(body, at["pelvis"], front, 0.12)),
+        "socket_hand_l": ("hand_l", palm["l"]),
+        "socket_hand_r": ("hand_r", palm["r"]),
+        "socket_thigh_l": ("thigh_l", thigh["l"]),
+        "socket_thigh_r": ("thigh_r", thigh["r"]),
+        # Meaning not recorded anywhere in the repository; kept on the right
+        # hand until Cody says what it is for.
+        "BB102_Socket": ("hand_r", palm["r"]),
+    }
+    made = {}
+    for name, (joint, position) in sockets.items():
+        empty = bpy.data.objects.new(name, None)
+        empty.empty_display_size = 0.03
+        bpy.context.scene.collection.objects.link(empty)
+        empty.parent = armature
+        empty.parent_type = "BONE"
+        empty.parent_bone = joint
+        bpy.context.view_layer.update()
+        empty.matrix_world = Matrix.Translation(position)
+        made[name] = {"joint": joint, "position": [round(c, 4) for c in position]}
+    return made
+
+
+# --------------------------------------------------------------------------
+# Textures and materials
+
+
+def read_pixels(path):
+    image = bpy.data.images.load(path)
+    image.colorspace_settings.name = "Non-Color"
+    width, height = image.size
+    out = np.empty(width * height * 4, dtype=np.float32)
+    image.pixels.foreach_get(out)
+    bpy.data.images.remove(image)
+    return out.reshape(height, width, 4)
+
+
+def write_pixels(pixels, path):
+    height, width, _ = pixels.shape
+    image = bpy.data.images.new("out", width, height, alpha=True)
+    image.pixels.foreach_set(np.ascontiguousarray(pixels, dtype=np.float32).ravel())
+    image.filepath_raw = path
+    image.file_format = "PNG"
+    image.save()
+    bpy.data.images.remove(image)
+
+
+def opengl_normal(source, target):
+    """Unreal normal maps point green down; glTF wants it up."""
+    pixels = read_pixels(source)
+    pixels[..., 1] = 1.0 - pixels[..., 1]
+    if pixels[..., 2].mean() < 0.3:  # two-channel map: rebuild blue
+        xy = pixels[..., :2] * 2.0 - 1.0
+        pixels[..., 2] = np.sqrt(np.clip(1.0 - (xy**2).sum(axis=-1), 0.0, 1.0)) * 0.5 + 0.5
+    pixels[..., 3] = 1.0
+    write_pixels(pixels, target)
+
+
+def orm_from_srmf(source, target):
+    """Occlusion, roughness, metallic from Unreal's packed skin map.
+
+    The source holds specular in red and roughness in green. Skin has no
+    metal, and the export carries no occlusion, so those are constants.
+    """
+    pixels = read_pixels(source)
+    out = np.ones_like(pixels)
+    out[..., 1] = pixels[..., 1]
+    out[..., 2] = 0.0
+    write_pixels(out, target)
+
+
+def card_colour(source, target, shaded):
+    """Base colour and alpha of hair cards from the groom's attribute atlas.
+
+    Red holds strand coverage in every atlas. The atlas has no colour: the
+    engine's hair material computes it, so the colour stays a factor on the
+    material and this writes a grey map with coverage as alpha. In the head
+    hair's atlas green runs from root to tip and blue differs from strand to
+    strand; those give the grey a little variation (`shaded`). The facial
+    atlases use green and blue differently and get a flat grey.
+    """
+    pixels = read_pixels(source)
+    coverage, along, seed = pixels[..., 0], pixels[..., 1], pixels[..., 2]
+    shade = (0.7 + 0.3 * along) * (0.8 + 0.4 * seed) if shaded else np.full_like(coverage, 0.9)
+    out = np.empty_like(pixels)
+    out[..., 0] = out[..., 1] = out[..., 2] = np.clip(shade, 0.0, 1.0)
+    out[..., 3] = coverage
+    write_pixels(out, target)
+
+
+def hair_colour(melanin, redness):
+    """A hair base colour for Unreal's melanin and redness values.
+
+    The usual two-pigment model (d'Eon and others): absorption from
+    eumelanin and pheomelanin, turned into a surface colour. An
+    approximation of Epic's material, good enough to keep colour a
+    parameter; stage 14 owns the real hair shading.
+    """
+    eumelanin = np.array([0.419, 0.697, 1.37])
+    pheomelanin = np.array([0.187, 0.4, 1.05])
+    amount = -np.log(max(1.0 - melanin, 1e-4))
+    absorption = amount * (eumelanin * (1.0 - redness) + pheomelanin * redness)
+    return [float(c) for c in np.exp(-3.2 * np.sqrt(absorption))]
+
+
+def occlusion_group():
+    """The node group the glTF exporter reads occlusion from."""
+    name = "glTF Material Output"
+    group = bpy.data.node_groups.get(name)
+    if group is None:
+        group = bpy.data.node_groups.new(name, "ShaderNodeTree")
+        group.interface.new_socket(name="Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
+        group.nodes.new("NodeGroupInput")
+    return group
+
+
+def image_node(nodes, path, colour):
+    node = nodes.new("ShaderNodeTexImage")
+    node.image = bpy.data.images.load(path, check_existing=True)
+    node.image.colorspace_settings.name = "sRGB" if colour else "Non-Color"
+    return node
+
+
+def make_material(name, base=None, normal=None, orm=None, factor=None, roughness=0.5, alpha=False):
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    shader = nodes["Principled BSDF"]
+    shader.inputs["Roughness"].default_value = roughness
+    shader.inputs["Metallic"].default_value = 0.0
+    if base:
+        texture = image_node(nodes, base, True)
+        if factor:
+            mix = nodes.new("ShaderNodeMix")
+            mix.data_type = "RGBA"
+            mix.blend_type = "MULTIPLY"
+            mix.inputs["Factor"].default_value = 1.0
+            mix.inputs["B"].default_value = (*factor, 1.0)
+            links.new(texture.outputs["Color"], mix.inputs["A"])
+            links.new(mix.outputs["Result"], shader.inputs["Base Color"])
+        else:
+            links.new(texture.outputs["Color"], shader.inputs["Base Color"])
+        if alpha:
+            links.new(texture.outputs["Alpha"], shader.inputs["Alpha"])
+    elif factor:
+        shader.inputs["Base Color"].default_value = (*factor, 1.0)
+    if normal:
+        texture = image_node(nodes, normal, False)
+        bump = nodes.new("ShaderNodeNormalMap")
+        links.new(texture.outputs["Color"], bump.inputs["Color"])
+        links.new(bump.outputs["Normal"], shader.inputs["Normal"])
+    if orm:
+        texture = image_node(nodes, orm, False)
+        split = nodes.new("ShaderNodeSeparateColor")
+        links.new(texture.outputs["Color"], split.inputs["Color"])
+        links.new(split.outputs["Green"], shader.inputs["Roughness"])
+        links.new(split.outputs["Blue"], shader.inputs["Metallic"])
+        output = nodes.new("ShaderNodeGroup")
+        output.node_tree = occlusion_group()
+        links.new(split.outputs["Red"], output.inputs["Occlusion"])
+    material.use_backface_culling = not alpha
+    if alpha:
+        material.surface_render_method = "DITHERED"
+    return material
+
+
+def build_textures(preset, source, out_dir):
+    """Writes every texture of the character and returns their paths."""
+    os.makedirs(out_dir, exist_ok=True)
+    name = preset["name"]
+    built = os.path.join(source, "built", name)
+    maps = os.path.join(source, "dcc", name, "Maps")
+
+    def out(file):
+        return os.path.join(out_dir, file)
+
+    def copy(src, file):
+        shutil.copyfile(src, out(file))
+        return out(file)
+
+    def normal(src, file):
+        opengl_normal(src, out(file))
+        return out(file)
+
+    def orm(src, file):
+        orm_from_srmf(src, out(file))
+        return out(file)
+
+    body = os.path.join(built, "Body", "Baked")
+    face = os.path.join(built, "Face", "Baked")
+    textures = {
+        "body": {
+            "base": copy(os.path.join(body, "T_Body_BC_VT.png"), "body_BaseColor.png"),
+            "normal": normal(os.path.join(body, "T_Body_N_VT.png"), "body_Normal.png"),
+            "orm": orm(os.path.join(body, "T_Body_SRMF_VT.png"), "body_ORM.png"),
+            "scatter": copy(os.path.join(body, "T_Body_Scatter_VT.png"), "body_Scatter.png"),
+        },
+        "head": {
+            "base": copy(os.path.join(face, "T_Head_LOD1_BC_VT.png"), "head_BaseColor.png"),
+            "normal": normal(os.path.join(face, "T_Head_LOD1_N_VT.png"), "head_Normal.png"),
+            "orm": orm(os.path.join(face, "T_Head_LOD1_SRMF_VT.png"), "head_ORM.png"),
+            "scatter": copy(os.path.join(face, "T_Head_LOD1_Scatter_VT.png"), "head_Scatter.png"),
+        },
+        "eye": {
+            "base": copy(os.path.join(maps, "Eyes_Color.png"), "eye_BaseColor.png"),
+            "normal": normal(os.path.join(maps, "Eyes_Normal.png"), "eye_Normal.png"),
+        },
+        "teeth": {
+            "base": copy(os.path.join(maps, "Teeth_Color.png"), "teeth_BaseColor.png"),
+            "normal": normal(os.path.join(maps, "Teeth_Normal.png"), "teeth_Normal.png"),
+        },
+        "lashes": {
+            "base": copy(os.path.join(maps, "Eyelashes_Color.png"), "lashes_BaseColor.png"),
+        },
+    }
+    for slot, part in contract.GROOM_PARTS.items():
+        folder = os.path.join(source, "grooms", slot)
+        atlas = [f for f in os.listdir(folder) if f.endswith("CardsAtlas_Attribute.png")]
+        if not atlas:
+            raise RuntimeError(f"no card attribute atlas in {folder}")
+        file = f"{part.lower()}_BaseColor.png"
+        card_colour(os.path.join(folder, atlas[0]), out(file), shaded=part == "Hair")
+        textures[part.lower()] = {"base": out(file)}
+    return textures
+
+
+def build_materials(preset, textures):
+    materials = {
+        "skin_body": make_material("skin_body", **only(textures["body"])),
+        "skin_head": make_material("skin_head", **only(textures["head"])),
+        "eye": make_material("eye", **only(textures["eye"]), roughness=0.08),
+        "teeth": make_material("teeth", **only(textures["teeth"]), roughness=0.3),
+        "lashes": make_material("lashes", base=textures["lashes"]["base"], alpha=True, roughness=0.6),
+    }
+    colours = {}
+    for slot, part in contract.GROOM_PARTS.items():
+        parameters = preset["grooms"][slot].get("parameters", {})
+        colour = hair_colour(parameters.get("Melanin", 0.8), parameters.get("Redness", 0.3))
+        colours[part.lower()] = colour
+        materials[part.lower()] = make_material(
+            part.lower(),
+            base=textures[part.lower()]["base"],
+            factor=colour,
+            alpha=True,
+            roughness=0.55,
+        )
+    return materials, colours
+
+
+def only(maps):
+    return {key: maps[key] for key in ("base", "normal", "orm") if key in maps}
+
+
+def assign(obj, material):
+    obj.data.materials.clear()
+    obj.data.materials.append(material)
+    obj.data.polygons.foreach_set("material_index", np.zeros(len(obj.data.polygons), dtype=np.int32))
+
+
+# --------------------------------------------------------------------------
+# Head and grooms
+
+
+def build_head(obj, materials, lod):
+    """Keeps skin, teeth, eyes and lashes; drops Unreal's shader-only shells."""
+    mesh = obj.data
+    slots = polygon_array(mesh, "material_index")
+    keep = np.isin(slots, list(contract.HEAD_SLOTS))
+    head = keep_faces(obj, keep, f"Head_LOD{lod}")
+    kept_slots = polygon_array(head.data, "material_index")
+    order = []
+    for slot, material in contract.HEAD_SLOTS.items():
+        if material not in order:
+            order.append(material)
+    head.data.materials.clear()
+    for material in order:
+        head.data.materials.append(materials[material])
+    remap = np.zeros(max(contract.HEAD_SLOTS) + 1, dtype=np.int32)
+    for slot, material in contract.HEAD_SLOTS.items():
+        remap[slot] = order.index(material)
+    head.data.polygons.foreach_set("material_index", remap[kept_slots])
+    return head
+
+
+def skin_vertices(obj):
+    """True for the vertices used by skin faces of an untouched head mesh."""
+    mesh = obj.data
+    mask = np.zeros(len(mesh.vertices), dtype=bool)
+    for polygon in mesh.polygons:
+        if polygon.material_index == contract.HEAD_SKIN_SLOT:
+            mask[list(polygon.vertices)] = True
+    return mask
+
+
+def import_groom(source, name, slot, lod):
+    folder = os.path.join(source, "built", name, "Grooms")
+    files = [f for f in os.listdir(folder) if f.endswith(f"_CardsMesh_Group0_LOD{lod}.fbx")]
+    prefix = contract.GROOM_FILE_PREFIX[slot]
+    files = [f for f in files if f.startswith(prefix)]
+    if not files:
+        raise RuntimeError(f"no built {slot} cards for LOD{lod} in {folder}")
+    _, meshes = import_fbx(os.path.join(folder, files[0]))
+    obj = meshes[0]
+    # Two layers: the card atlas first, then a lightmap layout the cards do
+    # not use. The names are no guide (beard and moustache have them the
+    # other way round from hair), the order is.
+    for layer in list(obj.data.uv_layers)[1:]:
+        obj.data.uv_layers.remove(layer)
+    return obj
+
+
+# --------------------------------------------------------------------------
+# Export
+
+
+def export_glb(objects, path):
+    """Exports to .gltf beside the target, then packs a .glb around it.
+
+    Blender's own .glb export embeds every image. The contract keeps
+    textures outside the file, so the exporter writes a separate .gltf that
+    points at the textures where they already are, and the JSON and the
+    buffer are packed into one .glb here with those links left as they are.
+    """
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    temporary = os.path.join(folder, f"{stem}.tmp.gltf")
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in objects:
+        obj.select_set(True)
+    bpy.ops.export_scene.gltf(
+        filepath=temporary,
+        export_format="GLTF_SEPARATE",
+        use_selection=True,
+        export_keep_originals=True,
+        export_yup=True,
+        export_apply=False,
+        export_normals=True,
+        export_tangents=True,
+        export_texcoords=True,
+        export_materials="EXPORT",
+        export_skins=True,
+        export_all_influences=False,
+        export_morph=True,
+        export_morph_normal=True,
+        export_morph_tangent=False,
+        export_animations=False,
+        export_cameras=False,
+        export_lights=False,
+        export_extras=False,
+    )
+    with open(temporary, encoding="utf-8") as handle:
+        document = json.load(handle)
+    binary = os.path.join(folder, document["buffers"][0]["uri"])
+    with open(binary, "rb") as handle:
+        buffer = handle.read()
+    del document["buffers"][0]["uri"]
+
+    for material in document.get("materials", []):
+        if material["name"] in contract.CARD_MATERIALS:
+            material["alphaMode"] = "MASK"
+            material["alphaCutoff"] = contract.CARD_ALPHA_CUTOFF
+            material["doubleSided"] = True
+    for image in document.get("images", []):
+        image["uri"] = image["uri"].replace("\\", "/")
+
+    text = json.dumps(document, separators=(",", ":")).encode("utf-8")
+    text += b" " * (-len(text) % 4)
+    buffer += b"\0" * (-len(buffer) % 4)
+    total = 12 + 8 + len(text) + 8 + len(buffer)
+    with open(path, "wb") as handle:
+        handle.write(struct.pack("<4sII", b"glTF", 2, total))
+        handle.write(struct.pack("<I4s", len(text), b"JSON"))
+        handle.write(text)
+        handle.write(struct.pack("<I4s", len(buffer), b"BIN\0"))
+        handle.write(buffer)
+    os.remove(temporary)
+    os.remove(binary)
+    return document
+
+
+def ron(value, indent=0):
+    """Just enough RON for the manifest: maps, lists, strings, numbers."""
+    pad = "    " * (indent + 1)
+    end = "    " * indent
+    if isinstance(value, dict):
+        rows = [f'{pad}"{key}": {ron(item, indent + 1)},' for key, item in value.items()]
+        return "{\n" + "\n".join(rows) + f"\n{end}}}" if rows else "{}"
+    if isinstance(value, (list, tuple)):
+        if all(not isinstance(item, (dict, list, tuple)) for item in value):
+            return "[" + ", ".join(ron(item) for item in value) + "]"
+        rows = [f"{pad}{ron(item, indent + 1)}," for item in value]
+        return "[\n" + "\n".join(rows) + f"\n{end}]"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, float):
+        return repr(round(value, 5))
+    return str(value)
+
+
+# --------------------------------------------------------------------------
+
+
+def engine_version(source):
+    """The Unreal version the export stage recorded, or an empty string."""
+    try:
+        with open(os.path.join(source, "export_report.json"), encoding="utf-8") as handle:
+            return json.load(handle).get("engine", "")
+    except (OSError, ValueError):
+        return ""
+
+
+def main():
+    arguments = sys.argv[sys.argv.index("--") + 1 :]
+    preset_path, source, root = arguments[:3]
+    with open(preset_path, encoding="utf-8") as handle:
+        preset = json.load(handle)
+    with open(os.path.join(HERE, "expressions.json"), encoding="utf-8") as handle:
+        expressions = json.load(handle)["expressions"]
+    if len(expressions) > contract.MAX_MORPHS:
+        raise RuntimeError(f"{len(expressions)} expressions, contract allows {contract.MAX_MORPHS}")
+    name = preset["name"]
+    lods = preset["convert"]["lods"]
+    model_dir = os.path.join(root, "assets", "models", "character", name)
+    texture_dir = os.path.join(root, "assets", "textures", "character", name)
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    log("textures")
+    textures = build_textures(preset, source, texture_dir)
+    materials, colours = build_materials(preset, textures)
+
+    log("import")
+    body_armature, body_meshes = import_fbx(
+        os.path.join(source, "built", name, "Body", f"SKM_{name}_BodyMesh.fbx")
+    )
+    head_armature, head_meshes = import_fbx(
+        os.path.join(source, "built", "Export", "Geometry", f"{name}_Head.fbx")
+    )
+
+    log("face rig")
+    rig = FaceRig(os.path.join(source, "dna", f"{name}_Head.dna"), head_armature)
+    log(f"  DNA to scene fit over {rig.shared} joints, worst {rig.fit_error * 1000:.3f} mm")
+    if rig.fit_error > 0.002:
+        raise RuntimeError("the DNA joints do not line up with the exported skeleton")
+
+    report = {"lods": [], "morph_reach_m": {}}
+    exported = []
+    skeleton = None
+    target_of = None
+    sockets = None
+    for lod, choice in enumerate(lods):
+        log(f"LOD{lod}: body {choice['body']}, head {choice['head']}, grooms {choice['groom']}")
+        body_source = lod_of(body_meshes, choice["body"])
+        head_source = lod_of(head_meshes, choice["head"])
+
+        reach = bake_expressions(rig, head_source, expressions)
+        if lod == 0:
+            report["morph_reach_m"] = {key: round(value, 4) for key, value in reach.items()}
+        skin_mask = skin_vertices(head_source)
+
+        grooms = {}
+        for slot, part in contract.GROOM_PARTS.items():
+            groom = import_groom(source, name, slot, choice["groom"])
+            groom.name = groom.data.name = f"{part}_LOD{lod}"
+            if part in contract.GROOMS_WITH_MORPHS:
+                copy_expressions(head_source, skin_mask, groom, expressions)
+            assign(groom, materials[part.lower()])
+            grooms[part] = groom
+
+        if skeleton is None:
+            skeleton, target_of = build_skeleton(body_armature, head_armature, name)
+
+        names, index, weight = weights_of(head_source)
+        set_weights(head_source, names, index, weight, target_of, "head")
+        head = build_head(head_source, materials, lod)
+
+        names, index, weight = weights_of(body_source)
+        dominant = set_weights(body_source, names, index, weight, target_of, contract.ROOT_JOINT)
+        assign(body_source, materials["skin_body"])
+        if sockets is None:
+            sockets = add_sockets(skeleton, body_source, head)
+        parts = split_body(body_source, dominant, lod)
+
+        for groom in grooms.values():
+            groom.vertex_groups.clear()
+            group = groom.vertex_groups.new(name="head")
+            group.add(list(range(len(groom.data.vertices))), 1.0, "REPLACE")
+
+        level = {"Head": head, **parts, **grooms}
+        for obj in level.values():
+            bind(obj, skeleton)
+            # Unreal's vertex colours are masks for its own materials.
+            for attribute in list(obj.data.color_attributes):
+                obj.data.color_attributes.remove(attribute)
+        exported.extend(level.values())
+        report["lods"].append(
+            {"lod": lod, "triangles": {part: triangle_count(obj) for part, obj in level.items()}}
+        )
+
+    remove_objects(body_meshes + head_meshes + [head_armature])
+    exported = [skeleton, *exported, *(bpy.data.objects[s] for s in sockets)]
+
+    log("export")
+    path = os.path.join(model_dir, f"{name}.glb")
+    document = export_glb(exported, path)
+
+    lowest = min(v.co.z for obj in exported if obj.type == "MESH" for v in obj.data.vertices)
+    files = sorted(os.listdir(texture_dir))
+    manifest = {
+        "name": name,
+        "preset": f"tools/metahuman/presets/{name}.json",
+        "model": f"assets/models/character/{name}/{name}.glb",
+        "model_bytes": os.path.getsize(path),
+        "engine": engine_version(source),
+        "blender": bpy.app.version_string,
+        "joints": [j for j in contract.JOINTS],
+        "morph_targets": list(expressions),
+        "sockets": sockets,
+        "lods": report["lods"],
+        "lowest_point_m": round(float(lowest), 4),
+        "hair_colours": colours,
+        "textures": {
+            file: os.path.getsize(os.path.join(texture_dir, file)) for file in files
+        },
+        "gltf": {
+            "skins": len(document.get("skins", [])),
+            "skin_joints": len(document["skins"][0]["joints"]) if document.get("skins") else 0,
+            "meshes": len(document.get("meshes", [])),
+            "materials": [m["name"] for m in document.get("materials", [])],
+            "images": [i.get("uri") for i in document.get("images", [])],
+        },
+        "morph_reach_m": report["morph_reach_m"],
+    }
+    manifest_path = os.path.join(root, "tools", "metahuman", "manifest.ron")
+    with open(manifest_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("// Written by tools/metahuman/blender/convert.py. Do not edit.\n")
+        handle.write(f'{{\n    "{name}": {ron(manifest, 1)},\n}}\n')
+    log(f"wrote {path} ({os.path.getsize(path) / 1e6:.1f} MB)")
+
+
+main()

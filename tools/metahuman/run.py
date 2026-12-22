@@ -13,6 +13,8 @@ Stages, run in this order when none is named: build, export, convert.
   build    creates and builds the character in Unreal from the preset
   export   writes the raw exports to assets/source/metahuman/<preset>/
   convert  turns the exports into a .glb with Blender
+  review   renders the review pictures of the .glb to docs/screenshots/
+           (only when named; not part of a rebuild)
 
 Machine paths come from tools/metahuman/local.ron (see local.example.ron).
 Close the Unreal editor first: a second instance on the same project can
@@ -26,12 +28,18 @@ import argparse
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-STAGES = ("build", "export", "convert")
+REBUILD = ("build", "export", "convert")
+STAGES = (*REBUILD, "review")
+# Folders the export stage fills; emptied first so nothing stale survives.
+EXPORT_FOLDERS = ("built", "dcc", "dna", "grooms")
+# Review pictures go to docs/screenshots/<this>/ (the handoff's number).
+REVIEW_FOLDER = "09c"
 # Longest an Unreal stage may take before the editor is stopped. The slowest
 # measured part is the cloud rig and 8K texture download, a few minutes.
 EDITOR_TIMEOUT_S = 3600
@@ -120,12 +128,28 @@ def run_unreal(local, script, arguments, report):
     return 0 if ok else 1
 
 
+def run_blender(local, script, arguments):
+    """Runs one of the Blender scripts headless with absolute paths."""
+    command = [
+        local["blender"],
+        "--background",
+        "--factory-startup",
+        "--python-exit-code",
+        "1",
+        "--python",
+        str(HERE / "blender" / script),
+        "--",
+        *(forward(argument) for argument in arguments),
+    ]
+    return subprocess.run(command).returncode
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("stages", nargs="*", choices=[*STAGES, []], default=[])
     parser.add_argument("--preset", default="pilot_male")
     options = parser.parse_args()
-    stages = options.stages or list(STAGES)
+    stages = options.stages or list(REBUILD)
 
     local = read_local()
     preset = HERE / "presets" / f"{options.preset}.json"
@@ -142,24 +166,17 @@ def main():
             report = source / "build_report.json"
             code = run_unreal(local, HERE / "ue/build_character.py", [preset, report], report)
         elif stage == "export":
+            for folder in EXPORT_FOLDERS:
+                shutil.rmtree(source / folder, ignore_errors=True)
             report = source / "export_report.json"
             code = run_unreal(
                 local, HERE / "ue/export_character.py", [preset, source, report], report
             )
+        elif stage == "convert":
+            code = run_blender(local, "convert.py", [preset, source, ROOT])
         else:
-            code = subprocess.run(
-                [
-                    local["blender"],
-                    "--background",
-                    "--factory-startup",
-                    "--python",
-                    str(HERE / "blender/convert.py"),
-                    "--",
-                    str(preset),
-                    str(source),
-                    str(ROOT),
-                ]
-            ).returncode
+            pictures = ROOT / "docs/screenshots" / REVIEW_FOLDER
+            code = run_blender(local, "review.py", [preset, ROOT, pictures])
         if code != 0:
             sys.exit(f"stage `{stage}` failed with exit code {code}")
     print("done")
