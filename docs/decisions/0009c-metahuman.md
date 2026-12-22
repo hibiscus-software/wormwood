@@ -4,7 +4,8 @@ Handoff 09c. Written before the code; each section is corrected as its step
 is built. The number follows the handoff, not the sequence of this folder
 (`0009` is the clouds note).
 
-Status: **step 1 (plan) done.** Steps 2 to 6 not started.
+Status: **steps 1 and 2 done** (plan; the character builds from the preset
+with one command). Steps 3 to 6 not started.
 
 ## Why
 
@@ -85,14 +86,48 @@ handoff's "keep them gitignored until Cody answers". Consequences:
    every step, and borrow two things from the Generator: its way of driving
    the four body constraints by name with their own ranges, and
    `reset_neck_to_body` after a body change.
-4. **Epic sign-in.** Not tested yet; the first cloud call in step 2 will show
-   it. The docs say the first auto-rigging request in a session starts the
-   sign-in flow, and do not say how that behaves with nobody present.
-5. **Headless.** With the editor closed,
-   `UnrealEditor-Cmd.exe <project> -run=pythonscript -script="<file> <args>"`
-   runs a script in 9 to 22 s and returns its exit code. Paths must use
-   forward slashes: the commandlet reads `\052` in a Windows path as an
-   escape. Running inside an open editor has not been needed.
+4. **Epic sign-in.** Works with nobody present. The first auto-rigging
+   request started the sign-in; the log shows about two minutes of refused
+   token requests and then `Login complete: EOS_Success` from the editor's
+   stored session, with no prompt. No credentials were handled.
+5. **Headless.** Two modes were tried, with the editor closed.
+   - The commandlet (`UnrealEditor-Cmd.exe <project> -run=pythonscript
+     -script="<file> <args>"`) starts in 9 to 22 s and returns an exit code.
+     It is enough for reading the API, creating the character, body, skin,
+     eyes, grooms, **sign-in, auto-rigging and the 8K texture download**. It
+     is **not** enough for the build: assembly ends with a material bake
+     through the TextureGraph plugin, which refuses to start without Slate
+     and rendering (`TextureGraphEngine.cpp`, `SetRunEngine`), so the build
+     failed with "TextureGraph engine is not initialised" and "Failed to
+     generated pre-baked groom textures". `-AllowCommandletRendering` does
+     not change that. Paths must use forward slashes: the commandlet reads
+     `\052` in a Windows path as an escape.
+   - The full editor (`UnrealEditor.exe <project>
+     -ExecutePythonScript="<file> <args>"`) opens a window, runs the script
+     once assets are loaded and closes by itself. No clicks. A script error
+     is only logged, not returned as an exit code, so `run.py` reads success
+     from the report the script writes. **This is the mode the pipeline
+     uses** for both Unreal stages. A whole build takes about six minutes.
+   - Quoting. The value must reach the editor as one quoted string whose
+     inner quotes are written `\\\"` on the raw command line. With plain
+     nested quotes the editor reads an empty script name, runs nothing and
+     stays open: the first full-editor run idled for seven hours that way.
+     `run.py` builds the line by hand and stops an Unreal stage after one
+     hour.
+   - `build_meta_human` tells little either way. In the commandlet it
+     returns normally when assembly fails. In the editor it raises on errors
+     logged while copying the shared Control Rig assets ("Cannot break link
+     ... RerouteNode") although the log says "MetaHuman Character assembly
+     succeeded". So the build script clears the build folder first, keeps
+     whatever the call raised as `logged_errors` in the report, and passes
+     the build only if skeletal meshes exist under the build folder.
+   - `EditorAssetLibrary.delete_directory` returns False when it removed the
+     assets but left the empty folder; the script checks what is left.
+   - The face mesh asks for two renderer settings
+     (`r.GPUSkin.Support16BitBoneIndex`, `r.GPUSkin.UnlimitedBoneInfluences`)
+     and the editor prompts for them on every start. `run.py` adds them to
+     the Unreal project's `Config/DefaultEngine.ini`. They affect Unreal's
+     own viewport, not the export.
 6. **Blender.** Runs headless.
 7. **API, read from the install.** The examples and `test_*.py` files under
    `Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Python/`, the
@@ -122,6 +157,50 @@ handoff's "keep them gitignored until Cody answers". Consequences:
      `export_dna` (to disk or project), `export_geometry` and
      `export_materials` (into the project only).
    The 5.8 renames affect only body conforming, which the pilot does not use.
+
+## Found while building (step 2)
+
+- **Body.** 30 constraints. `Height` is in centimetres (135 to 220). `Fat`,
+  `Masculine/Feminine` and `Muscularity` run over their own symmetric ranges
+  (about ±2.75, ±2.0, ±2.32), so the preset gives them as 0 to 1 and the
+  script maps them, the way Epic's Generator toolset does. The other 26 are
+  body measurements in centimetres and can be pinned by name under
+  `body.measurements`. The pilot's 180 cm request measured back as 180.0.
+- **Face.** 79 landmarks, moved with `translate_face_landmarks`; the full
+  face state is 1397 values. `face_evaluation_settings` (global delta, head
+  scale) is read-only from Python and has no commit function, so it is not in
+  the preset. The pilot face is the default head with the preset's skin
+  texture; landmark offsets go under `face.landmark_deltas` (index to XYZ).
+- **Textures.** Each of the eight source maps (face and body albedo, normal,
+  cavity; face animated maps; body masks) is requested at `Res2k`, `Res4k`
+  or `Res8k`. The preset asks for 8K on all of them (project texture rule).
+- **Groom colour.** Groom instance parameters (`Melanin` and others) exist
+  only once the collection is assembled; before that the query fails with
+  "the Collection is not built". The script tries after the cloud steps and
+  again after the build; both times every groom offered no parameters, in the
+  commandlet and in the full editor. **Hair colour is therefore not set in
+  Unreal by this pipeline.** The preset keeps the values (`Melanin`,
+  `Redness`) and step 4 applies them as material parameters, which is where
+  the engine needs them anyway.
+- **What the build writes** (pipeline `OPTIMIZED`, quality `HIGH`, 507 MB
+  under `/Game/Wormwood/Built`): 3 skeletal meshes (body, face, and one
+  shared), 2 skeletons, 114 textures, 36 material instances, 5 grooms with
+  bindings, 32 static meshes. Body and face come with baked textures (base
+  colour, normal, scatter, and a packed specular/roughness map), eyes and
+  teeth likewise. Hair, beard, moustache and brows each have card meshes for
+  LOD0 to LOD4; hair and beard also have a "helmet" mesh for LOD5 to LOD7.
+  Lashes are part of the face mesh. Peachfuzz produced no built groom.
+- **Sign-in order.** The engine's own message says to auto-rig before
+  downloading textures, because the first rigging request is what starts
+  the sign-in. The script rigs first.
+
+## Limits read from Bevy 0.20.1 (for step 4)
+
+- `bevy_mesh::morph::MAX_MORPH_WEIGHTS` is 256, so the handoff's ceiling of
+  40 morph targets is a budget choice, not an engine limit.
+- `bevy_pbr::render::skin::MAX_JOINTS` is 256 per skin. The MetaHuman body
+  and face rigs together have far more joints, so the reduced skeleton must
+  stay under 256.
 
 ## What the machine offers for the preset
 

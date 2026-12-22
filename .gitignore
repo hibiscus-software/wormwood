@@ -35,5 +35,8 @@ Thumbs.db
 # Raw Unreal exports land in /assets/source/metahuman/, ignored above.
 /tools/metahuman/local.ron
 
+# Python bytecode from the tool scripts.
+__pycache__/
+
 # Chrome traces from `--features trace` (a minute is gigabytes).
 trace-*.json
