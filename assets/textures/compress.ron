@@ -1469,12 +1469,13 @@
         // size Unreal bakes; each tier below halves it. Normal maps are
         // already in the OpenGL convention; `_ORM` is occlusion, roughness,
         // metallic; hair cards and lashes keep their alpha (cutoff 0.3 in
-        // `tools/metahuman/blender/contract.py`).
+        // `tools/metahuman/blender/contract.py`). A new character is added to
+        // the `each` lists of the maps it has.
         (
             name: "character_{}_body_basecolor",
             source: "assets/source/metahuman/{}/textures/body_BaseColor.png",
             transfer: Srgb,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/body_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1489,7 +1490,7 @@
             source: "assets/source/metahuman/{}/textures/body_Normal.png",
             transfer: Linear,
             rgb_normal: true,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/body_Normal",
             format: Bc5Unorm,
             tiers: [
@@ -1504,7 +1505,7 @@
             source: "assets/source/metahuman/{}/textures/body_ORM.png",
             transfer: Linear,
             data: true,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/body_ORM",
             format: Bc7Unorm,
             tiers: [
@@ -1518,7 +1519,7 @@
             name: "character_{}_body_scatter",
             source: "assets/source/metahuman/{}/textures/body_Scatter.png",
             transfer: Srgb,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/body_Scatter",
             format: Bc7Srgb,
             tiers: [
@@ -1532,7 +1533,7 @@
             name: "character_{}_head_basecolor",
             source: "assets/source/metahuman/{}/textures/head_BaseColor.png",
             transfer: Srgb,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/head_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1547,7 +1548,7 @@
             source: "assets/source/metahuman/{}/textures/head_Normal.png",
             transfer: Linear,
             rgb_normal: true,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/head_Normal",
             format: Bc5Unorm,
             tiers: [
@@ -1562,7 +1563,7 @@
             source: "assets/source/metahuman/{}/textures/head_ORM.png",
             transfer: Linear,
             data: true,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/head_ORM",
             format: Bc7Unorm,
             tiers: [
@@ -1576,7 +1577,7 @@
             name: "character_{}_head_scatter",
             source: "assets/source/metahuman/{}/textures/head_Scatter.png",
             transfer: Srgb,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/head_Scatter",
             format: Bc7Srgb,
             tiers: [
@@ -1590,7 +1591,7 @@
             name: "character_{}_eye_basecolor",
             source: "assets/source/metahuman/{}/textures/eye_BaseColor.png",
             transfer: Srgb,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/eye_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1605,7 +1606,7 @@
             source: "assets/source/metahuman/{}/textures/eye_Normal.png",
             transfer: Linear,
             rgb_normal: true,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/eye_Normal",
             format: Bc5Unorm,
             tiers: [
@@ -1619,7 +1620,7 @@
             name: "character_{}_teeth_basecolor",
             source: "assets/source/metahuman/{}/textures/teeth_BaseColor.png",
             transfer: Srgb,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/teeth_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1634,7 +1635,7 @@
             source: "assets/source/metahuman/{}/textures/teeth_Normal.png",
             transfer: Linear,
             rgb_normal: true,
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/teeth_Normal",
             format: Bc5Unorm,
             tiers: [
@@ -1649,7 +1650,7 @@
             source: "assets/source/metahuman/{}/textures/lashes_BaseColor.png",
             transfer: Srgb,
             alpha: Some((cutoff: 0.3)),
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/lashes_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1664,7 +1665,7 @@
             source: "assets/source/metahuman/{}/textures/hair_BaseColor.png",
             transfer: Srgb,
             alpha: Some((cutoff: 0.3)),
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/hair_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1709,7 +1710,7 @@
             source: "assets/source/metahuman/{}/textures/brows_BaseColor.png",
             transfer: Srgb,
             alpha: Some((cutoff: 0.3)),
-            each: Some(["pilot_male"]),
+            each: Some(["pilot_male", "pilot_female"]),
             output: "assets/textures/character/{}/brows_BaseColor",
             format: Bc7Srgb,
             tiers: [

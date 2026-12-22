@@ -45,6 +45,15 @@ def create_character(preset):
     if unreal.EditorAssetLibrary.does_asset_exist(object_path):
         if not unreal.EditorAssetLibrary.delete_asset(object_path):
             raise RuntimeError(f"could not delete the existing {object_path}")
+    base = preset.get("base")
+    if base:
+        # A complete head to start from: one of Epic's preset characters
+        # (face shape, skin and eyes of its own). The preset's own sections
+        # are applied over it.
+        character = unreal.EditorAssetLibrary.duplicate_asset(base, f"{package}/{name}")
+        if character is None:
+            raise RuntimeError(f"could not copy {base} to {object_path}")
+        return character
     character = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
         asset_name=name,
         package_path=package,
@@ -117,6 +126,14 @@ def apply_skin(system, character, skin):
     return applied
 
 
+def apply_makeup(system, character, makeup):
+    applied = {}
+    settings = character.makeup_settings
+    common.apply_struct(settings, makeup, applied)
+    system.commit_makeup_settings(character=character, makeup_settings=settings)
+    return applied
+
+
 def apply_eyes(system, character, eyes):
     applied = {}
     settings = character.eyes_settings
@@ -141,10 +158,49 @@ def select_grooms(character, grooms):
         key = collection.try_add_item_from_wardrobe_item(slot, item)
         if key is None:
             raise RuntimeError(f"{relative} was refused for the slot {slot}")
-        selection = unreal.MetaHumanPipelineSlotSelection(slot_name=slot, selected_item=key)
-        if not collection.default_instance.try_add_slot_selection(selection):
-            raise RuntimeError(f"could not select {relative} for the slot {slot}")
+        # Replaces whatever a base character had in the slot.
+        collection.default_instance.set_single_slot_selection(slot, key)
         keys[slot] = key
+    return keys
+
+
+# Every wardrobe slot a preset can fill.
+SLOTS = ("Hair", "Eyebrows", "Beard", "Mustache", "Eyelashes", "Peachfuzz", "Outfits")
+
+
+def clear_slots(character, preset):
+    """Empties the slots the preset leaves out.
+
+    A character copied from one of Epic's presets arrives with that preset's
+    hair and clothing. A slot is worn only if the preset here names it; this
+    matters most for `Outfits`, because the build cuts the body away under
+    any garment.
+    """
+    wanted = set(preset["grooms"])
+    if preset.get("outfits"):
+        wanted.add("Outfits")
+    instance = character.internal_collection.default_instance
+    cleared = [slot for slot in SLOTS if slot not in wanted]
+    for slot in cleared:
+        instance.set_single_slot_selection(slot, unreal.MetaHumanPaletteItemKey())
+    return cleared
+
+
+def select_outfits(character, outfits):
+    """Adds clothing wardrobe items to the `Outfits` slot and selects them."""
+    collection = character.internal_collection
+    keys = []
+    for path in outfits:
+        leaf = path.split("/")[-1]
+        item = unreal.load_asset(f"{path}.{leaf}")
+        if item is None:
+            raise RuntimeError(f"no wardrobe item {path}")
+        key = collection.try_add_item_from_wardrobe_item("Outfits", item)
+        if key is None:
+            raise RuntimeError(f"{path} was refused for the slot Outfits")
+        # One garment: replaces whatever a base character wore.
+        collection.default_instance.set_single_slot_selection("Outfits", key)
+        keys.append(str(key.to_asset_name_string()))
     return keys
 
 
@@ -269,8 +325,17 @@ def main():
             common.step(report, "face", lambda: apply_face(system, character, preset["face"]))
             common.step(report, "skin", lambda: apply_skin(system, character, preset["skin"]))
             common.step(report, "eyes", lambda: apply_eyes(system, character, preset["eyes"]))
+            if "makeup" in preset:
+                common.step(
+                    report, "makeup", lambda: apply_makeup(system, character, preset["makeup"])
+                )
+            common.step(report, "clear slots", lambda: clear_slots(character, preset))
             keys = select_grooms(character, preset["grooms"])
             report["steps"].append({"step": "grooms", "ok": True, "result": sorted(keys)})
+            if preset.get("outfits"):
+                common.step(
+                    report, "outfits", lambda: select_outfits(character, preset["outfits"])
+                )
             common.step(report, "rig", lambda: request_rig(system, character, preset["rig"]))
             common.step(report, "textures", lambda: request_textures(system, character))
             common.step(

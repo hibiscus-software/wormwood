@@ -1,0 +1,101 @@
+{
+  "name": "pilot_female",
+  "description": "Adult woman, about 30, 1.66 m, average lean build, ordinary Eastern European face, no makeup, light skin, low ponytail, dark brown hair, brows and lashes.",
+  "base": "/MetaHumanCharacter/Optional/Presets/Jelena",
+  "asset": {
+    "package_path": "/Game/Wormwood/Characters",
+    "build_path": "/Game/Wormwood/Built",
+    "common_path": "/Game/Wormwood/Built/Common"
+  },
+  "body": {
+    "height_cm": 166.0,
+    "masculine_feminine": 0.88,
+    "fat": 0.36,
+    "muscularity": 0.3,
+    "measurements": {}
+  },
+  "face": {
+    "landmark_deltas": {}
+  },
+  "skin": {
+    "skin": {
+      "u": 0.16,
+      "v": 0.55,
+      "show_top_underwear": true
+    },
+    "desired_texture_sources_resolutions": {
+      "face_albedo": "RES8K",
+      "face_normal": "RES8K",
+      "face_cavity": "RES8K",
+      "face_animated_maps": "RES8K",
+      "body_albedo": "RES8K",
+      "body_normal": "RES8K",
+      "body_cavity": "RES8K",
+      "body_masks": "RES8K"
+    }
+  },
+  "eyes": {},
+  "makeup": {
+    "foundation": {
+      "apply_foundation": false
+    },
+    "eyes": {
+      "type": "NONE"
+    },
+    "blush": {
+      "type": "NONE"
+    },
+    "lips": {
+      "type": "NONE"
+    }
+  },
+  "grooms": {
+    "Hair": {
+      "item": "Hair/WI_Hair_S_LowPonytail",
+      "parameters": {
+        "Melanin": 0.9,
+        "Redness": 0.3
+      }
+    },
+    "Eyebrows": {
+      "item": "Eyebrows/WI_Eyebrows_M_Natural",
+      "parameters": {
+        "Melanin": 0.93,
+        "Redness": 0.3
+      }
+    },
+    "Eyelashes": {
+      "item": "Eyelashes/WI_Eyelashes_S_Fine",
+      "parameters": {
+        "Melanin": 0.85
+      }
+    }
+  },
+  "rig": {
+    "rig_type": "JOINTS_AND_BLEND_SHAPES"
+  },
+  "build": {
+    "pipeline_type": "OPTIMIZED",
+    "pipeline_quality": "CINEMATIC",
+    "enable_wardrobe_item_validation": false
+  },
+  "convert": {
+    "lods": [
+      {
+        "body": 0,
+        "head": 0,
+        "groom": 0
+      },
+      {
+        "body": 1,
+        "head": 3,
+        "groom": 2
+      },
+      {
+        "body": 2,
+        "head": 5,
+        "groom": 4
+      }
+    ]
+  }
+}

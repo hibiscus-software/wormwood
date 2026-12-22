@@ -9,7 +9,8 @@
 Usage: python tools/metahuman/run.py [stage ...] [--preset <name>]
 
 Without `--preset` every character in tools/metahuman/presets/ is done, one
-after the other. Stages, run in this order when none is named: build,
+after the other, except presets marked `"test": true` (they answer questions
+about the pipeline, are run by name and are not shipped). Stages, run in this order when none is named: build,
 export, convert, compress.
 
   build     creates and builds the character in Unreal from the preset
@@ -19,6 +20,13 @@ export, convert, compress.
             (tools/compress_textures, jobs `character_<preset>_*`)
   review    renders the review pictures of the .glb to docs/screenshots/
             (only when named; not part of a rebuild)
+  topology  compares the raw meshes of the first two characters vertex for
+            vertex and renders their blend (only when named; needs both
+            exported)
+  colour    compares pilot_male with the test build of him in another skin
+            tone and eye colour (only when named; needs both converted)
+  garment   renders the two test characters that wear the MetaHuman garment,
+            with it on and removed (only when named; needs both converted)
 
 Machine paths come from tools/metahuman/local.ron (see local.example.ron).
 Close the Unreal editor first: a second instance on the same project can
@@ -40,6 +48,13 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 REBUILD = ("build", "export", "convert", "compress")
 STAGES = (*REBUILD, "review")
+# Checks that take two characters at once, not one preset at a time: the
+# script and the pair it compares (`None`: the first two game characters).
+CHECKS = {
+    "topology": ("topology.py", None),
+    "colour": ("colour.py", ("pilot_male", "test_male_tone")),
+    "garment": ("garment.py", ("test_male_garment", "test_female_garment")),
+}
 # Folders the export stage fills; emptied first so nothing stale survives.
 EXPORT_FOLDERS = ("built", "dcc", "dna", "grooms")
 # Review pictures go to docs/screenshots/<this>/ (the handoff's number).
@@ -164,17 +179,40 @@ def run_compress(name):
     return subprocess.run(command, cwd=ROOT).returncode
 
 
+def is_test(name):
+    """True for a preset that answers a pipeline question and is not shipped."""
+    with open(HERE / "presets" / f"{name}.json", encoding="utf-8") as handle:
+        return bool(json.load(handle).get("test"))
+
+
+def game_presets():
+    """The characters of the game: every preset not marked `"test": true`."""
+    names = sorted(p.stem for p in (HERE / "presets").glob("*.json"))
+    return [name for name in names if not is_test(name)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("stages", nargs="*", choices=[*STAGES, []], default=[])
+    parser.add_argument("stages", nargs="*", choices=[*STAGES, *CHECKS, []], default=[])
     parser.add_argument("--preset", action="append", default=[])
     options = parser.parse_args()
     stages = options.stages or list(REBUILD)
-    names = options.preset or sorted(p.stem for p in (HERE / "presets").glob("*.json"))
+    names = options.preset or game_presets()
 
     local = read_local()
-    for name in names:
-        run_stages(local, name, stages)
+    if set(stages) - set(CHECKS) or not stages:
+        for name in names:
+            run_stages(local, name, [stage for stage in stages if stage in STAGES])
+    for check, (script, pair) in CHECKS.items():
+        if check not in stages:
+            continue
+        pair = pair or names[:2]
+        if len(pair) < 2:
+            sys.exit(f"the {check} check needs two characters")
+        print(f"[{check}: {pair[0]}, {pair[1]}]")
+        pictures = ROOT / "docs/screenshots" / REVIEW_FOLDER
+        if run_blender(local, script, [pair[0], pair[1], ROOT, pictures]) != 0:
+            sys.exit(f"the {check} check failed")
     print("done")
 
 
@@ -202,7 +240,8 @@ def run_stages(local, name, stages):
         elif stage == "convert":
             code = run_blender(local, "convert.py", [preset, source, ROOT])
         elif stage == "compress":
-            code = run_compress(name)
+            # Test characters have no compress jobs: Blender reads their PNG.
+            code = 0 if is_test(name) else run_compress(name)
         else:
             pictures = ROOT / "docs/screenshots" / REVIEW_FOLDER
             code = run_blender(local, "review.py", [preset, ROOT, pictures])

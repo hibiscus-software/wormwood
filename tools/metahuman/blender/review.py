@@ -27,6 +27,10 @@ import sys
 import bpy
 from mathutils import Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import convert  # noqa: E402
+
 SIZE = 2048
 SAMPLES = 192
 # Poly Haven "Overcast Soil (Pure Sky)", CC0, fetched by tools/fetch_textures
@@ -129,13 +133,15 @@ def read_materials(path):
         return json.loads(handle.read(length)).get("materials", [])
 
 
-def attach_textures(path, texture_dir):
+def attach_textures(path, texture_dir, swap=None):
     """Links the PNG sources of the textures each material names.
 
     The .glb links no image (the engine picks tiered KTX2 files by the names
     in each material's `extras`), so the same names are resolved here to the
-    PNG files those were compressed from.
+    PNG files those were compressed from. `swap` maps a texture name to
+    another file to use in its place.
     """
+    swap = swap or {}
     for entry in read_materials(path):
         material = bpy.data.materials.get(entry["name"])
         maps = entry.get("extras", {})
@@ -146,7 +152,8 @@ def attach_textures(path, texture_dir):
 
         def image(key, colour):
             node = nodes.new("ShaderNodeTexImage")
-            node.image = bpy.data.images.load(os.path.join(texture_dir, f"{maps[key]}.png"))
+            file = swap.get(maps[key], os.path.join(texture_dir, f"{maps[key]}.png"))
+            node.image = bpy.data.images.load(file)
             node.image.colorspace_settings.name = "sRGB" if colour else "Non-Color"
             return node
 
@@ -222,23 +229,17 @@ def camera_at(position, target, lens):
     return obj
 
 
-def main():
-    arguments = sys.argv[sys.argv.index("--") + 1 :]
-    preset_path, root, out_dir = arguments[:3]
-    # Optional: picture size, samples and variants, for a quick look.
-    global SIZE, SAMPLES
-    if len(arguments) > 3:
-        SIZE = int(arguments[3])
-    if len(arguments) > 4:
-        SAMPLES = int(arguments[4])
-    with open(preset_path, encoding="utf-8") as handle:
-        name = json.load(handle)["name"]
-    os.makedirs(out_dir, exist_ok=True)
+def stage(root, preset, swap=None):
+    """Loads a converted character into an empty lit scene.
 
+    Returns the nine review views: name -> (camera position, target, lens).
+    """
+    name = preset["name"]
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    path = os.path.join(root, "assets", "models", "character", name, f"{name}.glb")
+    path = os.path.join(convert.model_folder(root, preset), f"{name}.glb")
     bpy.ops.import_scene.gltf(filepath=path)
-    attach_textures(path, os.path.join(root, "assets", "source", "metahuman", name, "textures"))
+    textures = os.path.join(root, "assets", "source", "metahuman", name, "textures")
+    attach_textures(path, textures, swap)
     for obj in bpy.data.objects:
         base = obj.name.split(".")[0]
         if base.endswith(("_LOD1", "_LOD2")):
@@ -260,9 +261,14 @@ def main():
     face = Vector((0.0, eyes.y, (eyes.z + mouth.z) / 2.0))
     skull = Vector((0.0, head.y + 0.02, eyes.z + 0.01))
     hand = joint("hand_r").lerp(joint("middle_03_r"), 0.5)
-    height = max((o.matrix_world @ Vector(c)).z for o in bpy.data.objects if o.type == "MESH" and not o.hide_render for c in o.bound_box)
+    height = max(
+        (o.matrix_world @ Vector(c)).z
+        for o in bpy.data.objects
+        if o.type == "MESH" and not o.hide_render
+        for c in o.bound_box
+    )
     # The character faces -Y; its left is +X.
-    views = {
+    return {
         "01_front": (face + Vector((0.0, -0.85, 0.0)), face + Vector((0.0, 0.0, 0.02)), 85),
         "02_three_quarter": (face + Vector((0.58, -0.62, 0.02)), face + Vector((0.0, 0.0, 0.02)), 85),
         "03_profile": (skull + Vector((0.85, 0.0, -0.03)), skull + Vector((0.0, -0.03, -0.03)), 85),
@@ -272,18 +278,44 @@ def main():
         "07_hairline": (eyes + Vector((0.12, -0.3, 0.2)), eyes + Vector((0.0, 0.0, 0.075)), 100),
         "08_hand": (hand + Vector((-0.3, -0.5, 0.2)), hand, 85),
         "09_full_body": (Vector((0.9, -3.4, height * 0.55)), Vector((0.0, 0.0, height * 0.5)), 60),
+        # Not part of the review set: head, neck and shoulders, for sheets.
+        "bust": (face + Vector((0.5, -1.05, 0.0)), face + Vector((0.0, 0.0, -0.1)), 60),
     }
+
+
+def shoot(view, path):
+    """Renders one view (camera position, target, lens) to a file."""
+    position, target, lens = view
+    camera = camera_at(position, target, lens)
+    bpy.context.scene.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+    bpy.data.objects.remove(camera)
+
+
+def main():
+    arguments = sys.argv[sys.argv.index("--") + 1 :]
+    preset_path, root, out_dir = arguments[:3]
+    # Optional: picture size, samples and variants, for a quick look.
+    global SIZE, SAMPLES
+    if len(arguments) > 3:
+        SIZE = int(arguments[3])
+    if len(arguments) > 4:
+        SAMPLES = int(arguments[4])
+    with open(preset_path, encoding="utf-8") as handle:
+        preset = json.load(handle)
+    os.makedirs(out_dir, exist_ok=True)
+
+    views = stage(root, preset)
     variants = arguments[5].split(",") if len(arguments) > 5 else ["plain", "sss"]
     for variant in variants:
         subsurface(variant == "sss")
         if variant == "sss":
             close_skin()
-        for view, (position, target, lens) in views.items():
-            camera = camera_at(position, target, lens)
-            bpy.context.scene.render.filepath = os.path.join(out_dir, f"{view}_{variant}.png")
-            bpy.ops.render.render(write_still=True)
-            bpy.data.objects.remove(camera)
-            log(f"{view}_{variant}")
+        for view, placement in views.items():
+            if view[:2].isdigit():
+                shoot(placement, os.path.join(out_dir, f"{view}_{variant}.png"))
+                log(f"{view}_{variant}")
 
 
-main()
+if __name__ == "__main__":
+    main()

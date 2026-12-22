@@ -163,3 +163,43 @@ preset under `convert.look`); nothing is done by hand.
   and tens of thousands of triangles on the face for an effect seen only
   in close-up against the light. The cheap equivalent is a soft rim
   (sheen) term in the stage 14 skin shader: no geometry, no texture.
+
+## Female character (step 7)
+
+`presets/pilot_female.json`: a woman of about 30, 1.66 m (1.655 m
+converted), average lean build, light skin, no makeup, dark brown hair in
+a low ponytail, brows and lashes, no beard.
+
+- **The face is one of Epic's.** The male is the creator's default face.
+  A second face needs a source, and moving face landmarks by script gives
+  no control over the result, so a preset may name a `base`: one of the 29
+  complete characters Epic ships with the plugin
+  (`/MetaHumanCharacter/Optional/Presets/`). The build copies it and then
+  applies the preset on top (body, skin, makeup, hair). She is `Jelena`.
+  This is also the shape the addendum asks for: faces are picked whole.
+- **A base arrives dressed and made up.** The first build of her had no
+  trunk and two sets of brows: Jelena brings her own outfit, hair and
+  brows, and the build cuts the body away under a garment (step 10). The
+  build now empties every wardrobe slot the preset does not name and
+  replaces the ones it does; `makeup` in the preset switches foundation,
+  eye, blush and lip makeup off. The converter refuses to pick between
+  two built grooms for one slot.
+- **Same contract.** 101 joints in the same order with the same parents,
+  the same nine sockets on the same joints, the same body parts, the same
+  40 / 3 / 0 morph names by level, the same material and texture names.
+  `python tools/metahuman/run.py` builds both, one after the other.
+- **Structural differences from the male:** none in the contract. What
+  differs is what she does not have (no `Beard` and `Moustache` parts, no
+  `beard` and `moustache` materials or maps: 13 maps instead of 15) and
+  things that follow the shape: the root node carries the character's
+  name, the lines between body parts fall a few triangles differently
+  (`Torso` 7,764 against 7,772), and her hair is another groom (30,100
+  triangles against 31,488). Her top underwear is shown, his is not.
+- **Cost.** 154,634 triangles at the first level (he has 175,557),
+  `.glb` 34.6 MB, textures 289.3 MiB at Ultra (72.3 / 18.1 / 4.5 below,
+  by the same halving), morph targets 67.8 MiB against his 116.4: beard
+  and moustache were 47 MiB of his.
+- **Test presets.** A preset marked `"test": true` answers a question
+  about the pipeline (steps 9 and 10). It is built by name only, its
+  `.glb` stays with its raw exports under `assets/source/metahuman/`, it
+  has no compress jobs and is not in the manifest.

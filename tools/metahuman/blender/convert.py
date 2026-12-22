@@ -504,12 +504,16 @@ def bind(obj, armature):
 # Body parts and sockets
 
 
-def split_body(obj, dominant, lod):
+def split_body(obj, dominant, lod, hidden=None):
     """Cuts the body into the hideable parts of the contract.
 
     Every face goes to the part most of its corners are weighted to, then
     lone faces are handed to their neighbours so the cut is one clean line.
     The cut follows existing edges, so both sides keep the same points.
+
+    `hidden` marks the faces a worn garment covers. They go to parts of
+    their own, `<Part>_under`, so the body stays whole and what a garment
+    hides can be switched off with it.
     """
     mesh = obj.data
     part_names = list(contract.BODY_PARTS)
@@ -544,9 +548,134 @@ def split_body(obj, dominant, lod):
     parts = {}
     for index, part in enumerate(part_names):
         keep = label == index
+        if hidden is not None:
+            under = keep & hidden
+            keep = keep & ~hidden
+            if under.any():
+                parts[f"{part}_under"] = keep_faces(obj, under, f"{part}_under_LOD{lod}")
         if keep.any():
             parts[part] = keep_faces(obj, keep, f"{part}_LOD{lod}")
     return parts
+
+
+# --------------------------------------------------------------------------
+# Garments (test presets only: see docs/decisions/0009d)
+
+# Unreal colours its garment by material parameter; no colour map is baked.
+OUTFIT_COLOURS = {"outfit_shirt": (0.2, 0.22, 0.2), "outfit_shorts": (0.05, 0.055, 0.07)}
+
+
+def body_file(source, name, preset):
+    """The body mesh to convert.
+
+    The build cuts away the body faces a garment covers
+    (`SKM_<name>_BodyMesh`). A character built with a garment therefore
+    takes its body from the geometry export, which is always whole.
+    """
+    if preset.get("outfits"):
+        return os.path.join(source, "built", "Export", "Geometry", f"{name}_Body.fbx")
+    return os.path.join(source, "built", name, "Body", f"SKM_{name}_BodyMesh.fbx")
+
+
+def first_tile(obj):
+    """Moves texture coordinates that sit in another tile back to 0..1.
+
+    The geometry export has the body's layout one tile to the right (u from
+    1 to 2); the built mesh and the textures use the first tile.
+    """
+    layer = obj.data.uv_layers[0].data
+    uv = np.empty(len(layer) * 2, dtype=np.float32)
+    layer.foreach_get("uv", uv)
+    uv = uv.reshape(-1, 2)
+    uv -= np.floor(uv.min(axis=0) + 1e-4)
+    layer.foreach_set("uv", uv.ravel())
+
+
+def face_centres(mesh):
+    out = np.empty(len(mesh.polygons) * 3, dtype=np.float32)
+    mesh.polygons.foreach_get("center", out)
+    return out.reshape(-1, 3)
+
+
+def hidden_faces(whole, cut):
+    """Per face of `whole`: true where the cut body has no such face."""
+    centres = face_centres(cut.data)
+    tree = kdtree.KDTree(len(centres))
+    for index, centre in enumerate(centres):
+        tree.insert(centre, index)
+    tree.balance()
+    hidden = np.zeros(len(whole.data.polygons), dtype=bool)
+    for index, centre in enumerate(face_centres(whole.data)):
+        hidden[index] = tree.find(centre)[2] > 1e-3
+    return hidden
+
+
+def paint_faces(obj, faces, size):
+    """A square mask of the marked faces in the object's texture layout."""
+    mesh = obj.data
+    uv = np.empty(len(mesh.loops) * 2, dtype=np.float32)
+    mesh.uv_layers[0].data.foreach_get("uv", uv)
+    uv = uv.reshape(-1, 2) * size
+    mask = np.zeros((size, size), dtype=np.float32)
+    mesh.calc_loop_triangles()
+    for triangle in mesh.loop_triangles:
+        if not faces[triangle.polygon_index]:
+            continue
+        a, b, c = (uv[i] for i in triangle.loops)
+        low = np.floor(np.minimum(np.minimum(a, b), c)).astype(int).clip(0, size - 1)
+        high = np.ceil(np.maximum(np.maximum(a, b), c)).astype(int).clip(0, size - 1)
+        ys, xs = np.mgrid[low[1] : high[1] + 1, low[0] : high[0] + 1]
+        px, py = xs + 0.5, ys + 0.5
+        area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        if abs(area) < 1e-9:
+            continue
+        wa = ((b[0] - px) * (c[1] - py) - (b[1] - py) * (c[0] - px)) / area
+        wb = ((c[0] - px) * (a[1] - py) - (c[1] - py) * (a[0] - px)) / area
+        inside = (wa >= -0.02) & (wb >= -0.02) & (wa + wb <= 1.02)
+        mask[low[1] : high[1] + 1, low[0] : high[0] + 1][inside] = 1.0
+    return mask
+
+
+def import_outfit(source, name, lod, target_of, materials):
+    """The garment at one level of detail, on the joints of the contract.
+
+    Unreal skins it to its helper joints (up to twelve a vertex); their
+    weight moves to the nearest joint the contract keeps and the four
+    largest stay. Returns the object and what was found on the way.
+    """
+    armature, meshes = import_fbx(
+        os.path.join(source, "built", name, "Clothing", f"{name}_Outfits.fbx")
+    )
+    obj = lod_of(meshes, lod)
+    names, index, weight = weights_of(obj)
+    used = sorted({names[i] for i in np.unique(index[weight > 0.0])})
+    kept = set(contract.JOINTS)
+    moved = float(
+        sum(weight[index == i].sum() for i, n in enumerate(names) if n not in kept) / weight.sum()
+    )
+    found = {
+        "source_joints": len(used),
+        "source_joints_outside_contract": sorted(n for n in used if n not in kept),
+        "source_most_influences": int((weight > 0.0).sum(axis=1).max()),
+        "weight_moved_to_contract_joints": round(moved, 3),
+        "source_materials": [slot.name for slot in obj.material_slots],
+        "source_uv_layers": [layer.name for layer in obj.data.uv_layers],
+    }
+    set_weights(obj, names, index, weight, target_of, contract.ROOT_JOINT)
+
+    slot_of = np.array(
+        [0 if "shirt" in slot.name.lower() else 1 for slot in obj.material_slots], dtype=np.int32
+    )
+    material_index = slot_of[polygon_array(obj.data, "material_index")]
+    obj.data.materials.clear()
+    obj.data.materials.append(materials["outfit_shirt"])
+    obj.data.materials.append(materials["outfit_shorts"])
+    obj.data.polygons.foreach_set("material_index", material_index)
+    for layer in list(obj.data.uv_layers)[1:]:
+        obj.data.uv_layers.remove(layer)
+    remove_objects([mesh for mesh in meshes if mesh is not obj] + [armature])
+    obj.name = obj.data.name = f"Outfit_LOD{lod}"
+    return obj, found
 
 
 def surface_point(obj, origin, direction, fallback):
@@ -879,6 +1008,31 @@ def make_material(name, base=None, normal=None, orm=None, factor=None, roughness
     return material
 
 
+def model_folder(root, preset):
+    """Where a character's .glb goes.
+
+    A game character goes to `assets/models/character/<name>/`. A preset
+    marked `"test": true` answers a question about the pipeline and is not
+    shipped: its model stays with its raw exports and it is left out of the
+    manifest.
+    """
+    name = preset["name"]
+    if preset.get("test"):
+        return os.path.join(root, "assets", "source", "metahuman", name, "model")
+    return os.path.join(root, "assets", "models", "character", name)
+
+
+def groom_parts(preset):
+    """Wardrobe slot -> part name for the grooms this character has.
+
+    A character without a beard has no `Beard` part and no `beard`
+    material; the parts it does have are named and built alike for all.
+    """
+    return {
+        slot: part for slot, part in contract.GROOM_PARTS.items() if slot in preset["grooms"]
+    }
+
+
 def look_of(preset):
     """The preset's corrections to the look, over the defaults."""
     return {**contract.LOOK, **preset.get("convert", {}).get("look", {})}
@@ -934,7 +1088,7 @@ def build_textures(preset, source, out_dir):
         },
     }
     soften_lips(textures["head"]["base"], look_of(preset))
-    for slot, part in contract.GROOM_PARTS.items():
+    for slot, part in groom_parts(preset).items():
         folder = os.path.join(source, "grooms", slot)
         atlas = [f for f in os.listdir(folder) if f.endswith("CardsAtlas_Attribute.png")]
         if not atlas:
@@ -954,7 +1108,7 @@ def build_materials(preset, textures):
         "lashes": make_material("lashes", base=textures["lashes"]["base"], alpha=True, roughness=0.6),
     }
     colours = {}
-    for slot, part in contract.GROOM_PARTS.items():
+    for slot, part in groom_parts(preset).items():
         parameters = preset["grooms"][slot].get("parameters", {})
         colour = hair_colour(parameters.get("Melanin", 0.8), parameters.get("Redness", 0.3))
         colours[part.lower()] = colour
@@ -1020,6 +1174,9 @@ def import_groom(source, name, slot, lod):
     files = [f for f in files if f.startswith(prefix)]
     if not files:
         raise RuntimeError(f"no built {slot} cards for LOD{lod} in {folder}")
+    if len(files) > 1:
+        # Left over from a base character whose slot was not replaced.
+        raise RuntimeError(f"more than one built {slot} groom for LOD{lod} in {folder}: {files}")
     _, meshes = import_fbx(os.path.join(folder, files[0]))
     obj = meshes[0]
     # Two layers: the card atlas first, then a lightmap layout the cards do
@@ -1201,7 +1358,7 @@ def main():
         raise RuntimeError(f"{len(expressions)} expressions, contract allows {contract.MAX_MORPHS}")
     name = preset["name"]
     lods = preset["convert"]["lods"]
-    model_dir = os.path.join(root, "assets", "models", "character", name)
+    model_dir = model_folder(root, preset)
     texture_dir = os.path.join(source, "textures")
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1211,9 +1368,20 @@ def main():
     materials, colours = build_materials(preset, textures)
 
     log("import")
-    body_armature, body_meshes = import_fbx(
-        os.path.join(source, "built", name, "Body", f"SKM_{name}_BodyMesh.fbx")
-    )
+    body_armature, body_meshes = import_fbx(body_file(source, name, preset))
+    worn = bool(preset.get("outfits"))
+    cut_meshes = []
+    outfit_report = {"lods": []}
+    if worn:
+        # The body as the build cut it, only to learn what the garment hides.
+        cut_armature, cut_meshes = import_fbx(
+            os.path.join(source, "built", name, "Body", f"SKM_{name}_BodyMesh.fbx")
+        )
+        remove_objects([cut_armature])
+        for mesh in body_meshes:
+            first_tile(mesh)
+        for material, colour in OUTFIT_COLOURS.items():
+            materials[material] = make_material(material, factor=colour, roughness=0.85)
     head_armature, head_meshes = import_fbx(
         os.path.join(source, "built", "Export", "Geometry", f"{name}_Head.fbx")
     )
@@ -1242,7 +1410,7 @@ def main():
         skin_mask = skin_vertices(head_source)
 
         grooms = {}
-        for slot, part in contract.GROOM_PARTS.items():
+        for slot, part in groom_parts(preset).items():
             groom = import_groom(source, name, slot, choice["groom"])
             groom.name = groom.data.name = f"{part}_LOD{lod}"
             if part in contract.GROOMS_WITH_MORPHS and kept:
@@ -1271,7 +1439,33 @@ def main():
         assign(body_source, materials["skin_body"])
         if sockets is None:
             sockets = add_sockets(skeleton, body_source, head)
-        parts = split_body(body_source, dominant, lod)
+        hidden = None
+        if worn:
+            hidden = hidden_faces(body_source, lod_of(cut_meshes, choice["body"]))
+            if lod == 0:
+                os.makedirs(model_dir, exist_ok=True)
+                mask = paint_faces(body_source, hidden, 1024)
+                picture = np.repeat(mask[..., None], 4, axis=2)
+                picture[..., 3] = 1.0
+                write_pixels(picture, os.path.join(model_dir, "outfit_hidden.png"))
+        parts = split_body(body_source, dominant, lod, hidden)
+        if worn:
+            outfit, found = import_outfit(source, name, choice["body"], target_of, materials)
+            outfit.name = outfit.data.name = f"Outfit_LOD{lod}"
+            parts["Outfit"] = outfit
+            found["lod"] = lod
+            found["triangles"] = triangle_count(outfit)
+            found["body_triangles_hidden"] = {
+                part[: -len("_under")]: triangle_count(obj)
+                for part, obj in parts.items()
+                if part.endswith("_under")
+            }
+            found["body_triangles_shown"] = {
+                part: triangle_count(obj)
+                for part, obj in parts.items()
+                if part in contract.BODY_PARTS
+            }
+            outfit_report["lods"].append(found)
 
         for groom in grooms.values():
             groom.vertex_groups.clear()
@@ -1289,7 +1483,7 @@ def main():
             {"lod": lod, "triangles": {part: triangle_count(obj) for part, obj in level.items()}}
         )
 
-    remove_objects(body_meshes + head_meshes + [head_armature])
+    remove_objects(body_meshes + head_meshes + cut_meshes + [head_armature])
     exported = [skeleton, *exported, *(bpy.data.objects[s] for s in sockets)]
 
     log("export")
@@ -1323,8 +1517,13 @@ def main():
         },
         "morph_reach_m": report["morph_reach_m"],
     }
-    write_manifest(os.path.join(root, "tools", "metahuman", "manifest.ron"), name, manifest)
+    if worn:
+        with open(os.path.join(model_dir, "outfit.json"), "w", encoding="utf-8") as handle:
+            json.dump(outfit_report, handle, indent=2)
+    if not preset.get("test"):
+        write_manifest(os.path.join(root, "tools", "metahuman", "manifest.ron"), name, manifest)
     log(f"wrote {path} ({os.path.getsize(path) / 1e6:.1f} MB)")
 
 
-main()
+if __name__ == "__main__":
+    main()
