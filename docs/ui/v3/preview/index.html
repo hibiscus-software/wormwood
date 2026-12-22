@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wormwood · Configurable HUD</title>
+<style>
+@font-face{font-family:R;src:url(data/RobotoCondensed-Regular.ttf);font-weight:400}
+@font-face{font-family:R;src:url(data/RobotoCondensed-SemiBold.ttf);font-weight:600}
+*{box-sizing:border-box}body{margin:0;background:#08090a;color:#d4d2c8;overflow:hidden;font:600 16px R,sans-serif;user-select:none}
+button,input,select{font:inherit;border:0;color:inherit;background:transparent;padding:0;cursor:pointer;border-radius:0}
+button:disabled{color:#6e777a;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible{outline:1px solid #c9a24a;outline-offset:2px}
+#screen{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:center;overflow:hidden}
+#world,#overlay,.hud,.shade,.veil{position:absolute;inset:0;width:100%;height:100%}#world{object-fit:cover}
+.hud{color:#f2f0e8;text-shadow:0 1px 2px #000,1px 1px 1px #08090ad9;cursor:default}
+kbd{display:inline-block;font:600 13px R;border:1px solid #dadad1b5;background:#0c0e0f6b;color:#e8e6dc;padding:3px 6px;line-height:15px;text-align:center;min-width:23px}
+.shade{background:linear-gradient(90deg,#060808e6,#070909b8 21%,#07080947 51%,#090b0d26 80%,#08090a4d)}
+.pause{position:absolute;left:154px;top:49%;transform:translateY(-50%);width:300px}
+h1{font:600 48px/1 R;letter-spacing:2px;margin:0 0 50px -2px;color:#e9e7dd;transform:scaleX(1.04);transform-origin:left}
+.pause button{position:relative;display:block;text-align:left;width:100%;height:43px;font-size:18px;letter-spacing:.55px;color:#c4c4bb}
+.pause button:last-child{margin-top:18px}
+.pause button.sel{color:#f2f0e8;outline:0}
+.pause button.sel:before{position:absolute;content:"";inset:3px 0 3px -17px;border-left:3px solid #c9a24a;background:linear-gradient(90deg,#e4e0c61e,transparent 94%)}
+.pause button.sel:last-child:before{border-color:#b5523c}
+.veil{background:#090b0e75}
+.settings{border:1px solid #484d4c;background:rgba(12,14,15,.945);width:900px;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 1px #06060650}
+header{display:flex;align-items:center;height:58px;padding:0 24px;background:#15181ac4;border-bottom:1px solid #3d4447;gap:56px}
+h2{font-size:19px;margin:0;letter-spacing:.65px;color:#ecebe2}
+nav{height:100%;display:flex;gap:10px}nav button{font-size:15px;min-width:100px;color:#a4a8a7;position:relative;text-transform:uppercase;letter-spacing:.2px}
+nav .current{color:#f2f0e8}nav .current:after{content:"";position:absolute;height:2px;background:#c9a24a;bottom:0;left:6px;right:6px}
+nav button:hover,footer button:hover:enabled,.control button:hover,select:hover{color:#fff}
+.page{padding:23px 24px 0;display:grid;grid-template-columns:1fr 1fr;gap:38px;min-height:361px}
+.section{display:flex;align-items:center;gap:12px;text-transform:uppercase;color:#a0a8a8;font:600 13px R;letter-spacing:.95px;margin:4px 0 12px}
+.section:after{content:"";background:#3d4447aa;height:1px;flex:1}
+.row{display:flex;justify-content:space-between;align-items:center;height:41px;font-size:15px;position:relative;padding:0 6px}
+.row>span{text-transform:uppercase}.row:hover,.row:focus-within{background:#a6b0aa15;color:#f2f0e8}
+.control{width:192px;display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:15px;color:#e4e2d9;font-weight:400}
+.control button{height:29px}.step{width:28px;display:grid;place-items:center;background:#222729;border:1px solid #3d4447}
+.step:before{content:"";width:7px;height:7px;transform:rotate(45deg);border-left:1.5px solid #d4d2c8;border-bottom:1.5px solid #d4d2c8;margin-left:3px}
+.step:last-child:before{transform:rotate(-135deg);margin-left:-3px}
+.control .step:hover,.control .binding:hover{background:#363c3c;border-color:#9a9e99}
+input[type=checkbox]{appearance:none;width:18px;height:18px;background:#15181a;border:1px solid #747b7b;position:relative;margin:0 3px 0 auto}
+input:checked:after{content:"";position:absolute;width:9px;height:5px;top:3px;left:3px;transform:rotate(-45deg);border-left:2px solid #dddcd1;border-bottom:2px solid #dddcd1}
+input[type=range]{appearance:none;width:137px;height:4px;background:linear-gradient(to right,#cacbc1 var(--pct),#414749 var(--pct));margin:0}
+input[type=range]::-webkit-slider-thumb{appearance:none;background:#e9e7dc;width:5px;height:14px}
+input[type=range]::-moz-range-thumb{background:#e9e7dc;border:0;border-radius:0;width:5px;height:14px}
+select,.binding{background:#1d2223;border:1px solid #444a4a;width:100%;height:30px;padding:0 8px;color:#e4e2d9}
+select:disabled{color:#838887}.binding{width:96px;margin-left:auto;font-size:14px}
+output{font-variant-numeric:tabular-nums}
+.tip{height:47px;padding:0 30px;display:flex;align-items:center;font:400 15px R;color:#afb4b2}
+footer{display:flex;align-items:center;padding:0 24px;gap:12px;border-top:1px solid #373c3d;height:65px;background:#15181aaa}
+footer button,.ask button{font-size:15px;min-width:100px;border:1px solid #515758;background:#212526;height:32px;text-transform:uppercase}
+footer button:disabled{background:#15181a;border-color:#343839}footer .primary:enabled{background:#d4d2c8;color:#15181a;border-color:#d4d2c8}
+footer .primary:enabled:hover{background:#f2f0e8;color:#08090a}
+footer button:first-child{border:0;background:none;display:flex;gap:10px;align-items:center;min-width:89px}
+footer kbd{border-color:#666f70;color:#c3c7c4;font-size:12px}
+footer button:nth-child(2){margin-right:auto;min-width:134px}
+.question{position:absolute;inset:0;background:#040505a8;display:grid;place-items:center}
+.ask{background:#121516;border:1px solid #515758;width:408px;padding:24px}
+.ask p{font:400 16px/1.45 R;margin:14px 0 25px}.ask div{display:flex;gap:10px;justify-content:end}.ask button{padding:0 15px}.ask button:hover{border-color:#d4d2c8}.ask button:last-child{color:#de8b72}
+.hud svg text{font-family:R,sans-serif}</style>
+<body><main id="screen"><img id="world" alt=""><div id="overlay"></div></main>
+<script src="hud.js"></script><script>
+const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s)),screenEl=$('#screen'),overlay=$('#overlay');
+function fit(){screenEl.style.transform='translate(-50%,-50%) scale('+Math.min(innerWidth/1920,innerHeight/1080)+')'}fit();window.onresize=fit
+const scenes=['distance_1_treeline_300m.png','distance_2_copse.png','weather_2_wet.png']
+let scene=0,mode='hud',held=false,tab='Interface',selection=0,binding=null,modal=false,opts={},applied={},defaults={},timer,tip='',angle=278
+function world(){let url='data/'+scenes[scene];if($('#world').getAttribute('src')!==url)$('#world').src=url}
+
+let mapHeld=false, mapRange=150
+let pressStart=0, revealUntil=0, profile=0,until={},expiry,navKey=false
+function flash(names,ms=3000){
+ for(let key of names)until[key]=Date.now()+ms
+ hud()
+}
+function hud(){
+ mode='hud';selection=0;world();let v=applied
+ let events={},time=Date.now(),next=Infinity
+ for(let [key,t]of Object.entries(until))if(t>time){events[key]=true;next=Math.min(t,next)}
+ if(revealUntil>time)next=Math.min(next,revealUntil)
+ if(mapHeld)events.map=true
+ if(navKey){events.compass=events.map=true}
+ 
+ clearTimeout(expiry)
+ if(next!==Infinity)expiry=setTimeout(()=>{if(mode==='hud')hud()},Math.max(next-time+20,25))
+ let svg=WWHUD.view({...v,range:mapRange},scene,profile,angle,held||revealUntil>time,events)
+ if(scene===2&&v.enabled&&v.prompts)svg+=WWHUD.r(978,555,23,23,'#101415',.65)+WWHUD.shad(WWHUD.mid(989,572,'F',13)+WWHUD.txt(1010,572,'Inspect tree',16))
+ overlay.innerHTML='<div class="hud" style="text-shadow:none;'+(v.contrast?'filter:drop-shadow(0px 0px 2px black);':'')+'"><svg viewBox="0 0 1920 1080" width="1920" height="1080" style="font-family:R">'+svg+'</svg></div>'
+}
+function pause(){
+ mode='pause';mapHeld=false;until={};held=false;revealUntil=0;navKey=false;world();selection=0
+ overlay.innerHTML='<div class="shade"></div><div class="pause"><h1>WORMWOOD</h1>'+['RESUME','SETTINGS','MAIN MENU','EXIT TO DESKTOP'].map(t=>'<button>'+t+'</button>').join('')+'</div>'
+ $$('.pause button').forEach((b,i)=>{b.onmouseenter=b.onfocus=()=>highlight(i);b.onclick=()=>[hud,()=>settings('Interface'),()=>ask('MAIN MENU','This preview covers gameplay, pause and settings. Return to the exploration view?', 'Resume',()=>switchState(0,false)),()=>ask('EXIT TO DESKTOP','End this preview and return to the opening view?', 'End preview',()=>switchState(0,false))][i]()});highlight(0)
+}
+function highlight(i){selection=(i+4)%4;$$('.pause button').forEach((b,n)=>b.classList.toggle('sel',n===selection))}
+const quality=['Low','Medium','High','Ultra']
+const groups={
+ Video:[['Display',
+ ['mode','Display mode','select','Borderless',['Fullscreen','Borderless','Windowed'],'Choose how the game uses your display.'],
+ ['resolution','Resolution','select','1920 × 1080',['1280 × 720','1600 × 900','1920 × 1080','2560 × 1440'],'Borderless mode uses the desktop resolution.'],
+ ['vsync','VSync','check',true,null,'Synchronize frame delivery with your display.']],
+ ['View',['fov','Field of view','range',85,[60,110,5,'°'],'Set the field of view in degrees.']]],
+ Graphics:[['Quality',...['Preset','Textures','Shadows','Grass','Fog and sky','Clouds','Rain'].map((n,i)=>['quality'+i,n,'step','High',quality,i?'Adjust the rendering quality of '+n.toLowerCase()+'.':'Change all six quality settings together.'])],
+ ['Image',...['Temporal AA','Bloom','Film grain','Vignette','Lightning flashes'].map((n,i)=>['fx'+i,n,'check',[true,true,false,false,true][i],null,['Reduce flicker on thin edges and distant foliage.','Soften bright highlights.','Add subtle film grain to the world.','Darken the edges of the game view.','Allow bright flashes during thunderstorms.'][i]]),
+ ['render','Render scale','range',100,[50,100,5,'%'],'Adjust 3D resolution independently of the interface.'],
+ ['brightness','Brightness','range',0,[-1,1,.1,' EV'],'Adjust scene exposure in stops.']]],
+ Audio:[['Volume',...['Master','Ambience','Weather','Effects'].map((n,i)=>['volume'+i,n,'range',[85,75,80,90][i],[0,100,5,'%'],i?'Change the volume of '+n.toLowerCase()+'.':'Adjust the overall sound level.'])],['']],
+ Controls:[['Movement',...['Forward','Back','Left','Right','Sprint','Jump'].map((n,i)=>['key'+i,n,'key',['W','S','A','D','L SHIFT','SPACE'][i],null,'Select a binding and press a key. Esc cancels. A duplicate key swaps the two actions.'])],
+ ['Mouse',['sensitivity','Sensitivity','range',1.2,[.2,3,.1,'×'],'Adjust the speed of mouse movement.'],['invert','Invert Y','check',false,null,'Reverse vertical mouse movement.']]],
+ Interface:[
+  ["Visibility",
+   ["clock","Weather and clock","step","Always",["Always","Contextual","Off"],"Contextual shows time and weather on a weather change or HUD check."],
+   ["compass","Compass","step","Always",["Always","Contextual","Off"],"Contextual shows the compass while checking your heading or navigating."],
+   ["map","Minimap","step","Always",["Always","Contextual","Off"],"Contextual shows the map when navigating or checking the HUD."],
+   ["gun","Weapon","step","Contextual",["Always","Contextual","Off"],"Show on draw, shot, reload or mode change. Keep an empty magazine visible."],
+   ["enabled","Show HUD","check",true,null,"Hide all HUD elements without changing individual preferences."]],
+  ["Display",
+   ["scale","HUD scale","range",100,[80,130,5,"%"],"Scale the HUD around its screen anchors."],
+   ["opacity","HUD opacity","range",100,[50,100,5,"%"],"Set overall HUD opacity."],
+   ["bearing","Exact bearing","check",false,null,"Keep the numeric bearing under the compass."],
+   ["prompts","Interaction prompts","check",true,null,"Show actions on usable objects."],
+   ["crosshair","Crosshair","check",false,null,"Show a small central dot."],
+   ["contrast","High contrast icons","check",false,null,"Add extra contrast to the HUD."]]
+ ]
+}
+let allRows=Object.values(groups).flatMap(g=>g.flatMap(col=>col.slice(1)))
+for(let [k,n,t,d] of allRows)defaults[k]=d
+applied={...defaults};opts={...applied}
+const dirty=()=>Object.keys(opts).some(k=>opts[k]!==applied[k])
+function ask(label,info,action,yes,no=()=>{}){
+ modal=true;let m=document.createElement('div');m.className='question';m.innerHTML='<div class="ask" role="dialog"><h2>'+label+'</h2><p>'+info+'</p><div><button>Cancel</button><button>'+action+'</button></div></div>'
+ overlay.inert=true;screenEl.append(m);let buttons=m.querySelectorAll('button')
+ buttons.forEach((b,i)=>b.onclick=()=>{clearInterval(timer);m.remove();overlay.inert=false;modal=false;i?yes():no()});buttons[0].focus()
+}
+function leave(){binding=null;if(dirty())ask('DISCARD CHANGES?','Your changes have not been applied.','Discard',()=>{opts={...applied};pause()});else pause()}
+function apply(){binding=null;
+ const commit=()=>{applied={...opts};settings(tab);$('.tip').textContent='Applied to this preview session.'}
+ if(opts.mode!==applied.mode||opts.resolution!==applied.resolution){
+ let left=15;ask('KEEP DISPLAY SETTINGS?','Preview only. Reverting in 15 seconds.','Keep changes',commit,()=>{opts.mode=applied.mode;opts.resolution=applied.resolution;settings(tab)})
+ timer=setInterval(()=>{if(--left===0)$('.ask button').click();else $('.ask p').textContent='Preview only. Reverting in '+left+' seconds.'},1000)
+ }else commit()
+}
+function settings(name){
+ mode='settings';tab=name;world();binding=null
+ let cols=groups[name]
+ overlay.innerHTML='<div class="veil"></div><section class="settings"><header><h2>SETTINGS</h2><nav>'+Object.keys(groups).map(t=>'<button class="'+(name===t?'current':'')+'">'+t+'</button>').join('')+'</nav></header><div class="page">'+cols.map(([title,...rows])=>'<div>'+(title?'<div class="section">'+title+'</div>':'')+rows.map(([k,n])=>'<div class="row" id="r_'+k+'"><span>'+n+'</span><div class="control"></div></div>').join('')+'</div>').join('')+'</div><div class="tip"></div><footer><button><kbd>ESC</kbd>Back</button><button>Reset tab</button><button>Revert</button><button class="primary">Apply</button></footer></section>'
+ $$('.settings nav button').forEach(b=>b.onclick=()=>settings(b.textContent))
+ overlay.onpointerdown=e=>{if(binding&&!e.target.classList.contains('binding')){let b=$('#r_'+binding+' button');if(b)b.textContent=opts[binding];binding=null}};let [back,reset,revert,save]=$$('footer button');back.onclick=leave;save.onclick=apply;reset.onclick=()=>{for(let col of cols)for(let [key]of col.slice(1))opts[key]=defaults[key];settings(tab)};revert.onclick=()=>{opts={...applied};settings(tab)}
+ function refresh(){save.disabled=revert.disabled=!dirty()}
+ for(let [title,...rows] of cols)for(let [k,n,t,d,config,desc] of rows){
+ let row=$('#r_'+k),c=row.lastElementChild;row.onmouseenter=row.onfocusin=()=>$('.tip').textContent=desc
+ if(t==='step'){
+ c.innerHTML='<button class="step" aria-label="Previous '+n+'"></button><span>'+opts[k]+'</span><button class="step" aria-label="Next '+n+'"></button>'
+ c.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{
+ let j=config.indexOf(opts[k]);opts[k]=config[(j<0?(i?0:config.length-1):j+(i?1:-1)+config.length)%config.length];c.children[1].textContent=opts[k]
+ if(k==='quality0'){for(let a=1;a<7;a++){opts['quality'+a]=opts[k];$('#r_quality'+a+' .control span').textContent=opts[k]}}
+ else if(k.startsWith('quality')){let q=opts.quality1;opts.quality0=quality.find(v=>[1,2,3,4,5,6].every(i=>opts['quality'+i]===v))||'Custom';$('#r_quality0 .control span').textContent=opts.quality0}
+ refresh()})
+ }else if(t==='check'){
+ c.innerHTML='<input aria-label="'+n+'" type="checkbox" '+(opts[k]?'checked':'')+'>';c.firstChild.onchange=e=>{opts[k]=e.target.checked;refresh()}
+ }else if(t==='range'){
+ let [min,max,step,unit]=config
+ c.innerHTML='<input type="range" aria-label="'+n+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+opts[k]+'"><output></output>'
+ let input=c.firstChild;input.oninput=()=>{let x=Number(input.value);opts[k]=x;input.style.setProperty('--pct',(100*(x-min)/(max-min))+'%');c.lastChild.textContent=x.toFixed(step<1?1:0)+unit;refresh()};input.oninput()
+ }else if(t==='select'){
+ c.innerHTML='<select aria-label="'+n+'">'+config.map(v=>'<option>'+v+'</option>').join('')+'</select>';let s=c.firstChild;s.value=opts[k];s.disabled=k==='resolution'&&opts.mode==='Borderless'
+ s.onchange=()=>{opts[k]=s.value;$('#r_resolution select').disabled=opts.mode==='Borderless';refresh()}
+ }else if(t==='key'){
+ c.innerHTML='<button class="binding"></button>';c.firstChild.textContent=opts[k];c.firstChild.onclick=()=>{if(binding)$('#r_'+binding+' button').textContent=opts[binding];binding=k;c.firstChild.textContent='PRESS A KEY'}
+ }
+ }
+ refresh();$('.tip').textContent=cols[0][1][5]
+}
+function switchState(n, showWeapon=true) {
+ revealUntil=0
+ profile=scene=n
+ angle=[278,47,162][n]
+ held=navKey=false
+ until={}
+ if(showWeapon) flash(['gun'])
+ else hud()
+}
+window.onkeydown=e=>{
+ if(e.key==='F1'||e.code==='F1'||e.code==='KeyH'){e.preventDefault();if(!e.shiftKey&&mode==='hud'&&!modal&&!e.repeat&&!held){pressStart=Date.now();held=true;hud()}return}
+ if(modal){if(e.key==='Escape')$('.ask button').click();return}
+ if(binding){e.preventDefault();let key=e.code==='ShiftLeft'?'L SHIFT':e.code==='ShiftRight'?'R SHIFT':e.code.replace(/^Key/,'').toUpperCase()
+ if(e.key!=='Escape'){
+ if(!/^[A-Z]$|^(L SHIFT|R SHIFT|SPACE)$/.test(key)||['P','C','M','N','B','R','F','H'].includes(key)){$('.tip').textContent='Reserved in this preview. Choose a letter, Shift or Space.';return}
+ let other=Object.keys(opts).find(k=>k.startsWith('key')&&opts[k]===key);if(other)opts[other]=opts[binding];opts[binding]=key}
+ settings(tab);return}
+ if(e.key==='Escape'){e.preventDefault();if(e.repeat)return;if(mode==='settings')leave();else if(mode==='pause')hud();else pause();return}
+ if(mode==='pause'&&['ArrowUp','ArrowDown','Enter'].includes(e.key)){e.preventDefault();if(e.key==='Enter')$$('.pause button')[selection].click();else {highlight(selection+(e.key==='ArrowUp'?-1:1));$$('.pause button')[selection].focus()}return}
+ if(mode!=='hud')return
+ if(['1','2','3'].includes(e.key))switchState(+e.key-1)
+
+ if(e.code==='KeyF'&&scene===2&&applied.prompts&&applied.enabled&&!e.repeat){ask('TREE','Wet bark. This is a sample interaction on a still image.','Back',hud);return}
+ if(e.code==='KeyB'){scene=(scene+1)%3;flash(['clock'],5000)}
+
+ if(e.code==='KeyM'&&!e.repeat){mapHeld=true;hud()}
+ if(e.code==='KeyN'&&!e.repeat){navKey=true;hud()}
+ if(e.code==='KeyR')flash(['gun'])
+
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){angle=(angle+(e.key==='ArrowLeft'?359:1))%360;flash(['compass'],2500)}
+}
+window.onwheel=e=>{
+ if(!mapHeld||modal||mode!=='hud'||!applied.enabled||applied.map==='Off'||!e.deltaY)return
+ e.preventDefault()
+ mapRange=Math.max(40,Math.min(320,mapRange*Math.pow(1.2,Math.sign(e.deltaY))))
+ hud()
+}
+window.onkeyup=e=>{if(e.code==='KeyM'){mapHeld=false;if(mode==='hud'&&!modal)hud()}if(e.code==='KeyN'&&mode==='hud'){navKey=false;flash(['compass'],2500)}if((e.code==='F1'||e.code==='KeyH'||e.key==='F1')&&held&&mode==='hud'){e.preventDefault();held=false;revealUntil=Date.now()-pressStart<300?Date.now()+3000:0;hud()}}
+window.onblur=()=>{mapHeld=false;if(mode==='hud'){held=false;navKey=false;revealUntil=0;hud()}}
+overlay.addEventListener('click',e=>{if(mode==='hud'&&!modal)pause()})
+switchState(0,false)
+</script></body></html>
