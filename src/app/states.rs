@@ -8,10 +8,11 @@
 
 use bevy::prelude::*;
 
-use crate::world::terrain::Heightmap;
+use crate::{player, world::terrain::Heightmap};
 
-/// `Loading` lasts until the world exists; gameplay entities (player, props)
-/// spawn on entering `InGame` so they can sample the terrain height.
+/// `Loading` lasts until the world exists and the player's body has been
+/// measured; gameplay entities (player, props) spawn on entering `InGame`
+/// so they can sample the terrain height, and the player its own size.
 #[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AppState {
     #[default]
@@ -38,7 +39,9 @@ pub(super) fn build(app: &mut App) {
         .add_systems(
             Update,
             finish_loading
-                .run_if(in_state(AppState::Loading).and_then(resource_exists::<Heightmap>)),
+                .run_if(in_state(AppState::Loading))
+                .run_if(resource_exists::<Heightmap>)
+                .run_if(player::measured),
         );
 }
 

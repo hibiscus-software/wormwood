@@ -37,7 +37,6 @@ impl RestPose {
 
     /// Reads the rest pose of a body file that has loaded, without
     /// spawning it.
-    #[expect(dead_code, reason = "read by the player's body")]
     pub fn from_gltf(gltf: &Gltf, nodes: &Assets<GltfNode>) -> Self {
         let mut parent_of = HashMap::new();
         for handle in &gltf.nodes {
@@ -107,12 +106,6 @@ impl BodyMeasurements {
             hip_height: rest.between(Bone::Thigh)?.y,
             knee_height: rest.between(Bone::Calf)?.y,
         })
-    }
-
-    /// Height of the eyes above the soles.
-    #[expect(dead_code, reason = "read by the player's camera")]
-    pub fn eye_height(&self) -> f32 {
-        self.eye.y
     }
 
     /// Total height of the controller's capsule.

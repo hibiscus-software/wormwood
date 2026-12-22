@@ -9,6 +9,9 @@
 //! follow after `;` (`a,<x>,<z>;b,<x>,<z>`); `<id>:far` loads a character
 //! the way a distant one is loaded, without its first level of detail.
 //!
+//! `WORMWOOD_PLAYER_CHARACTER=<id>` makes the player that character for
+//! the run, whatever the settings say.
+//!
 //! `WORMWOOD_CHARACTER_MORPH=<name>:<weight>[,...]` sets morph targets on
 //! every character (`jaw_open:0.7,blink_l:1`).
 //!
@@ -42,10 +45,12 @@ use crate::{
         morphs::CharacterMorphs,
         skeleton::BodyMeasurements,
     },
+    player::PlayerCharacter,
     world::terrain::Heightmap,
 };
 
 const ENV_VAR: &str = "WORMWOOD_CHARACTER";
+const PLAYER_ENV_VAR: &str = "WORMWOOD_PLAYER_CHARACTER";
 const MORPH_ENV_VAR: &str = "WORMWOOD_CHARACTER_MORPH";
 const COLOUR_ENV_VAR: &str = "WORMWOOD_CHARACTER_COLOUR";
 
@@ -70,6 +75,9 @@ struct Reported;
 
 pub(super) fn build(app: &mut App) {
     let characters = std::env::var(ENV_VAR).map_or_else(|_| Vec::new(), |spec| parse(&spec));
+    if let Ok(id) = std::env::var(PLAYER_ENV_VAR) {
+        app.insert_resource(PlayerCharacter(id.trim().to_owned()));
+    }
     app.insert_resource(Characters(characters))
         .add_systems(OnEnter(AppState::InGame), spawn)
         .add_systems(

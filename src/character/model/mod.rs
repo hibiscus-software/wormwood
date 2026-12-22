@@ -61,7 +61,6 @@ pub struct CharacterPart {
     pub kind: PartKind,
     pub reach: Reach,
     /// The file, as an asset path.
-    #[expect(dead_code, reason = "read by the standing pose")]
     pub path: String,
 }
 

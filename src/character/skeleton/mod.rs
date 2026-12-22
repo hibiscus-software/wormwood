@@ -13,6 +13,7 @@
 //! the camera need to know about the body's size.
 
 mod measurements;
+mod pose;
 
 use std::collections::HashMap;
 
@@ -149,7 +150,7 @@ pub const NECK_JOINTS: u8 = 2;
 pub const TWIST_JOINTS: u8 = 2;
 
 impl Bone {
-    #[expect(dead_code, reason = "read by the skeleton view")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by the skeleton view"))]
     pub const ROOT: Self = Self::Pelvis;
 
     /// The name of the bone's node in a character file.
@@ -189,7 +190,7 @@ impl Bone {
     }
 
     /// The bone this one hangs from; `None` for the root.
-    #[expect(dead_code, reason = "read by the skeleton view")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by the skeleton view"))]
     pub fn parent(self) -> Option<Self> {
         Some(match self {
             Self::Pelvis => return None,
@@ -275,7 +276,7 @@ impl Bone {
         bones
     }
 
-    #[expect(dead_code, reason = "read by the skeleton view")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by the skeleton view"))]
     pub fn is_socket(self) -> bool {
         matches!(self, Self::Socket(_))
     }
@@ -300,6 +301,7 @@ impl CharacterSkeleton {
 
 pub(super) fn build(app: &mut App) {
     app.add_observer(map_skeleton);
+    pose::build(app);
 }
 
 /// Finds every bone of a character that has just been put together, and

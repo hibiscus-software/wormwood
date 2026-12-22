@@ -119,7 +119,7 @@ use crate::{
         time::{TimeSystems, WorldClock},
     },
     input::{Actions, InputActionSystems},
-    player::{CameraMode, EYE_HEIGHT, PlayerCamera, PlayerLook},
+    player::{CameraMode, PlayerCamera, PlayerLook},
     render::MainCamera,
     sky::ExposureBias,
     ui::{
@@ -209,6 +209,11 @@ const WALK: Walk = Walk {
     seconds: 60.0,
 };
 
+/// Height of the camera over the ground in the standing shots: the fixed
+/// reference views of stages 01 to 09, taken with a free camera and not
+/// through a body's eyes.
+const STANDING_VIEW_HEIGHT: f32 = 1.65;
+
 fn shot(name: &str) -> Shot {
     let ground = |pitch| Shot {
         view: (SHOT_AZIMUTH, pitch),
@@ -219,7 +224,7 @@ fn shot(name: &str) -> Shot {
     let standing = |at: Option<Vec2>, view| Shot {
         view,
         above_deck: None,
-        position: at.map(|at| Vec3::new(at.x, EYE_HEIGHT, at.y)),
+        position: at.map(|at| Vec3::new(at.x, STANDING_VIEW_HEIGHT, at.y)),
         walk: None,
     };
     match name.trim() {

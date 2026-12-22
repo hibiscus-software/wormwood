@@ -4,9 +4,11 @@
  * root directory of this project.
  */
 
-//! The player: kinematic capsule controller and first-person / free-fly
-//! camera rig.
+//! The player: kinematic capsule controller, the body that stands in it
+//! and the first-person / free-fly camera rig. Every size (capsule, eye
+//! height, step) is measured from the body's skeleton.
 
+mod body;
 mod camera;
 mod controller;
 #[cfg(test)]
@@ -16,21 +18,16 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use crate::{
-    app::AppState, core::Settings, physics::GameLayer, render::MainCamera,
-    world::terrain::Heightmap,
+    app::AppState, character::skeleton::BodyMeasurements, core::Settings, physics::GameLayer,
+    render::MainCamera, world::terrain::Heightmap,
 };
 
+pub use body::{PlayerCharacter, PlayerMeasured, measured};
 pub use camera::{CameraMode, PlayerCamera, PlayerLook};
 pub use controller::{CharacterMotor, CharacterState};
 
-/// Capsule radius in metres.
-pub const PLAYER_RADIUS: f32 = 0.35;
-/// Total capsule height in metres.
-pub const PLAYER_HEIGHT: f32 = 1.8;
-/// Eye height above the feet.
-pub const EYE_HEIGHT: f32 = 1.65;
-
-/// Marks the player's body.
+/// Marks the player: the controller's capsule. Its [`BodyMeasurements`]
+/// are those of the body standing in it.
 #[derive(Component, Debug)]
 #[require(
     RigidBody::Kinematic,
@@ -43,6 +40,7 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
+        body::build(app);
         app.init_resource::<CameraMode>()
             .init_resource::<PlayerLook>()
             .add_systems(OnEnter(AppState::InGame), spawn_player)
@@ -52,6 +50,7 @@ impl Plugin for PlayerPlugin {
                     camera::toggle_free_fly,
                     camera::mouse_look,
                     camera::free_fly,
+                    camera::place_eye,
                 )
                     .chain()
                     .run_if(in_state(AppState::InGame)),
@@ -67,26 +66,40 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-/// The player's physics body, standing with its feet at `feet`.
-pub fn player_body(feet: Vec3) -> impl Bundle {
-    let segment = PLAYER_HEIGHT - 2.0 * PLAYER_RADIUS;
+/// The player's physics body, standing with its feet at `feet`: a capsule
+/// the size of the body measured.
+pub fn player_body(feet: Vec3, measurements: &BodyMeasurements) -> impl Bundle {
+    let (radius, segment) = body::capsule(measurements);
     (
         Player,
         Name::new("Player"),
-        Collider::capsule(PLAYER_RADIUS, segment),
+        *measurements,
+        Collider::capsule(radius, segment),
         GameLayer::player(),
-        controller::ground_probe(PLAYER_RADIUS, segment),
-        CharacterMotor::default(),
+        controller::ground_probe(radius, segment),
+        CharacterMotor::for_body(measurements),
         CharacterState::default(),
-        Transform::from_translation(feet + Vec3::Y * PLAYER_HEIGHT * 0.5),
+        Transform::from_translation(feet - body::feet_offset(measurements)),
         Visibility::default(),
     )
 }
 
-fn spawn_player(mut commands: Commands, heightmap: Res<Heightmap>, settings: Res<Settings>) {
+fn spawn_player(
+    mut commands: Commands,
+    heightmap: Res<Heightmap>,
+    settings: Res<Settings>,
+    character: Res<PlayerCharacter>,
+    measured: Res<PlayerMeasured>,
+    look: Res<PlayerLook>,
+) {
     let _span = crate::core::profile::span("player::spawn_player");
+    let measurements = &measured.0;
     let feet = Vec3::new(0.0, heightmap.height_at(0.0, 0.0) + 0.05, 0.0);
-    let player = commands.spawn(player_body(feet)).id();
+    let player = commands.spawn(player_body(feet, measurements)).id();
+    commands.spawn((
+        body::player_character(&character.0, measurements, *look),
+        ChildOf(player),
+    ));
 
     commands.spawn((
         MainCamera,
@@ -95,10 +108,10 @@ fn spawn_player(mut commands: Commands, heightmap: Res<Heightmap>, settings: Res
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
             fov: settings.video.fov_degrees.to_radians(),
-            near: 0.05,
+            near: camera::NEAR_PLANE,
             ..default()
         }),
-        Transform::from_translation(camera::eye_offset()),
+        Transform::from_translation(camera::eye_offset(measurements, *look)),
         ChildOf(player),
     ));
 }

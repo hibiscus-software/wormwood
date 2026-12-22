@@ -6,13 +6,27 @@
 
 //! Camera rig: first-person view parented to the player, and a detached
 //! free-fly camera toggled with F1.
+//!
+//! In first person the camera sits at the body's eye point: the point
+//! between the eye joints, carried by the head. The head takes a share of
+//! the view's pitch about the joint at the top of the neck (the rest is the
+//! eyes turning), so looking down moves the eyes forward and down as a
+//! real nod does, and the view clears the chest.
 
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 
-use super::{EYE_HEIGHT, PLAYER_HEIGHT, Player};
-use crate::{core::Settings, input::Actions, render::MainCamera};
+use super::{Player, body};
+use crate::{
+    character::skeleton::BodyMeasurements, core::Settings, input::Actions, render::MainCamera,
+};
+
+/// The near plane, metres.
+pub(super) const NEAR_PLANE: f32 = 0.05;
+/// The share of the view's pitch that the head makes; the eyes make the
+/// rest.
+const HEAD_PITCH_SHARE: f32 = 0.5;
 
 /// Free-fly speed in m/s (multiplied while sprinting).
 const FLY_SPEED: f32 = 12.0;
@@ -48,9 +62,24 @@ impl PlayerLook {
     }
 }
 
-/// Camera position relative to the capsule centre.
-pub fn eye_offset() -> Vec3 {
-    Vec3::Y * (EYE_HEIGHT - PLAYER_HEIGHT * 0.5)
+/// The eye point relative to the capsule's centre, for a view direction.
+pub fn eye_offset(measurements: &BodyMeasurements, look: PlayerLook) -> Vec3 {
+    // In the body's own space (facing +Z) a nod forward turns about +X.
+    let nod = Quat::from_rotation_x(-look.pitch * HEAD_PITCH_SHARE);
+    let eye = measurements.head_pivot + nod * (measurements.eye - measurements.head_pivot);
+    body::feet_offset(measurements) + body::facing(look) * eye
+}
+
+/// Keeps the first-person camera at the eye point.
+pub(super) fn place_eye(
+    mode: Res<CameraMode>,
+    look: Res<PlayerLook>,
+    measurements: Single<&BodyMeasurements, With<Player>>,
+    mut camera: Single<&mut Transform, With<PlayerCamera>>,
+) {
+    if *mode == CameraMode::FirstPerson {
+        camera.translation = eye_offset(&measurements, *look);
+    }
 }
 
 pub(super) fn toggle_free_fly(
@@ -72,7 +101,7 @@ pub(super) fn toggle_free_fly(
             CameraMode::FreeFly
         }
         CameraMode::FreeFly => {
-            transform.translation = eye_offset();
+            // `place_eye` puts it at the eye point this frame.
             commands.entity(entity).insert(ChildOf(*player));
             CameraMode::FirstPerson
         }

@@ -1,0 +1,245 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The player's body: a character (`crate::character`) standing where the
+//! controller's capsule is, feet at the capsule's base, turning with the
+//! view.
+//!
+//! Which character it is comes from the settings (`player_character`).
+//! Its files are loaded while the world loads, so the capsule and the eye
+//! height are those of the body from the first frame: every size the
+//! player has is measured from the skeleton
+//! ([`BodyMeasurements`]). When the character changes while playing, the
+//! capsule is refitted with the feet where they were.
+
+use std::f32::consts::PI;
+
+use avian3d::prelude::*;
+use bevy::{
+    gltf::{Gltf, GltfNode},
+    prelude::*,
+};
+
+use super::{CameraMode, CharacterMotor, Player, PlayerLook, controller};
+use crate::{
+    app::AppState,
+    character::{
+        model::{Character, CharacterLibrary, Detail, part_files},
+        skeleton::{BodyMeasurements, RestPose},
+    },
+    core::Settings,
+};
+
+/// Which character the player is: an id of `characters.ron`. Follows the
+/// `player_character` setting.
+#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+pub struct PlayerCharacter(pub String);
+
+/// The measurements of the player's character, known before the player
+/// exists.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct PlayerMeasured(pub BodyMeasurements);
+
+/// Marks the character that is the player's body (a child of the player).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct PlayerBody;
+
+/// The files of the player's character, held so they stay loaded.
+#[derive(Resource, Clone, Debug)]
+struct Preloaded {
+    id: String,
+    /// The body's nearest level first.
+    files: Vec<Handle<Gltf>>,
+}
+
+pub(super) fn build(app: &mut App) {
+    app.add_systems(Startup, choose)
+        .add_systems(Update, preload.run_if(in_state(AppState::Loading)))
+        .add_systems(
+            Update,
+            (follow_settings, change_character, refit, face_the_view)
+                .chain()
+                .run_if(in_state(AppState::InGame)),
+        );
+}
+
+/// True once the player's body can be measured (the world waits for it).
+pub fn measured(measured: Option<Res<PlayerMeasured>>) -> bool {
+    measured.is_some()
+}
+
+fn choose(mut commands: Commands, settings: Res<Settings>, chosen: Option<Res<PlayerCharacter>>) {
+    // Something else (a test run) may have chosen already.
+    if chosen.is_none() {
+        commands.insert_resource(PlayerCharacter(settings.player_character.clone()));
+    }
+}
+
+fn follow_settings(settings: Res<Settings>, mut character: ResMut<PlayerCharacter>) {
+    if settings.is_changed() && !settings.is_added() && character.0 != settings.player_character {
+        character.0.clone_from(&settings.player_character);
+    }
+}
+
+/// Loads the character's files and measures its body from the body file.
+#[allow(clippy::too_many_arguments)]
+fn preload(
+    mut commands: Commands,
+    character: Res<PlayerCharacter>,
+    library: Res<CharacterLibrary>,
+    asset_server: Res<AssetServer>,
+    gltfs: Res<Assets<Gltf>>,
+    nodes: Res<Assets<GltfNode>>,
+    preloaded: Option<Res<Preloaded>>,
+    measured: Option<Res<PlayerMeasured>>,
+) {
+    if measured.is_some() {
+        return;
+    }
+    let Some(preloaded) = preloaded.filter(|preloaded| preloaded.id == character.0) else {
+        let near = Character {
+            id: character.0.clone(),
+            detail: Detail::Near,
+        };
+        let files = part_files(&library, &near).unwrap_or_else(|| {
+            panic!(
+                "settings: player_character {:?} is not in characters.ron (it has {})",
+                character.0,
+                library
+                    .characters
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        });
+        commands.insert_resource(Preloaded {
+            id: character.0.clone(),
+            files: files
+                .into_iter()
+                .map(|(_, _, path, _)| asset_server.load(path))
+                .collect(),
+        });
+        return;
+    };
+    for file in &preloaded.files {
+        if asset_server.load_state(file).is_failed() {
+            panic!(
+                "character {:?}: {:?} did not load",
+                character.0,
+                asset_server.get_path(file)
+            );
+        }
+        if !asset_server.is_loaded_with_dependencies(file) {
+            return;
+        }
+    }
+    let measurements = preloaded
+        .files
+        .first()
+        .and_then(|body| gltfs.get(body))
+        .and_then(|body| BodyMeasurements::from_rest(&RestPose::from_gltf(body, &nodes)))
+        .unwrap_or_else(|| {
+            panic!(
+                "character {:?}: the body's skeleton cannot be measured",
+                character.0
+            )
+        });
+    info!("player: {} measured: {measurements}", character.0);
+    commands.insert_resource(PlayerMeasured(measurements));
+}
+
+/// The player's body as a child of the player: feet at the capsule's base.
+pub(super) fn player_character(
+    id: &str,
+    measurements: &BodyMeasurements,
+    look: PlayerLook,
+) -> impl Bundle {
+    (
+        PlayerBody,
+        Name::new("Player body"),
+        Character {
+            id: id.to_owned(),
+            detail: Detail::Near,
+        },
+        Transform {
+            translation: feet_offset(measurements),
+            rotation: facing(look),
+            ..default()
+        },
+    )
+}
+
+/// The soles, from the capsule's centre.
+pub(super) fn feet_offset(measurements: &BodyMeasurements) -> Vec3 {
+    Vec3::NEG_Y * (measurements.capsule_height() * 0.5)
+}
+
+/// Characters face +Z; a yaw of 0 looks down -Z.
+pub(super) fn facing(look: PlayerLook) -> Quat {
+    Quat::from_rotation_y(look.yaw + PI)
+}
+
+fn change_character(
+    wanted: Res<PlayerCharacter>,
+    mut body: Single<&mut Character, With<PlayerBody>>,
+) {
+    if wanted.is_changed() && body.id != wanted.0 {
+        info!("player: now {}", wanted.0);
+        body.id.clone_from(&wanted.0);
+    }
+}
+
+/// The player's body, when it has just been measured.
+type Remeasured = (With<PlayerBody>, Changed<BodyMeasurements>);
+
+type Refitted<'a> = (
+    &'a mut Transform,
+    &'a mut BodyMeasurements,
+    &'a mut Collider,
+    &'a mut controller::GroundProbe,
+    &'a mut CharacterMotor,
+);
+
+/// Fits the capsule to a body that has turned out to be of another size
+/// (the character was changed), keeping the feet where they are.
+fn refit(
+    mut commands: Commands,
+    body: Single<(&BodyMeasurements, &mut Transform), Remeasured>,
+    player: Single<Refitted, (With<Player>, Without<PlayerBody>)>,
+) {
+    let (new, mut body_transform) = body.into_inner();
+    let (mut transform, mut measurements, mut collider, mut probe, mut motor) = player.into_inner();
+    if *measurements == *new {
+        return;
+    }
+    transform.translation.y += (new.capsule_height() - measurements.capsule_height()) * 0.5;
+    let (radius, segment) = capsule(new);
+    *collider = Collider::capsule(radius, segment);
+    *probe = controller::ground_probe(radius, segment);
+    *motor = CharacterMotor::for_body(new);
+    *measurements = *new;
+    body_transform.translation = feet_offset(new);
+    commands.insert_resource(PlayerMeasured(*new));
+    info!("player: refitted: {new}");
+}
+
+/// The capsule of a body: its radius and the length of its straight part.
+pub(super) fn capsule(measurements: &BodyMeasurements) -> (f32, f32) {
+    let radius = measurements.capsule_radius();
+    (radius, measurements.capsule_height() - 2.0 * radius)
+}
+
+/// The body turns with the view. In free-fly it stays as it was left.
+fn face_the_view(
+    mode: Res<CameraMode>,
+    look: Res<PlayerLook>,
+    mut body: Single<&mut Transform, With<PlayerBody>>,
+) {
+    if *mode == CameraMode::FirstPerson {
+        body.rotation = facing(*look);
+    }
+}

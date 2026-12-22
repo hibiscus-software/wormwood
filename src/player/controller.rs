@@ -20,7 +20,7 @@ use avian3d::{math::*, prelude::*};
 use bevy::{ecs::schedule::ScheduleConfigs, ecs::system::ScheduleSystem, prelude::*};
 
 use super::{CameraMode, Player, PlayerLook};
-use crate::{input::Actions, physics::GameLayer};
+use crate::{character::skeleton::BodyMeasurements, input::Actions, physics::GameLayer};
 
 /// Movement tuning.
 #[derive(Component, Clone, Debug)]
@@ -48,8 +48,10 @@ pub struct CharacterMotor {
     pub push_mass: f32,
 }
 
-impl Default for CharacterMotor {
-    fn default() -> Self {
+impl CharacterMotor {
+    /// The motor of a body: it stays on the ground over drops up to the
+    /// height of its step.
+    pub fn for_body(measurements: &BodyMeasurements) -> Self {
         Self {
             walk_speed: 4.5,
             sprint_speed: 8.0,
@@ -58,7 +60,7 @@ impl Default for CharacterMotor {
             jump_height: 1.1,
             max_slope: 50f32.to_radians(),
             ground_probe_distance: 0.15,
-            snap_distance: 0.45,
+            snap_distance: measurements.step_height(),
             coyote_time: 0.12,
             jump_buffer: 0.15,
             terminal_velocity: 55.0,
