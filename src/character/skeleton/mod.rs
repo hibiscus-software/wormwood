@@ -190,7 +190,6 @@ impl Bone {
     }
 
     /// The bone this one hangs from; `None` for the root.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the skeleton view"))]
     pub fn parent(self) -> Option<Self> {
         Some(match self {
             Self::Pelvis => return None,
@@ -289,7 +288,6 @@ pub struct CharacterSkeleton {
 }
 
 impl CharacterSkeleton {
-    #[expect(dead_code, reason = "read by the player's body")]
     pub fn get(&self, bone: Bone) -> Option<Entity> {
         self.bones.get(&bone).copied()
     }

@@ -25,6 +25,11 @@
 //! order; `<what>` is `skin`, `iris` or `hair`, and an empty entry leaves a
 //! character as its data has it (`skin:0.8,0.7,0.6/iris:0.3,0.6,1.2;;`).
 //!
+//! `WORMWOOD_CHARACTER_PACK=<model>` hangs that model (an asset path to a
+//! glTF file) on the pack socket of every character, as it is, with no
+//! fitting. With or without it, the log says where the pack socket of each
+//! character lies once it stands, which is what a pack has to be fitted to.
+//!
 //! Every character, these and the player's, gets a summary in the log once
 //! it and its textures have loaded: triangles by level of detail, joints,
 //! morph targets and their memory, texture memory. Anything the loader
@@ -37,7 +42,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use bevy::{
     asset::{AssetLoadFailedEvent, UntypedAssetId},
-    gltf::Gltf,
+    gltf::{Gltf, GltfAssetLabel},
     mesh::skinning::SkinnedMesh,
     prelude::*,
 };
@@ -48,7 +53,7 @@ use crate::{
         materials::{BoundTextures, CharacterColours},
         model::{Assembled, Character, CharacterLod, CharacterPart, Detail, MeshNode},
         morphs::CharacterMorphs,
-        skeleton::BodyMeasurements,
+        skeleton::{BodyMeasurements, Bone, CharacterSkeleton, Socket},
         wearables::Wearing,
     },
     player::PlayerCharacter,
@@ -61,6 +66,7 @@ const LOD_ENV_VAR: &str = "WORMWOOD_CHARACTER_LOD";
 const BARE_ENV_VAR: &str = "WORMWOOD_CHARACTER_BARE";
 const MORPH_ENV_VAR: &str = "WORMWOOD_CHARACTER_MORPH";
 const COLOUR_ENV_VAR: &str = "WORMWOOD_CHARACTER_COLOUR";
+const PACK_ENV_VAR: &str = "WORMWOOD_CHARACTER_PACK";
 
 /// A test character: its place in the list asked for.
 #[derive(Component, Clone, Copy, Debug)]
@@ -92,6 +98,7 @@ pub(super) fn build(app: &mut App) {
             Update,
             (
                 report,
+                check_pack,
                 force_morphs,
                 undress
                     .run_if(|| std::env::var(BARE_ENV_VAR).is_ok_and(|value| value.trim() == "1")),
@@ -340,6 +347,99 @@ fn report(
             None => warn!("  not measured: the skeleton lacks a joint"),
         }
         commands.entity(root).insert(Reported);
+    }
+}
+
+/// A character whose pack socket has been looked at.
+#[derive(Component, Clone, Copy, Debug)]
+struct PackChecked;
+
+/// Frames a character has to have been shown for before its socket is
+/// read: it is shown once it stands, and its joints' places in the world
+/// follow at the end of that frame.
+const FRAMES_SHOWN: u8 = 4;
+
+/// A character whose pack socket has not been looked at.
+type Unchecked<'a> = (
+    Entity,
+    &'a Character,
+    &'a CharacterSkeleton,
+    &'a GlobalTransform,
+    &'a Visibility,
+);
+
+/// Says where the pack socket of each standing character lies, and hangs
+/// the requested model on it.
+fn check_pack(
+    mut commands: Commands,
+    characters: Query<Unchecked, Without<PackChecked>>,
+    places: Query<&GlobalTransform>,
+    asset_server: Res<AssetServer>,
+    mut shown: Local<bevy::platform::collections::HashMap<Entity, u8>>,
+) {
+    for (root, character, skeleton, place, visibility) in &characters {
+        if *visibility == Visibility::Hidden {
+            continue;
+        }
+        let frames = shown.entry(root).or_default();
+        *frames += 1;
+        if *frames < FRAMES_SHOWN {
+            continue;
+        }
+        shown.remove(&root);
+        commands.entity(root).insert(PackChecked);
+        let joint = |bone: Bone| {
+            skeleton
+                .get(bone)
+                .and_then(|entity| places.get(entity).ok())
+        };
+        let (Some(socket), Some(spine)) = (
+            joint(Bone::Socket(Socket::Pack)),
+            joint(Bone::Socket(Socket::Pack).parent().unwrap_or(Bone::Pelvis)),
+        ) else {
+            warn!("character {}: no pack socket", character.id);
+            continue;
+        };
+        // In the body's space (x to its left, y up, z the way it faces)
+        // and in the space of the joint the socket hangs on.
+        let in_body = place.affine().inverse() * socket.affine();
+        let in_joint = spine.affine().inverse() * socket.affine();
+        let (_, turn, at) = in_body.to_scale_rotation_translation();
+        let (_, _, from_joint) = in_joint.to_scale_rotation_translation();
+        let (yaw, pitch, roll) = turn.to_euler(EulerRot::YXZ);
+        info!(
+            "character {} pack socket: at {:.4} {:.4} {:.4} m in the body, turned {:.1} {:.1} {:.1} deg \
+             (yaw, pitch, roll), {:.4} {:.4} {:.4} m from its joint",
+            character.id,
+            at.x,
+            at.y,
+            at.z,
+            yaw.to_degrees(),
+            pitch.to_degrees(),
+            roll.to_degrees(),
+            from_joint.x,
+            from_joint.y,
+            from_joint.z,
+        );
+        if let (Ok(path), Some(socket)) = (
+            std::env::var(PACK_ENV_VAR),
+            skeleton.get(Bone::Socket(Socket::Pack)),
+        ) {
+            let scene =
+                asset_server.load(GltfAssetLabel::Scene(0).from_asset(path.trim().to_owned()));
+            commands.spawn((
+                Name::new("Pack"),
+                WorldAssetRoot(scene),
+                Transform::default(),
+                Visibility::default(),
+                ChildOf(socket),
+            ));
+            info!(
+                "character {}: {} hung on the pack socket, unfitted",
+                character.id,
+                path.trim()
+            );
+        }
     }
 }
 
