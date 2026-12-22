@@ -22,12 +22,17 @@ use avian3d::prelude::*;
 use bevy::{ecs::schedule::ScheduleConfigs, ecs::system::ScheduleSystem, prelude::*};
 
 use crate::{
-    app::AppState, character::skeleton::BodyMeasurements, core::Settings,
-    input::InputOverrideSystems, physics::GameLayer, render::MainCamera, world::terrain::Heightmap,
+    app::AppState,
+    character::{animation::AnimationStages, skeleton::BodyMeasurements},
+    core::Settings,
+    input::InputOverrideSystems,
+    physics::GameLayer,
+    render::MainCamera,
+    world::terrain::Heightmap,
 };
 
 pub use body::{PlayerCharacter, PlayerMeasured, measured};
-pub use camera::{CameraMode, PlayerCamera, PlayerLook};
+pub use camera::{CameraMode, Eye, PlayerCamera, PlayerLook};
 pub use controller::{BodyShape, CharacterState, Form};
 pub use locomotion::Locomotion;
 pub use movement::Movement;
@@ -78,10 +83,15 @@ impl Plugin for PlayerPlugin {
                     camera::mouse_look,
                     stance::turn,
                     camera::free_fly,
-                    camera::place_eye,
                     camera::see_own_head,
                 )
                     .chain()
+                    .run_if(in_state(AppState::InGame)),
+            )
+            .add_systems(
+                PostUpdate,
+                camera::place_eye
+                    .in_set(AnimationStages::Camera)
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
@@ -137,6 +147,7 @@ pub fn player_body(
             Posture::default(),
             Facing::default(),
             Lie::default(),
+            Eye::default(),
             Locomotion::default(),
         ),
         Transform::from_translation(feet),
@@ -174,12 +185,8 @@ fn spawn_player(
             ..default()
         }),
         camera::layers(*mode),
-        Transform::from_translation(camera::eye_offset(
-            measurements,
-            *look,
-            Facing { yaw: look.yaw },
-            1.0,
-        )),
+        // `camera::place_eye` puts it at the eye point every frame.
+        Transform::from_translation(measurements.eye),
         ChildOf(player),
     ));
 }

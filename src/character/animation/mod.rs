@@ -22,8 +22,8 @@
 //!
 //! Update order, in `PostUpdate` (docs/decisions/0011-update-order.md):
 //! [`AnimationStages::Drive`], Bevy's animation, [`AnimationStages::Fit`],
-//! [`AnimationStages::Procedural`], [`AnimationStages::Ik`], transform
-//! propagation, [`AnimationStages::AfterPose`].
+//! [`AnimationStages::Procedural`], [`AnimationStages::Ik`],
+//! [`AnimationStages::Camera`], transform propagation.
 
 pub mod blend;
 pub mod clips;
@@ -61,9 +61,10 @@ pub enum AnimationStages {
     Procedural,
     /// Stage 12: inverse kinematics (feet, hands).
     Ik,
-    /// After transforms have been propagated: readers of the finished
-    /// pose (the camera).
-    AfterPose,
+    /// The finished pose is read and the camera placed by it, before
+    /// transforms are propagated: the camera is where this frame's head
+    /// is.
+    Camera,
 }
 
 /// The graph every character plays: a node for each clip. The pose clips
@@ -105,11 +106,11 @@ pub(super) fn build(app: &mut App) {
                     AnimationStages::Fit,
                     AnimationStages::Procedural,
                     AnimationStages::Ik,
+                    AnimationStages::Camera,
                 )
                     .chain()
                     .after(AnimationSystems)
                     .before(TransformSystems::Propagate),
-                AnimationStages::AfterPose.after(TransformSystems::Propagate),
             ),
         )
         .add_systems(Startup, load_clips)

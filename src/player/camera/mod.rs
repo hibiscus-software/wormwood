@@ -7,23 +7,29 @@
 //! Camera rig: first-person view parented to the player, and a detached
 //! free-fly camera toggled with F1.
 //!
-//! In first person the camera sits at the body's eye point: the point
-//! between the eye joints, carried by the head. The head takes a share of
-//! the view's pitch, nodding about the joint at the base of the neck (the
-//! rest is the eyes turning), so looking down carries the eyes forward and
-//! down as a real nod does: far enough to see one's feet past one's chest.
+//! In first person the camera sits at the body's eye point (`eye`): the
+//! point between the eye joints, carried by the head, at the height of the
+//! stance. The head takes a share of the view's pitch, nodding about the
+//! joint at the base of the neck (the rest is the eyes turning), so
+//! looking down carries the eyes forward and down as a real nod does: far
+//! enough to see one's feet past one's chest.
+
+mod eye;
 
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 
-use super::{BodyShape, Facing, Locomotion, Movement, Player};
+use super::Player;
+
 use crate::{
-    character::{debug::DrawHead, skeleton::BodyMeasurements},
+    character::debug::DrawHead,
     core::Settings,
     input::Actions,
     render::{MainCamera, OWN_HEAD_LAYER},
 };
+pub use eye::Eye;
+pub(super) use eye::place_eye;
 
 /// The near plane, metres: near enough that the body's own hands and
 /// chest are not cut open when they come close to the eyes (it was 0.05
@@ -33,7 +39,7 @@ pub(super) const NEAR_PLANE: f32 = 0.03;
 const OWN_HEAD_CLEARANCE: f32 = 0.5;
 /// The share of the view's pitch that the head makes; the eyes make the
 /// rest.
-const HEAD_PITCH_SHARE: f32 = 0.6;
+pub(super) const HEAD_PITCH_SHARE: f32 = 0.6;
 
 /// Free-fly speed in m/s (multiplied while sprinting).
 const FLY_SPEED: f32 = 12.0;
@@ -69,41 +75,6 @@ impl PlayerLook {
     }
 }
 
-/// The eye point from the point under the feet, for a view direction and
-/// the way the body faces. `lowered` is how tall the body holds itself, as
-/// a share of its standing height.
-pub fn eye_offset(
-    measurements: &BodyMeasurements,
-    look: PlayerLook,
-    facing: Facing,
-    lowered: f32,
-) -> Vec3 {
-    // In the body's own space (facing +Z) a nod forward turns about +X.
-    let nod = Quat::from_rotation_x(-look.pitch * HEAD_PITCH_SHARE);
-    let sunk = Vec3::Y * (measurements.eye.y * (lowered - 1.0));
-    let pivot = measurements.neck_pivot + sunk;
-    let eye = pivot + nod * (measurements.eye - measurements.neck_pivot);
-    facing.rotation() * eye
-}
-
-/// How tall the body holds itself, as a share of its standing height: the
-/// shape's own height over the body's.
-fn lowered(shape: &BodyShape, movement: &Movement, measurements: &BodyMeasurements) -> f32 {
-    let top = shape.centre.y
-        + shape
-            .radius
-            .max(shape.rotation.mul_vec3(Vec3::Y).y * shape.length * 0.5);
-    top / movement.capsule_height(measurements, 0.0)
-}
-
-/// The player's place, size, shape and facing.
-type Seen<'a> = (
-    &'a Transform,
-    &'a BodyMeasurements,
-    &'a BodyShape,
-    &'a Facing,
-);
-
 /// What the camera draws in a mode: looking out of the body, everything
 /// but the body's own head; flying free of it, the head as well.
 pub(super) fn layers(mode: CameraMode) -> RenderLayers {
@@ -121,16 +92,13 @@ type ThePlayer = (With<Player>, Without<PlayerCamera>);
 /// camera has left it.
 pub(super) fn see_own_head(
     mode: Res<CameraMode>,
-    look: Res<PlayerLook>,
     draw_head: Res<DrawHead>,
-    movement: Res<Movement>,
-    player: Single<Seen, ThePlayer>,
+    player: Single<(&Transform, &Eye), ThePlayer>,
     camera: Single<(&Transform, &mut RenderLayers), With<PlayerCamera>>,
 ) {
-    let (player, measurements, shape, facing) = *player;
+    let (player, eye) = *player;
     let (transform, mut drawn) = camera.into_inner();
-    let lowered = lowered(shape, &movement, measurements);
-    let eye = player.translation + eye_offset(measurements, *look, *facing, lowered);
+    let eye = player.translation + eye.point;
     let inside = transform.translation.distance(eye) < OWN_HEAD_CLEARANCE;
     let wanted = match *mode {
         // The character panel asks for the head whatever the camera.
@@ -140,28 +108,6 @@ pub(super) fn see_own_head(
     };
     if *drawn != wanted {
         *drawn = wanted;
-    }
-}
-
-/// Keeps the first-person camera at the eye point.
-pub(super) fn place_eye(
-    mode: Res<CameraMode>,
-    look: Res<PlayerLook>,
-    movement: Res<Movement>,
-    fixed: Res<Time<Fixed>>,
-    player: Single<(Seen, &Locomotion), ThePlayer>,
-    mut camera: Single<&mut Transform, With<PlayerCamera>>,
-) {
-    if *mode == CameraMode::FirstPerson {
-        let ((_, measurements, shape, facing), locomotion) = *player;
-        let lowered = lowered(shape, &movement, measurements);
-        // A landing dips the view. Landings are timed on the fixed step;
-        // the frame is some way past the last one.
-        let now = fixed.elapsed_secs() + fixed.overstep().as_secs_f32();
-        let dip = locomotion
-            .landed
-            .map_or(0.0, |landed| landed.dip(&movement.air, now - landed.at));
-        camera.translation = eye_offset(measurements, *look, *facing, lowered) - Vec3::Y * dip;
     }
 }
 

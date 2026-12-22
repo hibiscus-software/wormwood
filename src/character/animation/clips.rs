@@ -29,6 +29,7 @@ pub const CRAWL_DIRECTIONS: [&str; 4] = ["f", "l", "b", "r"];
 struct ClipsFile {
     file: String,
     reference: Reference,
+    eyes: PoseEyes,
     clips: BTreeMap<String, ClipInfo>,
 }
 
@@ -39,6 +40,17 @@ pub struct Reference {
     pub leg_length: f32,
     /// Where its pelvis rests, in the character's space.
     pub pelvis: Vec3,
+    /// The point between its eyes at rest.
+    pub eye: Vec3,
+}
+
+/// Where the point between the eyes is, on average, in the still poses of
+/// the reference body (the character's space: +Y up, facing +Z).
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct PoseEyes {
+    pub idle: Vec3,
+    pub crouch_idle: Vec3,
+    pub prone_idle: Vec3,
 }
 
 /// What is known about one clip.
@@ -71,6 +83,7 @@ pub struct ClipSet {
     /// The clip file, as an asset path.
     pub file: String,
     pub reference: Reference,
+    pub eyes: PoseEyes,
     /// By [`ClipId`], with the name the file gives each.
     pub clips: Vec<(String, ClipInfo)>,
     pub idle: ClipId,
@@ -128,6 +141,7 @@ impl ClipSet {
         Ok(Self {
             file: file.file,
             reference: file.reference,
+            eyes: file.eyes,
             idle: find("idle")?,
             walk: eight("walk")?,
             jog: eight("jog")?,
@@ -199,5 +213,7 @@ mod tests {
         }
         assert!(set.info(set.turn_left).turn > 1.0);
         assert!(set.info(set.turn_right).turn < -1.0);
+        assert!(set.eyes.crouch_idle.y < set.eyes.idle.y);
+        assert!(set.eyes.prone_idle.y < set.eyes.crouch_idle.y);
     }
 }

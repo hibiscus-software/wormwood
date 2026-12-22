@@ -79,6 +79,9 @@ pub struct VideoSettings {
     pub vsync: bool,
     /// Vertical field of view in degrees.
     pub fov_degrees: f32,
+    /// How much of the head's own motion the first-person view takes, 0
+    /// to 1: 0 is a perfectly steady view, 1 the view from the head.
+    pub head_motion: f32,
 }
 
 impl Default for VideoSettings {
@@ -88,6 +91,7 @@ impl Default for VideoSettings {
             resolution: UVec2::new(1600, 900),
             vsync: true,
             fov_degrees: 75.0,
+            head_motion: 0.35,
         }
     }
 }
