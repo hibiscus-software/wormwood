@@ -16,6 +16,7 @@ use bevy::{
 use crate::{
     core::{Settings, time::WorldClock},
     input::Actions,
+    player::LocomotionState,
     render::MainCamera,
     sky::{FogState, SkyState},
     weather::{
@@ -78,6 +79,7 @@ fn update_overlay(
     (wind, gusts): (Res<Wind>, Res<GustField>),
     overlay: Single<(&Visibility, &Children), With<DebugOverlay>>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
+    player: Query<&LocomotionState>,
     mut texts: Query<&mut Text>,
 ) {
     let (visibility, children) = overlay.into_inner();
@@ -107,6 +109,33 @@ fn update_overlay(
         None => {
             let _ = writeln!(out, "Camera     -");
         }
+    }
+    if let Ok(moving) = player.single() {
+        let ground = match moving.ground {
+            Some(cell) => format!(
+                "on {} ({:.0}% wet)",
+                if cell.trampled > 0.5 {
+                    "trampled ground"
+                } else if cell.coverage > 0.5 {
+                    "grass"
+                } else {
+                    "bare ground"
+                },
+                cell.wetness * 100.0
+            ),
+            None if moving.grounded => "on something built".to_owned(),
+            None => "in the air".to_owned(),
+        };
+        let step = match moving.last_step {
+            Some(step) if step.left => ", last step left",
+            Some(_) => ", last step right",
+            None => "",
+        };
+        let _ = writeln!(
+            out,
+            "Player     {:>4.1} m/s, stance {:.2}, {:?}, {ground}{step}",
+            moving.speed, moving.stance, moving.posture
+        );
     }
     let _ = writeln!(out, "Quality    {}", settings.graphics.quality);
     let local = clock.local();

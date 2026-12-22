@@ -34,7 +34,10 @@ use crate::{
 pub use body::{PlayerCharacter, PlayerMeasured, measured};
 pub use camera::{CameraMode, Eye, PlayerCamera, PlayerLook};
 pub use controller::{BodyShape, CharacterState, Form};
-pub use locomotion::Locomotion;
+pub use locomotion::{
+    Locomotion,
+    state::{Footstep, LocomotionState},
+};
 pub use movement::Movement;
 pub use stance::{Facing, Lie, Posture, Stance, body_rotation};
 
@@ -69,6 +72,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<CameraMode>()
             .init_resource::<PlayerLook>()
             .init_resource::<Puppet>()
+            .add_message::<Footstep>()
             .add_systems(OnEnter(AppState::InGame), spawn_player)
             .add_systems(
                 PreUpdate,
@@ -92,6 +96,16 @@ impl Plugin for PlayerPlugin {
                 PostUpdate,
                 camera::place_eye
                     .in_set(AnimationStages::Camera)
+                    .run_if(in_state(AppState::InGame)),
+            )
+            .add_systems(
+                Update,
+                locomotion::state::publish.run_if(in_state(AppState::InGame)),
+            )
+            .add_systems(
+                PostUpdate,
+                locomotion::state::footsteps
+                    .after(AnimationStages::Drive)
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
@@ -149,6 +163,7 @@ pub fn player_body(
             Lie::default(),
             Eye::default(),
             Locomotion::default(),
+            LocomotionState::default(),
         ),
         Transform::from_translation(feet),
         Visibility::default(),

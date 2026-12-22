@@ -14,7 +14,7 @@ mod textures;
 
 use bevy::prelude::*;
 
-pub use map::GroundMap;
+pub use map::{GroundCell, GroundMap};
 pub use material::{GroundMaterial, GroundParams};
 pub use puddles::PuddleMap;
 

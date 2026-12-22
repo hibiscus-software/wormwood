@@ -63,6 +63,15 @@ pub struct ClipInfo {
     pub travel: Vec2,
     /// Radians over the clip, counter-clockwise from above.
     pub turn: f32,
+    pub footfalls: Footfalls,
+}
+
+/// When each foot comes down, as shares of the clip's length. Empty for a
+/// clip that takes no steps.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Footfalls {
+    pub left: Vec<f32>,
+    pub right: Vec<f32>,
 }
 
 impl ClipInfo {
@@ -211,6 +220,23 @@ mod tests {
                 assert!(info.speed() > 0.3, "{}", set.name(clip));
             }
         }
+        // Every stride is marked where each foot comes down: the left at
+        // the start (the strides are cut there), the right about half way.
+        let strides = set.walk.iter().chain(&set.jog).chain(&set.crouch_walk);
+        for &clip in strides.chain([&set.sprint]) {
+            let marks = &set.info(clip).footfalls;
+            assert_eq!(marks.left, [0.0], "{}", set.name(clip));
+            assert_eq!(marks.right.len(), 1, "{}", set.name(clip));
+            assert!(
+                (0.3..0.7).contains(&marks.right[0]),
+                "{}: right foot at {}",
+                set.name(clip),
+                marks.right[0]
+            );
+        }
+        assert!(set.info(set.idle).footfalls.left.is_empty());
+        // A crawl drags the body: no feet to mark.
+        assert!(set.info(set.crawl[0]).footfalls.left.is_empty());
         assert!(set.info(set.turn_left).turn > 1.0);
         assert!(set.info(set.turn_right).turn < -1.0);
         assert!(set.eyes.crouch_idle.y < set.eyes.idle.y);

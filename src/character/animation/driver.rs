@@ -17,7 +17,7 @@
 use bevy::prelude::*;
 
 use super::{
-    AnimationRig, LocomotionGraph,
+    AnimationRig, Footfall, LocomotionGraph,
     blend::{self, Stride, ease},
     clips::{ClipId, ClipSet},
 };
@@ -31,6 +31,8 @@ const VELOCITY_FADE_S: f32 = 0.08;
 const JUMP_SKIP_S: f32 = 0.2;
 /// How long the jump clip takes to give way to the air loop, seconds.
 const JUMP_FADE_S: f32 = 0.25;
+/// The share of the pose that must be striding for a foot to be heard.
+const FOOTFALL_MOVING: f32 = 0.25;
 /// How fast the landing's knee bend is played: a light landing is over
 /// sooner than a heavy one.
 const LAND_RATE_LIGHT: f32 = 1.9;
@@ -180,7 +182,40 @@ impl Pose<'_> {
     }
 }
 
+/// True when a phase that went from `before` to `after` (wrapping at 1)
+/// passed `mark`.
+fn passed(before: f32, after: f32, mark: f32) -> bool {
+    if after >= before {
+        before < mark && mark <= after
+    } else {
+        mark > before || mark <= after
+    }
+}
+
+/// The feet that came down as a stride's phase went from `before` to
+/// `after`, by the marks of its heaviest clip: true for a left foot.
+fn steps(set: &ClipSet, stride: &Stride, before: f32, after: f32) -> Vec<bool> {
+    let Some(share) = stride
+        .shares
+        .iter()
+        .max_by(|a, b| a.weight.total_cmp(&b.weight))
+    else {
+        return Vec::new();
+    };
+    let marks = &set.info(share.clip).footfalls;
+    let fell = |marks: &[f32]| marks.iter().any(|&mark| passed(before, after, mark));
+    let mut feet = Vec::new();
+    if fell(&marks.left) {
+        feet.push(true);
+    }
+    if fell(&marks.right) {
+        feet.push(false);
+    }
+    feet
+}
+
 type Driven<'a> = (
+    Entity,
     &'a AnimationRig,
     &'a mut AnimationDrive,
     &'a mut DriverState,
@@ -193,12 +228,13 @@ pub(super) fn drive(
     graph: Option<Res<LocomotionGraph>>,
     mut rigs: Query<Driven>,
     mut players: Query<&mut AnimationPlayer>,
+    mut footfalls: MessageWriter<Footfall>,
 ) {
     let Some(graph) = graph else {
         return;
     };
     let dt = time.delta_secs();
-    for (rig, mut drive, mut state, mut report) in &mut rigs {
+    for (entity, rig, mut drive, mut state, mut report) in &mut rigs {
         let Ok(mut player) = players.get_mut(rig.player) else {
             continue;
         };
@@ -239,7 +275,19 @@ pub(super) fn drive(
         let standing = blend::standing(&set, velocity, scale);
         let crouched = blend::single(&set, set.crouch_idle, &set.crouch_walk, velocity, scale);
         let cadence = standing.cadence + (crouched.cadence - standing.cadence) * stance;
+        let before = state.stride;
         state.stride = (state.stride + cadence * dt).fract();
+        // The feet are heard where the clip the stride is mostly made of
+        // puts them down.
+        let striding = if stance < 0.5 { &standing } else { &crouched };
+        if drive.grounded && state.groups[UPRIGHT] > 0.5 && striding.moving > FOOTFALL_MOVING {
+            for left in steps(&set, striding, before, state.stride) {
+                footfalls.write(Footfall {
+                    character: entity,
+                    left,
+                });
+            }
+        }
 
         // A landing's knee bend is laid over whatever the upright pose is,
         // as much of it as the fall was hard; a turn on the spot takes
@@ -371,5 +419,44 @@ pub(super) fn drive(
                 .map(|(clip, &weight)| (set.name(ClipId(clip)).to_owned(), weight)),
         );
         report.weights.sort_by(|a, b| b.1.total_cmp(&a.1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mark_is_passed_once_a_stride() {
+        assert!(passed(0.4, 0.6, 0.5));
+        assert!(!passed(0.6, 0.7, 0.5));
+        assert!(!passed(0.5, 0.6, 0.5));
+        // Round the end of the stride.
+        assert!(passed(0.95, 0.02, 0.0));
+        assert!(passed(0.95, 0.02, 0.97));
+        assert!(!passed(0.95, 0.02, 0.5));
+        // Standing still passes nothing.
+        assert!(!passed(0.5, 0.5, 0.5));
+        assert!(!passed(0.0, 0.0, 0.0));
+    }
+
+    /// A jog puts each foot down once a stride, left then right, however
+    /// the frames fall.
+    #[test]
+    fn a_stride_is_two_steps() {
+        let set = ClipSet::from_repository();
+        let stride = blend::standing(&set, Vec2::new(0.0, 3.6), 1.0);
+        for frames in [7, 30, 144] {
+            let mut feet = Vec::new();
+            for frame in 0..frames {
+                let before = frame as f32 / frames as f32;
+                let after = ((frame + 1) as f32 / frames as f32).fract();
+                feet.extend(steps(&set, &stride, before, after));
+            }
+            feet.sort_unstable();
+            assert_eq!(feet, [false, true], "{frames} frames a stride");
+        }
+        let still = blend::standing(&set, Vec2::ZERO, 1.0);
+        assert!(still.moving < FOOTFALL_MOVING);
     }
 }

@@ -67,6 +67,16 @@ pub enum AnimationStages {
     Camera,
 }
 
+/// A foot came down: the pose passed one of the marks of the stride clip
+/// it is mostly made of (`footfalls` in the clip manifest). Upright strides
+/// only: a crawl drags the body and its clips are not marked.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct Footfall {
+    pub character: Entity,
+    /// The left foot; otherwise the right.
+    pub left: bool,
+}
+
 /// The graph every character plays: a node for each clip. The pose clips
 /// are blended; the additive ones are laid over the blend.
 #[derive(Resource, Clone, Debug)]
@@ -98,6 +108,7 @@ pub struct AnimationRig {
 
 pub(super) fn build(app: &mut App) {
     app.insert_resource(ClipSet::load())
+        .add_message::<Footfall>()
         .configure_sets(
             PostUpdate,
             (

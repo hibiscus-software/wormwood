@@ -14,6 +14,8 @@
 //! short time off the ground the body counts as in the air, and coming
 //! down again is a landing, light or heavy by how fast it fell.
 
+pub mod state;
+
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
