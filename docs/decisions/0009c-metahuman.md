@@ -364,8 +364,10 @@ sockets, triangle counts and files of the last conversion. The names live in
   `socket_back` and `socket_chest` (`spine_04`, on the surface),
   `socket_belt` (pelvis, front), `socket_hand_l` / `_r` (palms),
   `socket_thigh_l` / `_r` (outer thigh), found by ray casts against the
-  mesh. `BB102_Socket` is placed with `socket_hand_r`: nothing in this
-  repository says what it is, so that is a guess for Cody to correct.
+  mesh. `BB102_Socket` is the mount of the BB-102 backpack scenes: a child
+  of `spine_03` at the place of `socket_back` (corrected in 09d; the pilot
+  had guessed the right hand). Sockets have no rotation of their own in
+  the rest pose: their axes are the model's.
 - **Materials.** glTF metallic-roughness, nine: `skin_body`, `skin_head`,
   `eye`, `teeth`, `lashes`, `hair`, `beard`, `moustache`, `brows`. The
   `.glb` links no image (changed in 09d; a glTF loader loads whatever a

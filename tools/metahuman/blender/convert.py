@@ -569,18 +569,21 @@ def add_sockets(armature, body, head):
     palm = {
         side: at[f"hand_{side}"].lerp(at[f"middle_01_{side}"], 0.6) for side in ("l", "r")
     }
+    upper_back = surface_point(body, at["spine_04"], back, 0.12)
     sockets = {
         "socket_head": ("head", Vector((0.0, at["head"].y, crown))),
-        "socket_back": ("spine_04", surface_point(body, at["spine_04"], back, 0.12)),
+        "socket_back": ("spine_04", upper_back),
         "socket_chest": ("spine_04", surface_point(body, at["spine_04"], front, 0.12)),
         "socket_belt": ("pelvis", surface_point(body, at["pelvis"], front, 0.12)),
         "socket_hand_l": ("hand_l", palm["l"]),
         "socket_hand_r": ("hand_r", palm["r"]),
         "socket_thigh_l": ("thigh_l", thigh["l"]),
         "socket_thigh_r": ("thigh_r", thigh["r"]),
-        # Meaning not recorded anywhere in the repository; kept on the right
-        # hand until Cody says what it is for.
-        "BB102_Socket": ("hand_r", palm["r"]),
+        # The mount of the BB-102 backpack scenes: a child of `spine_03`, on
+        # the upper back where `socket_back` is. The fitted pack scenes were
+        # made for the earlier MakeHuman body and need refitting to this one;
+        # their offsets are not matched here.
+        "BB102_Socket": ("spine_03", upper_back),
     }
     made = {}
     for name, (joint, position) in sockets.items():

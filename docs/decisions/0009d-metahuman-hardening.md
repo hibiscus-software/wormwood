@@ -103,3 +103,11 @@ The skeleton has 101 joints.
   move; that is beyond the distance where it shows.
 - Nothing can be attached to the jaw separately from the head. Nothing
   asks for that.
+
+## Pack socket (step 4)
+
+`BB102_Socket` is the mount of the existing BB-102 backpack scenes. It is
+now a child of `spine_03`, on the surface of the upper back at the same
+point as `socket_back` (which stays on `spine_04`). The fitted pack scenes
+were made for the earlier MakeHuman body, so their offsets are not matched:
+**packs need refitting to this body** before they sit right.
