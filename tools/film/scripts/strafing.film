@@ -1,0 +1,20 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Sideways at three heights: standing, half crouched, fully crouched.
+0 look 180 -10
+0.5 move -1 0
+2.0 move 1 0
+3.5 move 0 0
+4.0 scroll -3
+4.8 move -1 0
+6.3 move 1 0
+7.8 move 0 0
+8.3 scroll -3
+9.1 move -1 0
+10.6 move 1 0
+12.1 move 0 0
+12.6 crouch
+13.6 end

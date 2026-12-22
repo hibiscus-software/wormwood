@@ -129,6 +129,15 @@ cargo run -p compress_textures --release -- --job "impostor_*" # compress those 
 Without the last two steps far plants keep their meshes. See
 `docs/decisions/0017-vegetation.md`.
 
+## Films
+
+`python tools/film/film.py <out folder>` films the player doing what the
+scripts in `tools/film/scripts/` say, in first person and from a free
+camera, and encodes each as an MP4 (needs Blender: `--blender`, `BLENDER`
+or `blender` on the path). The clock is stepped a frame at a time, so the
+films come out the same on any machine. The films of stage 11 are in
+`docs/screenshots/11/`.
+
 ## Layout
 
 `src/` is organized by category, one Bevy plugin each: `app`, `core`, `input`,
