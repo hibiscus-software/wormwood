@@ -37,6 +37,9 @@ impl Plugin for AppPlugin {
     fn build(&self, app: &mut App) {
         let settings = Settings::load();
 
+        // Before the asset plugin: the load profile reads through its own
+        // reader.
+        crate::debug::watch_assets(app);
         app.add_plugins(
             DefaultPlugins
                 .set(window::window_plugin(&settings))

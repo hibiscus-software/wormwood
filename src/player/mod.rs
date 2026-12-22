@@ -84,6 +84,7 @@ pub fn player_body(feet: Vec3) -> impl Bundle {
 }
 
 fn spawn_player(mut commands: Commands, heightmap: Res<Heightmap>, settings: Res<Settings>) {
+    let _span = crate::core::profile::span("player::spawn_player");
     let feet = Vec3::new(0.0, heightmap.height_at(0.0, 0.0) + 0.05, 0.0);
     let player = commands.spawn(player_body(feet)).id();
 

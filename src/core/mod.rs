@@ -6,6 +6,7 @@
 
 //! Shared resources: user settings, graphics quality tiers and world time.
 
+pub mod profile;
 mod quality;
 mod settings;
 pub mod tiered_textures;

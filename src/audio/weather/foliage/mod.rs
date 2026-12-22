@@ -409,6 +409,7 @@ pub(super) fn build(app: &mut App) {
 }
 
 fn start_layers(mut commands: Commands, bank: Res<SoundBank>, assets: Res<AssetServer>) {
+    let _span = crate::core::profile::span("audio::weather::foliage::start_layers");
     for layer in Layer::ALL {
         let Some(sample) = bank.looped(&assets, layer.sound()) else {
             continue;

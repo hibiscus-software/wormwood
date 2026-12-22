@@ -191,6 +191,7 @@ pub(super) fn build(app: &mut App) {
 }
 
 fn start_layers(mut commands: Commands, bank: Res<SoundBank>, assets: Res<AssetServer>) {
+    let _span = crate::core::profile::span("audio::weather::wind::start_layers");
     let layers = (0..LADDER.len()).map(Layer::Ladder).chain([
         Layer::Howl,
         Layer::Rustle,

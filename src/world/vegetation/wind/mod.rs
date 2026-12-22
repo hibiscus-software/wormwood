@@ -58,6 +58,7 @@ fn create(
     water: Res<SurfaceWater>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
+    let _span = crate::core::profile::span("world::vegetation::wind::create");
     let buffer = buffers.add(ShaderBuffer::new(
         frame_data(&wind, &water, UVec2::ZERO),
         RenderAssetUsages::RENDER_WORLD,

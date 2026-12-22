@@ -18,7 +18,7 @@ use bevy::prelude::*;
 
 pub use attributes::{ATTRIBUTE_LEAF, ATTRIBUTE_PIVOT, ATTRIBUTE_WIND};
 pub use impostor::ImpostorMaterial;
-pub use lod::{ImpostorCache, PlantSpawner};
+pub use lod::{ImpostorCache, Plant, PlantSpawner};
 pub use material::PlantMaterial;
 pub use surfaces::PlantSurfaces;
 

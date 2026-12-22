@@ -109,6 +109,7 @@ fn create(
     mut materials: ResMut<Assets<GrassMaterial>>,
     chunks: Query<(Entity, &TerrainChunk, &Transform)>,
 ) {
+    let _span = crate::core::profile::span("world::grass::render::create");
     let blades = textures::load(quality.0, &asset_server, &mut images);
     let frame = buffers.add(ShaderBuffer::new(
         frame_data(

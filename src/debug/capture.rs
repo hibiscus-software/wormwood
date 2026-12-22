@@ -51,7 +51,9 @@
 //! `WORMWOOD_CAPTURE_SIZE=<width>x<height>` renders the game into an
 //! offscreen image of that size and saves that instead of the window, so
 //! budgets can be measured at resolutions larger than the monitor (the
-//! window then stays black and the F3 overlay is not drawn).
+//! window then stays black and the F3 overlay is not drawn). Each frame
+//! then waits for the GPU to finish the frame before it, as a window's
+//! swap chain makes it, so the frame time is the whole frame's.
 //!
 //! The summary also gives GPU time per frame from render-pass timestamp
 //! queries, which unlike wall-clock frame time is immune to the compositor
@@ -64,6 +66,12 @@
 //!   `above` (300 m above the deck top, 20° down) and `bench` (8° up, the
 //!   budget view). All face azimuth 30° (away from the sun at 08:00 to
 //!   17:00 in October); `WORMWOOD_CAPTURE_VIEW` overrides the direction.
+//!   The four views of the performance work
+//!   (docs/decisions/0018-performance.md): `field` (the open field from
+//!   the spawn point), `edge` (the forest edge from 60 m), `forest` (inside
+//!   the forest) and `walk` (60 s at eye height from the field into the
+//!   forest; the measurement lasts the walk, not a frame count, and with
+//!   `WORMWOOD_CAPTURE_WARMUP=0` it starts as play does).
 //! - `WORMWOOD_CAPTURE_EV=<stops>` offsets the exposure (−1 is a stop
 //!   darker).
 //! - `WORMWOOD_CAPTURE_QUALITY=<tier>[,<feature>:<tier>…]` sets every
@@ -92,15 +100,17 @@ use bevy::{
     platform::time::Instant,
     prelude::*,
     render::{
+        Render, RenderApp, RenderSystems,
         diagnostic::RenderDiagnosticsPlugin,
-        render_resource::{TextureFormat, TextureUsages},
+        render_resource::{PollType, TextureFormat, TextureUsages},
+        renderer::RenderDevice,
         view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
     },
 };
 
 use bevy_seedling::diagnostics::AudioDiagnosticsPlugin;
 
-use super::overlay::DebugOverlay;
+use super::{overlay::DebugOverlay, profile::FrameReport};
 use crate::{
     app::PauseState,
     core::{
@@ -109,7 +119,7 @@ use crate::{
         time::{TimeSystems, WorldClock},
     },
     input::{Actions, InputActionSystems},
-    player::{CameraMode, PlayerCamera, PlayerLook},
+    player::{CameraMode, EYE_HEIGHT, PlayerCamera, PlayerLook},
     render::MainCamera,
     sky::ExposureBias,
     ui::{
@@ -171,18 +181,55 @@ enum CaptureMenu {
 const WARMUP_FRAMES: usize = 300;
 const MEASURED_FRAMES: usize = 1200;
 
-/// A fixed view: direction, and for `above` a height over the deck top.
+/// A fixed view: direction, for `above` a height over the deck top, and
+/// for the performance views a place to stand or a path to walk.
 struct Shot {
     view: (f32, f32),
     above_deck: Option<f32>,
+    /// World X, height above the terrain, world Z.
+    position: Option<Vec3>,
+    walk: Option<Walk>,
 }
+
+/// A straight walk at eye height over the terrain.
+#[derive(Clone, Copy, Debug)]
+struct Walk {
+    from: Vec2,
+    to: Vec2,
+    seconds: f32,
+}
+
+/// The performance views. The forest closes the north of the map from
+/// about z = -150 (`vegetation::placement::land`).
+const EDGE_VIEW: Vec2 = Vec2::new(0.0, -90.0);
+const FOREST_VIEW: Vec2 = Vec2::new(-40.0, -205.0);
+const WALK: Walk = Walk {
+    from: Vec2::new(0.0, -60.0),
+    to: Vec2::new(0.0, -210.0),
+    seconds: 60.0,
+};
 
 fn shot(name: &str) -> Shot {
     let ground = |pitch| Shot {
         view: (SHOT_AZIMUTH, pitch),
         above_deck: None,
+        position: None,
+        walk: None,
+    };
+    let standing = |at: Option<Vec2>, view| Shot {
+        view,
+        above_deck: None,
+        position: at.map(|at| Vec3::new(at.x, EYE_HEIGHT, at.y)),
+        walk: None,
     };
     match name.trim() {
+        "field" => standing(None, (135.0, -3.0)),
+        "edge" => standing(Some(EDGE_VIEW), (0.0, 2.0)),
+        "forest" => standing(Some(FOREST_VIEW), (300.0, 3.0)),
+        "walk" => Shot {
+            walk: Some(WALK),
+            ..standing(Some(WALK.from), (0.0, 0.0))
+        },
         "ground10" => ground(10.0),
         "ground45" => ground(45.0),
         "zenith" => ground(90.0),
@@ -190,9 +237,12 @@ fn shot(name: &str) -> Shot {
         "above" => Shot {
             view: (SHOT_AZIMUTH, -20.0),
             above_deck: Some(ABOVE_DECK),
+            position: None,
+            walk: None,
         },
         _ => panic!(
-            "{SHOT_ENV_VAR} must be ground10, ground45, zenith, above or bench, got {name:?}"
+            "{SHOT_ENV_VAR} must be ground10, ground45, zenith, above, bench, field, edge, \
+             forest or walk, got {name:?}"
         ),
     }
 }
@@ -308,6 +358,11 @@ struct CaptureRun {
     pan: f32,
     /// Free-fly camera at world X, Z and height above the terrain.
     position: Option<Vec3>,
+    /// A walk the camera makes while the frames are measured, when it
+    /// began (real seconds) and the frame the measurement ended on.
+    walk: Option<Walk>,
+    walk_started: Option<f32>,
+    finished_at: Option<usize>,
     /// Free-fly camera this far above the deck top instead.
     above_deck: Option<f32>,
     /// Keep the clock running after setting the time.
@@ -326,6 +381,8 @@ struct CaptureRun {
     gpu_samples_ms: Vec<f64>,
     /// Summed GPU milliseconds per top-level pass over the measured frames.
     gpu_passes_ms: BTreeMap<String, f64>,
+    /// The same for spans inside passes, by path.
+    gpu_nested_ms: BTreeMap<String, f64>,
     /// Instant of the last frame of GPU timings counted.
     gpu_seen: Option<Instant>,
     /// Frame on which the screenshot was saved.
@@ -341,6 +398,11 @@ fn raw_camera(mut commands: Commands, cameras: Query<Entity, With<MainCamera>>) 
             .insert((Tonemapping::None, DebandDither::Disabled));
     }
 }
+
+/// A frame longer than this is a hitch (the walk's target), milliseconds,
+/// and how many of the worst are listed.
+const LONG_FRAME_MS: f64 = 25.0;
+const LISTED_LONG_FRAMES: usize = 12;
 
 /// Passes listed by name in the summary.
 const LISTED_PASSES: usize = 24;
@@ -368,7 +430,9 @@ pub(super) fn build(app: &mut App) {
         }
     });
     let view = view.or(shot.as_ref().map(|shot| shot.view));
-    let above_deck = shot.and_then(|shot| shot.above_deck);
+    let above_deck = shot.as_ref().and_then(|shot| shot.above_deck);
+    let shot_position = shot.as_ref().and_then(|shot| shot.position);
+    let walk = shot.and_then(|shot| shot.walk);
     if let Ok(stops) = std::env::var(EV_ENV_VAR) {
         let stops = stops
             .trim()
@@ -494,6 +558,16 @@ pub(super) fn build(app: &mut App) {
     if let Some(hours) = env_number(DRYING_ENV_VAR) {
         app.insert_resource(DriedFor(hours));
     }
+    if size.is_some()
+        && let Some(render_app) = app.get_sub_app_mut(RenderApp)
+    {
+        render_app.add_systems(
+            Render,
+            wait_for_gpu
+                .after(RenderSystems::Prepare)
+                .before(RenderSystems::Render),
+        );
+    }
     app.add_plugins(RenderDiagnosticsPlugin)
         .insert_resource(CaptureRun {
             path: path.into(),
@@ -507,7 +581,10 @@ pub(super) fn build(app: &mut App) {
             weather_panel: std::env::var_os(PANEL_ENV_VAR).is_some(),
             view,
             pan,
-            position,
+            position: position.or(shot_position),
+            walk,
+            walk_started: None,
+            finished_at: None,
             above_deck,
             run_clock: std::env::var(CLOCK_ENV_VAR).is_ok_and(|clock| clock.trim() == "run"),
             warmup,
@@ -520,6 +597,7 @@ pub(super) fn build(app: &mut App) {
             samples_ms: Vec::with_capacity(measured),
             gpu_samples_ms: Vec::with_capacity(measured),
             gpu_passes_ms: BTreeMap::new(),
+            gpu_nested_ms: BTreeMap::new(),
             gpu_seen: None,
             saved_at: None,
         })
@@ -536,11 +614,28 @@ pub(super) fn build(app: &mut App) {
         );
 }
 
+/// Holds the frame until the GPU has finished the one before it.
+///
+/// A window does this by itself: no new frame can be drawn until an image
+/// of the swap chain is free. An offscreen capture draws into no window,
+/// so with vsync off nothing waited for the GPU: the frame time measured
+/// was the CPU's alone, and where the GPU was the slower of the two its
+/// queue grew without limit (tens of GB of memory in a minute). Waiting
+/// for the frame before, just ahead of drawing this one, leaves the CPU
+/// and the GPU most of a frame of overlap, as a swap chain does.
+fn wait_for_gpu(device: Res<RenderDevice>) {
+    // The most recent submission is still the last frame's here.
+    if let Err(err) = device.poll(PollType::wait_indefinitely()) {
+        warn!("capture: waiting for the GPU failed: {err}");
+    }
+}
+
 /// Moves the camera to the requested free-fly position once the terrain
 /// exists (and keeps it there).
 fn place_camera(
     mut commands: Commands,
     run: Res<CaptureRun>,
+    time: Res<Time<Real>>,
     heightmap: Option<Res<Heightmap>>,
     weather: Res<WeatherState>,
     mut mode: ResMut<CameraMode>,
@@ -556,7 +651,16 @@ fn place_camera(
             let xz = position.map_or(Vec2::ZERO, |p| p.xz());
             Vec3::new(xz.x, weather.cloud_top + above, xz.y)
         }
-        (None, Some(position)) => {
+        (None, Some(mut position)) => {
+            if let Some(walk) = run.walk {
+                let gone = run
+                    .walk_started
+                    .map_or(0.0, |started| time.elapsed_secs() - started);
+                let at = walk
+                    .from
+                    .lerp(walk.to, (gone / walk.seconds).clamp(0.0, 1.0));
+                (position.x, position.z) = (at.x, at.y);
+            }
             let ground = heightmap.height_at(position.x, position.z);
             Vec3::new(position.x, ground + position.y, position.z)
         }
@@ -753,8 +857,21 @@ fn run_capture(
             weather.overrides.set(Field::Wetness, Some(wetness));
         }
     }
-    let (warmup, measured) = (run.warmup, run.measured);
-    if frame > warmup && frame <= warmup + measured {
+    let warmup = run.warmup;
+    // A walk is measured for as long as it lasts, anything else for a
+    // number of frames.
+    if let Some(walk) = run.walk
+        && frame > warmup
+        && run.finished_at.is_none()
+    {
+        let started = *run.walk_started.get_or_insert(time.elapsed_secs());
+        if time.elapsed_secs() - started >= walk.seconds {
+            run.finished_at = Some(frame);
+        }
+    } else if run.walk.is_none() && frame == warmup + run.measured {
+        run.finished_at = Some(frame);
+    }
+    if frame > warmup && run.finished_at.is_none_or(|end| frame <= end) {
         let cpu_ms = time.delta_secs_f64() * 1000.0;
         run.samples_ms.push(cpu_ms);
         // Top-level passes only (`render/<pass>/elapsed_gpu`): nested spans
@@ -775,6 +892,22 @@ fn run_capture(
             .collect();
         let newest = timings.iter().map(|(_, _, time)| *time).max();
         let fresh = newest.filter(|newest| run.gpu_seen.is_none_or(|seen| *newest > seen));
+        // Spans inside a pass (each cascade of the shadow pass, say), by
+        // their whole path: shown apart, already counted in their parent.
+        if let Some(newest) = fresh {
+            for diagnostic in diagnostics.iter() {
+                let path = diagnostic.path().as_str();
+                if let (Some(inner), Some(m)) = (
+                    path.strip_prefix("render/")
+                        .and_then(|p| p.strip_suffix("/elapsed_gpu"))
+                        .filter(|p| p.contains('/')),
+                    diagnostic.measurement(),
+                ) && m.time == newest
+                {
+                    *run.gpu_nested_ms.entry(inner.to_owned()).or_default() += m.value;
+                }
+            }
+        }
         let mut total = 0.0;
         let mut passes = BTreeMap::new();
         if let Some(newest) = fresh {
@@ -792,7 +925,7 @@ fn run_capture(
             run.trace_rows.push((cpu_ms, fresh.map(|_| total), passes));
         }
     }
-    if frame == warmup + measured {
+    if run.finished_at == Some(frame) {
         if let Some(path) = &run.trace {
             write_trace(path, &run.trace_rows);
         }
@@ -808,6 +941,27 @@ fn run_capture(
             percentile(0.95),
             percentile(0.99),
             sorted[sorted.len() - 1],
+        );
+        // Hitches, and when in the measurement they came.
+        let mut at = 0.0;
+        let mut long: Vec<(f64, f64)> = Vec::new();
+        for ms in &run.samples_ms {
+            at += ms / 1000.0;
+            if *ms > LONG_FRAME_MS {
+                long.push((at, *ms));
+            }
+        }
+        let count = long.len();
+        long.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let worst: Vec<String> = long
+            .iter()
+            .take(LISTED_LONG_FRAMES)
+            .map(|(at, ms)| format!("{ms:.0} ms at {at:.1} s"))
+            .collect();
+        info!(
+            "capture: {count} frames over {LONG_FRAME_MS} ms{}{}",
+            if worst.is_empty() { "" } else { ": " },
+            worst.join(", ")
         );
         let frames = run.gpu_samples_ms.len() as f64;
         let gpu_mean = run.gpu_samples_ms.iter().sum::<f64>() / frames;
@@ -826,6 +980,21 @@ fn run_capture(
             "capture gpu: mean {gpu_mean:.3} ms over {frames} timed frames; {}",
             listed.join(", ")
         );
+        let mut nested: Vec<(&String, f64)> = run
+            .gpu_nested_ms
+            .iter()
+            .map(|(pass, ms)| (pass, ms / frames))
+            .filter(|(_, ms)| *ms >= 0.05)
+            .collect();
+        nested.sort_by(|a, b| b.1.total_cmp(&a.1));
+        if !nested.is_empty() {
+            let listed: Vec<String> = nested
+                .iter()
+                .take(LISTED_PASSES)
+                .map(|(pass, ms)| format!("{pass} {ms:.3}"))
+                .collect();
+            info!("capture gpu, inside passes: {}", listed.join(", "));
+        }
         // Share of real time the audio thread spends rendering (Firewheel's
         // own profiling, averaged by the diagnostic's history).
         let audio = |path: &DiagnosticPath| diagnostics.get(path).and_then(|d| d.average());
@@ -836,6 +1005,7 @@ fn run_capture(
             );
         }
         commands.insert_resource(GrassReport);
+        commands.insert_resource(FrameReport);
         let screenshot = match &run.target {
             Some(image) => Screenshot::image(image.clone()),
             None => Screenshot::primary_window(),
@@ -847,7 +1017,9 @@ fn run_capture(
                 run.saved_at = Some(run.frame);
             });
     }
-    let measured = warmup + measured;
+    let Some(measured) = run.finished_at else {
+        return;
+    };
     let saved = run
         .saved_at
         .is_some_and(|at| frame >= at + EXIT_DELAY_FRAMES);

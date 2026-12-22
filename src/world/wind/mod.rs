@@ -192,6 +192,7 @@ impl Plugin for WindPlugin {
 pub struct WindSystems;
 
 fn setup(mut commands: Commands, settings: Res<Settings>, mut images: ResMut<Assets<Image>>) {
+    let _span = crate::core::profile::span("world::wind::setup");
     let field = GustField::generate(GUST_TEXTURE_SIZE, 0x917d);
     let mut wind = Wind::from_settings(&settings.wind);
     wind.gust_bias = field.bias();

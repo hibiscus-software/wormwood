@@ -50,6 +50,7 @@ fn spawn(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let _span = crate::core::profile::span("debug::shelter::spawn");
     let ground = heightmap.height_at(at.0.x, at.0.y);
     let roof_y = ground + ROOF_HEIGHT + 0.5 * ROOF.y;
     // Weathered sheet metal and grey timber.

@@ -51,6 +51,15 @@ const HIDE_AT_HEIGHTS: f32 = 60.0;
 /// Plants at least this tall keep the rain off what is under them, metres.
 const SHELTER_HEIGHT: f32 = 4.0;
 
+/// Set to `0` to stop every plant casting shadows, to measure what the
+/// shadows of plants cost (docs/decisions/0018-performance.md).
+const SHADOWS_ENV_VAR: &str = "WORMWOOD_DEBUG_TREE_SHADOWS";
+
+fn shadows_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var(SHADOWS_ENV_VAR).is_ok_and(|v| v.trim() == "0"))
+}
+
 /// What has been made so far for the impostors.
 #[derive(Resource, Default)]
 pub struct ImpostorCache {
@@ -241,11 +250,14 @@ impl PlantSpawner<'_> {
             .spawn((Name::new(stem), Plant, transform, Visibility::default()))
             .with_children(|plant| {
                 for (mesh, range) in levels {
-                    plant.spawn((
+                    let mut limbs = plant.spawn((
                         Mesh3d(primitive(mesh, 0)),
                         MeshMaterial3d(bark.clone()),
                         range.clone(),
                     ));
+                    if shadows_off() {
+                        limbs.insert(NotShadowCaster);
+                    }
                     let mut crown = plant.spawn((
                         Mesh3d(primitive(mesh, 1)),
                         MeshMaterial3d(leaves.clone()),
@@ -257,6 +269,9 @@ impl PlantSpawner<'_> {
                     // shelters nothing).
                     if height >= SHELTER_HEIGHT {
                         crown.insert(RainCover);
+                    }
+                    if shadows_off() {
+                        crown.insert(NotShadowCaster);
                     }
                 }
                 if let (Some((extent, material)), Some(card)) = (impostor, card) {
@@ -274,7 +289,7 @@ impl PlantSpawner<'_> {
                         TransmittedShadowReceiver,
                         range(mesh_end, IMPOSTOR_END, false, true),
                     ));
-                    if !budget.tree_far_shadows {
+                    if !budget.tree_far_shadows || shadows_off() {
                         far.insert(NotShadowCaster);
                     }
                 }

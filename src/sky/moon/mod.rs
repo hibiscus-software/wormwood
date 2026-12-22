@@ -46,6 +46,7 @@ pub(super) fn build(app: &mut App) {
 }
 
 fn spawn_moon(mut commands: Commands) {
+    let _span = crate::core::profile::span("sky::moon::spawn_moon");
     commands.spawn((
         Moon,
         CelestialLight,

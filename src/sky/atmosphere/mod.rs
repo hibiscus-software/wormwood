@@ -129,6 +129,7 @@ fn earth_medium() -> ScatteringMedium {
 }
 
 fn spawn_atmosphere(mut commands: Commands, mut media: ResMut<Assets<ScatteringMedium>>) {
+    let _span = crate::core::profile::span("sky::atmosphere::spawn_atmosphere");
     let mut atmosphere = Atmosphere::earth(media.add(earth_medium()));
     debug_assert_eq!(
         atmosphere.outer_radius - atmosphere.inner_radius,

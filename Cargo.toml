@@ -56,3 +56,12 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Release without the long link, for iterating on measurements
+# (`cargo build --profile profiling`, about a fifth of the build time).
+# Figures that are written down come from `--release`.
+[profile.profiling]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true

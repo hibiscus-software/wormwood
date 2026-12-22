@@ -124,6 +124,7 @@ pub(super) fn build(app: &mut App) {
 }
 
 fn start_beds(mut commands: Commands, bank: Res<SoundBank>, assets: Res<AssetServer>) {
+    let _span = crate::core::profile::span("audio::ambience::start_beds");
     for bed in [Bed::Day, Bed::Night, Bed::Dawn] {
         let Some(sample) = bank.looped(&assets, bed.sound()) else {
             continue;

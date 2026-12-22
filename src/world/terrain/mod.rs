@@ -74,6 +74,7 @@ fn spawn_terrain(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<ground::GroundMaterial>>,
 ) {
+    let _span = crate::core::profile::span("world::terrain::spawn_terrain");
     let heightmap = Heightmap::generate(CELLS, SAMPLE_SPACING, HillParams::default());
     let material = ground::create(&heightmap, &mut commands, &mut images, &mut materials);
 

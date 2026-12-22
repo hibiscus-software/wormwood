@@ -83,6 +83,7 @@ pub(super) fn setup(
     heightmap: Res<Heightmap>,
     mut images: ResMut<Assets<Image>>,
 ) {
+    let _span = crate::core::profile::span("world::grass::generation::setup");
     commands.insert_resource(GrassField {
         grid: PatchGrid::new(&heightmap),
         heightfield: images.add(layout::heightfield_image(&heightmap)),

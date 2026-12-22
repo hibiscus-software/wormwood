@@ -77,6 +77,7 @@ fn plan_stand(
     image: Res<GroundMapImage>,
     mut images: ResMut<Assets<Image>>,
 ) {
+    let _span = crate::core::profile::span("world::vegetation::placement::plan_stand");
     let plants = plan::plan(
         &land::Land::new(&ground, VEGETATION_SEED),
         &table,
@@ -112,6 +113,7 @@ fn spawn_stand(
     heightmap: Res<Heightmap>,
     mut spawner: PlantSpawner,
 ) {
+    let _span = crate::core::profile::span("world::vegetation::placement::spawn_stand");
     let mut missing = 0;
     for plant in &stand.plants {
         let at = Transform::from_xyz(

@@ -117,6 +117,7 @@ fn spawn_background(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<SkyMaterial>>,
 ) {
+    let _span = crate::core::profile::span("sky::celestial::background::spawn_background");
     let material = materials.add(SkyMaterial {
         params: SkyParams::default(),
         moon_albedo: None,

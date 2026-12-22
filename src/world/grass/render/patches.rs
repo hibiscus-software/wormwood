@@ -26,6 +26,15 @@ use super::super::settings::GrassSettings;
 use super::GrassMaterialHandle;
 use crate::world::terrain::{Heightmap, TerrainChunk};
 
+/// Set to `0` to stop the grass casting shadows, to measure what its
+/// shadows cost (docs/decisions/0018-performance.md).
+const SHADOWS_ENV_VAR: &str = "WORMWOOD_DEBUG_GRASS_SHADOWS";
+
+fn shadows_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var(SHADOWS_ENV_VAR).is_ok_and(|v| v.trim() == "0"))
+}
+
 /// One grass patch.
 #[derive(Component, Debug)]
 pub struct GrassPatch {
@@ -125,7 +134,7 @@ pub fn place(
                 .insert(Mesh3d(meshes.get(key.0, key.1, mesh_assets)));
         }
 
-        let casts = distance < settings.shadow_distance;
+        let casts = distance < settings.shadow_distance && !shadows_off();
         if casts != patch.casts_shadows {
             patch.casts_shadows = casts;
             if casts {

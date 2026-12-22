@@ -259,6 +259,7 @@ pub(in crate::sky::clouds) fn build(app: &mut App) {
 }
 
 fn make_blue_noise(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let _span = crate::core::profile::span("sky::clouds::render::make_blue_noise");
     commands.insert_resource(BlueNoise(
         images.add(blue_noise_image(BLUE_NOISE_SIZE, 0xb10e)),
     ));

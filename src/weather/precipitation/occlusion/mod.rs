@@ -118,6 +118,7 @@ fn spawn_camera(
     quality: Res<WeatherQuality>,
     mut images: ResMut<Assets<Image>>,
 ) {
+    let _span = crate::core::profile::span("weather::precipitation::occlusion::spawn_camera");
     let size = quality.budget().rain_cover_size;
     commands.spawn((
         RainCoverView,

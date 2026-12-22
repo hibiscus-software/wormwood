@@ -252,6 +252,7 @@ pub(super) fn build(app: &mut App) {
 }
 
 fn spawn_light(mut commands: Commands) {
+    let _span = crate::core::profile::span("weather::storm::lightning::light::spawn_light");
     commands.spawn((
         Name::new("Lightning flash light"),
         FlashLight,

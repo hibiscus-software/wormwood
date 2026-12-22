@@ -20,6 +20,7 @@ mod world;
 use bevy::prelude::*;
 
 fn main() -> AppExit {
+    core::profile::start();
     app::locate_assets();
     App::new().add_plugins(app::AppPlugin).run()
 }

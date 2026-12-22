@@ -330,6 +330,7 @@ pub(super) fn build(app: &mut App) {
 }
 
 fn load_takes(bank: Res<SoundBank>, assets: Res<AssetServer>, mut takes: ResMut<ThunderTakes>) {
+    let _span = crate::core::profile::span("audio::weather::thunder::load_takes");
     for sound in [SIZZLE, CRACK, ROLL, MID, FAR, VERY_FAR, OVERHEAD] {
         takes.0.insert(sound.id, (bank.takes(&assets, sound), None));
     }

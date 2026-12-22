@@ -9,6 +9,7 @@
 mod calibrate;
 mod capture;
 mod overlay;
+mod profile;
 mod shelter;
 
 use bevy::{diagnostic::FrameTimeDiagnosticsPlugin, prelude::*};
@@ -17,6 +18,8 @@ use crate::sky::CloudDebugView;
 
 /// Selects the cloud march's debug view for any run (off by default).
 const CLOUD_VIEW_ENV_VAR: &str = "WORMWOOD_CLOUD_VIEW";
+
+pub use profile::register_reader as watch_assets;
 
 pub struct DebugToolsPlugin;
 
@@ -36,6 +39,7 @@ impl Plugin for DebugToolsPlugin {
         }
         overlay::build(app);
         capture::build(app);
+        profile::build(app);
         calibrate::build(app);
         shelter::build(app);
     }

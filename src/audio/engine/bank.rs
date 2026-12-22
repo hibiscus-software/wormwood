@@ -226,6 +226,7 @@ pub struct UsedSounds(pub Vec<Sound>);
 
 /// Reports sounds that are not built yet, once.
 pub(super) fn report_missing(bank: Res<SoundBank>, used: Res<UsedSounds>) {
+    let _span = crate::core::profile::span("audio::engine::bank::report_missing");
     let missing: Vec<&str> = used
         .0
         .iter()

@@ -110,6 +110,7 @@ pub(in crate::sky::clouds) fn build(app: &mut App) {
 }
 
 fn make_map(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let _span = crate::core::profile::span("sky::clouds::weather::make_map");
     let started = std::time::Instant::now();
     let image = map::weather_map(map::MAP_SIZE, 0x5c1d);
     let side = map::MAP_SIZE as usize;

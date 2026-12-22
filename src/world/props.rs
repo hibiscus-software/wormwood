@@ -94,6 +94,7 @@ fn spawn_crates(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let _span = crate::core::profile::span("world::props::spawn_crates");
     let timber = Wettable {
         dry_color: Color::srgb(0.62, 0.45, 0.28),
         dry_roughness: 0.8,

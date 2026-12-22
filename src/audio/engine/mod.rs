@@ -173,6 +173,7 @@ fn bus_node(volume: f32) -> VolumeNode {
 }
 
 fn spawn_buses(mut commands: Commands, settings: Res<Settings>) {
+    let _span = crate::core::profile::span("audio::engine::spawn_buses");
     let audio = &settings.audio;
     commands
         .spawn((bus_node(audio.ambience), AmbienceBus, Bus::Ambience))
