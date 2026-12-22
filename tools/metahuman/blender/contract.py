@@ -56,12 +56,17 @@ JOINTS = (
     + _sides("thigh", "calf", "foot", "ball")
     + _sides("thigh_twist_01", "thigh_twist_02", "calf_twist_01", "calf_twist_02")
     + _sides(*_TOES)
-    + ["eye_l", "eye_r", "jaw"]
+    + ["eye_l", "eye_r"]
 )
 
 # Face joints kept, under their contract names. The eyes carry the eyeballs.
-# `jaw` marks the hinge and carries no skin: the MetaHuman jaw is spread over
-# some two hundred helper joints, so the jaw moves by the `jaw_open` morph.
+# There is no jaw joint: the jaw is morph-only (`jaw_open`, `jaw_left`,
+# `jaw_right`, `jaw_forward`, and inside every viseme). The MetaHuman jaw
+# moves 667 helper joints, the targets are baked from all of them, and the
+# beard and moustache cards carry the same targets, so they follow. A
+# weighted jaw joint would move the same skin a second time: the visemes
+# would have to be baked with the jaw shut and every mouth shape driven
+# through a joint and a morph kept in step.
 FACE_JOINTS = {
     "FACIAL_L_Eye": "eye_l",
     "FACIAL_L_EyeParallel": "eye_l",
@@ -69,7 +74,7 @@ FACE_JOINTS = {
     "FACIAL_R_EyeParallel": "eye_r",
 }
 # Where the three kept face joints are copied from.
-FACE_BONE_SOURCES = {"eye_l": "FACIAL_L_Eye", "eye_r": "FACIAL_R_Eye", "jaw": "FACIAL_C_Jaw"}
+FACE_BONE_SOURCES = {"eye_l": "FACIAL_L_Eye", "eye_r": "FACIAL_R_Eye"}
 
 # Hideable parts of the body mesh, by the joints whose skin they hold. The
 # head and neck are a part of their own (the MetaHuman face mesh).

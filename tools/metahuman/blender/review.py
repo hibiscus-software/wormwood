@@ -203,6 +203,17 @@ def close_skin():
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
+def teeth_centre():
+    """The middle of the teeth of the first level of detail: the mouth."""
+    head = next(
+        o for o in bpy.data.objects if o.type == "MESH" and o.name.startswith("Head_LOD0")
+    )
+    slot = next(i for i, m in enumerate(head.data.materials) if m.name.startswith("teeth"))
+    points = {v for p in head.data.polygons if p.material_index == slot for v in p.vertices}
+    total = sum((head.matrix_world @ head.data.vertices[v].co for v in points), Vector())
+    return total / len(points)
+
+
 def camera_at(position, target, lens):
     camera = bpy.data.cameras.new("view")
     camera.lens = lens
@@ -250,8 +261,8 @@ def main():
 
     head = joint("head")
     eyes = (joint("eye_l") + joint("eye_r")) / 2.0
-    jaw = joint("jaw")
-    face = Vector((0.0, eyes.y, (eyes.z + jaw.z) / 2.0 - 0.01))
+    mouth = teeth_centre()
+    face = Vector((0.0, eyes.y, (eyes.z + mouth.z) / 2.0))
     skull = Vector((0.0, head.y + 0.02, eyes.z + 0.01))
     hand = joint("hand_r").lerp(joint("middle_03_r"), 0.5)
     height = max((o.matrix_world @ Vector(c)).z for o in bpy.data.objects if o.type == "MESH" and not o.hide_render for c in o.bound_box)
@@ -262,7 +273,7 @@ def main():
         "03_profile": (skull + Vector((0.85, 0.0, -0.03)), skull + Vector((0.0, -0.03, -0.03)), 85),
         "04_back_of_head": (skull + Vector((0.0, 0.85, 0.0)), skull + Vector((0.0, 0.0, -0.02)), 85),
         "05_eyes": (eyes + Vector((0.02, -0.3, 0.0)), eyes, 110),
-        "06_mouth_and_beard": (jaw + Vector((0.05, -0.32, -0.03)), jaw + Vector((0.0, -0.05, -0.035)), 100),
+        "06_mouth_and_beard": (mouth + Vector((0.05, -0.26, -0.005)), mouth + Vector((0.0, 0.01, -0.01)), 100),
         "07_hairline": (eyes + Vector((0.12, -0.3, 0.2)), eyes + Vector((0.0, 0.0, 0.075)), 100),
         "08_hand": (hand + Vector((-0.3, -0.5, 0.2)), hand, 85),
         "09_full_body": (Vector((0.9, -3.4, height * 0.55)), Vector((0.0, 0.0, height * 0.5)), 60),

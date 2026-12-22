@@ -79,3 +79,27 @@ morphs by name, not by position in the list.
   hair cards from Epic's next LOD at LOD0 (half the vertices, thinner
   beard); or loading LOD0 only for characters near the camera, which is
   where the real saving is and belongs to stage 10's character loading.
+
+## Jaw (step 3)
+
+**The jaw is morph-only; the `jaw` joint is removed from the contract.**
+The skeleton has 101 joints.
+
+- The beard and moustache cards already follow the jaw: they carry the
+  face's morph targets, each card point taking the displacement of the
+  skin under it. That holds for `jaw_open`, the three other jaw targets
+  and every viseme, at LOD0, and for `jaw_open` at LOD1.
+- A weighted jaw joint would also carry the cards, but it would move the
+  same skin a second time. In the MetaHuman rig the jaw control moves 667
+  joints (lips, cheeks, chin, tongue, lower teeth), and the 40 targets are
+  baked from all of them, the jaw's motion included. To use a joint, the
+  12 visemes and the lip shapes would have to be baked again with the jaw
+  shut, and every mouth shape would then be a joint angle and a morph
+  weight kept in step. One control is simpler to drive and gives the
+  rig's own result.
+- Cost of the choice: a morph is a straight line, a jaw swings on an arc.
+  At the full 22 degrees the chin's path is short of the arc by under
+  2 mm half way. And at LOD2, which has no morphs, the mouth does not
+  move; that is beyond the distance where it shows.
+- Nothing can be attached to the jaw separately from the head. Nothing
+  asks for that.

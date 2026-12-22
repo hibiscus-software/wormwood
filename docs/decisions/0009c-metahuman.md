@@ -328,20 +328,18 @@ sockets, triangle counts and files of the last conversion. The names live in
 - **Space.** Metres, glTF axes (+Y up, the character faces +Z), feet at the
   origin. The pilot's lowest vertex is 1.3 mm below zero (the sole in the
   A-pose); it is not shifted.
-- **Skeleton.** One skin of 102 joints, root `pelvis`, MetaHuman names kept:
+- **Skeleton.** One skin of 101 joints (102 in the pilot, which had an
+  unweighted `jaw`; removed in 09d), root `pelvis`, MetaHuman names kept:
   spine, neck, head, clavicles, arms with two twist joints per segment, all
   finger joints with metacarpals, legs with twist joints, feet, toes, and
-  `eye_l`, `eye_r`, `jaw`. The other 239 body joints (correctives, helpers)
-  and 867 face joints are dropped; their weights go to the nearest kept
+  `eye_l`, `eye_r`. The other 239 body joints (correctives, helpers)
+  and 868 face joints are dropped; their weights go to the nearest kept
   ancestor, then the four largest are kept and normalised. Joint axes are
   what Blender's FBX importer and glTF exporter make of Unreal's, not a
   convention of our own: retargeting must go by name and rest pose.
 - **Eyes and jaw.** The eyeballs are weighted wholly to `eye_l` / `eye_r`
-  (placed on `FACIAL_L_Eye` / `FACIAL_R_Eye`). `jaw` sits on `FACIAL_C_Jaw`
-  but carries no weights: the jaw moves with the `jaw_open` morph, because a
-  single joint cannot reproduce what the rig does with it (opening the jaw
-  moves 667 face joints). It
-  is there to attach things to and for a later weighted jaw if wanted.
+  (placed on `FACIAL_L_Eye` / `FACIAL_R_Eye`). There is no jaw joint: the
+  jaw is morph-only (decided in 09d, see `0009d-metahuman-hardening.md`).
 - **Morph targets.** 40, on the head and on beard, moustache and brows at
   LOD0; LOD1 keeps `blink_l`, `blink_r` and `jaw_open`, LOD2 none (09d).
   Driven by name. In the order of `expressions.json`: blink, squint and wide per
@@ -356,7 +354,7 @@ sockets, triangle counts and files of the last conversion. The names live in
   be used directly. Hair on the face gets the displacement of the skin
   under it. Largest reach: `jaw_open` 35 mm, `blink` 17 mm.
 - **Parts.** `Head`, `Torso`, `Arms`, `Hands`, `Legs`, `Feet`, each its own
-  mesh node per LOD (`Torso_LOD1` and so on; LOD0 has no suffix). The body
+  mesh node per LOD (`Torso_LOD0`, `Torso_LOD1`, `Torso_LOD2`). The body
   is cut by each face's dominant joint, borders are shared vertex for
   vertex and keep the original normals, so hiding a part leaves a clean
   edge and showing all leaves no visible seam. `Head` is Epic's head mesh
