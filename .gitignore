@@ -31,5 +31,9 @@ Thumbs.db
 /assets/audio/**/*.wav
 /assets/audio/**/*.flac
 
+# Machine paths for the MetaHuman pipeline (see local.example.ron beside it).
+# Raw Unreal exports land in /assets/source/metahuman/, ignored above.
+/tools/metahuman/local.ron
+
 # Chrome traces from `--features trace` (a minute is gigabytes).
 trace-*.json

@@ -1,0 +1,12 @@
+// Machine paths for the MetaHuman pipeline. Copy this file to `local.ron`
+// (gitignored) and fill in the three paths. Use forward slashes: Unreal's
+// Python commandlet reads a backslash followed by digits as an escape.
+(
+    // Folder that holds `Engine/` (the launcher's install location, also in
+    // HKLM\SOFTWARE\EpicGames\Unreal Engine\<version>\InstalledDirectory).
+    engine_dir: "<drive>:/<path to>/UE_5.8",
+    // The `.uproject` the characters are built in.
+    unreal_project: "<drive>:/<path to>/<project>/<project>.uproject",
+    // `blender.exe` (or `blender` if it is on PATH).
+    blender: "<drive>:/<path to>/blender.exe",
+)

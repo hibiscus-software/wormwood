@@ -108,6 +108,29 @@ stage and take precedence over any tool default.
   1 GB, rebuilt locally with the three tools, like the textures); see
   `docs/decisions/0013-audio-set.md`.
 
+## MetaHuman assets
+
+- The character body, head, skin, eyes and hair are MetaHuman characters:
+  Epic content under the Unreal Engine EULA, not CC0. This replaces the
+  MakeHuman / CC0 rule for those parts only; everything else keeps its rules.
+- Cody reviewed Epic's terms on 2026-12-21 and approved use in this engine and
+  committing the converted assets to this repository. Converted models and
+  textures (`assets/models/character/`, `assets/textures/character/`) are
+  committed through Git LFS. Raw Unreal exports stay local under
+  `assets/source/metahuman/`.
+- Characters are built by script, never by hand: presets in
+  `tools/metahuman/presets/`, built and exported by `tools/metahuman/ue/`,
+  converted by `tools/metahuman/blender/`, recorded in
+  `tools/metahuman/manifest.ron`. Scripts, presets and manifests are always
+  committed.
+- Machine paths live in the gitignored `tools/metahuman/local.ron`. No user
+  folder in any committed file.
+- Cloud steps (texture download, auto-rigging) need the editor signed in to
+  Cody's Epic account. If a cloud call fails for sign-in, stop and ask; never
+  handle his credentials.
+- Do not use MetaHuman content to train AI models.
+- See `docs/decisions/0009c-metahuman.md`.
+
 ## Art direction
 
 - The look of the project is fixed in `docs/art-direction.md`: photorealistic
