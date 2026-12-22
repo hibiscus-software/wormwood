@@ -12,6 +12,9 @@
 //! `WORMWOOD_PLAYER_CHARACTER=<id>` makes the player that character for
 //! the run, whatever the settings say.
 //!
+//! `WORMWOOD_CHARACTER_LOD=<0|1|2>` holds the test characters at that level
+//! of detail instead of going by distance.
+//!
 //! `WORMWOOD_CHARACTER_BARE=1` takes the garment off every character.
 //!
 //! `WORMWOOD_CHARACTER_MORPH=<name>:<weight>[,...]` sets morph targets on
@@ -43,7 +46,7 @@ use crate::{
     app::AppState,
     character::{
         materials::{BoundTextures, CharacterColours},
-        model::{Assembled, Character, CharacterPart, Detail, MeshNode},
+        model::{Assembled, Character, CharacterLod, CharacterPart, Detail, MeshNode},
         morphs::CharacterMorphs,
         skeleton::BodyMeasurements,
         wearables::Wearing,
@@ -54,6 +57,7 @@ use crate::{
 
 const ENV_VAR: &str = "WORMWOOD_CHARACTER";
 const PLAYER_ENV_VAR: &str = "WORMWOOD_PLAYER_CHARACTER";
+const LOD_ENV_VAR: &str = "WORMWOOD_CHARACTER_LOD";
 const BARE_ENV_VAR: &str = "WORMWOOD_CHARACTER_BARE";
 const MORPH_ENV_VAR: &str = "WORMWOOD_CHARACTER_MORPH";
 const COLOUR_ENV_VAR: &str = "WORMWOOD_CHARACTER_COLOUR";
@@ -130,11 +134,19 @@ fn parse(spec: &str) -> Vec<CharacterAt> {
 
 fn spawn(mut commands: Commands, characters: Res<Characters>, heightmap: Res<Heightmap>) {
     let _span = crate::core::profile::span("debug::character::spawn");
+    let lod = std::env::var(LOD_ENV_VAR).ok().map(|level| {
+        let level = level
+            .trim()
+            .parse::<u8>()
+            .unwrap_or_else(|_| panic!("{LOD_ENV_VAR} must be a level, got {level:?}"));
+        CharacterLod::Fixed(level)
+    });
     for (index, at) in characters.0.iter().enumerate() {
         let ground = heightmap.height_at(at.place.x, at.place.y);
         commands.spawn((
             Name::new(format!("Test character {}", at.id)),
             TestCharacter(index),
+            lod.unwrap_or_default(),
             Character {
                 id: at.id.clone(),
                 detail: at.detail,
@@ -185,6 +197,8 @@ fn report(
     children: Query<&Children>,
     nodes: Query<&MeshNode>,
     drawn: Query<(&Mesh3d, Option<&SkinnedMesh>)>,
+    skeletons: Query<&Assembled>,
+    parents: Query<&ChildOf>,
     meshes: Res<Assets<Mesh>>,
     images: Res<Assets<Image>>,
 ) {
@@ -205,6 +219,10 @@ fn report(
         let mut morph_targets = 0usize;
         let mut joints = 0usize;
         let mut primitives = 0usize;
+        // Meshes that would not move with the body: without a skin, or
+        // with a joint that is not one of the body's skeleton.
+        let skeleton = skeletons.get(root).map(|assembled| assembled.skeleton);
+        let mut loose: Vec<String> = Vec::new();
         for node in children.iter_descendants(root) {
             let Ok(MeshNode { part, lod, .. }) = nodes.get(node) else {
                 continue;
@@ -223,8 +241,23 @@ fn report(
                     .or_default()
                     .entry(part.clone())
                     .or_default() += count;
-                if let Some(skin) = skin {
-                    joints = joints.max(skin.joints.len());
+                match skin {
+                    Some(skin) => {
+                        joints = joints.max(skin.joints.len());
+                        let strays = skin
+                            .joints
+                            .iter()
+                            .filter(|&&joint| {
+                                !parents
+                                    .iter_ancestors(joint)
+                                    .any(|ancestor| Ok(ancestor) == skeleton)
+                            })
+                            .count();
+                        if strays > 0 {
+                            loose.push(format!("{part}_LOD{lod} ({strays} stray joints)"));
+                        }
+                    }
+                    None => loose.push(format!("{part}_LOD{lod} (no skin)")),
                 }
                 if let Some(names) = mesh.morph_target_names() {
                     morph_targets = morph_targets.max(names.len());
@@ -292,6 +325,9 @@ fn report(
             morph_bytes.values().sum::<u64>() as f64 / MIB,
             by_level.join(", ")
         );
+        if !loose.is_empty() {
+            error!("  not bound to the body's skeleton: {}", loose.join(", "));
+        }
         match morphs {
             Some(morphs) => {
                 let names: Vec<&str> = morphs.names().collect();

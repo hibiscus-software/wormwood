@@ -29,6 +29,8 @@ use crate::{
 /// chest are not cut open when they come close to the eyes (it was 0.05
 /// while there was no body).
 pub(super) const NEAR_PLANE: f32 = 0.03;
+/// How far from the eye point a free camera is clear of the head, metres.
+const OWN_HEAD_CLEARANCE: f32 = 0.5;
 /// The share of the view's pitch that the head makes; the eyes make the
 /// rest.
 const HEAD_PITCH_SHARE: f32 = 0.6;
@@ -84,13 +86,28 @@ pub(super) fn layers(mode: CameraMode) -> RenderLayers {
     }
 }
 
-/// Follows the camera mode, whoever changed it.
+/// The player, as distinct from the camera.
+type ThePlayer = (With<Player>, Without<PlayerCamera>);
+
+/// Follows the camera mode, whoever changed it. A free camera starts at
+/// the eyes, inside the head: the head stays out of sight until the
+/// camera has left it.
 pub(super) fn see_own_head(
     mode: Res<CameraMode>,
-    mut camera: Single<&mut RenderLayers, With<PlayerCamera>>,
+    look: Res<PlayerLook>,
+    player: Single<(&Transform, &BodyMeasurements), ThePlayer>,
+    camera: Single<(&Transform, &mut RenderLayers), With<PlayerCamera>>,
 ) {
-    if mode.is_changed() && **camera != layers(*mode) {
-        **camera = layers(*mode);
+    let (player, measurements) = *player;
+    let (transform, mut drawn) = camera.into_inner();
+    let eye = player.translation + eye_offset(measurements, *look);
+    let inside = transform.translation.distance(eye) < OWN_HEAD_CLEARANCE;
+    let wanted = match *mode {
+        CameraMode::FreeFly if inside => layers(CameraMode::FirstPerson),
+        mode => layers(mode),
+    };
+    if *drawn != wanted {
+        *drawn = wanted;
     }
 }
 

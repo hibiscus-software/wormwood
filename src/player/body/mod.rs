@@ -29,7 +29,8 @@ use crate::{
     app::AppState,
     character::{
         model::{
-            AssembleSystems, Assembled, Character, CharacterLibrary, Detail, MeshNode, part_files,
+            AssembleSystems, Assembled, Character, CharacterLibrary, CharacterLod, Detail,
+            MeshNode, part_files,
         },
         skeleton::{BodyMeasurements, RestPose},
     },
@@ -170,6 +171,8 @@ pub(super) fn player_character(
             id: id.to_owned(),
             detail: Detail::Near,
         },
+        // The body the camera looks out of is never seen from far away.
+        CharacterLod::Fixed(0),
         Transform {
             translation: feet_offset(measurements),
             rotation: facing(look),

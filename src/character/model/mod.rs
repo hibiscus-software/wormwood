@@ -19,15 +19,14 @@
 //! data is in the first.
 
 mod library;
+mod lod;
 
 use std::collections::{HashMap, HashSet};
 
-use bevy::{
-    gltf::GltfAssetLabel, mesh::skinning::SkinnedMesh, prelude::*,
-    world_serialization::WorldInstanceReady,
-};
+use bevy::{mesh::skinning::SkinnedMesh, prelude::*, world_serialization::WorldInstanceReady};
 
 pub use library::{CharacterLibrary, PartKind};
+pub use lod::CharacterLod;
 
 use super::materials::TextureFolders;
 
@@ -62,6 +61,12 @@ pub struct CharacterPart {
     pub reach: Reach,
     /// The file, as an asset path.
     pub path: String,
+    /// The file itself. A file is only ever asked for whole: asking the
+    /// asset server for one labelled piece of a file that is already
+    /// loaded (its scene, then later its clip) loads the file again, and
+    /// Bevy then respawns every scene made from it, which tears a body out
+    /// from under the parts bound to its skeleton.
+    pub file: Handle<Gltf>,
 }
 
 /// What a character's parts were loaded for.
@@ -111,8 +116,11 @@ pub(super) fn build(app: &mut App) {
         .add_observer(part_ready)
         .add_systems(
             Update,
-            (load_parts, assemble).chain().in_set(AssembleSystems),
+            (load_parts, spawn_parts, assemble)
+                .chain()
+                .in_set(AssembleSystems),
         );
+    lod::build(app);
 }
 
 /// The part and the level of detail a node belongs to, from its name.
@@ -167,25 +175,50 @@ fn load_parts(
                 commands.entity(*old).despawn();
             }
         }
+        // Not drawn until it is whole and standing (`skeleton::pose` shows
+        // it): a part alone is in the rest pose of its own skeleton.
         commands
             .entity(root)
             .remove::<Assembled>()
-            .insert(Loaded(character.clone()));
+            .insert((Loaded(character.clone()), Visibility::Hidden));
         for (kind, reach, path, textures) in files {
-            let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(path.clone()));
+            let file = asset_server.load(path.clone());
             commands.spawn((
                 Name::new(format!("{kind:?} {reach:?}")),
-                WorldAssetRoot(scene),
-                CharacterPart { kind, reach, path },
+                CharacterPart {
+                    kind,
+                    reach,
+                    path,
+                    file,
+                },
                 TextureFolders(vec![textures, library.shared_textures.clone()]),
                 Transform::default(),
-                // Not drawn until the character is whole: a part alone
-                // stands in the rest pose of its own skeleton.
-                Visibility::Hidden,
+                Visibility::default(),
                 ChildOf(root),
             ));
         }
         commands.trigger(CharacterChosen { entity: root });
+    }
+}
+
+/// Spawns the scene of each part whose file has arrived.
+fn spawn_parts(
+    mut commands: Commands,
+    parts: Query<(Entity, &CharacterPart), Without<WorldAssetRoot>>,
+    files: Res<Assets<Gltf>>,
+) {
+    for (entity, part) in &parts {
+        let Some(file) = files.get(&part.file) else {
+            continue;
+        };
+        match file.scenes.first() {
+            Some(scene) => {
+                commands
+                    .entity(entity)
+                    .insert(WorldAssetRoot(scene.clone()));
+            }
+            None => error!("character: {} has no scene", part.path),
+        }
     }
 }
 
@@ -222,9 +255,9 @@ fn assemble(
         if found.is_empty() || found.iter().any(|&(_, _, ready)| !ready) {
             continue;
         }
-        let (wanted, shown) = match character.detail {
-            Detail::Near => (Reach::Near, 0),
-            Detail::Far => (Reach::Far, 1),
+        let wanted = match character.detail {
+            Detail::Near => Reach::Near,
+            Detail::Far => Reach::Far,
         };
         let Some(&(skeleton, _, _)) = found
             .iter()
@@ -248,7 +281,6 @@ fn assemble(
         };
 
         for &(part_entity, part, _) in &found {
-            commands.entity(part_entity).insert(Visibility::Inherited);
             let descendants: Vec<Entity> = children.iter_descendants(part_entity).collect();
             let mut own_joints = HashSet::new();
             for &entity in &descendants {
@@ -261,15 +293,6 @@ fn assemble(
                         part: name.to_owned(),
                         lod,
                     });
-                    // Until the levels of detail switch by distance, the
-                    // nearest one loaded is the one drawn. (On the
-                    // primitives: the node's own visibility is the
-                    // garment's to set.)
-                    if lod != shown {
-                        for &primitive in children.get(entity).into_iter().flatten() {
-                            commands.entity(primitive).insert(Visibility::Hidden);
-                        }
-                    }
                 }
                 if part_entity == skeleton {
                     continue;
