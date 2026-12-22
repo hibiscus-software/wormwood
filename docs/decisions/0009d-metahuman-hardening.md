@@ -285,3 +285,72 @@ identical to the bit.
 - **Shared files.** `teeth_BaseColor`, `teeth_Normal`, `lashes_BaseColor`
   and `eye_Normal` are byte-for-byte the same in every character built so
   far. A library of heads should keep one copy.
+
+## Clothing (step 10)
+
+`test_male_garment` and `test_female_garment` are the two characters
+wearing Epic's one garment (`WI_DefaultGarment`, a T-shirt and shorts).
+`python tools/metahuman/run.py garment` renders them:
+`docs/screenshots/09d/garment.png` (male with it on, male with it on over
+the uncut body, male with it removed, female with it on).
+
+How it arrives:
+
+- **One skinned mesh,** `built/<name>/Clothing/<name>_Outfits.fbx`, four
+  levels of detail (25,258 / 7,632 / 2,082 / 1,034 triangles on the male),
+  shirt and shorts as two materials, on the body's 341-joint skeleton.
+- **Skinned to Epic's helper joints.** At the first level it uses 62
+  joints with up to 12 influences a vertex, and 56% of its weight sits on
+  52 joints the contract does not keep (`upperarm_bicep`, `thigh_fwd`,
+  `clavicle_pec`, the twist correctives). The converter moves that weight
+  to the nearest kept joint and keeps the four largest, exactly as it
+  does for the body, so garment and body still bend together.
+- **Fitted per body by Unreal.** The garment holds one fit per body shape
+  (A to F) and the build picks and refits one: the male got shape A, the
+  female shape B, different meshes (25,258 and 24,989 triangles). It sits
+  well on both.
+- **No colour map.** Each piece brings a normal map, an occlusion map, a
+  mask and a stitch mask at 4096, and the look is otherwise made in
+  Unreal's cloth material from shared tiling weave maps and a colour
+  parameter. Nothing ready to ship as PBR maps; the test renders it in a
+  flat colour.
+
+The questions of the addendum:
+
+- **Does the body still exist under the garment? Not in the built mesh.**
+  The build cuts away every body face the garment covers: 13,424 of
+  60,816 triangles at the first level (the whole trunk, the upper arms,
+  the thighs). The build's separate geometry export
+  (`built/Export/Geometry/<name>_Body.fbx`) is always whole.
+- **Can the converter keep the whole body and list what a garment hides?
+  Yes, and it does** for a preset with `outfits`: the body comes from the
+  geometry export, the cut mesh is read only to learn which faces went,
+  and those faces become parts of their own, `<Part>_under_LOD<n>`,
+  beside `<Part>_LOD<n>`. The same set is written as a mask in the body's
+  texture layout (`outfit_hidden.png`, 1024 px). That mask is identical,
+  texel for texel, on the male and the female, because the layout is
+  shared: **one mask per garment serves every body.** For removable
+  clothing in fixed slots the mask is the form to keep: the engine adds
+  up the masks of what is worn and the skin shader drops the covered
+  texels. Splitting the body into ever smaller parts does not scale past
+  a few garments.
+- **Is hiding needed at all?** In the rest pose the whole body does not
+  show through this garment (second column of the sheet). It will in
+  motion, and hidden skin is also skin not shaded, so keep the mask.
+- **Do male and female need separate fits? Yes.** The skeletons have the
+  same joints but different proportions, and the surfaces differ; Unreal
+  itself ships a fit per body shape. Two meshes per garment, one per sex.
+- **What a project-made garment must match:** the contract's 101 joints
+  by name, at most four influences, weights that follow the body's under
+  it (copy them from the nearest body surface); modelled on that sex's
+  body in its exported rest pose, in metres; three levels of detail named
+  `<Garment>_LOD0..2`; materials that name their maps in `extras` like
+  every other part, with tiered KTX2 beside the character textures; and
+  one hidden-skin mask in the body layout. It does not need Epic's helper
+  joints, cloth assets or materials.
+
+Two things the test found on the way: the geometry export has the body's
+texture coordinates one tile to the right (the converter moves them
+back), and Epic's preset characters arrive already dressed, which is why
+`build_character.py` now empties every wardrobe slot a preset does not
+name.
