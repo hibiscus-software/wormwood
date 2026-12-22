@@ -117,6 +117,23 @@ CARD_MATERIALS = ("hair", "beard", "moustache", "brows", "lashes")
 SKIN_MATERIALS = ("skin_body", "skin_head")
 CARD_ALPHA_CUTOFF = 0.3
 
+# Where the lips lie in the head's texture layout: u0, v0, u1, v1 with v
+# up, a little wider than the lips of any face. Every MetaHuman head shares
+# the layout.
+LIPS_UV = (0.39, 0.355, 0.61, 0.475)
+
+# Corrections to the look that stand in for what Epic's shaders do; a
+# preset overrides them under `convert.look`.
+LOOK = {
+    # How far the scalp under the hair is tinted to the hair colour, 0 to 1.
+    "scalp": 0.7,
+    # How far above the skin a card still counts as covering it, metres.
+    "scalp_reach_m": 0.012,
+    # Lip colour: saturation kept, and share of the surrounding skin mixed in.
+    "lip_saturation": 0.65,
+    "lip_skin_blend": 0.25,
+}
+
 SOCKETS = (
     "socket_head",
     "socket_back",

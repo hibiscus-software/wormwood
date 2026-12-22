@@ -125,3 +125,41 @@ offered; 8K was taken because it only lights the scene.
 The first render under it showed the skin as metal: with the texture links
 gone from the `.glb`, the metallic factor fell back to glTF's default of 1.
 The converter now writes 0 for every material.
+
+## Hair patches, lips, peach fuzz and lashes (step 6)
+
+All in the converter (`LOOK` in `blender/contract.py`, overridable per
+preset under `convert.look`); nothing is done by hand.
+
+- **Back of the head.** The pilot already used Epic's densest cards
+  (LOD0), so there is no denser level to take. Instead the scalp gets an
+  under-colour: skin that lies under the cards is tinted 70% towards the
+  hair colour in `head_BaseColor`. "Under" is measured: seven rays leave
+  each skin point around its normal and the share that meets a card
+  within 12 mm is its cover; the mask is painted into the head's texture
+  layout, blurred and cut off below half, so the tint stops short of the
+  hairline and fades in behind it. Two things were tried first and
+  dropped: taking the card roots from the atlas' root-to-tip channel
+  (card corners lie on texels without coverage, where the channel holds
+  nothing), and a longer reach (it stained the forehead under the fringe
+  and the nape). The light patches are gone; one faint lighter streak
+  remains high on the back, which is card shading, not scalp.
+- **Lips.** Epic finishes the lips in its skin shader; baked, they come
+  out flat and pink. The lips lie in a fixed place of the head layout
+  (`LIPS_UV`). Inside it they are found by how much redder they are than
+  the skin around them, their saturation is cut to 65%, a quarter of the
+  surrounding skin colour is mixed in, and the mask is blurred so the
+  edge fades. The fine variation of real lips still has to come from the
+  normal map and the skin shader.
+- **Lashes: present, cheap.** They are card geometry inside Epic's face
+  mesh, kept in `Head` under the `lashes` material: 1,722 triangles at
+  LOD0, 150 at LOD1, one 2048 px colour map with alpha (5.3 MiB at
+  Ultra). Unreal also builds them as a strand groom
+  (`Eyelashes_S_Fine`), which does not export. Six styles are installed.
+- **Peach fuzz: not available.** The one installed style
+  (`Peachfuzz_M_Thin`) is a strand groom with no cards, the build makes
+  nothing from it, and nothing exports. Getting it as geometry would mean
+  generating cards for it in the editor's groom tools, which is manual,
+  and tens of thousands of triangles on the face for an effect seen only
+  in close-up against the light. The cheap equivalent is a soft rim
+  (sheen) term in the stage 14 skin shader: no geometry, no texture.

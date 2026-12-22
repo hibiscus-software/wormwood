@@ -32,6 +32,7 @@ tier); hair as cards; three levels of detail.
 """
 
 import json
+import math
 import os
 import shutil
 import struct
@@ -41,6 +42,7 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector, kdtree
+from mathutils.bvhtree import BVHTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -666,6 +668,141 @@ def card_colour(source, target, shaded):
     write_pixels(out, target)
 
 
+def blur(image, radius):
+    """Three box blurs of `radius` texels, close to a Gaussian."""
+    out = image.astype(np.float32)
+    for _ in range(3):
+        for axis in (0, 1):
+            padded = np.concatenate(
+                [np.repeat(out.take([0], axis=axis), radius, axis=axis), out,
+                 np.repeat(out.take([-1], axis=axis), radius, axis=axis)],
+                axis=axis,
+            )
+            total = np.cumsum(padded, axis=axis, dtype=np.float64)
+            zero = np.zeros_like(total.take([0], axis=axis))
+            total = np.concatenate([zero, total], axis=axis)
+            size = out.shape[axis]
+            upper = total.take(range(2 * radius + 1, 2 * radius + 1 + size), axis=axis)
+            lower = total.take(range(0, size), axis=axis)
+            out = ((upper - lower) / (2 * radius + 1)).astype(np.float32)
+    return out
+
+
+def srgb(linear):
+    linear = np.clip(np.asarray(linear, dtype=np.float32), 0.0, 1.0)
+    return np.where(linear <= 0.0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - 0.055)
+
+
+def soften_lips(path, look):
+    """Takes the even pink out of the lips of a head colour map, in place.
+
+    Epic's lip colour is finished by its skin shader (a roughness and
+    colour layer this pipeline does not have), so the baked lips come out
+    flat and too pink. The lips lie in a fixed place of the head layout
+    (`contract.LIPS_UV`); inside it they are found by how much redder than
+    the skin around them they are, pulled towards grey and towards that
+    skin, and the mask is blurred so the edge fades instead of ending.
+    """
+    pixels = read_pixels(path)
+    height, width, _ = pixels.shape
+    u0, v0, u1, v1 = contract.LIPS_UV
+    x0, x1 = int(u0 * width), int(u1 * width)
+    y0, y1 = int(v0 * height), int(v1 * height)
+    area = pixels[y0:y1, x0:x1, :3]
+    red = area[..., 0] - area[..., 1]
+    edge = np.concatenate([area[0], area[-1], area[:, 0], area[:, -1]])
+    skin = edge.mean(axis=0)
+    excess = red - float(np.median(edge[:, 0] - edge[:, 1]))
+    mask = np.clip((excess - 0.03) / 0.08, 0.0, 1.0)
+    mask = mask * mask * (3.0 - 2.0 * mask)
+    mask = blur(mask, max(2, width // 256))[..., None]
+    grey = (area * np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)).sum(axis=-1, keepdims=True)
+    toned = grey + (area - grey) * look["lip_saturation"]
+    toned = toned * (1.0 - look["lip_skin_blend"]) + skin * look["lip_skin_blend"]
+    pixels[y0:y1, x0:x1, :3] = area * (1.0 - mask) + toned * mask
+    write_pixels(pixels, path)
+
+
+def scalp_under_colour(head, hair, path, colour, look):
+    """Tints the scalp of a head colour map towards the hair colour, in place.
+
+    Cards cannot be as dense as hair, and where they thin out (the crown,
+    the back of the head) bare pale scalp shows between them as light
+    patches. Skin that lies under the cards is darkened towards the hair
+    colour, the way a scalp reads under real hair. "Under" is measured, not
+    read from the groom: rays leave each skin point around its normal, and
+    the share that meets a card within reach is how covered the point is.
+    (The atlas' root-to-tip channel is no help: card corners sit on texels
+    without coverage, where it holds nothing.)
+    """
+    mesh = hair.data
+    cards = BVHTree.FromPolygons(
+        [tuple(v.co) for v in mesh.vertices], [tuple(p.vertices) for p in mesh.polygons]
+    )
+    chosen = np.nonzero(skin_vertices(head))[0]
+    covered = np.zeros(len(head.data.vertices), dtype=np.float32)
+    tilt = math.tan(math.radians(30.0))
+    for vertex in chosen:
+        point = head.data.vertices[vertex]
+        normal = point.normal
+        side = normal.orthogonal().normalized()
+        other = normal.cross(side)
+        rays = [normal] + [
+            (normal + tilt * (math.cos(a) * side + math.sin(a) * other)).normalized()
+            for a in (k * math.pi / 3.0 for k in range(6))
+        ]
+        origin = point.co + normal * 0.0005
+        hits = sum(
+            cards.ray_cast(origin, ray, look["scalp_reach_m"])[0] is not None for ray in rays
+        )
+        covered[vertex] = hits / len(rays)
+
+    # Paint the covered skin triangles into the head's texture layout.
+    size = 1024
+    mask = np.zeros((size, size), dtype=np.float32)
+    head_mesh = head.data
+    head_mesh.calc_loop_triangles()
+    head_uv = np.empty(len(head_mesh.loops) * 2, dtype=np.float32)
+    head_mesh.uv_layers[0].data.foreach_get("uv", head_uv)
+    head_uv = head_uv.reshape(-1, 2) * size
+    for triangle in head_mesh.loop_triangles:
+        if triangle.material_index != contract.HEAD_SKIN_SLOT:
+            continue
+        value = covered[list(triangle.vertices)]
+        if not value.any():
+            continue
+        a, b, c = (head_uv[i] for i in triangle.loops)
+        low = np.floor(np.minimum(np.minimum(a, b), c)).astype(int)
+        high = np.ceil(np.maximum(np.maximum(a, b), c)).astype(int) + 1
+        low, high = np.clip(low, 0, size), np.clip(high, 0, size)
+        if (high <= low).any():
+            continue
+        px, py = np.meshgrid(np.arange(low[0], high[0]) + 0.5, np.arange(low[1], high[1]) + 0.5)
+        det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(det) < 1e-9:
+            continue
+        wa = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / det
+        wb = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / det
+        wc = 1.0 - wa - wb
+        inside = (wa >= -0.02) & (wb >= -0.02) & (wc >= -0.02)
+        painted = wa * value[0] + wb * value[1] + wc * value[2]
+        window = mask[low[1] : high[1], low[0] : high[0]]
+        window[inside] = np.maximum(window[inside], painted[inside])
+    # Blurred and then cut off below the middle, the tint keeps clear of
+    # the hairline and fades in behind it: a tint that reached the hairline
+    # would show as a stain on the forehead and the nape.
+    mask = np.clip((blur(mask, 14) - 0.5) / 0.5, 0.0, 1.0)
+    mask = mask * mask * (3.0 - 2.0 * mask)
+
+    pixels = read_pixels(path)
+    height, width, _ = pixels.shape
+    mask = np.repeat(np.repeat(mask, height // size, axis=0), width // size, axis=1)
+    mask = (np.clip(mask, 0.0, 1.0) * look["scalp"])[..., None]
+    pixels[..., :3] = pixels[..., :3] * (1.0 - mask) + srgb(colour) * mask
+    write_pixels(pixels, path)
+    return float((covered > 0.5).sum()) / max(len(chosen), 1)
+
+
 def hair_colour(melanin, redness):
     """A hair base colour for Unreal's melanin and redness values.
 
@@ -742,6 +879,11 @@ def make_material(name, base=None, normal=None, orm=None, factor=None, roughness
     return material
 
 
+def look_of(preset):
+    """The preset's corrections to the look, over the defaults."""
+    return {**contract.LOOK, **preset.get("convert", {}).get("look", {})}
+
+
 def build_textures(preset, source, out_dir):
     """Writes every texture of the character and returns their paths."""
     os.makedirs(out_dir, exist_ok=True)
@@ -791,6 +933,7 @@ def build_textures(preset, source, out_dir):
             "base": copy(os.path.join(maps, "Eyelashes_Color.png"), "lashes_BaseColor.png"),
         },
     }
+    soften_lips(textures["head"]["base"], look_of(preset))
     for slot, part in contract.GROOM_PARTS.items():
         folder = os.path.join(source, "grooms", slot)
         atlas = [f for f in os.listdir(folder) if f.endswith("CardsAtlas_Attribute.png")]
@@ -1106,6 +1249,15 @@ def main():
                 copy_expressions(head_source, skin_mask, groom, kept)
             assign(groom, materials[part.lower()])
             grooms[part] = groom
+        if lod == 0:
+            share = scalp_under_colour(
+                head_source,
+                grooms["Hair"],
+                textures["head"]["base"],
+                colours["hair"],
+                look_of(preset),
+            )
+            log(f"  scalp under-colour on {share * 100:.0f}% of the head skin")
 
         if skeleton is None:
             skeleton, target_of = build_skeleton(body_armature, head_armature, name)
