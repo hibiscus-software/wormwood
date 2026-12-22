@@ -246,14 +246,14 @@ fills in. TAA hides the pattern. Nothing pops.
 
 | Tier | Full mesh to | Reduced mesh to |
 | --- | --- | --- |
-| Low | 12 m | 50 m |
-| Medium | 18 m | 80 m |
-| High | 25 m | 110 m |
-| Ultra | 35 m | 150 m |
+| Low | 7 m | 30 m |
+| Medium | 9 m | 40 m |
+| High | 12 m | 50 m |
+| Ultra | 20 m | 90 m |
 
 The distances are `tree_near` and `tree_mesh` in `QualityBudget`, scaled
-by the plant's own scale, and follow the grass tier until step 9 gives
-vegetation its own setting. Impostors run to 4 km, past what the haze lets
+by the plant's own scale, and follow the grass tier (step 9 shortened
+them to these values and did not add a setting of its own; see Budgets). Impostors run to 4 km, past what the haze lets
 through. A plant without an impostor keeps its reduced mesh to 60 times
 its height.
 
