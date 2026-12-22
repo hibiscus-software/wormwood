@@ -18,6 +18,7 @@
 //! [`Detail::Far`] character loads only the second: nearly all the morph
 //! data is in the first.
 
+mod cover;
 mod library;
 mod lod;
 
@@ -121,6 +122,7 @@ pub(super) fn build(app: &mut App) {
                 .in_set(AssembleSystems),
         );
     lod::build(app);
+    cover::build(app);
 }
 
 /// The part and the level of detail a node belongs to, from its name.

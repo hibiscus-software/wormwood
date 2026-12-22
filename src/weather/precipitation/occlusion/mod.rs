@@ -19,7 +19,7 @@
 //! texels, so the map does not shimmer as the main camera moves.
 //!
 //! Anything that should stop rain gets [`RainCover`] on the entity that
-//! holds its mesh: stage 08 trees, later buildings.
+//! holds its mesh: stage 08 trees, stage 10 characters, later buildings.
 
 use bevy::{
     camera::{
@@ -95,11 +95,11 @@ pub(super) fn build(app: &mut App) {
         );
 }
 
-/// Cover is drawn by the main camera and by the cover camera.
-fn mark_cover(add: On<Add<RainCover>>, mut commands: Commands) {
-    commands
-        .entity(add.entity)
-        .insert(RenderLayers::from_layers(&[0, COVER_LAYER]));
+/// Cover is drawn by the cover camera too, besides whatever draws it
+/// already (the main camera, unless it is on other layers of its own).
+fn mark_cover(add: On<Add<RainCover>>, mut commands: Commands, layers: Query<&RenderLayers>) {
+    let drawn = layers.get(add.entity).cloned().unwrap_or_default();
+    commands.entity(add.entity).insert(drawn.with(COVER_LAYER));
 }
 
 /// The image the cover camera renders its (unused) colour into; the map is

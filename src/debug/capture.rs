@@ -681,6 +681,10 @@ fn place_camera(
 
 /// Frame on which the storm cell is placed: the held weather (its wind
 /// aloft steers the cell) and the camera are in place by then.
+///
+/// Counted from the frame the player's camera is there (the systems below
+/// do not run without it), not from the start of the run: loading takes
+/// a number of frames that is not known beforehand.
 const STORM_FRAME: usize = 3;
 
 /// Places the requested storm cell once and keeps the weather from making
@@ -690,17 +694,19 @@ fn place_storm(
     weather: Res<WeatherState>,
     camera: Single<&Transform, With<PlayerCamera>>,
     mut storms: ResMut<StormCells>,
+    mut frame: Local<usize>,
 ) {
     let Some([along, across, phase, intensity]) = run.storm else {
         return;
     };
-    if run.frame < STORM_FRAME {
+    *frame += 1;
+    if *frame < STORM_FRAME {
         if !storms.held {
             storms.held = true;
         }
         return;
     }
-    if run.frame == STORM_FRAME {
+    if *frame == STORM_FRAME {
         storms.cells.clear();
         storms.place(
             &weather,
@@ -734,6 +740,7 @@ fn hold_flash(
     heightmap: Option<Res<Heightmap>>,
     camera: Single<&Transform, With<PlayerCamera>>,
     mut lightning: ResMut<Lightning>,
+    mut frame: Local<usize>,
 ) {
     let Some(held) = run.lightning else {
         return;
@@ -741,7 +748,8 @@ fn hold_flash(
     if lightning.held.is_none() {
         lightning.held = Some(held.age);
     }
-    if run.frame != STORM_FRAME + 1 {
+    *frame += 1;
+    if *frame != STORM_FRAME + 1 {
         return;
     }
     let eye = camera.translation;
