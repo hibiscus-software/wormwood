@@ -206,18 +206,22 @@ impl Hand {
         }
     }
 
-    /// Esc: lets go of what is held, or failing that of the selection.
-    /// Says whether there was anything to let go of.
-    pub fn escape(&mut self) -> bool {
-        if self.drag.take().is_some() {
-            self.edge = None;
-            return true;
-        }
-        if !self.selected.is_empty() {
-            self.selected.clear();
-            return true;
-        }
-        false
+    /// Lets go of what is held, moving nothing. Says whether anything
+    /// was.
+    pub fn cancel_drag(&mut self) -> bool {
+        self.edge = None;
+        self.drag.take().is_some()
+    }
+
+    /// Says whether anything was selected.
+    pub fn clear_selection(&mut self) -> bool {
+        let any = !self.selected.is_empty();
+        self.selected.clear();
+        any
+    }
+
+    pub fn pointer(&self) -> Vec2 {
+        self.pointer
     }
 
     pub fn tell(&mut self, text: impl Into<String>, now: f32) {
@@ -244,7 +248,7 @@ pub struct Reach<'a> {
 }
 
 impl Reach<'_> {
-    fn view(&self) -> View<'_> {
+    pub fn view(&self) -> View<'_> {
         View {
             items: self.items,
             defs: self.defs,
@@ -255,11 +259,14 @@ impl Reach<'_> {
 }
 
 /// What a press that was not taken by the hand fell on.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Nothing,
     /// The footer's Close key.
     Close,
+    /// A worn pack with things in it was let go of over the Ground: the
+    /// move waits to be confirmed.
+    ConfirmDrop(ItemId, Plan),
 }
 
 /// Works the pointer for a frame, on what was drawn last.
@@ -473,6 +480,33 @@ pub fn act(
                     let view = reach.view();
                     preview(&view, geometry, &group, pointer).1
                 };
+                // A worn pack with things in it is not put down without
+                // asking.
+                let loaded = match &plan {
+                    Ok(Plan::Moves { moves, .. }) => {
+                        let worn = reach.items.worn(reach.holder).map(|pack| pack.id);
+                        let to_ground = |m: &crate::inventory::placement::Move| {
+                            Some(m.id) == worn
+                                && matches!(
+                                    m.to,
+                                    crate::inventory::placement::Dest::Cell(Grid::Ground, ..)
+                                )
+                                && reach.items.inside(m.id).next().is_some()
+                        };
+                        let equips = moves
+                            .iter()
+                            .any(|m| matches!(m.to, crate::inventory::placement::Dest::Worn));
+                        moves
+                            .iter()
+                            .find(|m| to_ground(m))
+                            .filter(|_| !equips)
+                            .map(|m| m.id)
+                    }
+                    _ => None,
+                };
+                if let (Some(id), Ok(plan)) = (loaded, &plan) {
+                    return Outcome::ConfirmDrop(id, plan.clone());
+                }
                 if let Ok(plan) = plan {
                     let to_mount = matches!(&plan, Plan::Moves { label, .. }
                         if *label == "Equip" || *label == "Swap backpack");
@@ -519,7 +553,7 @@ fn preview(
 }
 
 /// About how wide a line of semibold capitals is.
-fn text_width(text: &str, size: f32) -> f32 {
+pub fn text_width(text: &str, size: f32) -> f32 {
     text.chars().count() as f32 * size * 0.52
 }
 

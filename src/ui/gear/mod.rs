@@ -15,6 +15,7 @@
 pub mod canvas;
 mod hand;
 pub mod layout;
+mod menu;
 pub mod thumbs;
 
 use bevy::{
@@ -30,8 +31,10 @@ use crate::{
     input::{Actions, KeyBindings, PointerFree},
     inventory::{
         Definitions, Items,
-        instance::Holder,
-        storage::{Ground, View},
+        actions::{ActionId, commit},
+        instance::{Holder, ItemId},
+        placement::apply_plan,
+        storage::{Ground, View, quick},
     },
     player::{Player, interact::OpenGear},
     ui::{
@@ -55,6 +58,10 @@ pub struct Gear {
     geometry: Geometry,
     /// The pointer's selection and what it holds.
     hand: hand::Hand,
+    /// The item menu, when one is open.
+    menu: Option<menu::Menu>,
+    /// The question before a loaded pack is dropped.
+    confirm: Option<menu::Confirm>,
 }
 
 /// The figures the screen shows that are not the inventory's own: the
@@ -115,6 +122,10 @@ pub struct GearPuppet(pub Option<GearInput>);
 struct GearAssets {
     /// The hatching of a slot that holds nothing.
     hatch: Handle<Image>,
+    /// The glyphs of actions and windows.
+    icons: menu::Icons,
+    /// The marks of health, hydration and energy.
+    vitals: [Handle<Image>; 3],
 }
 
 /// The order of the screen's work in a frame.
@@ -166,7 +177,11 @@ pub fn is_open(gear: Res<Gear>) -> bool {
 }
 
 /// The hatching: light diagonal lines, nine pixels apart.
-fn make_assets(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+fn make_assets(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    asset_server: Res<AssetServer>,
+) {
     const SIZE: usize = 36;
     const PITCH: f32 = 9.0;
     let mut data = Vec::with_capacity(SIZE * SIZE * 4);
@@ -191,6 +206,15 @@ fn make_assets(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     );
     commands.insert_resource(GearAssets {
         hatch: images.add(image),
+        icons: menu::ICON_NAMES
+            .into_iter()
+            .map(|name| {
+                let path = format!("ui/textures/icons/gear_{name}.png");
+                (name, asset_server.load(path))
+            })
+            .collect(),
+        vitals: ["health", "hydration", "energy"]
+            .map(|name| asset_server.load(format!("ui/textures/icons/vital_{name}.png"))),
     });
 }
 
@@ -219,7 +243,7 @@ fn toggle(
             // Esc goes no further than this screen: it lets go of what
             // the pointer holds, then of the selection, then closes.
             keys.clear_just_pressed(KeyCode::Escape);
-            open = gear.hand.escape();
+            open = gear.escape();
         }
     }
     if open != gear.open {
@@ -227,6 +251,8 @@ fn toggle(
         if !open {
             canvas.clear();
             gear.hand.reset();
+            gear.menu = None;
+            gear.confirm = None;
         }
     }
     if pointer.0 != open {
@@ -308,7 +334,99 @@ fn wheel(input: Res<GearInput>, mut gear: ResMut<Gear>) {
     }
 }
 
-/// The pointer selects and drags.
+impl Gear {
+    /// Esc: puts away the topmost thing. A drag is let go of, then the
+    /// question, the menu and the selection. Says whether there was
+    /// anything; if not, the screen closes.
+    fn escape(&mut self) -> bool {
+        self.hand.cancel_drag()
+            || self.confirm.take().is_some()
+            || self.menu.take().is_some()
+            || self.hand.clear_selection()
+    }
+}
+
+/// Does an action of the menu.
+fn perform(gear: &mut Gear, reach: &mut hand::Reach, id: ItemId, action: ActionId, now: f32) {
+    let view = reach.view();
+    let Some(item) = view.items.get(id).filter(|_| view.reach(id)) else {
+        return;
+    };
+    let def = reach.defs.get(item.def);
+    let name = def.full_name(item.finish);
+    match action {
+        // The inspector, the contents window and using come with their
+        // own parts of the screen.
+        ActionId::Inspect | ActionId::Open | ActionId::Use => return,
+        ActionId::Drop if def.is_pack() && view.items.inside(id).next().is_some() => {
+            gear.confirm = Some(menu::Confirm { id, plan: None });
+            return;
+        }
+        _ => {}
+    }
+    drop_or_do(gear, reach, id, action, &name, now);
+}
+
+/// Commits an action and says what was done.
+fn drop_or_do(
+    gear: &mut Gear,
+    reach: &mut hand::Reach,
+    id: ItemId,
+    action: ActionId,
+    name: &str,
+    now: f32,
+) {
+    gear.hand.clear_selection();
+    let done = commit(
+        reach.items,
+        reach.defs,
+        reach.ground,
+        reach.holder,
+        id,
+        action,
+    );
+    if done.is_err() {
+        gear.hand.tell("No free space", now);
+        return;
+    }
+    reach.changed = true;
+    let said = match action {
+        ActionId::Equip => {
+            gear.scroll.pack = 0.0;
+            "Equipped".to_owned()
+        }
+        ActionId::Drop => {
+            // The Ground scrolls to where it landed.
+            if let Some((_, y)) = reach.ground.cell(id) {
+                let h = reach.items.footprint(reach.defs, id).1;
+                let top = f32::from(y) * layout::CELL;
+                let bottom = top + f32::from(h) * layout::CELL;
+                let seen = gear
+                    .geometry
+                    .areas
+                    .iter()
+                    .find(|area| area.key == layout::AreaKey::Ground)
+                    .map_or(0.0, |area| area.at[3]);
+                if top < gear.scroll.ground || bottom > gear.scroll.ground + seen {
+                    gear.scroll.ground = top;
+                }
+            }
+            "Dropped".to_owned()
+        }
+        ActionId::Take => "Taken".to_owned(),
+        ActionId::ToPack => "Moved to backpack".to_owned(),
+        ActionId::ToPockets => "Moved to pockets".to_owned(),
+        ActionId::Shortcut => match reach.items.quick_slot_of(reach.holder, id) {
+            Some(slot) => format!("Assigned to {}", quick::key_label(slot)),
+            None => "Shortcut removed".to_owned(),
+        },
+        ActionId::Pose | ActionId::Inspect | ActionId::Open | ActionId::Use => return,
+    };
+    gear.hand.tell(format!("{said}   /   {name}"), now);
+}
+
+/// The pointer and the keys: on the question if one is asked, else on
+/// the menu if one is open, else on the items.
 fn act(
     time: Res<Time<Real>>,
     input: Res<GearInput>,
@@ -318,8 +436,9 @@ fn act(
     player: Single<(&Holder, &mut Ground), With<Player>>,
 ) {
     let gear = &mut *gear;
+    let now = time.elapsed_secs();
     let (holder, mut ground) = player.into_inner();
-    // Nothing is marked changed unless the hand changes it.
+    // Nothing is marked changed unless something is moved.
     let mut reach = hand::Reach {
         items: items.bypass_change_detection(),
         defs: &defs,
@@ -327,20 +446,94 @@ fn act(
         holder: *holder,
         changed: false,
     };
-    let outcome = hand::act(
-        &mut gear.hand,
-        &input,
-        &gear.geometry,
-        &mut gear.scroll,
-        &mut reach,
-        time.elapsed_secs(),
-    );
+    work(gear, &input, &mut reach, now);
     if reach.changed {
         items.set_changed();
         ground.set_changed();
     }
-    if outcome == hand::Outcome::Close {
-        gear.open = false;
+}
+
+fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
+    if let Some(confirm) = gear.confirm.clone() {
+        match confirm.act(&reach.view(), input) {
+            Some(true) => {
+                gear.confirm = None;
+                match &confirm.plan {
+                    Some(plan) => {
+                        let done =
+                            apply_plan(reach.items, reach.defs, reach.ground, reach.holder, plan);
+                        match done {
+                            Ok(()) => reach.changed = true,
+                            Err(_) => gear.hand.tell("Placement changed", now),
+                        }
+                    }
+                    None => {
+                        let name = reach
+                            .items
+                            .get(confirm.id)
+                            .map(|item| reach.defs.get(item.def).full_name(item.finish));
+                        if let Some(name) = name {
+                            drop_or_do(gear, reach, confirm.id, ActionId::Drop, &name, now);
+                        }
+                    }
+                }
+            }
+            Some(false) => gear.confirm = None,
+            None => {}
+        }
+        return;
+    }
+
+    if let Some(open) = &mut gear.menu {
+        let (chosen, keep) = open.act(&reach.view(), input);
+        if !keep || input.right_pressed {
+            gear.menu = None;
+        }
+        match chosen {
+            menu::Chosen::Action(id, action) => {
+                perform(gear, reach, id, action, now);
+                return;
+            }
+            menu::Chosen::Swallowed => return,
+            menu::Chosen::Nothing => {}
+        }
+        if !input.right_pressed {
+            return;
+        }
+    }
+
+    if input.right_pressed {
+        // A right click lets go of what is held, or opens the menu of
+        // what it is on.
+        if gear.hand.cancel_drag() {
+            return;
+        }
+        let view = reach.view();
+        let pointer = input.pointer.unwrap_or(gear.hand.pointer());
+        let on = hand::tile_at(&gear.geometry, pointer).map(|tile| tile.id);
+        gear.menu = on.and_then(|id| menu::Menu::open(&view, id, pointer));
+        if gear.menu.is_some() {
+            gear.hand.clear_selection();
+        }
+        return;
+    }
+
+    match hand::act(
+        &mut gear.hand,
+        input,
+        &gear.geometry,
+        &mut gear.scroll,
+        reach,
+        now,
+    ) {
+        hand::Outcome::Close => gear.open = false,
+        hand::Outcome::ConfirmDrop(id, plan) => {
+            gear.confirm = Some(menu::Confirm {
+                id,
+                plan: Some(plan),
+            });
+        }
+        hand::Outcome::Nothing => {}
     }
 }
 
@@ -371,6 +564,7 @@ fn paint(
         figures: &figures,
         weight: items.carried_weight(&defs, *holder),
         hatch: &assets.hatch,
+        vital_icons: [&assets.vitals[0], &assets.vitals[1], &assets.vitals[2]],
         clock: status.clock(),
         close_key: key_name(bindings.inventory).to_uppercase(),
         rotate_key: key_name(bindings.rotate_item).to_uppercase(),
@@ -380,18 +574,20 @@ fn paint(
     gear.geometry = layout::draw(&mut panel, &scene, &mut gear.scroll);
     let mut painter = canvas.paint(Layer::Items);
     let hand = &gear.hand;
-    let under = (!hand.dragging())
-        .then(|| input.pointer)
+    let busy = hand.dragging() || gear.menu.is_some() || gear.confirm.is_some();
+    let under = (!busy)
+        .then_some(input.pointer)
         .flatten()
         .and_then(|pointer| hand::tile_at(&gear.geometry, pointer))
         .map(|tile| tile.id);
+    let menu_on = gear.menu.as_ref().map(|menu| menu.id);
     for tile in &gear.geometry.tiles {
         let quick = matches!(tile.kind, layout::TileKind::Quick(_));
         let look = if hand.lifted(tile.id) && !quick {
             TileLook::Lifted
         } else if hand.selected.contains(&tile.id) && !quick {
             TileLook::Chosen
-        } else if under == Some(tile.id) {
+        } else if under == Some(tile.id) || menu_on == Some(tile.id) {
             TileLook::Lit
         } else {
             TileLook::Plain
@@ -400,4 +596,17 @@ fn paint(
     }
     let mut float = canvas.paint(Layer::Float);
     hand::paint(&mut float, hand, &view, &gear.geometry, &thumbs);
+    if let (Some(id), Some(pointer)) = (under, input.pointer)
+        && let Some(item) = view.items.get(id)
+    {
+        let name = view.defs.get(item.def).full_name(item.finish);
+        let weight = view.items.loaded_weight(view.defs, id);
+        menu::tip(&mut float, &format!("{name}   ·   {weight:.2} kg"), pointer);
+    }
+    if let Some(menu) = &gear.menu {
+        menu.paint(&mut float, &view, &assets.icons);
+    }
+    if let Some(confirm) = &gear.confirm {
+        confirm.paint(&mut float, &view, &assets.icons, input.pointer);
+    }
 }

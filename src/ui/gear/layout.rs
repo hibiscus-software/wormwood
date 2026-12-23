@@ -256,6 +256,8 @@ pub struct Scene<'a> {
     /// What the holder carries, kg.
     pub weight: f32,
     pub hatch: &'a Handle<Image>,
+    /// The marks of the vitals: health, hydration, energy.
+    pub vital_icons: [&'a Handle<Image>; 3],
     /// The clock, as the HUD shows it.
     pub clock: String,
     /// The names of the keys that close the screen and turn an item.
@@ -423,7 +425,8 @@ pub fn draw(p: &mut Painter, scene: &Scene, scroll: &mut Scroll) -> Geometry {
         let cx = 133.0 + 14.0 + i as f32 * 147.0;
         let now = if now.is_finite() { now.max(0.0) } else { 0.0 };
         let most = if most.is_finite() { most.max(0.0) } else { 0.0 };
-        vital_mark(p, i, cx, 855.0);
+        let mark = scene.vital_icons[i].clone();
+        p.icon([cx - 12.0, 855.0 - 12.0, 24.0, 24.0], mark, VITAL[i]);
         let value = format!("{}", now.round() as i64);
         // Each figure is about 10.5 px wide at this size.
         let after = cx + 17.0 + value.len() as f32 * 10.6 + 3.0;
@@ -670,54 +673,6 @@ pub fn draw(p: &mut Painter, scene: &Scene, scroll: &mut Scroll) -> Geometry {
         }
     }
     geometry
-}
-
-/// The mark of a vital, about `(cx, cy)`: a cross, a drop, a bolt, built
-/// of small rectangles.
-fn vital_mark(p: &mut Painter, which: usize, cx: f32, cy: f32) {
-    let color = VITAL[which];
-    match which {
-        0 => {
-            p.rect(cx - 3.0, cy - 8.0, 6.0, 16.0, color, 1.0);
-            p.rect(cx - 8.0, cy - 3.0, 16.0, 6.0, color, 1.0);
-        }
-        1 => {
-            // A drop: narrow at the top, round at the bottom.
-            let rows: [(f32, f32); 10] = [
-                (-10.0, 1.0),
-                (-8.0, 2.0),
-                (-6.0, 3.0),
-                (-4.0, 4.0),
-                (-2.0, 5.5),
-                (0.0, 6.5),
-                (2.0, 7.0),
-                (4.0, 7.0),
-                (6.0, 6.0),
-                (8.0, 4.0),
-            ];
-            for (y, half) in rows {
-                p.rect(cx - half, cy + y, half * 2.0, 2.0, color, 1.0);
-            }
-        }
-        _ => {
-            // A bolt: two slanted strokes meeting in the middle.
-            let rows: [(f32, f32, f32); 10] = [
-                (-10.0, 0.0, 3.0),
-                (-8.0, -1.5, 3.0),
-                (-6.0, -3.0, 3.0),
-                (-4.0, -4.5, 3.5),
-                (-2.0, -6.0, 9.0),
-                (0.0, -4.0, 10.0),
-                (2.0, 1.0, 3.5),
-                (4.0, -0.5, 3.0),
-                (6.0, -2.0, 3.0),
-                (8.0, -3.0, 2.0),
-            ];
-            for (y, x, w) in rows {
-                p.rect(cx + x, cy + y, w, 2.0, color, 1.0);
-            }
-        }
-    }
 }
 
 /// Paints one item: its tile, its picture and, where there is room, its

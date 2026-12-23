@@ -253,6 +253,157 @@ def make_example_map(out, n=1024):
     print("wrote", out / "maps/example_map.png")
 
 
+
+# ---- Gear screen glyphs: the prototype's 24-unit outline symbols ----
+# (docs/ui/gear/drag-drop/src/actions.js). Drawn from the same SVG paths,
+# 1.7 units of stroke with round caps and joins, at 2x of a 24 px glyph.
+GEAR_GLYPHS = {
+    "inspect": [("circle", 10, 10, 6.6), "m15 15 6 6"],
+    "open": ["M3 10V5h7l2 3h9v3M3 19l-1-8h20l-4 8Z"],
+    "equip": ["m4 7 4-3 3 2h2l3-2 4 3-2 5-2-1v9H8v-9l-2 1Z"],
+    "pose": ["M3 9v9h16V9M6 9V3m-2 3h4M12 9V3m-2 0h4M18 9V4m-3 0h6M7 12v4m4-4v4m4-4v4"],
+    "take": ["M3 13v7h18v-7M12 3v12m-5-5 5 5 5-5"],
+    "pack": ["M9 5V3h6v2M5 19V9a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2Z"
+             "M8 21v-8h8v8M8 9h8"],
+    "pocket": ["M4 5h16v12l-8 4-8-4ZM4 9h16"],
+    "drop": ["M12 3v13m-6-6 6 6 6-6M4 21h16"],
+    "bind": ["M3 5h18v14H3zM7 9h1m3 0h1m3 0h1m-9 6h10"],
+    "close": ["m5 5 14 14m0-14L5 19"],
+    "reset": ["M4 4v6h6M4 10a8 8 0 1 1 1 7"],
+    "rotate": ["M12 2a7 7 0 0 1 7 7v6a7 7 0 0 1-14 0V9a7 7 0 0 1 7-7Z",
+               ("wide", "M5 10h14M12 2v8M9 5v2")],
+    "zoom": ["M12 2a7 7 0 0 1 7 7v6a7 7 0 0 1-14 0V9a7 7 0 0 1 7-7Z", ("wide", "M12 6v5")],
+    # Not in the prototype, which has nothing to use: a cross in a ring.
+    "use": [("circle", 12, 12, 8.6), "M12 8v8M8 12h8"],
+}
+# The vitals: filled, about the middle of a 24-unit box.
+GEAR_FILLED = {
+    "health": "M-3 -8H3V-3H8V3H3V8H-3V3H-8V-3H-3Z",
+    "hydration": "M0 -10Q-7 0 -7 3A7 7 0 0 0 7 3Q7 0 0 -10Z",
+    "energy": "M2 -10L-7 2H-1L-3 10L7 -3H1Z",
+}
+
+
+def _arc(x1, y1, rx, ry, large, sweep, x2, y2, steps=24):
+    """Points along an SVG elliptical arc (no rotation), end included."""
+    import math
+    dx, dy = (x1 - x2) / 2, (y1 - y2) / 2
+    lam = dx * dx / (rx * rx) + dy * dy / (ry * ry)
+    if lam > 1:
+        rx, ry = rx * math.sqrt(lam), ry * math.sqrt(lam)
+    num = rx * rx * ry * ry - rx * rx * dy * dy - ry * ry * dx * dx
+    den = rx * rx * dy * dy + ry * ry * dx * dx
+    co = math.sqrt(max(0.0, num / den)) * (1 if large != sweep else -1)
+    cxp, cyp = co * rx * dy / ry, -co * ry * dx / rx
+    cx, cy = cxp + (x1 + x2) / 2, cyp + (y1 + y2) / 2
+    a1 = math.atan2((dy - cyp) / ry, (dx - cxp) / rx)
+    a2 = math.atan2((-dy - cyp) / ry, (-dx - cxp) / rx)
+    da = a2 - a1
+    if sweep and da < 0:
+        da += 2 * math.pi
+    if not sweep and da > 0:
+        da -= 2 * math.pi
+    return [(cx + rx * math.cos(a1 + da * i / steps), cy + ry * math.sin(a1 + da * i / steps))
+            for i in range(1, steps + 1)]
+
+
+def _flatten(path):
+    """An SVG path (M L H V Q A Z, either case) as (points, closed) runs."""
+    import re
+    tokens = re.findall(r"[MmLlHhVvQqAaZz]|-?\d*\.?\d+", path)
+    runs, pts, i, cmd = [], [], 0, None
+    x = y = sx = sy = 0.0
+
+    def num():
+        nonlocal i
+        i += 1
+        return float(tokens[i - 1])
+
+    while i < len(tokens):
+        if tokens[i].isalpha():
+            cmd = tokens[i]
+            i += 1
+            if cmd in "Zz":
+                if pts:
+                    runs.append((pts, True))
+                pts, x, y = [], sx, sy
+                continue
+        rel = cmd.islower()
+        c = cmd.upper()
+        if c == "M":
+            if pts:
+                runs.append((pts, False))
+            nx, ny = num(), num()
+            x, y = (x + nx, y + ny) if rel else (nx, ny)
+            sx, sy, pts = x, y, [(x, y)]
+            cmd = "l" if rel else "L"  # further pairs are lines
+            continue
+        if not pts:
+            pts = [(x, y)]
+        if c == "L":
+            nx, ny = num(), num()
+            x, y = (x + nx, y + ny) if rel else (nx, ny)
+            pts.append((x, y))
+        elif c == "H":
+            nx = num()
+            x = x + nx if rel else nx
+            pts.append((x, y))
+        elif c == "V":
+            ny = num()
+            y = y + ny if rel else ny
+            pts.append((x, y))
+        elif c == "Q":
+            qx, qy, nx, ny = num(), num(), num(), num()
+            if rel:
+                qx, qy, nx, ny = x + qx, y + qy, x + nx, y + ny
+            for t in (k / 16 for k in range(1, 17)):
+                pts.append(((1 - t) ** 2 * x + 2 * (1 - t) * t * qx + t * t * nx,
+                            (1 - t) ** 2 * y + 2 * (1 - t) * t * qy + t * t * ny))
+            x, y = nx, ny
+        elif c == "A":
+            rx, ry, _, large, sweep, nx, ny = (num() for _ in range(7))
+            if rel:
+                nx, ny = x + nx, y + ny
+            pts.extend(_arc(x, y, rx, ry, int(large), int(sweep), nx, ny))
+            x, y = nx, ny
+    if pts:
+        runs.append((pts, False))
+    return runs
+
+
+def make_gear_icons(out):
+    import math
+    unit, k = 24, 16  # 24 units, drawn 16x and brought down to 2x
+    for name, parts in GEAR_GLYPHS.items():
+        img = Image.new("L", (unit * k, unit * k), 0)
+        d = ImageDraw.Draw(img)
+        for part in parts:
+            width = 1.7
+            if isinstance(part, tuple) and part[0] == "circle":
+                _, cx, cy, r = part
+                runs = [([(cx + r * math.cos(a * math.pi / 32), cy + r * math.sin(a * math.pi / 32))
+                          for a in range(64)], True)]
+            elif isinstance(part, tuple):
+                width, runs = 3.0, _flatten(part[1])
+            else:
+                runs = _flatten(part)
+            for pts, closed in runs:
+                line = pts + [pts[0]] if closed else pts
+                d.line([(x * k, y * k) for x, y in line], fill=255, width=round(width * k), joint="curve")
+                r = width * k / 2
+                for x, y in line:  # round caps and joins
+                    d.ellipse([x * k - r, y * k - r, x * k + r, y * k + r], fill=255)
+        a = np.asarray(img.resize((unit * D, unit * D), Image.LANCZOS), np.float32) / 255
+        save_white(a, out / f"icons/gear_{name}.png")
+    for name, path in GEAR_FILLED.items():
+        img = Image.new("L", (unit * k, unit * k), 0)
+        d = ImageDraw.Draw(img)
+        for pts, _ in _flatten(path):
+            d.polygon([((x + 12) * k, (y + 12) * k) for x, y in pts], fill=255)
+        a = np.asarray(img.resize((unit * D, unit * D), Image.LANCZOS), np.float32) / 255
+        save_white(a, out / f"icons/vital_{name}.png")
+
+
 if __name__ == "__main__":
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "assets/ui/textures")
     for sub in ("surfaces", "decals", "overlays", "icons", "maps"):
@@ -265,3 +416,4 @@ if __name__ == "__main__":
     make_grenade_icons(out)
     make_minimap(out)
     make_example_map(out)
+    make_gear_icons(out)

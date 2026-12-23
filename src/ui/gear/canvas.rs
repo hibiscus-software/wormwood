@@ -168,6 +168,12 @@ impl Painter<'_> {
         self.push(x, y, w, h, color, Shape::Picture { image, turns });
     }
 
+    /// A white glyph, drawn in `color`.
+    pub fn icon(&mut self, at: [f32; 4], image: Handle<Image>, color: Color) {
+        let [x, y, w, h] = at;
+        self.push(x, y, w, h, color, Shape::Picture { image, turns: 0 });
+    }
+
     pub fn tiled(&mut self, at: [f32; 4], image: Handle<Image>, alpha: f32) {
         let [x, y, w, h] = at;
         self.push(
@@ -218,6 +224,11 @@ impl Painter<'_> {
 
     pub fn end(&mut self, x: f32, y: f32, text: impl Into<String>, size: f32, color: Color) {
         self.write(x, y, text, size, color, Align::End, true, false);
+    }
+
+    /// Regular-weight text ending at `x`.
+    pub fn light_end(&mut self, x: f32, y: f32, text: impl Into<String>, size: f32, color: Color) {
+        self.write(x, y, text, size, color, Align::End, false, false);
     }
 
     /// Semibold text ending at `x`, with a shadow: over a picture.
