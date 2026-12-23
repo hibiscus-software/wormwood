@@ -242,6 +242,15 @@ impl ItemDef {
             .unwrap_or(self.size)
     }
 
+    /// The name in full: with the finish in brackets where there is one,
+    /// as "WARTECH Berkut BB-102 backpack (A-TACS FG)".
+    pub fn full_name(&self, finish: u8) -> String {
+        match self.finish_name(finish) {
+            Some(finish) => format!("{} ({finish})", self.name),
+            None => self.name.clone(),
+        }
+    }
+
     pub fn finish_name(&self, finish: u8) -> Option<&str> {
         self.finishes
             .get(usize::from(finish))

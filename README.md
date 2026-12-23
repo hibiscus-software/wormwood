@@ -30,6 +30,8 @@ without them, using procedural stand-ins).
 | Caps Lock         | Slow walk on / off                  |
 | Ctrl              | Free-fly: down                      |
 | M held + wheel    | Zoom the minimap (40 to 320 m)      |
+| F                 | Pick up what you are looking at (a pack is put on if none is worn) |
+| Tab               | Open or close the Gear screen; Esc also closes it. The world keeps running |
 | F1                | Check HUD: a tap shows the hidden HUD groups and the bearing for 3 s, a hold while held |
 | Shift + F1        | Toggle free-fly camera              |
 | F2                | Toggle physics debug rendering      |

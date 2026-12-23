@@ -11,6 +11,7 @@ mod camera;
 mod grading;
 mod layers;
 pub mod scale;
+pub mod studio;
 
 use bevy::prelude::*;
 

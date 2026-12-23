@@ -44,7 +44,7 @@ impl Plugin for MenusPlugin {
     }
 }
 
-fn handle_escape(
+pub fn handle_escape(
     keys: Res<ButtonInput<KeyCode>>,
     pads: Query<&Gamepad>,
     (state, screen): (Res<State<PauseState>>, Option<Res<State<PauseScreen>>>),

@@ -157,16 +157,20 @@ impl Definitions {
 mod tests {
     use super::*;
 
-    /// The shipped files read, and the two packs hold what the handoff
-    /// gives them.
+    /// The shipped files read, and the two packs hold what Cody gave them
+    /// (the RD-54 three cells by four, the Berkut four by five).
     #[test]
     fn the_shipped_definitions_read() {
         let defs = Definitions::from_repository();
         let rd54 = defs.get(defs.find("GEAR_PACK_RD54").unwrap());
-        assert_eq!(rd54.capacity(), 22);
+        assert_eq!(rd54.capacity(), 12);
         assert_eq!(rd54.size, (3, 3));
         let bb102 = defs.get(defs.find("GEAR_PACK_BB102").unwrap());
-        assert_eq!(bb102.capacity(), 24);
+        assert_eq!(bb102.capacity(), 20);
+        assert_eq!(
+            bb102.full_name(1),
+            "WARTECH Berkut BB-102 backpack (A-TACS FG)"
+        );
         assert_eq!(bb102.finishes.len(), 5);
         assert!(defs.find("MED_DRESS_GAUZE").is_some());
     }

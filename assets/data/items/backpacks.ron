@@ -5,14 +5,15 @@
 [
     (
         id: "GEAR_PACK_RD54",
-        name: "RD-54 backpack",
+        name: "RD-54 Airborne Assault Backpack",
         label: "RD-54",
         category: Backpack,
-        description: "A paratrooper's canvas pack in faded khaki: one square main compartment between two narrow side pockets. The straps are worn soft and the buckles are painted steel. Anything left inside travels with the pack.",
+        description: "A paratrooper's canvas pack in faded khaki: one main compartment under a buckled flap. The straps are worn soft and the buckles are painted steel. Anything left inside travels with the pack.",
         size: (3, 3),
         weight_kg: 1.0,
         fits: Some(Backpack),
-        storage: [[(1, 3), (4, 4), (1, 3)]],
+        // One compartment, three cells wide and four tall.
+        storage: [[(3, 4)]],
         models: (
             inventory: "models/items/GEAR_PACK_RD54/GEAR_PACK_RD54_INV.gltf#Scene0",
             worn: Some("models/items/GEAR_PACK_RD54/GEAR_PACK_RD54_WORN.gltf#Scene0"),
@@ -20,14 +21,15 @@
     ),
     (
         id: "GEAR_PACK_BB102",
-        name: "BB-102 backpack",
-        label: "BB-102",
+        name: "WARTECH Berkut BB-102 backpack",
+        label: "Berkut BB-102",
         category: Backpack,
-        description: "A tall field pack with a deep main compartment and two smaller front pockets. Side straps cinch the load tight. Anything left inside travels with the pack.",
+        description: "A tall field pack with one deep main compartment. Side straps cinch the load tight. Anything left inside travels with the pack.",
         size: (3, 4),
         weight_kg: 0.9,
         fits: Some(Backpack),
-        storage: [[(4, 5)], [(2, 1), (2, 1)]],
+        // One compartment, four cells by five.
+        storage: [[(4, 5)]],
         // The MultiCam and A-TACS FG base colours are kept off the
         // repository; those two finishes load where the files are present.
         finishes: [

@@ -10,6 +10,7 @@ mod calibrate;
 mod capture;
 mod character;
 mod film;
+pub mod gear;
 mod hud;
 mod items;
 mod keys;
@@ -50,6 +51,7 @@ impl Plugin for DebugToolsPlugin {
         character::build(app);
         hud::build(app);
         items::build(app);
+        gear::build(app);
         keys::build(app);
     }
 }

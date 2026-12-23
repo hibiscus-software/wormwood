@@ -229,14 +229,17 @@ pub(super) fn look_for(
     if !pointer.0 && ground.len() > 0 {
         let filter = SpatialQueryFilter::from_mask(GameLayer::interact_query_mask())
             .with_excluded_entities([entity]);
+        // Reach is measured from the chest; the look sets out from the
+        // eyes, that much farther from what lies on the ground.
+        let reach = rules.reach + pose.eye.distance(pose.chest);
         let hit = Dir3::new(direction)
             .ok()
-            .and_then(|dir| spatial.cast_ray(pose.eye, dir, rules.reach, true, &filter));
+            .and_then(|dir| spatial.cast_ray(pose.eye, dir, reach, true, &filter));
         target = hit
             .and_then(|hit| lying.get(hit.entity).ok())
             .map(|(item, _)| item.0)
             .or_else(|| {
-                let limit = hit.map_or(rules.reach, |hit| hit.distance + tuning.aim_slack);
+                let limit = hit.map_or(reach, |hit| hit.distance + tuning.aim_slack);
                 nearest_to_ray(
                     pose.eye,
                     direction,

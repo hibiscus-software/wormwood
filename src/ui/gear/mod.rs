@@ -1,0 +1,344 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The Gear screen (`docs/ui/gear/`): what the player wears and carries
+//! and what lies within reach, over a world that keeps running.
+//!
+//! The inventory key opens and closes it; Esc closes it. While it is open
+//! the pointer is free, the HUD is put away and the screen is painted
+//! each frame on its [`canvas`] from the inventory as it is: this module
+//! keeps no copy of what is where.
+
+// Until the pointer acts on the screen (selection and drag).
+#![allow(dead_code)]
+
+pub mod canvas;
+pub mod layout;
+pub mod thumbs;
+
+use bevy::{
+    asset::RenderAssetUsages,
+    input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    window::PrimaryWindow,
+};
+
+use crate::{
+    app::{AppState, PauseState},
+    input::{Actions, KeyBindings, PointerFree},
+    inventory::{
+        Definitions, Items,
+        instance::Holder,
+        storage::{Ground, View},
+    },
+    player::{Player, interact::OpenGear},
+    ui::{
+        hud::{HudHidden, status::HudStatus},
+        menus::settings::key_name,
+    },
+};
+use canvas::{Canvas, Layer};
+use layout::{Geometry, Scroll, TileLook};
+use thumbs::Thumbs;
+
+/// Pixels a notch of the wheel is worth where the device reports pixels.
+const WHEEL_NOTCH: f32 = 40.0;
+
+/// The Gear screen.
+#[derive(Resource, Default)]
+pub struct Gear {
+    pub open: bool,
+    scroll: Scroll,
+    /// Where everything was drawn last.
+    geometry: Geometry,
+}
+
+/// The figures the screen shows that are not the inventory's own: the
+/// vitals (now, and their most) and the load. Whoever owns them keeps
+/// them current.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct Figures {
+    pub health: (f32, f32),
+    pub hydration: (f32, f32),
+    pub energy: (f32, f32),
+    /// The soft limit of the carried weight, kg.
+    pub limit: f32,
+}
+
+impl Default for Figures {
+    fn default() -> Self {
+        Self {
+            health: (0.0, 0.0),
+            hydration: (0.0, 0.0),
+            energy: (0.0, 0.0),
+            limit: 0.0,
+        }
+    }
+}
+
+/// What the pointer and the keys are doing on the screen this frame.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct GearInput {
+    /// The pointer on the canvas, when it is over the window.
+    pub pointer: Option<Vec2>,
+    /// The left button: held, just pressed, just let go, and pressed for
+    /// the second time in a moment.
+    pub left: bool,
+    pub left_pressed: bool,
+    pub left_released: bool,
+    pub double: bool,
+    pub right_pressed: bool,
+    /// Ctrl is held.
+    pub ctrl: bool,
+    /// The rotate key was pressed.
+    pub rotate: bool,
+    /// The wheel, in notches: up is positive.
+    pub wheel: f32,
+    /// The keys that work a menu.
+    pub up: bool,
+    pub down: bool,
+    pub accept: bool,
+}
+
+/// Set by a debug tool that works the screen itself (`debug::gear`):
+/// what it says is taken in place of the devices.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct GearPuppet(pub Option<GearInput>);
+
+/// Pictures the screen draws itself.
+#[derive(Resource)]
+struct GearAssets {
+    /// The hatching of a slot that holds nothing.
+    hatch: Handle<Image>,
+}
+
+/// The order of the screen's work in a frame.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GearSystems {
+    /// Opens and closes; takes Esc before the pause menu does.
+    Toggle,
+    /// The pointer and the keys act on what was drawn last.
+    Act,
+    /// Paints the screen as the inventory now is.
+    Paint,
+}
+
+pub struct GearPlugin;
+
+impl Plugin for GearPlugin {
+    fn build(&self, app: &mut App) {
+        canvas::build(app);
+        thumbs::build(app);
+        app.init_resource::<Gear>()
+            .init_resource::<GearInput>()
+            .init_resource::<GearPuppet>()
+            .init_resource::<Figures>()
+            .add_systems(Startup, make_assets)
+            .configure_sets(
+                Update,
+                (GearSystems::Toggle, GearSystems::Act, GearSystems::Paint)
+                    .chain()
+                    .run_if(in_state(AppState::InGame)),
+            )
+            .add_systems(
+                Update,
+                (
+                    toggle
+                        .in_set(GearSystems::Toggle)
+                        .before(crate::ui::menus::handle_escape),
+                    (read_input, wheel)
+                        .chain()
+                        .in_set(GearSystems::Act)
+                        .run_if(is_open),
+                    (paint, canvas::show).chain().in_set(GearSystems::Paint),
+                ),
+            );
+    }
+}
+
+pub fn is_open(gear: Res<Gear>) -> bool {
+    gear.open
+}
+
+/// The hatching: light diagonal lines, nine pixels apart.
+fn make_assets(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    const SIZE: usize = 36;
+    const PITCH: f32 = 9.0;
+    let mut data = Vec::with_capacity(SIZE * SIZE * 4);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let across = (x as f32 - y as f32).rem_euclid(PITCH);
+            let off = across.min(PITCH - across) * std::f32::consts::FRAC_1_SQRT_2;
+            let cover = (1.5 - off).clamp(0.0, 1.0);
+            data.extend_from_slice(&[0x36, 0x3b, 0x3a, (cover * 0.52 * 255.0) as u8]);
+        }
+    }
+    let image = Image::new(
+        Extent3d {
+            width: SIZE as u32,
+            height: SIZE as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    commands.insert_resource(GearAssets {
+        hatch: images.add(image),
+    });
+}
+
+/// Opens and closes the screen.
+#[allow(clippy::too_many_arguments)]
+fn toggle(
+    actions: Res<Actions>,
+    pause: Option<Res<State<PauseState>>>,
+    mut asked: MessageReader<OpenGear>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut gear: ResMut<Gear>,
+    mut pointer: ResMut<PointerFree>,
+    mut hud: ResMut<HudHidden>,
+    mut canvas: ResMut<Canvas>,
+) {
+    let paused = pause.is_some_and(|state| *state.get() == PauseState::Paused);
+    let mut open = gear.open;
+    if !paused {
+        if asked.read().count() > 0 {
+            open = true;
+        }
+        if actions.toggle_inventory {
+            open = !open;
+        }
+        if open && keys.just_pressed(KeyCode::Escape) {
+            // Esc closes this screen and goes no further.
+            keys.clear_just_pressed(KeyCode::Escape);
+            open = false;
+        }
+    }
+    if open != gear.open {
+        gear.open = open;
+        if !open {
+            canvas.clear();
+        }
+    }
+    if pointer.0 != open {
+        pointer.0 = open;
+    }
+    if hud.0 != open {
+        hud.0 = open;
+    }
+}
+
+/// Two presses within this long, this near each other, are a double
+/// click: seconds and canvas pixels.
+const DOUBLE_CLICK_S: f32 = 0.35;
+const DOUBLE_CLICK_PX: f32 = 6.0;
+
+/// Reads the pointer and the keys.
+#[allow(clippy::too_many_arguments)]
+fn read_input(
+    window: Single<&Window, With<PrimaryWindow>>,
+    scale: Res<UiScale>,
+    time: Res<Time<Real>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    scroll: Res<AccumulatedMouseScroll>,
+    bindings: Res<KeyBindings>,
+    puppet: Res<GearPuppet>,
+    mut input: ResMut<GearInput>,
+    mut last_press: Local<Option<(f32, Vec2)>>,
+) {
+    if let Some(puppet) = puppet.0 {
+        *input = puppet;
+        return;
+    }
+    let pointer = window
+        .cursor_position()
+        .map(|at| canvas::on_canvas(&window, scale.0, at));
+    let left_pressed = mouse.just_pressed(MouseButton::Left);
+    let now = time.elapsed_secs();
+    let mut double = false;
+    if left_pressed && let Some(at) = pointer {
+        double = last_press.is_some_and(|(then, there)| {
+            now - then <= DOUBLE_CLICK_S && there.distance(at) <= DOUBLE_CLICK_PX
+        });
+        *last_press = (!double).then_some((now, at));
+    }
+    *input = GearInput {
+        pointer,
+        left: mouse.pressed(MouseButton::Left),
+        left_pressed,
+        left_released: mouse.just_released(MouseButton::Left),
+        double,
+        right_pressed: mouse.just_pressed(MouseButton::Right),
+        ctrl: keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]),
+        rotate: keys.just_pressed(bindings.rotate_item),
+        wheel: match scroll.unit {
+            MouseScrollUnit::Line => scroll.delta.y,
+            MouseScrollUnit::Pixel => scroll.delta.y / WHEEL_NOTCH,
+        },
+        up: keys.just_pressed(KeyCode::ArrowUp),
+        down: keys.just_pressed(KeyCode::ArrowDown),
+        accept: keys.just_pressed(KeyCode::Enter),
+    };
+}
+
+/// The wheel scrolls the grid under the pointer.
+fn wheel(input: Res<GearInput>, mut gear: ResMut<Gear>) {
+    let (Some(pointer), true) = (input.pointer, input.wheel != 0.0) else {
+        return;
+    };
+    let gear = &mut *gear;
+    let over = gear.geometry.areas.iter().find(|area| {
+        let [x, y, _, h] = area.at;
+        pointer.x >= x - 6.0 && pointer.x < area.bar_x + 9.0 && pointer.y >= y && pointer.y < y + h
+    });
+    if let Some(area) = over {
+        let at = gear.scroll.of(area.key);
+        *at = (*at - input.wheel * area.step).clamp(0.0, area.max);
+    }
+}
+
+/// Paints the screen.
+#[allow(clippy::too_many_arguments)]
+fn paint(
+    mut gear: ResMut<Gear>,
+    mut canvas: ResMut<Canvas>,
+    (items, defs): (Res<Items>, Res<Definitions>),
+    (figures, status, bindings): (Res<Figures>, Res<HudStatus>, Res<KeyBindings>),
+    (thumbs, assets, input): (Res<Thumbs>, Res<GearAssets>, Res<GearInput>),
+    player: Single<(&Holder, &Ground), With<Player>>,
+) {
+    if !gear.open {
+        return;
+    }
+    let gear = &mut *gear;
+    let (holder, ground) = *player;
+    let view = View {
+        items: &items,
+        defs: &defs,
+        ground,
+        holder: *holder,
+    };
+    let scene = layout::Scene {
+        view: &view,
+        figures: &figures,
+        weight: items.carried_weight(&defs, *holder),
+        hatch: &assets.hatch,
+        clock: status.clock(),
+        close_key: key_name(bindings.inventory).to_uppercase(),
+        rotate_key: key_name(bindings.rotate_item).to_uppercase(),
+        pointer: input.pointer,
+    };
+    let mut panel = canvas.paint(Layer::Panel);
+    gear.geometry = layout::draw(&mut panel, &scene, &mut gear.scroll);
+    let mut painter = canvas.paint(Layer::Items);
+    for tile in &gear.geometry.tiles {
+        layout::tile(&mut painter, &view, &thumbs, tile, TileLook::Plain);
+    }
+}

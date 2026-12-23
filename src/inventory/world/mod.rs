@@ -221,8 +221,8 @@ fn sync(
     world.places.retain(|id, _| items.get(*id).is_some());
 }
 
-/// Keeps each holder's Ground: what lies within reach of its eyes, each
-/// thing at the cell it was first given.
+/// Keeps each holder's Ground: what lies within reach of its chest (an
+/// arm's length and a stoop), each thing at the cell it was first given.
 fn reach_ground(
     items: Res<Items>,
     defs: Res<Definitions>,
@@ -233,7 +233,7 @@ fn reach_ground(
     for (pose, mut ground) in &mut holders {
         let mut near: Vec<(f32, ItemId)> = lying
             .iter()
-            .map(|(item, at)| (at.translation.distance(pose.eye), item.0))
+            .map(|(item, at)| (at.translation.distance(pose.chest), item.0))
             .filter(|(distance, _)| *distance <= rules.reach)
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));

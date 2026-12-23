@@ -7,6 +7,7 @@
 //! Game UI: menus and the in-game HUD, as `docs/ui/WORMWOOD_UI_V3.md`
 //! sets them out.
 
+pub mod gear;
 pub mod hud;
 pub mod menus;
 pub mod theme;
@@ -22,7 +23,12 @@ impl Plugin for GameUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<theme::UiAssets>()
             .add_systems(Update, fit_ui_scale)
-            .add_plugins((widgets::WidgetsPlugin, menus::MenusPlugin, hud::HudPlugin));
+            .add_plugins((
+                widgets::WidgetsPlugin,
+                menus::MenusPlugin,
+                hud::HudPlugin,
+                gear::GearPlugin,
+            ));
     }
 }
 

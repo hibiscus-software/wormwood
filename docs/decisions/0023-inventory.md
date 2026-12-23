@@ -128,3 +128,20 @@ Read from the two Quaternius libraries in `assets/source/animations/`
 - While it lasts the body goes no faster than a walk (`Locomotion::busy`)
   and a second press is ignored. All numbers are in
   `assets/data/interact.ron`.
+
+## Pack names and sizes (Cody, during stage 18)
+
+These replace the handoff's figures.
+
+- `GEAR_PACK_BB102` is the "WARTECH Berkut BB-102 backpack"; its full name
+  carries the finish in brackets, as "WARTECH Berkut BB-102 backpack
+  (A-TACS FG)" (`ItemDef::full_name`). Its short name is "Berkut BB-102".
+  It holds one compartment, four cells by five: 20 cells.
+- `GEAR_PACK_RD54` is the "RD-54 Airborne Assault Backpack", short name
+  "RD-54". It holds one compartment three cells wide and four tall: 12
+  cells.
+- The footprints the packs take up as items (3 by 4 and 3 by 3) are
+  unchanged.
+- Reach (2 m, `inventory.ron`) is measured from the chest, not the eyes:
+  from the eyes, something on the ground half a metre to one side of the
+  feet was already out of reach.

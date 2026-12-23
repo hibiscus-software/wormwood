@@ -57,6 +57,11 @@ pub enum HudSystems {
 #[derive(Component)]
 pub struct HudRoot(pub HudGroup);
 
+/// Set while something covers the whole view (the Gear screen): no group
+/// of the HUD is drawn.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HudHidden(pub bool);
+
 /// How the HUD is built: its scale, and whether its panels and dim marks
 /// are drawn stronger (the high contrast setting).
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
@@ -117,6 +122,7 @@ pub struct HudPlugin;
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HudLayout>()
+            .init_resource::<HudHidden>()
             .configure_sets(
                 Update,
                 (
@@ -176,9 +182,13 @@ fn lay_out(
 
 /// A group that does not show at all is not drawn (nor laid over the
 /// pointer).
-fn show_roots(shown: Res<HudShown>, mut roots: Query<(&HudRoot, &mut Visibility)>) {
+fn show_roots(
+    shown: Res<HudShown>,
+    hidden: Res<HudHidden>,
+    mut roots: Query<(&HudRoot, &mut Visibility)>,
+) {
     for (root, mut visibility) in &mut roots {
-        visibility.set_if_neq(if shown.of(root.0) > 0.0 {
+        visibility.set_if_neq(if shown.of(root.0) > 0.0 && !hidden.0 {
             Visibility::Inherited
         } else {
             Visibility::Hidden

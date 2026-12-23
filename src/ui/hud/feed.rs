@@ -85,7 +85,7 @@ fn prompt(
         (None, Some(item)) => Some(Prompt {
             key: bindings.interact,
             verb: "Pick up".to_owned(),
-            name: defs.get(item.def).name.clone(),
+            name: defs.get(item.def).full_name(item.finish),
             refused: false,
         }),
         (None, None) => None,
