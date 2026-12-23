@@ -1,0 +1,81 @@
+// Medical items (`src/inventory/defs`). Sizes in cells (columns, rows),
+// weights in kilograms. `use`: seconds one application takes, what the
+// item holds (`Uses(n)` applications or a `Pool(health)` to give out) and
+// what an application does. Only items whose models exist are listed.
+[
+    (
+        id: "MED_DRESS_GAUZE",
+        name: "Gauze bandage roll",
+        label: "Gauze",
+        category: Dressing,
+        description: "A tightly wound roll of unsterile gauze in a printed paper wrapper, five metres by seven centimetres. Small enough for a pocket.",
+        size: (1, 1),
+        weight_kg: 0.05,
+        models: (
+            inventory: "models/items/MED_DRESS_GAUZE/gauze.gltf#Scene0",
+            world: Some("models/items/MED_DRESS_GAUZE/gauze_world.gltf#Scene0"),
+        ),
+        detail: Some(("Length", "5 m")),
+        use: Some((seconds: 4.0, charges: Uses(1), effects: [StopLightBleed])),
+    ),
+    (
+        id: "MED_DRESS_IPP1",
+        name: "IPP-1 dressing packet",
+        label: "IPP-1",
+        category: Dressing,
+        description: "An individual dressing packet sealed in rubberised cloth: two pads on a bandage, with a pin. The printed instructions are worn along the folds.",
+        size: (1, 1),
+        weight_kg: 0.10,
+        models: (
+            inventory: "models/items/MED_DRESS_IPP1/ipp1.gltf#Scene0",
+            world: Some("models/items/MED_DRESS_IPP1/ipp1_world.gltf#Scene0"),
+        ),
+        detail: Some(("Type", "Sealed")),
+        use: Some((seconds: 3.0, charges: Uses(2), effects: [StopLightBleed])),
+    ),
+    (
+        id: "MED_TOURN_ESMARCH",
+        name: "Esmarch rubber tourniquet",
+        label: "Esmarch",
+        category: Tourniquet,
+        description: "A flat strap of red rubber, a metre and a quarter long, coiled on itself. Moulded studs at one end close through the holes at the other.",
+        size: (1, 1),
+        weight_kg: 0.15,
+        models: (
+            inventory: "models/items/MED_TOURN_ESMARCH/esmarch.gltf#Scene0",
+            world: Some("models/items/MED_TOURN_ESMARCH/esmarch_world.gltf#Scene0"),
+        ),
+        detail: Some(("Length", "1.25 m")),
+        use: Some((seconds: 5.0, charges: Uses(1), effects: [StopHeavyBleed])),
+    ),
+    (
+        id: "MED_SPLINT_IMPROV",
+        name: "Improvised splint",
+        label: "Splint",
+        category: Splint,
+        description: "Two lengths of split timber bound with strips of torn linen. Crude, and enough to hold a broken limb still.",
+        size: (1, 2),
+        weight_kg: 0.40,
+        models: (
+            inventory: "models/items/MED_SPLINT_IMPROV/splint.gltf#Scene0",
+            world: Some("models/items/MED_SPLINT_IMPROV/splint_world.gltf#Scene0"),
+        ),
+        detail: Some(("Length", "30 cm")),
+        use: Some((seconds: 6.0, charges: Uses(1), effects: [FixFracture])),
+    ),
+    (
+        id: "MED_SPLINT_KRAMER",
+        name: "Kramer wire splint",
+        label: "Kramer",
+        category: Splint,
+        description: "A ladder of bent steel wire padded with grey cotton wool and wound in bandage, rolled up for carrying. It can be cut and bent to any limb, several times over.",
+        size: (1, 2),
+        weight_kg: 0.50,
+        models: (
+            inventory: "models/items/MED_SPLINT_KRAMER/kramer.gltf#Scene0",
+            world: Some("models/items/MED_SPLINT_KRAMER/kramer_world.gltf#Scene0"),
+        ),
+        detail: Some(("Length", "60 cm")),
+        use: Some((seconds: 4.0, charges: Uses(5), effects: [FixFracture])),
+    ),
+]

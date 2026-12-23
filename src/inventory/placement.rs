@@ -1,0 +1,485 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! Moving things. A move is a batch: instances, where each goes and how
+//! each is turned. The whole batch is checked, and checked again when it
+//! is applied; it is applied only if every placement passes, so nothing is
+//! ever lost, doubled or laid over something else.
+//!
+//! The geometry of a drag (a group of picked items, turned about the
+//! grabbed cell, tried at a cell) is here too: it is the same arithmetic,
+//! and the screen must not have a second copy of it.
+
+use std::collections::BTreeSet;
+
+use super::{
+    defs::Definitions,
+    instance::{Holder, ItemId, Items, Location, turned},
+    storage::{Grid, Ground, View, overlap},
+};
+
+/// Why a move, or an action, cannot be done. The text is shown as it is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reject {
+    NoItems,
+    Duplicate,
+    OutOfReach,
+    BackpackOnly,
+    AlreadyEquipped,
+    BagInside,
+    MovingContainer,
+    OutsideGrid,
+    Occupied,
+    PocketDivider,
+    NoRoomToSwap,
+    WrongSlot,
+    ShortcutOccupied,
+    MedicalOnly,
+    NoSpace,
+    NoSlot,
+    /// Not something storage does (inspecting, opening, using).
+    NotAMove,
+}
+
+impl Reject {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::NoItems => "No items",
+            Self::Duplicate => "Duplicate item",
+            Self::OutOfReach => "Out of reach",
+            Self::BackpackOnly => "Backpack only",
+            Self::AlreadyEquipped => "Already equipped",
+            Self::BagInside => "Bag cannot go inside",
+            Self::MovingContainer => "Moving container",
+            Self::OutsideGrid => "Outside grid",
+            Self::Occupied => "Occupied",
+            Self::PocketDivider => "Pocket divider",
+            Self::NoRoomToSwap => "No room to swap",
+            Self::WrongSlot => "Wrong slot",
+            Self::ShortcutOccupied => "Shortcut occupied",
+            Self::MedicalOnly => "Carried medical item only",
+            Self::NoSpace => "No space",
+            Self::NoSlot => "No slot",
+            Self::NotAMove => "Not a move",
+        }
+    }
+}
+
+/// Where a move puts an instance.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dest {
+    /// The holder's backpack mount.
+    Worn,
+    /// A cell of a grid. On [`Grid::Ground`] the instance goes into the
+    /// world and is shown at that cell.
+    Cell(Grid, i32, i32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Move {
+    pub id: ItemId,
+    pub to: Dest,
+    /// Quarter turns the instance has once moved.
+    pub turns: u8,
+}
+
+/// Checks a whole batch against the inventory as it is now.
+pub fn validate(view: &View, moves: &[Move]) -> Result<(), Reject> {
+    if moves.is_empty() {
+        return Err(Reject::NoItems);
+    }
+    let moving: BTreeSet<ItemId> = moves.iter().map(|m| m.id).collect();
+    if moving.len() != moves.len() {
+        return Err(Reject::Duplicate);
+    }
+    // What the batch has claimed so far: the mount, or cells of a grid.
+    let mut mount_claimed = false;
+    let mut claimed: Vec<(Grid, (i32, i32, i32, i32))> = Vec::new();
+    for m in moves {
+        let Some(item) = view.items.get(m.id) else {
+            return Err(Reject::OutOfReach);
+        };
+        if !view.reach(m.id) {
+            return Err(Reject::OutOfReach);
+        }
+        let def = view.defs.get(item.def);
+        let (w, h) = turned(def.size_in(item.pose), m.turns);
+        match m.to {
+            Dest::Worn => {
+                if !def.is_pack() {
+                    return Err(Reject::BackpackOnly);
+                }
+                let taken = view.worn().is_some_and(|worn| !moving.contains(&worn));
+                if taken || mount_claimed {
+                    return Err(Reject::Occupied);
+                }
+                mount_claimed = true;
+            }
+            Dest::Cell(grid, x, y) => {
+                if !view.can_see(grid) {
+                    return Err(Reject::OutOfReach);
+                }
+                if def.is_pack() && grid != Grid::Ground {
+                    return Err(Reject::BagInside);
+                }
+                if let Grid::Pack { item, .. } = grid
+                    && moving.contains(&item)
+                {
+                    return Err(Reject::MovingContainer);
+                }
+                let Some((cols, rows)) = view.dims(grid) else {
+                    return Err(Reject::OutOfReach);
+                };
+                let rect = (x, y, i32::from(w), i32::from(h));
+                if x < 0 || y < 0 || x + rect.2 > i32::from(cols) || y + rect.3 > i32::from(rows) {
+                    return Err(Reject::OutsideGrid);
+                }
+                let standing = view
+                    .in_grid(grid)
+                    .into_iter()
+                    .filter(|(other, _)| !moving.contains(other))
+                    .any(|(_, (x, y, w, h))| {
+                        overlap(
+                            rect,
+                            (i32::from(x), i32::from(y), i32::from(w), i32::from(h)),
+                        )
+                    });
+                let batch = claimed
+                    .iter()
+                    .any(|(other, taken)| *other == grid && overlap(rect, *taken));
+                if standing || batch {
+                    return Err(Reject::Occupied);
+                }
+                claimed.push((grid, rect));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks a batch again and, if all of it passes, does all of it.
+pub fn apply(
+    items: &mut Items,
+    defs: &Definitions,
+    ground: &mut Ground,
+    holder: Holder,
+    moves: &[Move],
+) -> Result<(), Reject> {
+    validate(
+        &View {
+            items,
+            defs,
+            ground,
+            holder,
+        },
+        moves,
+    )?;
+    for m in moves {
+        let Some(item) = items.get_mut(m.id) else {
+            continue;
+        };
+        let was_world = item.loc == Location::World;
+        item.turns = m.turns % 4;
+        item.loc = match m.to {
+            Dest::Worn => Location::Worn(holder),
+            Dest::Cell(Grid::Ground, x, y) => {
+                ground.put(m.id, (x as u8, y as u8));
+                Location::World
+            }
+            Dest::Cell(grid, x, y) => Location::Cell(grid, x as u8, y as u8),
+        };
+        let is_world = item.loc == Location::World;
+        if was_world && !is_world {
+            ground.forget(m.id);
+        }
+        if is_world && !was_world {
+            items.drops.push((m.id, holder));
+        }
+    }
+    items.clean_quick();
+    Ok(())
+}
+
+/// One instance of a dragged group, in cells from the grabbed cell.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Part {
+    pub id: ItemId,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub turns: u8,
+}
+
+/// A group of instances picked up together.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Formation {
+    pub parts: Vec<Part>,
+    /// Quarter turns since it was picked up.
+    pub turn: u8,
+}
+
+/// Grids that are drawn as one for a selection: the two pockets are one
+/// row.
+#[derive(PartialEq, Eq)]
+enum Shown {
+    Pockets,
+    Worn,
+    Grid(Grid),
+}
+
+fn shown_in(view: &View, id: ItemId) -> (Shown, i32, i32) {
+    match view.place_of(id) {
+        Some((Grid::Pocket(_, pocket), x, y)) => (
+            Shown::Pockets,
+            i32::from(x) + i32::from(pocket) * 2,
+            i32::from(y),
+        ),
+        Some((grid, x, y)) => (Shown::Grid(grid), i32::from(x), i32::from(y)),
+        None => (Shown::Worn, 0, 0),
+    }
+}
+
+/// Lays out the picked instances about the one that was grabbed (`lead`,
+/// at its cell `grab`). Picked from one grid they keep their places, gaps
+/// and all; picked from several they are packed into rows up to four cells
+/// wide. What is inside a picked pack is left out: the pack carries it.
+pub fn formation(view: &View, ids: &[ItemId], lead: ItemId, mut grab: (i32, i32)) -> Formation {
+    let mut picked = vec![lead];
+    picked.extend(ids.iter().copied().filter(|id| *id != lead));
+    picked.retain(|id| view.items.get(*id).is_some());
+    let items: Vec<ItemId> = picked
+        .iter()
+        .copied()
+        .filter(|id| {
+            view.items
+                .parent(*id)
+                .is_none_or(|parent| !picked.contains(&parent))
+        })
+        .collect();
+    let anchor = if items.contains(&lead) {
+        lead
+    } else {
+        grab = (0, 0);
+        view.items.parent(lead).unwrap_or(lead)
+    };
+    let (anchor_group, anchor_x, anchor_y) = shown_in(view, anchor);
+    let same = items.iter().all(|id| shown_in(view, *id).0 == anchor_group);
+    let mut parts = Vec::new();
+    let (mut x, mut y, mut height) = (0, 0, 0);
+    let ordered = std::iter::once(anchor).chain(items.iter().copied().filter(|id| *id != anchor));
+    for id in ordered {
+        let (w, h) = view.items.footprint(view.defs, id);
+        let (w, h) = (i32::from(w), i32::from(h));
+        if same {
+            let (_, at_x, at_y) = shown_in(view, id);
+            x = at_x - anchor_x;
+            y = at_y - anchor_y;
+        } else if x != 0 && x + w > 4 {
+            x = 0;
+            y += height;
+            height = 0;
+        }
+        parts.push(Part {
+            id,
+            x: x - grab.0,
+            y: y - grab.1,
+            w,
+            h,
+            turns: view.items.get(id).map_or(0, |item| item.turns),
+        });
+        if !same {
+            x += w;
+            height = height.max(h);
+        }
+    }
+    Formation { parts, turn: 0 }
+}
+
+/// Turns a group a quarter clockwise about the middle of the grabbed cell.
+pub fn rotate(group: &mut Formation) {
+    for part in &mut group.parts {
+        let Part { x, y, w, h, .. } = *part;
+        part.x = 1 - y - h;
+        part.y = x;
+        part.w = h;
+        part.h = w;
+        part.turns = (part.turns + 1) % 4;
+    }
+    group.turn = (group.turn + 1) % 4;
+}
+
+/// What a group is held over.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Target {
+    /// The backpack mount.
+    Worn,
+    /// A Quick Use cell.
+    Quick(u8),
+    /// The pocket row, as it is drawn: four cells with a seam in the
+    /// middle.
+    Pockets,
+    Grid(Grid),
+    /// A slot that takes nothing yet.
+    Reserved,
+    Nothing,
+}
+
+/// What releasing a group would do.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Plan {
+    Moves {
+        moves: Vec<Move>,
+        label: &'static str,
+    },
+    Bind {
+        slot: u8,
+        id: ItemId,
+    },
+}
+
+/// Works out what dropping `group` with its grabbed cell at `(x, y)` of
+/// `target` would do, or why it cannot be done.
+pub fn plan_at(
+    view: &View,
+    group: &Formation,
+    target: Target,
+    x: i32,
+    y: i32,
+) -> Result<Plan, Reject> {
+    let single = match group.parts.as_slice() {
+        [part] => Some(*part),
+        _ => None,
+    };
+    let finish = |moves: Vec<Move>, label| {
+        validate(view, &moves)?;
+        Ok(Plan::Moves { moves, label })
+    };
+    let grid = match target {
+        Target::Worn => {
+            let Some(pack) = single.filter(|part| view.is_pack(part.id)) else {
+                return Err(Reject::BackpackOnly);
+            };
+            if view.worn() == Some(pack.id) {
+                return Err(Reject::AlreadyEquipped);
+            }
+            let mut moves = vec![Move {
+                id: pack.id,
+                to: Dest::Worn,
+                turns: pack.turns,
+            }];
+            let old = view.worn();
+            if let Some(old) = old {
+                moves.push(swap_out(view, old, pack.id)?);
+            }
+            return finish(
+                moves,
+                if old.is_some() {
+                    "Swap backpack"
+                } else {
+                    "Equip"
+                },
+            );
+        }
+        Target::Quick(slot) => {
+            let Some(part) = single.filter(|part| bindable(view, part.id)) else {
+                return Err(Reject::MedicalOnly);
+            };
+            let linked = view.items.quick(view.holder, slot);
+            if linked.is_some_and(|linked| linked != part.id) {
+                return Err(Reject::ShortcutOccupied);
+            }
+            return Ok(Plan::Bind { slot, id: part.id });
+        }
+        Target::Reserved => return Err(Reject::WrongSlot),
+        Target::Nothing => return Err(Reject::OutsideGrid),
+        Target::Pockets => None,
+        Target::Grid(grid) => Some(grid),
+    };
+    let mut moves = Vec::new();
+    for part in &group.parts {
+        let (mut tx, ty) = (x + part.x, y + part.y);
+        let to = match grid {
+            Some(grid) => grid,
+            None => {
+                if (0..2).contains(&tx) && tx + part.w > 2 {
+                    return Err(Reject::PocketDivider);
+                }
+                let pocket = u8::from(tx >= 2);
+                if tx >= 2 {
+                    tx -= 2;
+                }
+                Grid::Pocket(view.holder, pocket)
+            }
+        };
+        moves.push(Move {
+            id: part.id,
+            to: Dest::Cell(to, tx, ty),
+            turns: part.turns,
+        });
+    }
+    finish(moves, "Fits")
+}
+
+/// The move that puts the worn pack where the pack taking its place lies.
+pub(super) fn swap_out(view: &View, old: ItemId, new: ItemId) -> Result<Move, Reject> {
+    let grids: Vec<Grid> = view
+        .place_of(new)
+        .map(|(grid, ..)| grid)
+        .into_iter()
+        .collect();
+    let (grid, x, y) = view
+        .room(old, &grids, Some(new))
+        .ok_or(Reject::NoRoomToSwap)?;
+    Ok(Move {
+        id: old,
+        to: Dest::Cell(grid, i32::from(x), i32::from(y)),
+        turns: view.items.get(old).map_or(0, |item| item.turns),
+    })
+}
+
+/// Whether an instance can be given a Quick Use key: a medical item the
+/// holder carries.
+pub(super) fn bindable(view: &View, id: ItemId) -> bool {
+    view.carried(id)
+        && view
+            .items
+            .get(id)
+            .is_some_and(|item| view.defs.get(item.def).category.medical())
+}
+
+/// Does a plan, checking it again first: the inventory may have changed
+/// since it was made.
+pub fn apply_plan(
+    items: &mut Items,
+    defs: &Definitions,
+    ground: &mut Ground,
+    holder: Holder,
+    plan: &Plan,
+) -> Result<(), Reject> {
+    match plan {
+        Plan::Moves { moves, .. } => apply(items, defs, ground, holder, moves),
+        Plan::Bind { slot, id } => {
+            let view = View {
+                items,
+                defs,
+                ground,
+                holder,
+            };
+            if !bindable(&view, *id) {
+                return Err(Reject::MedicalOnly);
+            }
+            if items
+                .quick(holder, *slot)
+                .is_some_and(|linked| linked != *id)
+            {
+                return Err(Reject::ShortcutOccupied);
+            }
+            items.link(holder, *slot, *id);
+            Ok(())
+        }
+    }
+}

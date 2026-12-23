@@ -10,6 +10,7 @@ mod character;
 mod core;
 mod debug;
 mod input;
+mod inventory;
 mod physics;
 mod player;
 mod render;
