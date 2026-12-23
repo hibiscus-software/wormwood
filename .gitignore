@@ -39,6 +39,11 @@ Thumbs.db
 # Raw Unreal exports land in /assets/source/metahuman/, ignored above.
 /tools/metahuman/local.ron
 
+# The two Gear prototypes' single-file previews (6 and 14 MB, with embedded
+# preview meshes) stay local; their sources and captures are committed.
+/docs/ui/gear/layout/Wormwood_Gear_B.html
+/docs/ui/gear/drag-drop/Wormwood_Gear_Drag_Drop.html
+
 # Python bytecode from the tool scripts.
 __pycache__/
 
