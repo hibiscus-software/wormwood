@@ -198,7 +198,8 @@ impl Items {
         self.iter()
             .filter(|item| self.carried(item.id, holder))
             .map(|item| defs.get(item.def).weight_kg)
-            .sum()
+            // An empty sum of floats is -0.0, which prints with its sign.
+            .fold(0.0, |total, kg| total + kg)
     }
 
     /// The cells an instance takes as it is posed and turned.
