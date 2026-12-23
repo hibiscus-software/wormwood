@@ -14,6 +14,16 @@
 //! list), then the pause list (back to the game).
 
 pub mod dialog;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the screens that use it follow")
+)]
+pub mod layout;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the loading screen that uses it follows")
+)]
+pub mod loader;
 pub mod pause;
 pub mod settings;
 
