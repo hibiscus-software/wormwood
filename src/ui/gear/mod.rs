@@ -12,10 +12,8 @@
 //! each frame on its [`canvas`] from the inventory as it is: this module
 //! keeps no copy of what is where.
 
-// Until the pointer acts on the screen (selection and drag).
-#![allow(dead_code)]
-
 pub mod canvas;
+mod hand;
 pub mod layout;
 pub mod thumbs;
 
@@ -55,6 +53,8 @@ pub struct Gear {
     scroll: Scroll,
     /// Where everything was drawn last.
     geometry: Geometry,
+    /// The pointer's selection and what it holds.
+    hand: hand::Hand,
 }
 
 /// The figures the screen shows that are not the inventory's own: the
@@ -92,8 +92,9 @@ pub struct GearInput {
     pub left_released: bool,
     pub double: bool,
     pub right_pressed: bool,
-    /// Ctrl is held.
+    /// Ctrl or Shift is held.
     pub ctrl: bool,
+    pub shift: bool,
     /// The rotate key was pressed.
     pub rotate: bool,
     /// The wheel, in notches: up is positive.
@@ -150,7 +151,7 @@ impl Plugin for GearPlugin {
                     toggle
                         .in_set(GearSystems::Toggle)
                         .before(crate::ui::menus::handle_escape),
-                    (read_input, wheel)
+                    (read_input, wheel, act)
                         .chain()
                         .in_set(GearSystems::Act)
                         .run_if(is_open),
@@ -215,15 +216,17 @@ fn toggle(
             open = !open;
         }
         if open && keys.just_pressed(KeyCode::Escape) {
-            // Esc closes this screen and goes no further.
+            // Esc goes no further than this screen: it lets go of what
+            // the pointer holds, then of the selection, then closes.
             keys.clear_just_pressed(KeyCode::Escape);
-            open = false;
+            open = gear.hand.escape();
         }
     }
     if open != gear.open {
         gear.open = open;
         if !open {
             canvas.clear();
+            gear.hand.reset();
         }
     }
     if pointer.0 != open {
@@ -277,6 +280,7 @@ fn read_input(
         double,
         right_pressed: mouse.just_pressed(MouseButton::Right),
         ctrl: keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]),
+        shift: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
         rotate: keys.just_pressed(bindings.rotate_item),
         wheel: match scroll.unit {
             MouseScrollUnit::Line => scroll.delta.y,
@@ -304,6 +308,42 @@ fn wheel(input: Res<GearInput>, mut gear: ResMut<Gear>) {
     }
 }
 
+/// The pointer selects and drags.
+fn act(
+    time: Res<Time<Real>>,
+    input: Res<GearInput>,
+    mut gear: ResMut<Gear>,
+    mut items: ResMut<Items>,
+    defs: Res<Definitions>,
+    player: Single<(&Holder, &mut Ground), With<Player>>,
+) {
+    let gear = &mut *gear;
+    let (holder, mut ground) = player.into_inner();
+    // Nothing is marked changed unless the hand changes it.
+    let mut reach = hand::Reach {
+        items: items.bypass_change_detection(),
+        defs: &defs,
+        ground: ground.bypass_change_detection(),
+        holder: *holder,
+        changed: false,
+    };
+    let outcome = hand::act(
+        &mut gear.hand,
+        &input,
+        &gear.geometry,
+        &mut gear.scroll,
+        &mut reach,
+        time.elapsed_secs(),
+    );
+    if reach.changed {
+        items.set_changed();
+        ground.set_changed();
+    }
+    if outcome == hand::Outcome::Close {
+        gear.open = false;
+    }
+}
+
 /// Paints the screen.
 #[allow(clippy::too_many_arguments)]
 fn paint(
@@ -315,6 +355,7 @@ fn paint(
     player: Single<(&Holder, &Ground), With<Player>>,
 ) {
     if !gear.open {
+        canvas.clear();
         return;
     }
     let gear = &mut *gear;
@@ -338,7 +379,25 @@ fn paint(
     let mut panel = canvas.paint(Layer::Panel);
     gear.geometry = layout::draw(&mut panel, &scene, &mut gear.scroll);
     let mut painter = canvas.paint(Layer::Items);
+    let hand = &gear.hand;
+    let under = (!hand.dragging())
+        .then(|| input.pointer)
+        .flatten()
+        .and_then(|pointer| hand::tile_at(&gear.geometry, pointer))
+        .map(|tile| tile.id);
     for tile in &gear.geometry.tiles {
-        layout::tile(&mut painter, &view, &thumbs, tile, TileLook::Plain);
+        let quick = matches!(tile.kind, layout::TileKind::Quick(_));
+        let look = if hand.lifted(tile.id) && !quick {
+            TileLook::Lifted
+        } else if hand.selected.contains(&tile.id) && !quick {
+            TileLook::Chosen
+        } else if under == Some(tile.id) {
+            TileLook::Lit
+        } else {
+            TileLook::Plain
+        };
+        layout::tile(&mut painter, &view, &thumbs, tile, look);
     }
+    let mut float = canvas.paint(Layer::Float);
+    hand::paint(&mut float, hand, &view, &gear.geometry, &thumbs);
 }

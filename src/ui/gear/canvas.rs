@@ -431,7 +431,8 @@ fn spawn_mark(commands: &mut Commands, parent: Entity, ui: &UiAssets, mark: &Mar
                         image_mode: NodeImageMode::Stretch,
                         ..default()
                     },
-                    UiTransform::from_rotation(Rot2::degrees(-90.0 * f32::from(*turns))),
+                    // Clockwise, as the item is turned.
+                    UiTransform::from_rotation(Rot2::degrees(90.0 * f32::from(*turns))),
                 ))
                 .id()
         }
