@@ -21,7 +21,7 @@ use crate::ui::theme::color;
 /// The kind of control, which sets how its states are drawn.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
-    /// A line of the pause list: an amber stroke and a tint when current.
+    /// A line of the pause list: a stroke and a fade when current.
     PauseRow,
     /// A row of a settings page.
     OptionRow,
@@ -98,11 +98,7 @@ pub(super) fn style(focus: Res<MenuFocus>, mut controls: Query<Styled>, mut part
             Look::PauseRow => (
                 Color::NONE,
                 Color::NONE,
-                if hot {
-                    warn
-                } else {
-                    color::BONE.with_alpha(0.86)
-                },
+                if hot { color::HOT } else { color::BONE },
             ),
             Look::OptionRow => {
                 if disabled {

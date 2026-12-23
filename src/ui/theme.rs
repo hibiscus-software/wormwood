@@ -30,7 +30,7 @@ pub mod color {
     pub const GOLD: Color = Color::srgb_u8(0xFB, 0xCA, 0x41);
     /// The loading bar's empty track.
     pub const TRACK: Color = Color::srgb_u8(0x58, 0x5C, 0x54);
-    #[expect(dead_code, reason = "of the palette; nothing is critical yet")]
+    /// The stroke of an exit that has the focus.
     pub const RED: Color = Color::srgb_u8(0xB5, 0x52, 0x3C);
     /// Warning tints that hold up over dark ground: a low count, and an
     /// empty one or something about to be destroyed.
@@ -41,7 +41,6 @@ pub mod color {
 pub mod metric {
     pub const HAIRLINE: f32 = 1.0;
     /// Menu type sizes, logical pixels on the 1080-line canvas.
-    pub const TEXT_WORDMARK: f32 = 48.0;
     pub const TEXT_HEADING: f32 = 19.0;
     pub const TEXT_ACTION: f32 = 16.0;
     pub const TEXT_OPTION: f32 = 15.0;

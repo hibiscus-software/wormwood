@@ -14,10 +14,6 @@
 //! list), then the pause list (back to the game).
 
 pub mod dialog;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the pause list that uses the rest follows")
-)]
 pub mod layout;
 pub mod loader;
 pub mod loading;
