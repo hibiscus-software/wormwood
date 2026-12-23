@@ -25,8 +25,9 @@ pub const FREE_FLY_WITH: [KeyCode; 2] = [KeyCode::ShiftLeft, KeyCode::ShiftRight
 const SCROLL_PIXELS_PER_NOTCH: f32 = 100.0;
 
 /// Which physical keys drive which actions. Movement, sprint, jump, crouch,
-/// prone, walk and the HUD check come from the settings (rebindable in the menu); the rest
-/// are fixed.
+/// prone, walk, the HUD check, interact, the inventory and its rotate key
+/// come from the settings (rebindable in the menu), the Quick Use keys from
+/// the settings file; the rest are fixed.
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct KeyBindings {
     pub forward: KeyCode,
@@ -44,6 +45,15 @@ pub struct KeyBindings {
     /// Shows the HUD's contextual parts while held (or for a moment after
     /// a tap).
     pub check_hud: KeyCode,
+    /// The key for most things, starting with picking items up.
+    pub interact: KeyCode,
+    /// Opens and closes the Gear screen.
+    pub inventory: KeyCode,
+    /// Turns a dragged item a quarter.
+    pub rotate_item: KeyCode,
+    /// Quick Use: uses the linked item in play, inspects it in the Gear
+    /// screen.
+    pub quick_use: [KeyCode; 10],
     pub descend: KeyCode,
     /// The free-fly camera, pressed with Shift ([`FREE_FLY_WITH`]): on
     /// its own the key is the HUD check's.
@@ -52,6 +62,8 @@ pub struct KeyBindings {
     pub toggle_overlay: KeyCode,
     pub toggle_weather_panel: KeyCode,
     pub toggle_character_panel: KeyCode,
+    pub toggle_spawn_panel: KeyCode,
+    pub toggle_vitals_panel: KeyCode,
     /// The map key. Held, the scroll wheel zooms the minimap; on its own
     /// it will open the full map once there is one.
     pub map: KeyCode,
@@ -64,13 +76,14 @@ pub struct KeyBindings {
     /// Strikes lightning in front of the camera.
     pub strike_lightning: KeyCode,
     /// The open debug panel: select a row, change it, clear its override,
-    /// clear every override.
+    /// clear every override, do what the row does.
     pub panel_up: KeyCode,
     pub panel_down: KeyCode,
     pub panel_left: KeyCode,
     pub panel_right: KeyCode,
     pub panel_clear: KeyCode,
     pub panel_clear_all: KeyCode,
+    pub panel_accept: KeyCode,
     pub time_back: KeyCode,
     pub time_forward: KeyCode,
     pub time_pause: KeyCode,
@@ -79,8 +92,10 @@ pub struct KeyBindings {
     pub day_back: KeyCode,
     pub day_forward: KeyCode,
     /// Weather presets: clear, scattered, broken, overcast, low overcast.
+    /// Only while the weather panel is open: in play the number keys are
+    /// Quick Use.
     pub weather_presets: [KeyCode; 5],
-    /// Hands the weather back to the simulation.
+    /// Hands the weather back to the simulation. Also only with the panel.
     pub weather_release: KeyCode,
 }
 
@@ -97,12 +112,18 @@ impl Default for KeyBindings {
             prone: KeyCode::KeyX,
             walk: KeyCode::CapsLock,
             check_hud: KeyCode::F1,
+            interact: KeyCode::KeyF,
+            inventory: KeyCode::Tab,
+            rotate_item: KeyCode::KeyR,
+            quick_use: KeySettings::default().quick_use,
             descend: KeyCode::ControlLeft,
             toggle_free_fly: KeyCode::F1,
             toggle_physics_debug: KeyCode::F2,
             toggle_overlay: KeyCode::F3,
             toggle_weather_panel: KeyCode::F4,
             toggle_character_panel: KeyCode::F5,
+            toggle_spawn_panel: KeyCode::F8,
+            toggle_vitals_panel: KeyCode::F9,
             map: KeyCode::KeyM,
             screenshot: KeyCode::F12,
             summon_storm: KeyCode::F6,
@@ -113,6 +134,7 @@ impl Default for KeyBindings {
             panel_right: KeyCode::ArrowRight,
             panel_clear: KeyCode::Delete,
             panel_clear_all: KeyCode::Backspace,
+            panel_accept: KeyCode::Enter,
             time_back: KeyCode::BracketLeft,
             time_forward: KeyCode::BracketRight,
             time_pause: KeyCode::KeyP,
@@ -133,7 +155,7 @@ impl Default for KeyBindings {
 }
 
 /// The debug panel that is open. The panels share the arrow keys, so
-/// opening one closes the other.
+/// opening one closes the others.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OpenPanel {
     #[default]
@@ -142,7 +164,19 @@ pub enum OpenPanel {
     Weather,
     /// `character::debug` (F5).
     Character,
+    /// `inventory::debug` (F8).
+    Spawn,
+    /// `player::vitals::debug` (F9).
+    #[expect(dead_code, reason = "the vitals panel comes with the vitals")]
+    Vitals,
 }
+
+/// Set while a screen that is not the pause menu needs the pointer (the
+/// Gear screen): the cursor is free, the view does not turn and the
+/// interact key does nothing, while the movement keys still move the
+/// player.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PointerFree(pub bool);
 
 /// Action state for the current frame. Updated in `PreUpdate`.
 #[derive(Resource, Default, Debug)]
@@ -169,6 +203,14 @@ pub struct Actions {
     pub toggle_walk: bool,
     /// The HUD check key is down (and is not part of the free-fly chord).
     pub check_hud: bool,
+    /// The interact key was pressed this frame.
+    pub interact: bool,
+    /// The inventory key was pressed this frame.
+    pub toggle_inventory: bool,
+    /// The rotate key was pressed this frame.
+    pub rotate_item: bool,
+    /// The Quick Use key pressed this frame: slot 0 for `1` to 9 for `0`.
+    pub quick_use: Option<u8>,
     /// The map key is down: the player is finding their way.
     pub map_held: bool,
     /// Free-fly down is held.
@@ -178,6 +220,8 @@ pub struct Actions {
     pub toggle_overlay: bool,
     pub toggle_weather_panel: bool,
     pub toggle_character_panel: bool,
+    pub toggle_spawn_panel: bool,
+    pub toggle_vitals_panel: bool,
     /// Scroll wheel notches turned while the map key is held: up is
     /// positive. Zero while the key is up.
     pub map_zoom: f32,
@@ -188,6 +232,7 @@ pub struct Actions {
     pub panel_axis: IVec2,
     pub panel_clear: bool,
     pub panel_clear_all: bool,
+    pub panel_accept: bool,
     /// -1, 0 or 1 while `[` or `]` is held.
     pub time_scrub: f32,
     pub toggle_time_pause: bool,
@@ -203,9 +248,9 @@ pub struct Actions {
 
 impl KeyBindings {
     /// True if `key` drives one of the fixed actions (free-fly descend,
-    /// debug and time keys), so it cannot be rebound to another. The
-    /// weather panel's keys are left out: they act only while the panel is
-    /// open, and movement may well be bound to the arrows.
+    /// debug and time keys, Quick Use), so it cannot be rebound to
+    /// another. The debug panels' keys are left out: they act only while
+    /// a panel is open, and movement may well be bound to the arrows.
     pub fn is_fixed(&self, key: KeyCode) -> bool {
         [
             self.descend,
@@ -214,6 +259,8 @@ impl KeyBindings {
             self.toggle_overlay,
             self.toggle_weather_panel,
             self.toggle_character_panel,
+            self.toggle_spawn_panel,
+            self.toggle_vitals_panel,
             self.map,
             self.screenshot,
             self.summon_storm,
@@ -225,10 +272,9 @@ impl KeyBindings {
             self.time_faster,
             self.day_back,
             self.day_forward,
-            self.weather_release,
         ]
         .contains(&key)
-            || self.weather_presets.contains(&key)
+            || self.quick_use.contains(&key)
     }
 }
 
@@ -245,6 +291,10 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
         prone,
         walk,
         check_hud,
+        interact,
+        inventory,
+        rotate_item,
+        quick_use,
     } = settings.controls.keys;
     let next = KeyBindings {
         forward,
@@ -257,6 +307,10 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
         prone,
         walk,
         check_hud,
+        interact,
+        inventory,
+        rotate_item,
+        quick_use,
         ..bindings.clone()
     };
     bindings.set_if_neq(next);
@@ -265,7 +319,12 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
 pub(super) fn collect_actions(
     keys: Res<ButtonInput<KeyCode>>,
     (mouse_motion, mouse_scroll): (Res<AccumulatedMouseMotion>, Res<AccumulatedMouseScroll>),
-    (bindings, grab): (Res<KeyBindings>, Res<CursorGrab>),
+    (bindings, grab, panel, pointer): (
+        Res<KeyBindings>,
+        Res<CursorGrab>,
+        Res<OpenPanel>,
+        Res<PointerFree>,
+    ),
     time: Res<Time>,
     pause: Option<Res<State<PauseState>>>,
     mut actions: ResMut<Actions>,
@@ -330,10 +389,20 @@ pub(super) fn collect_actions(
     }
     actions.check_hud = keys.pressed(bindings.check_hud)
         && !(*chord && bindings.check_hud == bindings.toggle_free_fly);
+    actions.interact = keys.just_pressed(bindings.interact) && !pointer.0;
+    actions.toggle_inventory = keys.just_pressed(bindings.inventory);
+    actions.rotate_item = keys.just_pressed(bindings.rotate_item);
+    actions.quick_use = bindings
+        .quick_use
+        .iter()
+        .position(|&key| keys.just_pressed(key))
+        .map(|slot| slot as u8);
     actions.toggle_physics_debug = keys.just_pressed(bindings.toggle_physics_debug);
     actions.toggle_overlay = keys.just_pressed(bindings.toggle_overlay);
     actions.toggle_weather_panel = keys.just_pressed(bindings.toggle_weather_panel);
     actions.toggle_character_panel = keys.just_pressed(bindings.toggle_character_panel);
+    actions.toggle_spawn_panel = keys.just_pressed(bindings.toggle_spawn_panel);
+    actions.toggle_vitals_panel = keys.just_pressed(bindings.toggle_vitals_panel);
     actions.map_held = keys.pressed(bindings.map);
     actions.map_zoom = if keys.pressed(bindings.map) {
         notches
@@ -348,15 +417,23 @@ pub(super) fn collect_actions(
     );
     actions.panel_clear = keys.just_pressed(bindings.panel_clear);
     actions.panel_clear_all = keys.just_pressed(bindings.panel_clear_all);
+    actions.panel_accept = keys.just_pressed(bindings.panel_accept);
     actions.time_scrub = axis(bindings.time_forward, bindings.time_back);
     actions.toggle_time_pause = keys.just_pressed(bindings.time_pause);
     actions.time_slower = keys.just_pressed(bindings.time_slower);
     actions.time_faster = keys.just_pressed(bindings.time_faster);
     actions.day_step = keys.just_pressed(bindings.day_forward) as i32
         - keys.just_pressed(bindings.day_back) as i32;
+    // The number keys are the weather's only while its panel is open, and
+    // then they are not Quick Use.
+    let weather = *panel == OpenPanel::Weather;
     actions.weather_preset = bindings
         .weather_presets
         .iter()
-        .position(|&key| keys.just_pressed(key));
-    actions.weather_release = keys.just_pressed(bindings.weather_release);
+        .position(|&key| keys.just_pressed(key))
+        .filter(|_| weather);
+    actions.weather_release = weather && keys.just_pressed(bindings.weather_release);
+    if weather {
+        actions.quick_use = None;
+    }
 }

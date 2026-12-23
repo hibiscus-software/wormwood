@@ -11,6 +11,7 @@ mod capture;
 mod character;
 mod film;
 mod hud;
+mod items;
 mod keys;
 mod overlay;
 mod profile;
@@ -48,6 +49,7 @@ impl Plugin for DebugToolsPlugin {
         shelter::build(app);
         character::build(app);
         hud::build(app);
+        items::build(app);
         keys::build(app);
     }
 }

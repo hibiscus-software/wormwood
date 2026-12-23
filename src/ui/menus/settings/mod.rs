@@ -175,8 +175,14 @@ impl SettingsTab {
                 ("", Vec::new()),
             ],
             Self::Controls => {
-                let mut right: Vec<Row> =
-                    keys(&[BindAction::Crouch, BindAction::Prone, BindAction::CheckHud]);
+                let mut right: Vec<Row> = keys(&[
+                    BindAction::Crouch,
+                    BindAction::Prone,
+                    BindAction::CheckHud,
+                    BindAction::Interact,
+                    BindAction::Inventory,
+                    BindAction::RotateItem,
+                ]);
                 right.extend([Row::Option(C::Sensitivity), Row::Option(C::InvertY)]);
                 [
                     (

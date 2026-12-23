@@ -1,0 +1,221 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The spawn panel (F8): a list of every definition and finish. Up and
+//! down choose, Enter puts one on the ground in front of the first holder.
+//! It shares the arrow keys with the other debug panels, so only one is
+//! open at a time.
+
+use std::fmt::Write;
+
+use bevy::prelude::*;
+
+use crate::input::{Actions, OpenPanel};
+
+use super::{
+    defs::{DefId, Definitions},
+    instance::Items,
+    world::{HolderPose, Rules, WorldItemSystems, WorldItems, spawn_in_world},
+};
+
+/// Held arrows repeat after this delay, at this interval (seconds).
+const REPEAT_DELAY: f32 = 0.35;
+const REPEAT_INTERVAL: f32 = 0.05;
+
+#[derive(Component)]
+struct SpawnPanel;
+
+/// What can be spawned: a definition and one of its finishes.
+#[derive(Resource, Default)]
+struct SpawnList(Vec<(DefId, u8)>);
+
+#[derive(Resource, Default)]
+struct PanelCursor {
+    row: usize,
+    held: i32,
+    held_for: f32,
+    repeat: f32,
+    /// How many have been spawned, to tell the panel there was one.
+    spawned: u32,
+}
+
+pub(super) fn build(app: &mut App) {
+    app.init_resource::<PanelCursor>()
+        .init_resource::<SpawnList>()
+        .add_systems(Startup, (spawn_panel, list))
+        .add_systems(
+            Update,
+            (toggle_panel, steer, show_panel)
+                .chain()
+                .before(WorldItemSystems),
+        );
+}
+
+/// Every definition, once for each finish whose files are there.
+fn list(defs: Res<Definitions>, mut rows: ResMut<SpawnList>) {
+    for (id, def) in defs.iter() {
+        if def.finishes.is_empty() {
+            rows.0.push((id, 0));
+        }
+        for (finish, _) in def
+            .finishes
+            .iter()
+            .enumerate()
+            .filter(|(_, finish)| finish.present)
+        {
+            rows.0.push((id, finish as u8));
+        }
+    }
+}
+
+fn spawn_panel(mut commands: Commands) {
+    commands
+        .spawn((
+            Name::new("Spawn panel"),
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(80.0),
+                right: px(8.0),
+                padding: px(6.0).all(),
+                border_radius: BorderRadius::all(px(4.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+            Visibility::Hidden,
+            GlobalZIndex(200),
+            SpawnPanel,
+        ))
+        .with_child((
+            Text::default(),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+            TextColor(Color::WHITE),
+        ));
+}
+
+/// The panels share the arrow keys, so only one is open at a time.
+fn toggle_panel(
+    actions: Res<Actions>,
+    mut open: ResMut<OpenPanel>,
+    mut panel: Single<&mut Visibility, With<SpawnPanel>>,
+) {
+    if actions.toggle_spawn_panel {
+        *open = match *open {
+            OpenPanel::Spawn => OpenPanel::None,
+            _ => OpenPanel::Spawn,
+        };
+    }
+    let wanted = match *open {
+        OpenPanel::Spawn => Visibility::Visible,
+        _ => Visibility::Hidden,
+    };
+    if **panel != wanted {
+        **panel = wanted;
+    }
+}
+
+/// Up or down presses this frame, with a held key repeating.
+fn presses(cursor: &mut PanelCursor, axis: i32, dt: f32) -> i32 {
+    if axis != cursor.held {
+        cursor.held = axis;
+        cursor.held_for = 0.0;
+        cursor.repeat = 0.0;
+        return axis;
+    }
+    if axis == 0 {
+        return 0;
+    }
+    cursor.held_for += dt;
+    if cursor.held_for < REPEAT_DELAY {
+        return 0;
+    }
+    cursor.repeat += dt;
+    if cursor.repeat >= REPEAT_INTERVAL {
+        cursor.repeat = 0.0;
+        return axis;
+    }
+    0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn steer(
+    time: Res<Time<Real>>,
+    actions: Res<Actions>,
+    open: Res<OpenPanel>,
+    rows: Res<SpawnList>,
+    defs: Res<Definitions>,
+    rules: Res<Rules>,
+    mut cursor: ResMut<PanelCursor>,
+    mut items: ResMut<Items>,
+    mut world: ResMut<WorldItems>,
+    holders: Query<&HolderPose>,
+) {
+    if *open != OpenPanel::Spawn || rows.0.is_empty() {
+        return;
+    }
+    let press = presses(&mut cursor, actions.panel_axis.y, time.delta_secs());
+    if press != 0 {
+        cursor.row = (cursor.row as i32 - press).rem_euclid(rows.0.len() as i32) as usize;
+    }
+    if !actions.panel_accept {
+        return;
+    }
+    let Some(pose) = holders.iter().next() else {
+        return;
+    };
+    let (def, finish) = rows.0[cursor.row];
+    let facing = Quat::from_rotation_y(pose.yaw);
+    let at = pose.chest + facing * Vec3::NEG_Z * rules.drop_ahead;
+    spawn_in_world(
+        &mut items,
+        &mut world,
+        &defs,
+        def,
+        finish,
+        Transform::from_translation(at).with_rotation(facing),
+    );
+    cursor.spawned += 1;
+    info!("inventory: spawned {}", defs.get(def).id);
+}
+
+fn show_panel(
+    open: Res<OpenPanel>,
+    rows: Res<SpawnList>,
+    defs: Res<Definitions>,
+    cursor: Res<PanelCursor>,
+    items: Res<Items>,
+    panel: Single<&Children, With<SpawnPanel>>,
+    mut texts: Query<&mut Text>,
+) {
+    if *open != OpenPanel::Spawn || !(cursor.is_changed() || open.is_changed()) {
+        return;
+    }
+    let Some(mut text) = panel.first().and_then(|child| texts.get_mut(*child).ok()) else {
+        return;
+    };
+    let mut out = String::from("Spawn item (F8)   Up/Down choose   Enter spawn\n");
+    for (at, (def, finish)) in rows.0.iter().enumerate() {
+        let def = defs.get(*def);
+        let mark = if at == cursor.row { '>' } else { ' ' };
+        let _ = write!(out, "{mark} {:<20} {}", def.id, def.name);
+        if let Some(finish) = def.finish_name(*finish) {
+            let _ = write!(out, " / {finish}");
+        }
+        out.push('\n');
+    }
+    if rows.0.is_empty() {
+        out.push_str("  no item definitions\n");
+    }
+    let _ = write!(
+        out,
+        "{} spawned, {} items in the game",
+        cursor.spawned,
+        items.len()
+    );
+    text.0 = out;
+}

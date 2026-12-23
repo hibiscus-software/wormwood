@@ -175,6 +175,14 @@ pub struct KeySettings {
     /// Held or tapped, shows the parts of the HUD that are not always
     /// there, and the exact bearing.
     pub check_hud: KeyCode,
+    /// Picks up what is under the crosshair; the key for most things.
+    pub interact: KeyCode,
+    /// Opens and closes the inventory.
+    pub inventory: KeyCode,
+    /// Turns what is being dragged in the inventory.
+    pub rotate_item: KeyCode,
+    /// The ten Quick Use keys, `1` to `0`.
+    pub quick_use: [KeyCode; 10],
 }
 
 impl Default for KeySettings {
@@ -190,6 +198,21 @@ impl Default for KeySettings {
             prone: KeyCode::KeyX,
             walk: KeyCode::CapsLock,
             check_hud: KeyCode::F1,
+            interact: KeyCode::KeyF,
+            inventory: KeyCode::Tab,
+            rotate_item: KeyCode::KeyR,
+            quick_use: [
+                KeyCode::Digit1,
+                KeyCode::Digit2,
+                KeyCode::Digit3,
+                KeyCode::Digit4,
+                KeyCode::Digit5,
+                KeyCode::Digit6,
+                KeyCode::Digit7,
+                KeyCode::Digit8,
+                KeyCode::Digit9,
+                KeyCode::Digit0,
+            ],
         }
     }
 }

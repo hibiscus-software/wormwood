@@ -12,6 +12,7 @@
 #![allow(dead_code)]
 
 pub mod actions;
+mod debug;
 pub mod defs;
 pub mod instance;
 pub mod placement;
@@ -35,5 +36,6 @@ impl Plugin for InventoryPlugin {
             .init_resource::<Items>();
         scene::build(app);
         world::build(app);
+        debug::build(app);
     }
 }

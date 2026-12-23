@@ -28,10 +28,13 @@ pub enum BindAction {
     Prone,
     Walk,
     CheckHud,
+    Interact,
+    Inventory,
+    RotateItem,
 }
 
 impl BindAction {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
         Self::Forward,
         Self::Back,
         Self::Left,
@@ -42,6 +45,9 @@ impl BindAction {
         Self::Prone,
         Self::Walk,
         Self::CheckHud,
+        Self::Interact,
+        Self::Inventory,
+        Self::RotateItem,
     ];
 
     pub fn label(self) -> &'static str {
@@ -56,6 +62,9 @@ impl BindAction {
             Self::Prone => "Prone",
             Self::Walk => "Walk",
             Self::CheckHud => "Check HUD",
+            Self::Interact => "Interact",
+            Self::Inventory => "Inventory",
+            Self::RotateItem => "Rotate item",
         }
     }
 
@@ -67,6 +76,9 @@ impl BindAction {
             Self::Walk => "Switches the slow walk on and off.",
             Self::Sprint => "Hold to sprint. Forward only, and it stands you up.",
             Self::CheckHud => "Hold or tap to show the hidden parts of the HUD and the bearing.",
+            Self::Interact => "Picks up what is under the crosshair.",
+            Self::Inventory => "Opens and closes the inventory.",
+            Self::RotateItem => "Turns what you are dragging in the inventory.",
             _ => "Choose, then press the new key. Esc cancels.",
         }
     }
@@ -83,6 +95,9 @@ impl BindAction {
             Self::Prone => keys.prone,
             Self::Walk => keys.walk,
             Self::CheckHud => keys.check_hud,
+            Self::Interact => keys.interact,
+            Self::Inventory => keys.inventory,
+            Self::RotateItem => keys.rotate_item,
         }
     }
 
@@ -98,6 +113,9 @@ impl BindAction {
             Self::Prone => &mut keys.prone,
             Self::Walk => &mut keys.walk,
             Self::CheckHud => &mut keys.check_hud,
+            Self::Interact => &mut keys.interact,
+            Self::Inventory => &mut keys.inventory,
+            Self::RotateItem => &mut keys.rotate_item,
         }
     }
 }

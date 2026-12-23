@@ -176,12 +176,14 @@ stage and take precedence over any tool default.
 
 - Function keys in use: F1 check HUD (a game key, rebindable; Shift+F1 is
   the free-fly camera), F2 physics debug, F3 overlay, F4 weather panel, F5
-  character panel, F6 summon a storm cell, F7 strike lightning, F12
-  screenshot. The next free one is F8.
+  character panel, F6 summon a storm cell, F7 strike lightning, F8 item
+  spawn panel, F12 screenshot. The next free one is F9.
 - A new debug view takes the next free key, is bound in
   `src/input/actions.rs` and is recorded here and in `README.md`.
-- The debug panels (F4, F5) share the arrow keys, Delete and Backspace;
-  only one is open at a time (`input::OpenPanel`).
+- The debug panels (F4, F5, F8) share the arrow keys, Delete, Backspace
+  and Enter; only one is open at a time (`input::OpenPanel`).
+- The number keys are Quick Use in play. They are the weather presets
+  only while the F4 panel is open.
 - The bare scroll wheel is reserved for the stage 13 orbit camera.
 
 ## Engineering

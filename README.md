@@ -44,9 +44,9 @@ without them, using procedural stand-ins).
 
 | Input             | Action                                                   |
 | ----------------- | -------------------------------------------------------- |
-| 1 2 3 4 5         | Force clear, scattered, broken, overcast, low overcast   |
-| 0                 | Hand the weather back to the simulation                  |
 | F4                | Toggle the weather panel                                 |
+| 1 2 3 4 5         | Panel open: force clear, scattered, broken, overcast, low overcast |
+| 0                 | Panel open: hand the weather back to the simulation      |
 | Up / Down         | Panel: pick a row                                        |
 | Left / Right      | Panel: change the row (hold to repeat)                   |
 | Delete            | Panel: hand the row back to the simulation               |
@@ -60,6 +60,14 @@ showers and thunderstorm. The rows below force single values: rain is
 gustiness, cloud, fog, temperature, humidity, ground wetness and storm
 energy. A forced value is marked with `*`. A regime blends in over about
 20 seconds.
+
+### Items (temporary debug controls)
+
+| Input             | Action                                                   |
+| ----------------- | -------------------------------------------------------- |
+| F8                | Toggle the item spawn panel                              |
+| Up / Down         | Panel: pick an item and finish                           |
+| Enter             | Panel: put one on the ground in front of you             |
 
 ### Character (temporary debug controls)
 
