@@ -573,10 +573,14 @@
             // What all four drums hold at full pedal, in g, and the front
             // axle's share of it. The handbrake is a drum on the transfer
             // case's rear output: it holds the rear axle, and the front
-            // one too when that is engaged.
+            // one too when that is engaged. What it holds is a torque at
+            // that output shaft, N m, times the final drive at the crown
+            // wheel: 900 N m is 4,840 N m there, which holds 2,450 kg on
+            // 30 degrees through the rear tyres (4,750 N m) where they
+            // grip that much (handoff V5).
             peak_g: 0.8,
             front_bias: 0.8,
-            handbrake_g: 0.5,
+            handbrake_nm: 900.0,
         ),
         aero: (
             // Tuned so that fourth tops out at 100 to 105 km/h on 55 kW

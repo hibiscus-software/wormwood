@@ -25,6 +25,7 @@ use super::{
 };
 use crate::physics::{FIXED_HZ, GRAVITY, GameLayer};
 use crate::vehicle::debug::checks;
+use crate::world::terrain::{Surface, SurfaceTag};
 
 /// The UAZ-469's definition, loaded once for the tests that only read
 /// it.
@@ -167,6 +168,12 @@ impl Sim {
     /// jeep, facing -Z, points downhill. It is set `height` metres above
     /// the slab, square to it.
     fn new(slope: f32, height: f32) -> Self {
+        Self::placed(slope, height, 0.0, None)
+    }
+
+    /// The same, turned `yaw` degrees to the left on the slab (0 points
+    /// downhill), on ground of `surface` (tarmac if none).
+    fn placed(slope: f32, height: f32, yaw: f32, surface: Option<Surface>) -> Self {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -188,28 +195,33 @@ impl Sim {
         checks::build(&mut app);
         let tilt = Quat::from_rotation_x(slope.to_radians());
         // The slab's top face passes through the origin.
-        app.world_mut().spawn((
-            RigidBody::Static,
-            Collider::cuboid(60.0, 1.0, 60.0),
-            GameLayer::terrain(),
-            Transform::from_translation(tilt * Vec3::NEG_Y * 0.5).with_rotation(tilt),
-        ));
+        let slab = app
+            .world_mut()
+            .spawn((
+                RigidBody::Static,
+                Collider::cuboid(60.0, 1.0, 60.0),
+                GameLayer::terrain(),
+                Transform::from_translation(tilt * Vec3::NEG_Y * 0.5).with_rotation(tilt),
+            ))
+            .id();
+        if let Some(surface) = surface {
+            app.world_mut().entity_mut(slab).insert(SurfaceTag(surface));
+        }
         let defs = app.world().resource::<Definitions>();
         let def = defs.find("uaz469").unwrap();
-        let at = Transform::from_translation(tilt * Vec3::Y * height).with_rotation(tilt);
+        let turned = Quat::from_rotation_y(yaw.to_radians());
+        let at = Transform::from_translation(tilt * Vec3::Y * height).with_rotation(tilt * turned);
         let bundle = vehicle(defs, def, 0, at);
-        let jeep = app.world_mut().spawn(bundle).id();
+        // A vehicle on a slope is put there parked.
+        let parked = dynamics::VehicleControls {
+            handbrake: slope != 0.0,
+            ..default()
+        };
+        let jeep = app.world_mut().spawn((bundle, parked)).id();
         app.finish();
         app.cleanup();
         // The first update only initialises time.
         app.update();
-        // A vehicle on a slope is put there parked.
-        if slope != 0.0 {
-            app.world_mut()
-                .get_mut::<dynamics::VehicleControls>(jeep)
-                .unwrap()
-                .handbrake = true;
-        }
         Self { app, jeep }
     }
 
@@ -332,6 +344,32 @@ fn rests_and_sleeps_on_the_flat() {
         (load - 1650.0 * GRAVITY).abs() < 200.0,
         "the wheels carry {load} N"
     );
+}
+
+/// Put on 10 degrees of dry grass with the handbrake on, it stays where it
+/// was put (handoff V5: the scripted jeep slid 9 m down the meadow): nose
+/// down, across either way, nose up and askew. The furthest any of them
+/// moves is 0.05 m. (`debug::place` sets it square to the ground with the
+/// handbrake on from its first step, as here.)
+#[test]
+fn stays_where_it_is_put_on_grass() {
+    for yaw in [0.0, 90.0, 180.0, 270.0, 45.0] {
+        let mut sim = Sim::placed(10.0, 0.0, yaw, Some(Surface::Grass));
+        let from = sim.at().translation;
+        let mut fastest = 0.0f32;
+        for _ in 0..(20.0 * FIXED_HZ) as usize {
+            sim.app.update();
+            fastest = fastest.max(sim.speed());
+        }
+        let moved = sim.at().translation.distance(from);
+        println!(
+            "grass, 10 degrees, yaw {yaw}: moved {moved:.3} m, fastest {fastest:.3} m/s, asleep {}",
+            sim.asleep()
+        );
+        let controls = sim.app.world().get::<dynamics::VehicleControls>(sim.jeep);
+        assert!(controls.unwrap().handbrake, "the handbrake came off");
+        assert!(moved < 0.05, "yaw {yaw}: it moved {moved} m");
+    }
 }
 
 /// A shove wakes it; a wreck is static and stays put.

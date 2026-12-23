@@ -121,9 +121,11 @@ fn add_body(
                 TransformInterpolation,
             ));
             if let Some(chassis) = &def.chassis {
+                // The controls may have come with the vehicle: one that is
+                // spawned parked has its handbrake on from the first step.
+                body.insert_if_new(VehicleControls::default());
                 body.insert((
                     RunningGear::new(def),
-                    VehicleControls::default(),
                     Drivetrain::new(chassis, def.wheels.nodes.len()),
                     EngineState::default(),
                     EngineSupplies::default(),

@@ -27,8 +27,6 @@ mod supplies;
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-use crate::physics::GRAVITY;
-
 use self::{
     engine::Firing,
     helper::{Helper, Seen},
@@ -36,7 +34,7 @@ use self::{
 };
 use super::{
     VehicleControls,
-    definition::{VehicleDef, chassis::Chassis, powertrain::Gear},
+    definition::{chassis::Chassis, powertrain::Gear},
 };
 
 pub use supplies::{EngineState, EngineSupplies};
@@ -254,7 +252,6 @@ impl Drivetrain {
     pub fn prepare(
         &mut self,
         vehicle: Entity,
-        def: &VehicleDef,
         chassis: &Chassis,
         controls: &VehicleControls,
         supplies: &EngineSupplies,
@@ -379,13 +376,12 @@ impl Drivetrain {
         }
         self.lifted = lifted;
 
-        let weight = def.mass_kg * GRAVITY;
         let (front, rear) = (&chassis.axles[0], &chassis.axles[1]);
         let line = Line {
             ratio: self.ratio(chassis, self.gear),
             clutch: train.clutch.capacity * self.clutch,
             brake: if controls.handbrake {
-                chassis.brakes.handbrake_g * weight * def.wheels.radius
+                chassis.brakes.handbrake_nm * transfer.final_drive
             } else {
                 0.0
             },

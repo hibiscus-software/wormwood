@@ -71,9 +71,6 @@ const SINK_TIME: f32 = 0.15;
 /// corrects in a step.
 const HOLD_SPEED: f32 = 0.6;
 const HOLD_DRIFT: f32 = 0.15;
-/// A wheel carries no more than this many times its resting load as far
-/// as the hold is concerned.
-const HOLD_LOAD: f32 = 1.5;
 /// An engine that turns keeps its body awake. Its shake is not modelled,
 /// so a force too small to matter (newtons) says so to the physics.
 const AWAKE: f32 = 1e-3;
@@ -456,7 +453,6 @@ pub(super) fn step(
         let crown = 0.5 * (spins[rear.left] + spins[rear.right]);
         let (line, firing) = drivetrain.prepare(
             entity,
-            def,
             chassis,
             controls,
             supplies,
@@ -511,6 +507,81 @@ pub(super) fn step(
             }
         }
 
+        // What the hold asks of each standing wheel along its heading, and
+        // what it gets. The ground's hold on a standing tyre answers what
+        // is asked of the wheel, and an open differential asks the same
+        // torque of both its wheels: so the two of an axle hold with the
+        // same force, but for what each one's own brake takes of the
+        // difference, and neither with more than the other can stand
+        // against. Asked for different forces (one side heavier with
+        // someone aboard, one tyre at its grip's limit) they would turn
+        // the differential against each other and let go.
+        let pull = |mass: f32, speed: f32, drift: f32| {
+            mass * (-HOLD_SPEED * speed - HOLD_DRIFT * drift / dt) / dt
+        };
+        // For each standing wheel: the force asked, and the force held.
+        let mut asks: Vec<Option<(f32, f32)>> = (0..gear.wheels.len())
+            .map(|at_wheel| {
+                let tread = treads[at_wheel].as_ref()?;
+                if !ran.wheels[at_wheel].locked {
+                    return None;
+                }
+                let point = tread.landing.point;
+                let anchor = gear.wheels[at_wheel].anchor.unwrap_or(point);
+                let along = (point - anchor).dot(tread.ahead);
+                let asked = pull(loads[at_wheel] / GRAVITY, tread.forward, along);
+                Some((asked, asked))
+            })
+            .collect();
+        // Half of what its brake and rolling resistance hold: the loads
+        // change from step to step, and with them what they hold.
+        let own = |wheel: usize| {
+            0.5 * met[wheel].resist / treads[wheel].as_ref().map_or(radius, |tread| tread.radius)
+        };
+        let pairs = [line.rear, line.front];
+        for [left, right] in pairs {
+            if let (Some((on_left, _)), Some((on_right, _))) = (asks[left], asks[right]) {
+                let most = own(left).min(own(right));
+                let mean = 0.5 * (on_left + on_right);
+                let apart = (0.5 * (on_left - on_right)).clamp(-most, most);
+                asks[left] = Some((mean + apart, mean + apart));
+                asks[right] = Some((mean - apart, mean - apart));
+            }
+        }
+        for (at_wheel, ask) in asks.iter_mut().enumerate() {
+            let (Some((asked, held)), Some(tread)) = (ask.as_mut(), &treads[at_wheel]) else {
+                continue;
+            };
+            // As far as what holds the wheel still allows, and the grip,
+            // which the hold sideways shares.
+            let most = holds[at_wheel] / tread.radius;
+            *held = asked.clamp(-most, most);
+            let point = tread.landing.point;
+            let anchor = gear.wheels[at_wheel].anchor.unwrap_or(point);
+            let across = (point - anchor).dot(tread.aside);
+            let side = pull(loads[at_wheel] / GRAVITY, tread.sideways, across);
+            let grip = tread.grip.lat.peak * tread.scale * loads[at_wheel];
+            let both = held.hypot(side);
+            if both > grip {
+                *held *= grip / both;
+            }
+        }
+        for [left, right] in pairs {
+            if let (Some((_, on_left)), Some((_, on_right))) = (asks[left], asks[right]) {
+                // Each brake takes its share of the difference.
+                let most = 2.0 * own(left).min(own(right));
+                let (less, more) = if on_left.abs() <= on_right.abs() {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
+                let (from, to) = (asks[less].unwrap().1, asks[more].unwrap().1);
+                if let Some((_, held)) = asks[more].as_mut() {
+                    *held = from + (to - from).clamp(-most, most);
+                }
+            }
+        }
+
         for (at_wheel, wheel) in gear.wheels.iter_mut().enumerate() {
             let rolled = ran.wheels[at_wheel];
             wheel.spin = rolled.spin;
@@ -519,7 +590,6 @@ pub(super) fn step(
             let Some(tread) = &treads[at_wheel] else {
                 continue;
             };
-            let resting = shares[at_wheel] * GRAVITY;
             let load = loads[at_wheel];
             let (point, normal) = (tread.landing.point, tread.landing.normal);
             let (ahead, aside) = (tread.ahead, tread.aside);
@@ -535,32 +605,29 @@ pub(super) fn step(
                 .max((rolled.spin * tread.radius).abs());
             let hold = 1.0 - smoothstep(0.5 * tyres.low_speed, 1.5 * tyres.low_speed, pace);
             if hold > 0.0 {
-                let mass = load.min(HOLD_LOAD * resting) / GRAVITY;
+                // What the wheel carries now, people and cargo included.
+                let mass = load / GRAVITY;
                 let anchor = *wheel.anchor.get_or_insert(point);
                 let drift = point - anchor;
                 let (mut along, mut across) = (drift.dot(ahead), drift.dot(aside));
-                let pull = |speed: f32, drift: f32| {
-                    mass * (-HOLD_SPEED * speed - HOLD_DRIFT * drift / dt) / dt
-                };
-                let mut held_side = pull(side_speed, across);
-                let mut held_push = if rolled.locked {
-                    let most = holds[at_wheel] / tread.radius;
-                    pull(forward_speed, along).clamp(-most, most)
+                let mut held_side = pull(mass, side_speed, across);
+                let most = tread.grip.lat.peak * tread.scale * load;
+                let held_push = if let Some((asked, held)) = asks[at_wheel] {
+                    // Short of what was asked the tyre slips: the grip
+                    // follows, a limit's stretch behind.
+                    if held.abs() < asked.abs() {
+                        along *= (held / asked).clamp(0.0, 1.0);
+                    }
+                    held
                 } else {
                     along = 0.0;
                     push
                 };
-                let most = tread.grip.lat.peak * tread.scale * load;
-                let asked = held_push.hypot(held_side);
-                if asked > most {
-                    // Slipping: the grip follows, a limit's stretch behind.
-                    let kept = most / asked;
+                let room = (most * most - held_push * held_push).max(0.0).sqrt();
+                if held_side.abs() > room {
+                    let kept = room / held_side.abs();
                     held_side *= kept;
                     across *= kept;
-                    if rolled.locked {
-                        held_push *= kept;
-                        along *= kept;
-                    }
                 }
                 wheel.anchor = Some(point - ahead * along - aside * across);
                 wheel.stood = rolled.locked.then_some((held_push, hold));

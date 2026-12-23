@@ -100,10 +100,12 @@ pub struct Brakes {
     pub peak_g: f32,
     /// The share of it at the front axle.
     pub front_bias: f32,
-    /// What the handbrake can hold, in g of the whole vehicle. It is a
-    /// drum on the transfer case's output to the axle that is always
-    /// driven, so it reaches the other axle only with that one engaged.
-    pub handbrake_g: f32,
+    /// What the handbrake can hold, N m at the transfer case's output
+    /// shaft: the final drive multiplies it at the crown wheel. It is a
+    /// drum on the output to the axle that is always driven, so it reaches
+    /// the other axle only with that one engaged. A torque, whatever the
+    /// vehicle weighs with what is in it.
+    pub handbrake_nm: f32,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -299,7 +301,7 @@ pub fn tunables() -> Vec<Tunable> {
         tune!("steering", "wheel turns", 0.1, steering.wheel_turns),
         tune!("brakes", "peak (g)", 0.01, brakes.peak_g),
         tune!("brakes", "front bias", 0.01, brakes.front_bias),
-        tune!("brakes", "handbrake (g)", 0.01, brakes.handbrake_g),
+        tune!("brakes", "handbrake (N m)", 10.0, brakes.handbrake_nm),
         tune!("drag", "coefficient", 0.01, aero.drag_coefficient),
         tune!("drag", "frontal area (m2)", 0.05, aero.frontal_area),
         tune!("tyres", "wheel inertia (kg m2)", 0.1, tyres.wheel_inertia),
