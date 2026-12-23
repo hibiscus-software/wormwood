@@ -1,0 +1,12 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/films.py; change it there.
+0.017 look 180 -3
+1.017 sprint 1
+1.017 move 0 1
+35.017 move 0 0
+36.017 move 0 -1
+98.017 end

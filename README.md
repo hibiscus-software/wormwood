@@ -82,6 +82,20 @@ energy. A forced value is marked with `*`. A regime blends in over about
 | Delete            | Panel: clear the chosen zone's conditions                |
 | Backspace         | Panel: full health and needs, no active effects          |
 
+### Vehicles (temporary debug controls)
+
+| Input             | Action                                                   |
+| ----------------- | -------------------------------------------------------- |
+| F10               | Toggle the vehicle panel                                 |
+| Up / Down         | Panel: pick a row                                        |
+| Left / Right      | Panel: change the vehicle and finish to spawn, the detail level, the corner to shove, a part's angle, the clip |
+| Enter             | Panel: spawn 5 m ahead, remove, shove, play the clip     |
+| Delete            | Panel: put the chosen part back at rest                  |
+| Backspace         | Panel: put the whole pose back at rest                   |
+
+The panel works on the vehicle nearest the camera. `WORMWOOD_VEHICLES`
+(see `src/vehicle/debug/place.rs`) parks vehicles at the start of play.
+
 ### Character (temporary debug controls)
 
 | Input             | Action                                                   |

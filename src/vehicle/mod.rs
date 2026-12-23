@@ -9,19 +9,12 @@
 //! and its clips. Nothing drives yet. See
 //! `docs/decisions/0026-vehicle-import.md`.
 
-// The debug panel of step 6 is what reads the rest of these.
-#[allow(dead_code)]
 pub mod body;
-#[allow(dead_code)]
 pub mod clips;
 pub mod debug;
-#[allow(dead_code, unused_imports)]
 pub mod definition;
-#[allow(dead_code)]
 pub mod lod;
-#[allow(dead_code)]
 pub mod pose;
-#[allow(dead_code)]
 mod spawn;
 
 #[cfg(test)]
@@ -29,13 +22,9 @@ mod tests;
 
 use bevy::prelude::*;
 
-#[allow(unused_imports)]
 pub use definition::{DefId, Definitions, VehicleDef};
-#[allow(unused_imports)]
-pub use lod::{LevelRig, VehicleLevel, VehicleLod};
-#[allow(unused_imports)]
+pub use lod::{LevelRig, VehicleLod};
 pub use pose::VehiclePose;
-#[allow(unused_imports)]
 pub use spawn::{Vehicle, spawn_vehicle, vehicle};
 
 pub struct VehiclePlugin;

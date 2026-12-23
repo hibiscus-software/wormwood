@@ -1,0 +1,19 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/films.py; change it there.
+0.017 look 180 -32
+1.017 vehicles
+1.517 panel up
+1.583 panel right
+1.650 panel right
+1.717 panel enter
+4.717 panel right
+4.783 panel enter
+7.783 panel right
+7.850 panel enter
+9.850 panel right
+9.917 panel enter
+11.917 end

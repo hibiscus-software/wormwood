@@ -65,6 +65,7 @@ pub struct KeyBindings {
     pub toggle_character_panel: KeyCode,
     pub toggle_spawn_panel: KeyCode,
     pub toggle_vitals_panel: KeyCode,
+    pub toggle_vehicle_panel: KeyCode,
     /// The map key. Held, the scroll wheel zooms the minimap; on its own
     /// it will open the full map once there is one.
     pub map: KeyCode,
@@ -125,6 +126,7 @@ impl Default for KeyBindings {
             toggle_character_panel: KeyCode::F5,
             toggle_spawn_panel: KeyCode::F8,
             toggle_vitals_panel: KeyCode::F9,
+            toggle_vehicle_panel: KeyCode::F10,
             map: KeyCode::KeyM,
             screenshot: KeyCode::F12,
             summon_storm: KeyCode::F6,
@@ -169,6 +171,8 @@ pub enum OpenPanel {
     Spawn,
     /// `player::vitals::debug` (F9).
     Vitals,
+    /// `vehicle::debug` (F10).
+    Vehicle,
 }
 
 /// Set while a screen that is not the pause menu needs the pointer (the
@@ -222,6 +226,7 @@ pub struct Actions {
     pub toggle_character_panel: bool,
     pub toggle_spawn_panel: bool,
     pub toggle_vitals_panel: bool,
+    pub toggle_vehicle_panel: bool,
     /// Scroll wheel notches turned while the map key is held: up is
     /// positive. Zero while the key is up.
     pub map_zoom: f32,
@@ -262,6 +267,7 @@ impl KeyBindings {
             self.toggle_character_panel,
             self.toggle_spawn_panel,
             self.toggle_vitals_panel,
+            self.toggle_vehicle_panel,
             self.map,
             self.screenshot,
             self.summon_storm,
@@ -405,6 +411,7 @@ pub(super) fn collect_actions(
     actions.toggle_character_panel = keys.just_pressed(bindings.toggle_character_panel);
     actions.toggle_spawn_panel = keys.just_pressed(bindings.toggle_spawn_panel);
     actions.toggle_vitals_panel = keys.just_pressed(bindings.toggle_vitals_panel);
+    actions.toggle_vehicle_panel = keys.just_pressed(bindings.toggle_vehicle_panel);
     actions.map_held = keys.pressed(bindings.map);
     actions.map_zoom = if keys.pressed(bindings.map) {
         notches

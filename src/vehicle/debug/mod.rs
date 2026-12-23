@@ -4,12 +4,17 @@
  * root directory of this project.
  */
 
-//! Vehicle debug tools: scripted placement for captures (`place`).
+//! Vehicle debug tools: the panel (F10, `panel`), the drawing it switches
+//! on (`draw`) and scripted placement for captures (`place`).
 
+mod draw;
+mod panel;
 mod place;
 
 use bevy::prelude::*;
 
 pub(super) fn build(app: &mut App) {
+    panel::build(app);
+    draw::build(app);
     place::build(app);
 }

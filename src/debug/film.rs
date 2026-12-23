@@ -25,6 +25,7 @@
 //!   press that key
 //! - `quick <1 to 0>`: press that Quick Use key
 //! - `vitals`: open or close the vitals panel (F9)
+//! - `vehicles`: open or close the vehicle panel (F10)
 //! - `panel <up|down|left|right|enter|delete|backspace>`: press that key
 //!   of the open debug panel
 //! - `leap <metres>`: a jump that high, for a fall the level ground does
@@ -84,6 +85,7 @@ enum Command {
     Inventory,
     Quick(u8),
     Vitals,
+    Vehicles,
     Panel(Press),
     Scroll(f32),
     Look {
@@ -164,6 +166,7 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
             // Key `1` is slot 0, key `0` slot 9.
             Some("quick") => Command::Quick((number(words.next(), line) as u8 + 9) % 10),
             Some("vitals") => Command::Vitals,
+            Some("vehicles") => Command::Vehicles,
             Some("panel") => Command::Panel(match words.next() {
                 Some("up") => Press::Axis(IVec2::Y),
                 Some("down") => Press::Axis(IVec2::NEG_Y),
@@ -324,6 +327,7 @@ pub(super) fn act(
             Command::Inventory => actions.toggle_inventory = true,
             Command::Quick(slot) => actions.quick_use = Some(slot),
             Command::Vitals => actions.toggle_vitals_panel = true,
+            Command::Vehicles => actions.toggle_vehicle_panel = true,
             Command::Panel(Press::Axis(axis)) => actions.panel_axis = axis,
             Command::Panel(Press::Accept) => actions.panel_accept = true,
             Command::Panel(Press::Clear) => actions.panel_clear = true,

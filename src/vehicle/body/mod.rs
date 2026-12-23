@@ -39,7 +39,10 @@ pub struct VehicleBody {
 
 /// A collider of a vehicle: which of the definition's `collision` it is.
 #[derive(Component, Clone, Copy, Debug)]
-pub struct VehicleCollider(pub usize);
+pub struct VehicleCollider(
+    // Read once a hit has to say which panel it struck (V4).
+    #[allow(dead_code)] pub usize,
+);
 
 pub(super) fn build(app: &mut App) {
     app.add_observer(add_body)

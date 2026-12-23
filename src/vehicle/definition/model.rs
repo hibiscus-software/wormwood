@@ -27,6 +27,8 @@ pub enum Shape {
 
 #[derive(Clone, Debug)]
 pub struct ModelNode {
+    // For messages and tests.
+    #[allow(dead_code)]
     pub name: String,
     pub parent: Option<usize>,
     /// Relative to the parent, at rest.
@@ -212,6 +214,7 @@ impl Model {
     }
 
     /// A node's transform in the vehicle's frame at rest.
+    #[cfg(test)]
     pub fn rest_to_root(&self, node: usize) -> Transform {
         self.to_root(node, |_, rest| *rest)
     }

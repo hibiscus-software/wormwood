@@ -112,6 +112,8 @@ pub struct Wheel {
 #[derive(Deserialize, Clone, Debug, Default)]
 pub struct Wheels {
     pub radius: f32,
+    // The tyre model's (V2); the placeholder contact is a ray.
+    #[allow(dead_code)]
     pub width: f32,
     /// Steering lock, degrees (right, left).
     pub steer_range: (f32, f32),
@@ -192,6 +194,11 @@ impl VehicleDef {
     /// In the vehicle's frame.
     pub fn centre_of_mass(&self) -> Vec3 {
         Vec3::from(self.centre_of_mass)
+    }
+
+    /// The box the inertia is taken from: width, height, length.
+    pub fn inertia_box(&self) -> Vec3 {
+        Vec3::from(self.inertia_box)
     }
 
     /// Principal moments of inertia about the centre of mass (X, Y, Z of
