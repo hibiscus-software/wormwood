@@ -8,6 +8,9 @@
 //! source is filtered on its own and each mip level is scaled so that the
 //! share of texels above the material's cutoff stays what it is at full
 //! size: plain averaging thins fine strands until they vanish at distance.
+//!
+//! A `blend` map (glass, a clear window in a canvas top) holds an opacity,
+//! not a cut-out: its alpha is area-averaged and left alone.
 
 use serde::Deserialize;
 
@@ -18,6 +21,10 @@ use crate::filter::{self, LinearImage};
 pub struct Alpha {
     /// The alpha cutoff the material tests against, 0 to 1.
     pub cutoff: f32,
+    /// The alpha is an opacity for a blended material: every mip is the
+    /// plain area average, with no scaling to `cutoff`.
+    #[serde(default)]
+    pub blend: bool,
 }
 
 impl Alpha {
@@ -26,6 +33,16 @@ impl Alpha {
             Ok(())
         } else {
             Err(format!("alpha cutoff {} is not inside 0..1", self.cutoff))
+        }
+    }
+
+    /// Full mip chain of a one-channel alpha image, as this map needs it.
+    pub fn chain(&self, base: LinearImage) -> Vec<LinearImage> {
+        if self.blend {
+            assert_eq!(base.channels, 1, "alpha is one channel");
+            filter::mip_chain(base)
+        } else {
+            chain(base, self.cutoff)
         }
     }
 }
@@ -103,5 +120,23 @@ mod tests {
             kept.iter()
                 .all(|l| l.data.iter().all(|a| (0.0..=1.0).contains(a)))
         );
+    }
+
+    /// A blended map keeps its mean opacity; a cut-out would be scaled.
+    #[test]
+    fn blend_alpha_is_only_averaged() {
+        let base = LinearImage {
+            width: 16,
+            height: 16,
+            channels: 1,
+            data: vec![0.25; 256],
+        };
+        let blend = Alpha {
+            cutoff: 0.5,
+            blend: true,
+        };
+        for level in blend.chain(base) {
+            assert!(level.data.iter().all(|a| (a - 0.25).abs() < 1e-5));
+        }
     }
 }

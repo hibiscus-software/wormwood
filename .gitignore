@@ -27,6 +27,10 @@ Thumbs.db
 !/assets/textures/items/**/*.ktx2
 /assets/textures/items/GEAR_PACK_BB102/GEAR_PACK_BB102_MULTICAM_BaseColor.*
 /assets/textures/items/GEAR_PACK_BB102/GEAR_PACK_BB102_ATACS_FG_BaseColor.*
+# And the vehicles' maps: Cody's own, with CC BY parts credited in
+# assets/models/vehicles/CREDITS.md (CLAUDE.md, Textures;
+# docs/decisions/0026-vehicle-import.md).
+!/assets/textures/vehicles/**/*.ktx2
 /assets/textures/**/*.calibration.ron
 
 # Generated plant models stay local (rebuilt with

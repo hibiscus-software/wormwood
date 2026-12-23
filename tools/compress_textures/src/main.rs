@@ -301,7 +301,7 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
         .alpha
         .map(|alpha| {
             source::load_alpha(&job.source, base_w, base_h)
-                .map(|base| timed("alpha chain", || alpha::chain(base, alpha.cutoff)))
+                .map(|base| timed("alpha chain", || alpha.chain(base)))
         })
         .transpose()?;
     let mut encoded: Vec<Option<Vec<u8>>> = vec![None; chain.len()];
@@ -328,7 +328,7 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
                 let own_alpha = job
                     .alpha
                     .zip(alpha_chain.as_ref())
-                    .map(|(alpha, a)| alpha::chain(filter::resample(&a[0], w, h), alpha.cutoff));
+                    .map(|(alpha, a)| alpha.chain(filter::resample(&a[0], w, h)));
                 own.iter()
                     .enumerate()
                     .map(|(level, image)| {
