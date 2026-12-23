@@ -22,36 +22,66 @@ pub enum GameLayer {
     /// Items lying in the world: they rest on the ground and on props,
     /// and the player walks through them.
     Item,
+    /// The hulls and floors of vehicles. The player stands on them and
+    /// walks into them; wheels have no colliders.
+    Vehicle,
 }
 
 impl GameLayer {
     pub fn terrain() -> CollisionLayers {
-        CollisionLayers::new(Self::Terrain, [Self::Player, Self::Dynamic, Self::Item])
+        CollisionLayers::new(
+            Self::Terrain,
+            [Self::Player, Self::Dynamic, Self::Item, Self::Vehicle],
+        )
     }
 
     pub fn player() -> CollisionLayers {
-        CollisionLayers::new(Self::Player, [Self::Terrain, Self::Dynamic])
+        CollisionLayers::new(Self::Player, [Self::Terrain, Self::Dynamic, Self::Vehicle])
     }
 
     pub fn dynamic() -> CollisionLayers {
         CollisionLayers::new(
             Self::Dynamic,
-            [Self::Terrain, Self::Player, Self::Dynamic, Self::Item],
+            [
+                Self::Terrain,
+                Self::Player,
+                Self::Dynamic,
+                Self::Item,
+                Self::Vehicle,
+            ],
         )
     }
 
     pub fn item() -> CollisionLayers {
-        CollisionLayers::new(Self::Item, [Self::Terrain, Self::Dynamic, Self::Item])
+        CollisionLayers::new(
+            Self::Item,
+            [Self::Terrain, Self::Dynamic, Self::Item, Self::Vehicle],
+        )
+    }
+
+    /// Vehicles meet the ground, props, the player, loose items and each
+    /// other.
+    pub fn vehicle() -> CollisionLayers {
+        CollisionLayers::new(
+            Self::Vehicle,
+            [
+                Self::Terrain,
+                Self::Player,
+                Self::Dynamic,
+                Self::Item,
+                Self::Vehicle,
+            ],
+        )
     }
 
     /// What a look for something to pick up can hit: items, and whatever
     /// would hide one.
     pub fn interact_query_mask() -> LayerMask {
-        [Self::Terrain, Self::Dynamic, Self::Item].into()
+        [Self::Terrain, Self::Dynamic, Self::Item, Self::Vehicle].into()
     }
 
     /// What the player's movement queries collide with.
     pub fn player_query_mask() -> LayerMask {
-        [Self::Terrain, Self::Dynamic].into()
+        [Self::Terrain, Self::Dynamic, Self::Vehicle].into()
     }
 }

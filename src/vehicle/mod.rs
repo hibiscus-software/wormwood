@@ -11,6 +11,8 @@
 
 // The debug panel of step 6 is what reads the rest of these.
 #[allow(dead_code)]
+pub mod body;
+#[allow(dead_code)]
 pub mod clips;
 pub mod debug;
 #[allow(dead_code, unused_imports)]
@@ -44,6 +46,7 @@ impl Plugin for VehiclePlugin {
         clips::build(app);
         lod::build(app);
         pose::build(app);
+        body::build(app);
         debug::build(app);
     }
 }

@@ -6,9 +6,18 @@
 
 //! Tests against the vehicles' real data files and models.
 
-use bevy::prelude::*;
+use std::time::Duration;
 
-use super::definition::{BodyKind, Definitions, Shape};
+use avian3d::prelude::*;
+use bevy::{mesh::MeshPlugin, prelude::*, time::TimeUpdateStrategy};
+
+use super::{
+    Vehicle, VehiclePose,
+    body::{self, VehicleBody, contact::WheelContacts},
+    definition::{BodyKind, Definitions, Shape},
+    vehicle,
+};
+use crate::physics::{FIXED_HZ, GRAVITY, GameLayer};
 
 fn uaz(defs: &Definitions) -> &super::VehicleDef {
     defs.get(defs.find("uaz469").expect("uaz469 is defined"))
@@ -123,4 +132,269 @@ fn collision_shapes_are_inside_the_body() {
         }
     }
     assert!((lowest - 0.510).abs() < 1e-3, "lowest point {lowest}");
+}
+
+/// A jeep over a slab of ground, with the body's systems and nothing that
+/// draws.
+struct Sim {
+    app: App,
+    jeep: Entity,
+}
+
+impl Sim {
+    /// The slab is tilted `slope` degrees about X, falling towards -Z: the
+    /// jeep, facing -Z, points downhill. It is set `height` metres above
+    /// the slab, square to it.
+    fn new(slope: f32, height: f32) -> Self {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            AssetPlugin::default(),
+            MeshPlugin,
+            bevy::world_serialization::WorldSerializationPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .insert_resource(Gravity(Vec3::NEG_Y * GRAVITY))
+        .insert_resource(Time::<Fixed>::from_hz(FIXED_HZ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / FIXED_HZ,
+        )))
+        .insert_resource(Definitions::load());
+        body::build(&mut app);
+        let tilt = Quat::from_rotation_x(slope.to_radians());
+        // The slab's top face passes through the origin.
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(60.0, 1.0, 60.0),
+            GameLayer::terrain(),
+            Transform::from_translation(tilt * Vec3::NEG_Y * 0.5).with_rotation(tilt),
+        ));
+        let defs = app.world().resource::<Definitions>();
+        let def = defs.find("uaz469").unwrap();
+        let at = Transform::from_translation(tilt * Vec3::Y * height).with_rotation(tilt);
+        let bundle = vehicle(defs, def, 0, at);
+        let jeep = app.world_mut().spawn(bundle).id();
+        app.finish();
+        app.cleanup();
+        // The first update only initialises time.
+        app.update();
+        Self { app, jeep }
+    }
+
+    fn at(&self) -> Transform {
+        *self.app.world().get::<Transform>(self.jeep).unwrap()
+    }
+
+    fn asleep(&self) -> bool {
+        self.app.world().get::<Sleeping>(self.jeep).is_some()
+    }
+
+    fn speed(&self) -> (f32, f32) {
+        let world = self.app.world();
+        (
+            world.get::<LinearVelocity>(self.jeep).unwrap().length(),
+            world.get::<AngularVelocity>(self.jeep).unwrap().length(),
+        )
+    }
+
+    /// Steps until the body sleeps; the seconds it took, if it did within
+    /// `limit`. `each` sees every step.
+    fn run_to_sleep(&mut self, limit: f32, mut each: impl FnMut(&Self)) -> Option<f32> {
+        let steps = (limit * FIXED_HZ as f32) as usize;
+        for step in 0..steps {
+            self.app.update();
+            each(self);
+            if self.asleep() {
+                return Some((step + 1) as f32 / FIXED_HZ as f32);
+            }
+        }
+        None
+    }
+}
+
+/// Mass, centre of mass and inertia are the data file's, whatever the
+/// eighteen hulls would have added.
+#[test]
+fn body_has_the_mass_of_its_definition() {
+    let mut sim = Sim::new(0.0, 0.0);
+    sim.app.update();
+    let world = sim.app.world();
+    let defs = world.resource::<Definitions>();
+    let def = uaz(defs);
+    assert_eq!(world.get::<RigidBody>(sim.jeep), Some(&RigidBody::Dynamic));
+    let mass = world.get::<ComputedMass>(sim.jeep).unwrap().value();
+    assert!((mass - 1650.0).abs() < 1e-2, "mass {mass}");
+    let com = world.get::<ComputedCenterOfMass>(sim.jeep).unwrap().0;
+    assert!((com - Vec3::new(0.0, 0.62, -0.09)).length() < 1e-5, "{com}");
+    let (principal, _) = world
+        .get::<ComputedAngularInertia>(sim.jeep)
+        .unwrap()
+        .principal_angular_inertia_with_local_frame();
+    assert!(
+        (principal - def.inertia()).abs().max_element() < 1.0,
+        "{principal} against {}",
+        def.inertia()
+    );
+    let body = world.get::<VehicleBody>(sim.jeep).unwrap();
+    assert_eq!(body.colliders.len(), 18);
+    for &collider in &body.colliders {
+        assert_eq!(
+            world.get::<CollisionLayers>(collider),
+            Some(&GameLayer::vehicle())
+        );
+    }
+}
+
+/// A convex hull is built from each stored point set, and every stored
+/// point is a corner of it: none lies inside the hull of the rest, so the
+/// stored shapes are convex as they stand. The tolerance is a millimetre:
+/// the hull builder merges corners that are nearly in one plane (the
+/// frame's side bulges 0.25 mm amidships).
+#[test]
+fn collision_hulls_are_convex() {
+    let defs = Definitions::load();
+    let def = uaz(&defs);
+    let mut hulls = 0;
+    for name in &def.collision {
+        let node = def.model.index(name).unwrap();
+        let Some(Shape::Hull(points)) = &def.model.nodes[node].shape else {
+            continue;
+        };
+        hulls += 1;
+        let hull = Collider::convex_hull(points).unwrap_or_else(|| panic!("{name}: no hull"));
+        for &point in points {
+            let (on_surface, _) = hull.project_point(Vec3::ZERO, Quat::IDENTITY, point, false);
+            let off = on_surface.distance(point);
+            assert!(
+                off < 1e-3,
+                "{name}: {point} is {off} m off its hull's surface"
+            );
+        }
+    }
+    assert_eq!(hulls, 15);
+}
+
+/// On the flat the jeep stands level at the height the model was built at
+/// (origin on the ground, so the axles clear it by 0.300 m), without
+/// jitter, and sleeps within 3 s.
+#[test]
+fn rests_and_sleeps_on_the_flat() {
+    let mut sim = Sim::new(0.0, 0.0);
+    let mut fastest = 0.0f32;
+    let slept = sim.run_to_sleep(3.0, |sim| fastest = fastest.max(sim.speed().0));
+    let at = sim.at();
+    println!(
+        "flat: asleep after {slept:?} s, origin {:.4} m above the ground, fastest {fastest:.4} m/s",
+        at.translation.y
+    );
+    assert!(slept.is_some(), "still awake after 3 s");
+    assert!(
+        at.translation.y.abs() < 0.005,
+        "height {}",
+        at.translation.y
+    );
+    assert!(at.rotation.angle_between(Quat::IDENTITY).to_degrees() < 0.2);
+    assert!(at.translation.xz().length() < 0.005);
+    assert!(fastest < 0.05, "it moved at {fastest} m/s while settling");
+    let contacts = sim.app.world().get::<WheelContacts>(sim.jeep).unwrap();
+    assert!(contacts.0.iter().all(|wheel| wheel.grounded));
+    let load: f32 = contacts.0.iter().map(|wheel| wheel.load).sum();
+    assert!(
+        (load - 1650.0 * GRAVITY).abs() < 200.0,
+        "the wheels carry {load} N"
+    );
+}
+
+/// On 15 degrees the hold keeps it where it was put.
+#[test]
+fn holds_on_a_15_degree_slope() {
+    let mut sim = Sim::new(15.0, 0.0);
+    let start = sim.at().translation;
+    let slept = sim.run_to_sleep(3.0, |_| {});
+    let moved = sim.at().translation.distance(start);
+    println!("15 degrees: asleep after {slept:?} s, moved {moved:.4} m");
+    assert!(slept.is_some(), "still awake after 3 s");
+    assert!(moved < 0.03, "it slid {moved} m");
+}
+
+/// On 30 degrees the placeholder is allowed to slide; it must not blow
+/// up or fall through. What it does is printed for the report.
+#[test]
+fn stays_sane_on_a_30_degree_slope() {
+    let mut sim = Sim::new(30.0, 0.0);
+    let start = sim.at().translation;
+    let tilt = Quat::from_rotation_x(30f32.to_radians());
+    let mut lowest = f32::MAX;
+    let slept = sim.run_to_sleep(5.0, |sim| {
+        // Height above the slab's face.
+        lowest = lowest.min((tilt.inverse() * sim.at().translation).y);
+    });
+    let (linear, angular) = sim.speed();
+    let moved = sim.at().translation.distance(start);
+    println!(
+        "30 degrees: asleep after {slept:?} s, moved {moved:.3} m in 5 s, \
+         now {linear:.3} m/s and {angular:.3} rad/s, lowest {lowest:.3} m"
+    );
+    assert!(sim.at().translation.is_finite());
+    assert!(lowest > -0.05, "it sank {lowest} m into the slope");
+    assert!(angular < 1.0, "it is tumbling");
+}
+
+/// Dropped from a metre it lands, settles and sleeps: it neither bounces
+/// higher than it fell from nor goes through the ground.
+#[test]
+fn settles_after_a_drop() {
+    let mut sim = Sim::new(0.0, 1.0);
+    let (mut lowest, mut highest) = (f32::MAX, f32::MIN);
+    let slept = sim.run_to_sleep(6.0, |sim| {
+        let y = sim.at().translation.y;
+        lowest = lowest.min(y);
+        highest = highest.max(y);
+    });
+    let at = sim.at();
+    println!(
+        "drop from 1 m: asleep after {slept:?} s, lowest {lowest:.3} m, highest {highest:.3} m, \
+         rests at {:.4} m",
+        at.translation.y
+    );
+    assert!(slept.is_some(), "still awake after 6 s");
+    assert!(highest <= 1.0 + 1e-3, "it rose to {highest} m");
+    // The hull's lowest point is 0.510 m above the wheels' ground: the
+    // body may sink onto its springs, never to the frame.
+    assert!(lowest > -0.3, "it sank to {lowest} m");
+    assert!(
+        at.translation.y.abs() < 0.005,
+        "rests at {}",
+        at.translation.y
+    );
+    assert!(at.rotation.angle_between(Quat::IDENTITY).to_degrees() < 0.3);
+}
+
+/// A shove wakes it; a wreck is static and stays put.
+#[test]
+fn the_wreck_is_static() {
+    let mut sim = Sim::new(0.0, 0.0);
+    let world = sim.app.world_mut();
+    let (def, bundle) = {
+        let defs = world.resource::<Definitions>();
+        let def = defs.find("uaz469_wreck").unwrap();
+        (
+            def,
+            vehicle(defs, def, 1, Transform::from_xyz(8.0, 0.0, 0.0)),
+        )
+    };
+    let wreck = world.spawn(bundle).id();
+    for _ in 0..30 {
+        sim.app.update();
+    }
+    let world = sim.app.world();
+    assert_eq!(world.get::<Vehicle>(wreck).unwrap().def, def);
+    assert_eq!(world.get::<RigidBody>(wreck), Some(&RigidBody::Static));
+    assert_eq!(world.get::<VehicleBody>(wreck).unwrap().colliders.len(), 9);
+    assert_eq!(
+        world.get::<Transform>(wreck).unwrap().translation,
+        Vec3::new(8.0, 0.0, 0.0)
+    );
+    assert!(world.get::<VehiclePose>(wreck).is_some());
 }
