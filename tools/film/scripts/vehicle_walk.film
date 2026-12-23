@@ -6,29 +6,28 @@
 # Written by tools/vehicles/films.py; change it there.
 0.017 look 180 -10
 1.017 move 0 1
-4.017 move 1 0
-6.217 look 270 -10 0.5
+3.750 move 0 0
+3.750 look 270 -10 0.4
+4.350 move 0 1
+5.617 move 0 0
+5.617 look 180 -10 0.4
 6.217 move 0 1
-8.817 look 0 -10 0.5
-8.817 move 0 1
-12.417 look 90 -10 0.5
-12.417 move 0 1
-15.017 look 180 -10 0.5
-15.017 move 0 1
-16.217 move 0 0
-16.517 look 90 -25 0.5
-17.117 move 0 1
-17.617 jump
-17.717 move 0 1
-18.717 jump
-18.817 move 0 1
-20.017 jump
-20.117 move 0 1
-24.117 move 0 0
-24.617 look 270 -5 0.5
-25.217 move 0 -1
-28.217 sprint 1
-28.217 move 0 1
-33.217 sprint 0
-33.217 move 0 0
-34.717 end
+7.417 move 0 0
+7.417 look 90 -10 0.4
+8.017 move 0 1
+10.650 move 0 0
+10.650 look 0 -10 0.4
+11.250 move 0 1
+12.517 move 0 0
+12.517 look 270 -10 0.4
+13.117 move 0 1
+14.517 move 0 0
+14.517 look 0 -10 0.4
+15.117 move 0 1
+17.217 move 0 0
+17.217 look 180 -10 0.4
+17.817 sprint 1
+17.817 move 0 1
+20.817 sprint 0
+20.817 move 0 0
+23.317 end

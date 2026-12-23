@@ -372,6 +372,54 @@ fn settles_after_a_drop() {
 }
 
 /// A shove wakes it; a wreck is static and stays put.
+/// What is dropped into the cab or the cargo bed lands on its floor and
+/// stays in the jeep.
+#[test]
+fn floors_catch_what_falls_on_them() {
+    const EDGE: f32 = 0.2;
+    let mut sim = Sim::new(0.0, 0.0);
+    sim.run_to_sleep(3.0, |_| {}).expect("the jeep rests first");
+    // Over the driver's footwell and over the middle of the cargo bed;
+    // the tops of the two floors are at 0.71 m and 0.74 m.
+    let drops = [
+        (Vec3::new(-0.4, 1.3, -0.1), 0.71),
+        (Vec3::new(0.0, 1.3, 1.3), 0.74),
+    ];
+    let boxes = drops.map(|(from, _)| {
+        sim.app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::cuboid(EDGE, EDGE, EDGE),
+                Mass(5.0),
+                GameLayer::dynamic(),
+                Transform::from_translation(from),
+            ))
+            .id()
+    });
+    for _ in 0..(2.0 * FIXED_HZ) as usize {
+        sim.app.update();
+    }
+    for (entity, (from, floor)) in boxes.into_iter().zip(drops) {
+        let at = sim
+            .app
+            .world()
+            .get::<Transform>(entity)
+            .unwrap()
+            .translation;
+        assert!(
+            (at.y - (floor + EDGE * 0.5)).abs() < 0.02,
+            "the box dropped at {from} rests at {at}, not on the floor at {floor}"
+        );
+        assert!(
+            at.xz().distance(from.xz()) < 0.1,
+            "the box dropped at {from} ended at {at}"
+        );
+    }
+    let jeep = sim.at().translation;
+    assert!(jeep.length() < 0.02, "the jeep moved to {jeep}");
+}
+
 #[test]
 fn the_wreck_is_static() {
     let mut sim = Sim::new(0.0, 0.0);

@@ -52,6 +52,9 @@ FAR = {
     "pick_up_prone": "2.0,1.3,2.8",
     # From behind and to the side, to see the pack.
     "pack": "1.4,1.3,2.2",
+    # High and well back, to stay out of the vehicle and see all of it.
+    "vehicle_walk": "0,9,-3",
+    "vehicle_hood": "3.5,2.5,3",
 }
 
 

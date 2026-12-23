@@ -11,14 +11,16 @@ films in `docs/screenshots/26/`.
         [--blender <blender>] [--scripts-only]
 
 The scripts go to `tools/film/scripts/vehicle_*.film`; `tools/film/film.py`
-films them, one run of the game at a time.
+films them, one run of the game at a time, at its usual 1280 x 720 in a
+window.
 
 - `vehicle_panel`: the F10 panel spawns a UAZ-469, draws its shapes, turns
   every moving part through its range, plays the four clips and shoves each
   corner.
 - `vehicle_clips`: the fuel cap clips, close up.
-- `vehicle_walk`: the player walks round a parked UAZ-469, climbs onto it
-  and sprints into it.
+- `vehicle_walk`: the player walks into a parked UAZ-469, round it, and
+  sprints into it.
+- `vehicle_hood`: the player climbs over the bumper onto the hood.
 - `vehicle_levels`: the player runs up to a UAZ-469 from past the last
   changeover and back out again.
 """
@@ -141,60 +143,81 @@ def clips():
     return script.text()
 
 
+JOG = 3.6
+SPRINT = 6.4
+
+
 def walk():
-    """A UAZ-469 parked 8 m south of the start, nose to the west."""
+    """A UAZ-469 parked 8 m south of the start, nose to the west: into its
+    side, round it, and into its side again at a sprint."""
     script = Script()
+
+    def turn(azimuth):
+        script.do("move 0 0")
+        script.do(f"look {azimuth} -10 0.4", 0.6)
+
+    def go(metres):
+        script.do("move 0 1", metres / JOG)
+
     script.do("look 180 -10", 1.0)
-    # Up to its side, then round it anticlockwise.
-    script.do("move 0 1", 3.0)
-    script.do("move 1 0", 2.2)
-    script.do("look 270 -10 0.5")
-    script.do("move 0 1", 2.6)
-    script.do("look 0 -10 0.5")
-    script.do("move 0 1", 3.6)
-    script.do("look 90 -10 0.5")
-    script.do("move 0 1", 2.6)
-    # In front of the nose: onto the hood, over the roof and off the back.
-    script.do("look 180 -10 0.5")
-    script.do("move 0 1", 1.2)
-    script.do("move 0 0", 0.3)
-    script.do("look 90 -25 0.5", 0.6)
-    script.do("move 0 1", 0.5)
-    script.do("jump", 0.1)
-    script.do("move 0 1", 1.0)
-    script.do("jump", 0.1)
-    script.do("move 0 1", 1.2)
-    script.do("jump", 0.1)
-    script.do("move 0 1", 4.0)
-    script.do("move 0 0", 0.5)
-    # Back off and sprint into its tail.
-    script.do("look 270 -5 0.5", 0.6)
-    script.do("move 0 -1", 3.0)
+    # Into its side, and a second of pushing at it.
+    go(6.3)
+    script.wait(1.0)
+    for azimuth, metres in ((270, 4.5), (180, 4.3), (90, 9.5), (0, 4.5), (270, 5.0), (0, 7.5)):
+        turn(azimuth)
+        go(metres)
+    turn(180)
     script.do("sprint 1")
-    script.do("move 0 1", 5.0)
+    script.do("move 0 1", 3.0)
     script.do("sprint 0")
-    script.do("move 0 0", 1.5)
+    script.do("move 0 0", 2.5)
+    script.do("end")
+    return script.text()
+
+
+def hood():
+    """A UAZ-469 parked 7 m south of the start, nose to the player: over
+    the bumper onto the hood, and off again."""
+    script = Script()
+    script.do("look 180 -20", 1.0)
+    script.do("move 0 1", 1.0)
+    for _ in range(4):
+        script.do("jump", 0.7)
+    script.do("move 0 0", 0.3)
+    script.do("look 180 -55 0.5", 2.0)
+    script.do("look 0 -15 0.5", 0.8)
+    script.do("move 0 1", 1.5)
+    script.do("move 0 0", 1.0)
     script.do("end")
     return script.text()
 
 
 def levels():
-    """A UAZ-469 parked 190 m south of the start: in to 8 m and out again."""
+    """A UAZ-469 parked 172 m east of the start, across the open field: in
+    to a few metres of it and out again past the last changeover, with the
+    panel open to name the level shown and the distance."""
     script = Script()
-    script.do("look 180 -3", 1.0)
+    script.do("look 81 -3", 1.0)
+    script.do("vehicles", 0.5)
     script.do("sprint 1")
-    script.do("move 0 1", 34.0)
+    script.do("move 0 1", 30.0)
+    script.do("sprint 0")
     script.do("move 0 0", 1.0)
-    script.do("move 0 -1", 62.0)
+    script.do("move 0 -1", 68.0)
     script.do("end")
     return script.text()
 
+
+# The films seen from the free camera; the rest are in first person, where
+# the panel is in the picture.
+VIEWS = {"vehicle_walk": "free_fly", "vehicle_hood": "free_fly"}
 
 FILMS = {
     "vehicle_panel": (panel, {}),
     "vehicle_clips": (clips, {"WORMWOOD_VEHICLES": "uaz469:weathered:-1.125,2.1,90"}),
     "vehicle_walk": (walk, {"WORMWOOD_VEHICLES": "uaz469:weathered:0,8,90"}),
-    "vehicle_levels": (levels, {"WORMWOOD_VEHICLES": "uaz469:weathered:0,190,90"}),
+    "vehicle_hood": (hood, {"WORMWOOD_VEHICLES": "uaz469:weathered:0,7,0"}),
+    "vehicle_levels": (levels, {"WORMWOOD_VEHICLES": "uaz469:weathered:170,-28,0"}),
 }
 
 
@@ -217,11 +240,7 @@ def main():
             OUT,
             name,
             "--view",
-            "first_person",
-            "--size",
-            "1920x1080",
-            "--display",
-            "borderless",
+            VIEWS.get(name, "first_person"),
         ]
         if arguments.exe:
             command += ["--exe", arguments.exe]

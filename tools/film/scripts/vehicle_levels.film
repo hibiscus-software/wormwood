@@ -4,9 +4,11 @@
 #  * root directory of this project.
 #  */
 # Written by tools/vehicles/films.py; change it there.
-0.017 look 180 -3
-1.017 sprint 1
-1.017 move 0 1
-35.017 move 0 0
-36.017 move 0 -1
-98.017 end
+0.017 look 81 -3
+1.017 vehicles
+1.517 sprint 1
+1.517 move 0 1
+31.517 sprint 0
+31.517 move 0 0
+32.517 move 0 -1
+100.517 end
