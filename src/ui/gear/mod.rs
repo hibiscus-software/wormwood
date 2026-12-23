@@ -14,6 +14,7 @@
 
 pub mod canvas;
 mod hand;
+mod inspect;
 pub mod layout;
 mod menu;
 pub mod thumbs;
@@ -63,6 +64,8 @@ pub struct Gear {
     menu: Option<menu::Menu>,
     /// The question before a loaded pack is dropped.
     confirm: Option<menu::Confirm>,
+    /// The inspector, when it is open.
+    inspector: Option<inspect::Inspector>,
     /// The open contents windows, front last.
     bags: Vec<windows::Bag>,
     /// The window held by its title bar, and where on it.
@@ -150,6 +153,7 @@ impl Plugin for GearPlugin {
     fn build(&self, app: &mut App) {
         canvas::build(app);
         thumbs::build(app);
+        inspect::build(app);
         app.init_resource::<Gear>()
             .init_resource::<GearInput>()
             .init_resource::<GearPuppet>()
@@ -258,6 +262,7 @@ fn toggle(
             gear.hand.reset();
             gear.menu = None;
             gear.confirm = None;
+            gear.inspector = None;
             gear.bags.clear();
             gear.moving = None;
         }
@@ -331,7 +336,7 @@ fn wheel(input: Res<GearInput>, mut gear: ResMut<Gear>) {
         return;
     };
     let gear = &mut *gear;
-    if gear.geometry.window_at(pointer).is_some() {
+    if gear.geometry.window_at(pointer).is_some() || gear.inspector.is_some() {
         return;
     }
     let over = gear.geometry.areas.iter().find(|area| {
@@ -352,6 +357,7 @@ impl Gear {
         self.hand.cancel_drag()
             || self.confirm.take().is_some()
             || self.menu.take().is_some()
+            || self.inspector.take().is_some()
             || self.hand.clear_selection()
             || self.bags.pop().is_some()
     }
@@ -372,7 +378,13 @@ fn perform(gear: &mut Gear, reach: &mut hand::Reach, id: ItemId, action: ActionI
             windows::open(&mut gear.bags, id);
             return;
         }
-        ActionId::Inspect | ActionId::Use => return,
+        ActionId::Inspect => {
+            gear.hand.cancel_drag();
+            gear.inspector = Some(inspect::Inspector::new(id));
+            return;
+        }
+        // Using comes with the vitals.
+        ActionId::Use => return,
         ActionId::Drop if def.is_pack() && view.items.inside(id).next().is_some() => {
             gear.confirm = Some(menu::Confirm { id, plan: None });
             return;
@@ -505,6 +517,27 @@ fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
         return;
     }
 
+    if let Some(mut inspector) = gear.inspector.take() {
+        // It goes with its item, and stays open only while turning it or
+        // changing how it is packed.
+        let asked = if reach.view().reach(inspector.id) {
+            inspector.act(&reach.view(), input)
+        } else {
+            inspect::Asked::Close
+        };
+        match asked {
+            inspect::Asked::Nothing => gear.inspector = Some(inspector),
+            inspect::Asked::Close => {}
+            inspect::Asked::Action(action) => {
+                if action == ActionId::Pose {
+                    gear.inspector = Some(inspector);
+                }
+                perform(gear, reach, inspector.id, action, now);
+            }
+        }
+        return;
+    }
+
     if let Some(open) = &mut gear.menu {
         let (chosen, keep) = open.act(&reach.view(), input);
         if !keep || input.right_pressed {
@@ -536,6 +569,15 @@ fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
         if gear.menu.is_some() {
             gear.hand.clear_selection();
         }
+        return;
+    }
+
+    if input.double
+        && let Some(pointer) = input.pointer
+        && let Some(id) = hand::tile_at(&gear.geometry, pointer).map(|tile| tile.id)
+        && reach.view().reach(id)
+    {
+        perform(gear, reach, id, ActionId::Inspect, now);
         return;
     }
 
@@ -603,6 +645,7 @@ fn paint(
     (items, defs): (Res<Items>, Res<Definitions>),
     (figures, status, bindings): (Res<Figures>, Res<HudStatus>, Res<KeyBindings>),
     (thumbs, assets, input): (Res<Thumbs>, Res<GearAssets>, Res<GearInput>),
+    viewer: Res<inspect::Viewer>,
     player: Single<(&Holder, &Ground), With<Player>>,
 ) {
     if !gear.open {
@@ -633,7 +676,10 @@ fn paint(
     windows::place(&view, &mut gear.bags, &mut gear.geometry);
     let mut painter = canvas.paint(Layer::Items);
     let hand = &gear.hand;
-    let busy = hand.dragging() || gear.menu.is_some() || gear.confirm.is_some();
+    let busy = hand.dragging()
+        || gear.menu.is_some()
+        || gear.confirm.is_some()
+        || gear.inspector.is_some();
     let under = (!busy)
         .then_some(input.pointer)
         .flatten()
@@ -665,6 +711,11 @@ fn paint(
         input.pointer,
         look,
     );
+    let mut over = canvas.paint(Layer::Inspector);
+    if let Some(inspector) = &gear.inspector {
+        let pointer = input.pointer.filter(|_| gear.confirm.is_none());
+        inspector.paint(&mut over, &view, &assets.icons, viewer.picture(), pointer);
+    }
     let mut float = canvas.paint(Layer::Float);
     hand::paint(&mut float, hand, &view, &gear.geometry, &thumbs);
     if let (Some(id), Some(pointer)) = (under, input.pointer)

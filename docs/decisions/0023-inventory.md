@@ -185,3 +185,16 @@ These replace the handoff's figures.
   (`inventory.ron`). At 1 m ahead and chest height a pack tumbled to about
   2.07 m from the chest, just out of the 2 m reach, and vanished from the
   Ground the moment it was put down.
+
+## Inspector (step 8)
+
+- The item is drawn live on the studio's second stand, into a 1308 by 820
+  picture (twice the 654 by 410 it is shown at), only while the inspector
+  is open; closing it removes the item, the camera and the lamps.
+- It is framed by its longest diagonal, so it stays in view however it is
+  turned. Flat things start face-on, as in their cell pictures.
+- The third figure is Storage for a pack, what is left for an item that
+  is used up, else the definition's `detail`, else its type.
+- The inspector takes every press while it is open; a press outside it
+  closes it. An action from it closes it, except changing how the item is
+  packed.

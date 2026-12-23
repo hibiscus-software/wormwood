@@ -124,19 +124,28 @@ fn queue_all(defs: Res<Definitions>, mut thumbs: ResMut<Thumbs>) {
 /// laid along the diagonal of its cells if it is a stick, or stood the way
 /// its cells run and tilted a little.
 fn pose(bounds: &Bounds, cells: (u8, u8)) -> Quat {
+    let facing = facing(bounds.size());
+    let seen = seen_size(bounds, facing);
+    pose_seen(seen, facing, cells)
+}
+
+/// The turn that brings a thing's broadest side to the camera. Only a
+/// thing that is really flat is turned: a roll or a pack is seen from
+/// its front, as it stands.
+pub fn facing(size: Vec3) -> Quat {
     use std::f32::consts::FRAC_PI_2;
-    let size = bounds.size();
-    // Only a thing that is really flat is turned: a roll or a pack is
-    // seen from its front, as it stands.
-    let facing = if size.y <= FLAT * size.x.min(size.z) {
+    if size.y <= FLAT * size.x.min(size.z) {
         // Lying flat: its top comes round to the camera.
         Quat::from_rotation_x(FRAC_PI_2)
     } else if size.x <= FLAT * size.y.min(size.z) {
         Quat::from_rotation_y(-FRAC_PI_2)
     } else {
         Quat::IDENTITY
-    };
-    let seen = seen_size(bounds, facing);
+    }
+}
+
+fn pose_seen(seen: Vec2, facing: Quat, cells: (u8, u8)) -> Quat {
+    use std::f32::consts::FRAC_PI_2;
     let (long, short) = (seen.max_element(), seen.min_element().max(1e-4));
     let upright = if seen.y > seen.x { FRAC_PI_2 } else { 0.0 };
     let (wide, tall) = (f32::from(cells.0), f32::from(cells.1));
