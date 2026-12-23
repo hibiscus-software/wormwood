@@ -63,4 +63,22 @@
         // Spent, there is no sprint or jump until it is back above this.
         back_above: 20.0,
     ),
+    load: (
+        // Carried weight, kilograms. Up to `free` it costs nothing.
+        free: 20.0,
+        // The soft limit: past it there is no sprint and no jump, and
+        // walking spends `walk_drain` stamina a second instead of
+        // letting it come back. The hard limit: the body cannot move.
+        soft: 40.0,
+        hard: 60.0,
+        // From `free` to `soft` these come on in a straight line: the
+        // sprint's speed, the jump's height and the recovery of stamina
+        // as shares of themselves, and how many times faster a sprint
+        // spends stamina.
+        sprint: 0.8,
+        jump: 0.7,
+        recovery: 0.5,
+        sprint_drain: 2.0,
+        walk_drain: 2.0,
+    ),
 )

@@ -42,7 +42,7 @@ use crate::{
     player::{
         Player,
         interact::OpenGear,
-        vitals::{VitalsRules, needs::Vitals},
+        vitals::{VitalsRules, load::Burden, needs::Vitals},
     },
     ui::{
         hud::{HudHidden, status::HudStatus},
@@ -345,15 +345,15 @@ fn read_input(
 fn figures(
     rules: Res<HealthRules>,
     needs: Res<VitalsRules>,
-    player: Single<(&Health, &Vitals), With<Player>>,
+    player: Single<(&Health, &Vitals, &Burden), With<Player>>,
     mut figures: ResMut<Figures>,
 ) {
-    let (health, vitals) = *player;
+    let (health, vitals, burden) = *player;
     let now = Figures {
         health: (health.total(), rules.most_in_all()),
         hydration: (vitals.hydration, needs.hydration.most),
         energy: (vitals.energy, needs.energy.most),
-        ..*figures
+        limit: burden.soft,
     };
     if *figures != now {
         *figures = now;

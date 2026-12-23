@@ -102,6 +102,7 @@ pub struct Doing {
 
 impl Doing {
     /// Standing still with nothing on.
+    #[cfg(test)]
     pub fn resting() -> Self {
         Self {
             load_recovery: 1.0,
@@ -194,10 +195,15 @@ impl Vitals {
             } else {
                 1.0
             };
-            change +=
-                stamina.most / refill * thirsty * boosts.recovery * doing.load_recovery * seconds;
-            if doing.moving {
+            if doing.moving && doing.load_walk_drain > 0.0 {
+                // Overloaded, walking spends it and gives none back.
                 change -= doing.load_walk_drain * seconds;
+            } else {
+                change += stamina.most / refill
+                    * thirsty
+                    * boosts.recovery
+                    * doing.load_recovery
+                    * seconds;
             }
         }
         self.stamina = (self.stamina + change).clamp(0.0, pool);
@@ -246,6 +252,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_load_tires_the_sprint_and_the_walk() {
+        use super::super::load::Burden;
+        let mut body = Body::new();
+        let under = |burden: Burden, sprinting: bool| Doing {
+            sprinting,
+            moving: true,
+            load: burden.weight,
+            load_recovery: burden.recovery,
+            load_sprint_drain: burden.sprint_drain,
+            load_walk_drain: burden.walk_drain,
+            ..Doing::resting()
+        };
+        // At the soft limit a sprint lasts half as long.
+        let load = body.rules.load;
+        let heavy = Burden::of(&load, load.soft, 0.0);
+        let half = body.rules.stamina.sprint_empties_in / load.sprint_drain;
+        body.run(under(heavy, true), half - 1.0);
+        assert!(body.vitals.stamina > 0.0);
+        body.run(under(heavy, true), 1.5);
+        assert_eq!(body.vitals.stamina, 0.0);
+        // Past it, walking spends stamina.
+        let mut body = Body::new();
+        let over = Burden::of(&load, load.soft + 5.0, 0.0);
+        body.run(under(over, false), 10.0);
+        let spent = body.rules.stamina.most - body.vitals.stamina;
+        assert!((spent - 10.0 * load.walk_drain).abs() < 0.1, "{spent}");
     }
 
     #[test]

@@ -10,11 +10,13 @@
 //! controller: a hard landing hurts the legs, and whatever is wrong
 //! becomes [`Limits`], multipliers on the values of `movement.ron` that
 //! `locomotion::drive` applies. The controller itself knows nothing of
-//! health. A dead player puts down what it carried and starts again,
+//! health. What is carried weighs on it the same way (`load`). A dead
+//! player puts down what it carried and starts again,
 //! whole, where the session began.
 //!
 //! The numbers are in `assets/data/vitals.ron`.
 
+pub mod load;
 pub mod needs;
 
 use avian3d::prelude::LinearVelocity;
@@ -33,6 +35,7 @@ use crate::{
     },
     world::terrain::Heightmap,
 };
+use load::{Burden, LoadRules};
 use needs::{Boosts, Doing, Needs, Vitals};
 
 /// What the body's condition allows: multipliers on `movement.ron`.
@@ -79,6 +82,7 @@ pub struct VitalsRules {
     pub hydration: needs::Hydration,
     pub energy: needs::Energy,
     pub stamina: needs::Stamina,
+    pub load: LoadRules,
 }
 
 impl VitalsRules {
@@ -102,6 +106,10 @@ impl VitalsRules {
         assert!(
             times.iter().all(|time| *time > 0.0),
             "{VITALS_FILE}: every time must be above zero"
+        );
+        assert!(
+            rules.load.free < rules.load.soft && rules.load.soft < rules.load.hard,
+            "{VITALS_FILE}: the load's weights must rise"
         );
         rules
     }
@@ -200,6 +208,7 @@ type Body<'a> = (
     &'a Posture,
     &'a LinearVelocity,
     &'a Boosts,
+    &'a Burden,
     &'a mut Vitals,
     &'a mut Health,
 );
@@ -212,13 +221,16 @@ pub(super) fn need(
     mut player: Single<Body, With<Player>>,
     mut jumps: Local<u32>,
 ) {
-    let (locomotion, stance, posture, velocity, boosts, vitals, health) = &mut *player;
+    let (locomotion, stance, posture, velocity, boosts, burden, vitals, health) = &mut *player;
     let doing = Doing {
         sprinting: locomotion.sprinting,
         moving: Vec2::new(velocity.x, velocity.z).length() > MOVING,
         low: posture.low() || stance.height >= CROUCHED,
         jumps: locomotion.jumps.saturating_sub(*jumps),
-        ..Doing::resting()
+        load: burden.weight,
+        load_recovery: burden.recovery,
+        load_sprint_drain: burden.sprint_drain,
+        load_walk_drain: burden.walk_drain,
     };
     *jumps = locomotion.jumps;
     let mut now = **vitals;
@@ -235,15 +247,41 @@ pub(super) fn need(
     }
 }
 
-/// Keeps the limits those of the body's condition.
+/// Keeps the burden that of what the player carries.
+pub(super) fn weigh(
+    rules: Res<VitalsRules>,
+    items: Res<Items>,
+    defs: Res<Definitions>,
+    mut player: Single<(&Holder, Ref<Boosts>, &mut Burden), With<Player>>,
+) {
+    let (holder, boosts, burden) = &mut *player;
+    if !items.is_changed() && !boosts.is_changed() {
+        return;
+    }
+    let now = Burden::of(
+        &rules.load,
+        items.carried_weight(&defs, **holder),
+        boosts.limits,
+    );
+    if **burden != now {
+        **burden = now;
+    }
+}
+
+/// Keeps the limits those of the body's condition and its burden.
 pub(super) fn limit(
     rules: Res<HealthRules>,
-    mut player: Single<(&Health, &Vitals, &mut Limits), With<Player>>,
+    mut player: Single<(&Health, &Vitals, &Burden, &mut Limits), With<Player>>,
 ) {
-    let (health, vitals, limits) = &mut *player;
+    let (health, vitals, burden, limits) = &mut *player;
     let mut now = health_limits(health, &rules);
-    now.can_sprint &= !vitals.spent;
-    now.can_jump &= !vitals.spent;
+    now.can_sprint &= !vitals.spent && burden.can_sprint();
+    now.can_jump &= !vitals.spent && burden.can_jump();
+    now.sprint *= burden.sprint;
+    now.jump *= burden.jump;
+    if !burden.can_move() {
+        now.speed = 0.0;
+    }
     if **limits != now {
         **limits = now;
     }

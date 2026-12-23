@@ -126,7 +126,13 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 Update,
-                (vitals::land_hard, vitals::need, vitals::die, vitals::limit)
+                (
+                    vitals::land_hard,
+                    vitals::weigh,
+                    vitals::need,
+                    vitals::die,
+                    vitals::limit,
+                )
                     .chain()
                     .run_if(in_state(AppState::InGame)),
             )
@@ -223,6 +229,7 @@ fn spawn_player(
             crate::character::health::Health::full(&health),
             vitals::needs::Vitals::full(vitals.needs()),
             vitals::needs::Boosts::default(),
+            vitals::load::Burden::none(&vitals.load),
         ))
         .id();
     commands.spawn((body::player_character(&character.0, *look), ChildOf(player)));
