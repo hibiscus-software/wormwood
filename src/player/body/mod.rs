@@ -18,6 +18,7 @@
 
 mod animate;
 mod notes;
+mod pack;
 
 use avian3d::prelude::*;
 use bevy::{
@@ -82,7 +83,14 @@ pub(super) fn build(app: &mut App) {
                 .chain()
                 .run_if(in_state(AppState::InGame)),
         )
-        .add_systems(Update, hide_own_head.after(AssembleSystems));
+        .add_systems(Update, hide_own_head.after(AssembleSystems))
+        .add_systems(
+            Update,
+            (pack::wear_pack, pack::hide_own_pack)
+                .chain()
+                .after(AssembleSystems)
+                .run_if(in_state(AppState::InGame)),
+        );
 }
 
 /// True once the player's body can be measured (the world waits for it).

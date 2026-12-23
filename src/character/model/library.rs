@@ -26,6 +26,9 @@ pub struct CharacterLibrary {
     pub lod: LodDistances,
     /// Bodies by key (one per sex): several heads share one.
     pub bodies: BTreeMap<String, PartFiles>,
+    /// How a pack sits on each body, by body key.
+    #[serde(default)]
+    pub pack_fits: BTreeMap<String, PackFit>,
     pub garments: BTreeMap<String, GarmentEntry>,
     pub characters: BTreeMap<String, CharacterEntry>,
 }
@@ -49,6 +52,47 @@ pub struct PartFiles {
     pub near: String,
     pub far: String,
     pub textures: String,
+}
+
+/// How a pack sits on a body: where its origin is from the pack socket
+/// (metres, in the socket's space), how it is turned there (degrees: yaw,
+/// pitch, roll) and how much larger or smaller it is.
+///
+/// Its shoulder straps are wrapped onto the body
+/// (`character::wearables::straps`): `strap_width` first brings them to
+/// this share of their distance apart, for shoulders narrower than the
+/// pack was made for, and `strap_clearance` is how far off the body
+/// their inside lies, metres.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct PackFit {
+    pub at: [f32; 3],
+    pub turn: [f32; 3],
+    pub scale: f32,
+    pub strap_width: f32,
+    pub strap_clearance: f32,
+}
+
+impl Default for PackFit {
+    fn default() -> Self {
+        Self {
+            at: [0.0; 3],
+            turn: [0.0; 3],
+            scale: 1.0,
+            strap_width: 1.0,
+            strap_clearance: 0.0,
+        }
+    }
+}
+
+impl PackFit {
+    pub fn transform(self) -> Transform {
+        let [yaw, pitch, roll] = self.turn.map(f32::to_radians);
+        Transform {
+            translation: Vec3::from_array(self.at),
+            rotation: Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll),
+            scale: Vec3::splat(self.scale),
+        }
+    }
 }
 
 /// Hair cards (head hair, brows, beard, moustache) and their colour.
@@ -147,6 +191,15 @@ impl CharacterLibrary {
     }
 
     /// The garment a character's entry gives it.
+    /// How a pack sits on a character's body.
+    pub fn pack_fit_of(&self, id: &str) -> PackFit {
+        self.characters
+            .get(id)
+            .and_then(|entry| self.pack_fits.get(&entry.body))
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub fn garment_of(&self, id: &str) -> Option<&GarmentEntry> {
         self.garments
             .get(self.characters.get(id)?.garment.as_ref()?)
