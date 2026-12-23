@@ -53,13 +53,17 @@ const F: f32 = 976.0;
 /// The widest a carried grid is, and the gap between its compartments.
 const MOUNT_WIDTH: f32 = 292.0;
 const BAND_GAP: f32 = 8.0;
-/// The largest cell of a carried grid.
-const CARRIED_CELL: f32 = 46.0;
-/// The cells of the pockets and special slots, of the Ground and of
-/// Quick Use.
-const FIXED_CELL: f32 = 52.0;
-const GROUND_CELL: f32 = 66.0;
-const QUICK_CELL: f32 = 65.0;
+/// One size of cell everywhere (Cody, stage 18): the Ground's. The
+/// prototype drew a pack's cells at 46 px, the pockets' at 52 and Quick
+/// Use at 65. A pack too wide for its column at this size still gets
+/// smaller cells ([`measure`]).
+pub const CELL: f32 = 66.0;
+const CARRIED_CELL: f32 = CELL;
+const FIXED_CELL: f32 = CELL;
+const GROUND_CELL: f32 = CELL;
+const QUICK_CELL: f32 = CELL;
+/// The type size of the name on a tile too small for the full label.
+const SMALL_NAME: f32 = 11.0;
 /// The Ground's viewport.
 const GROUND_AT: [f32; 4] = [1254.0, 160.0, 528.0, 792.0];
 
@@ -769,6 +773,9 @@ pub fn tile(p: &mut Painter, view: &View, thumbs: &Thumbs, tile: &Tile, look: Ti
         h - 44.0
     } else if named {
         h - 28.0
+    } else if tile.kind == TileKind::Cell {
+        // Under the short name.
+        h - 20.0
     } else {
         (h - 4.0) * share
     };
@@ -776,6 +783,8 @@ pub fn tile(p: &mut Painter, view: &View, thumbs: &Thumbs, tile: &Tile, look: Ti
         Vec2::new(0.0, 4.0)
     } else if quick {
         Vec2::splat(3.0)
+    } else if tile.kind == TileKind::Cell && !named {
+        Vec2::new(0.0, 6.0)
     } else {
         Vec2::ZERO
     };
@@ -805,21 +814,28 @@ pub fn tile(p: &mut Painter, view: &View, thumbs: &Thumbs, tile: &Tile, look: Ti
             alpha,
         );
     }
-    if named && look != TileLook::Lifted {
+    // The short name, in capitals, at the top right of every item in a
+    // cell; a large tile has room for the finish as well.
+    if tile.kind == TileKind::Cell && look != TileLook::Lifted {
         let name = match def.finish_name(item.finish) {
-            Some(finish) if def.is_pack() => format!("{} / {finish}", def.label),
+            Some(finish) if named && def.is_pack() => format!("{} / {finish}", def.label),
             _ => def.label.clone(),
-        };
-        p.label(x + w - 7.0, y + 17.0, name, 13.0, hex(0xf1efe6));
-        if bag {
-            let held: u32 = view
-                .zones(Some(item.id))
-                .into_iter()
-                .map(|grid| view.used(grid))
-                .sum();
-            let count = format!("{held} / {}", def.capacity());
-            p.label(x + w - 7.0, y + h - 9.0, count, 13.0, hex(0xf1efe6));
         }
+        .to_uppercase();
+        if named {
+            p.label(x + w - 7.0, y + 17.0, name, 13.0, hex(0xf1efe6));
+        } else {
+            p.label(x + w - 5.0, y + 13.0, name, SMALL_NAME, hex(0xf1efe6));
+        }
+    }
+    if bag && look != TileLook::Lifted {
+        let held: u32 = view
+            .zones(Some(item.id))
+            .into_iter()
+            .map(|grid| view.used(grid))
+            .sum();
+        let count = format!("{held} / {}", def.capacity());
+        p.label(x + w - 7.0, y + h - 9.0, count, 13.0, hex(0xf1efe6));
     }
     p.unclip();
 }

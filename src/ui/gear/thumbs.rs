@@ -22,12 +22,20 @@ use crate::{
 
 /// The stand pictures are taken on.
 const STAND: u8 = 0;
-/// How the thing is turned for its picture, degrees: a little to one
-/// side and tipped towards the camera.
-const YAW: f32 = -24.0;
-const PITCH: f32 = 14.0;
-/// Pixels along the longer side of a picture.
-const LONG_SIDE: f32 = 512.0;
+/// How the thing is turned once its broadest side faces the camera,
+/// degrees: a little to one side and tipped forward, to give it depth.
+const YAW: f32 = -18.0;
+const PITCH: f32 = 12.0;
+/// A thing this many times longer than it is wide is laid from corner to
+/// corner of its cells, top left to bottom right, and not tilted.
+const STICK: f32 = 4.0;
+/// Pixels of picture for each cell the item takes along its longer side:
+/// about twice what a cell shows at 1080 lines, so the picture is scaled
+/// down by a clean half and not by a factor that makes it shimmer.
+const PIXELS_PER_CELL: f32 = 112.0;
+/// A side thinner than this share of the next thinnest is a flat thing's
+/// edge: its face is turned to the camera.
+const FLAT: f32 = 0.6;
 /// The share of the picture the thing fills.
 const FILL: f32 = 0.96;
 /// Frames drawn with everything loaded before the picture is kept.
@@ -57,7 +65,8 @@ struct Job {
 #[derive(Resource, Default)]
 pub struct Thumbs {
     made: HashMap<String, Thumb>,
-    queue: VecDeque<String>,
+    /// Scenes to draw, each with the cells its item takes.
+    queue: VecDeque<(String, (u8, u8))>,
     job: Option<Job>,
     lamps: Vec<Entity>,
 }
@@ -79,7 +88,7 @@ pub(super) fn build(app: &mut App) {
 }
 
 fn queue_all(defs: Res<Definitions>, mut thumbs: ResMut<Thumbs>) {
-    let mut scenes: Vec<&str> = defs
+    let mut scenes: Vec<(&str, (u8, u8))> = defs
         .iter()
         .flat_map(|(_, def)| {
             let finishes = def.finishes.len().max(1) as u8;
@@ -87,16 +96,60 @@ fn queue_all(defs: Res<Definitions>, mut thumbs: ResMut<Thumbs>) {
             (0..finishes)
                 .flat_map(move |finish| (0..=poses).map(move |pose| (finish, pose)))
                 .filter(|(finish, _)| def.finishes.get(*finish as usize).is_none_or(|f| f.present))
-                .map(|(finish, pose)| def.models(finish, pose).inventory.as_str())
+                .map(|(finish, pose)| {
+                    (
+                        def.models(finish, pose).inventory.as_str(),
+                        def.size_in(pose),
+                    )
+                })
         })
         .collect();
     scenes.sort_unstable();
     scenes.dedup();
-    for scene in scenes {
-        if !thumbs.made.contains_key(scene) && !thumbs.queue.iter().any(|queued| queued == scene) {
-            thumbs.queue.push_back(scene.to_owned());
+    for (scene, cells) in scenes {
+        if !thumbs.made.contains_key(scene) && !thumbs.queue.iter().any(|queued| queued.0 == scene)
+        {
+            thumbs.queue.push_back((scene.to_owned(), cells));
         }
     }
+}
+
+/// How a thing is turned for its picture: its broadest side to the
+/// camera (a packet lying flat shows its face, not its edge), then either
+/// laid along the diagonal of its cells if it is a stick, or stood the way
+/// its cells run and tilted a little.
+fn pose(bounds: &Bounds, cells: (u8, u8)) -> Quat {
+    use std::f32::consts::FRAC_PI_2;
+    let size = bounds.size();
+    // Only a thing that is really flat is turned: a roll or a pack is
+    // seen from its front, as it stands.
+    let facing = if size.y <= FLAT * size.x.min(size.z) {
+        // Lying flat: its top comes round to the camera.
+        Quat::from_rotation_x(FRAC_PI_2)
+    } else if size.x <= FLAT * size.y.min(size.z) {
+        Quat::from_rotation_y(-FRAC_PI_2)
+    } else {
+        Quat::IDENTITY
+    };
+    let seen = seen_size(bounds, facing);
+    let (long, short) = (seen.max_element(), seen.min_element().max(1e-4));
+    let upright = if seen.y > seen.x { FRAC_PI_2 } else { 0.0 };
+    let (wide, tall) = (f32::from(cells.0), f32::from(cells.1));
+    if long / short >= STICK {
+        // From the top left corner down to the bottom right.
+        let slant = -tall.atan2(wide);
+        return Quat::from_rotation_z(slant - upright) * facing;
+    }
+    // Stood the way the cells run, where the two disagree.
+    let turn = if (tall > wide && seen.x > seen.y * 1.2) || (wide > tall && seen.y > seen.x * 1.2) {
+        FRAC_PI_2
+    } else {
+        0.0
+    };
+    Quat::from_rotation_x(PITCH.to_radians())
+        * Quat::from_rotation_y(YAW.to_radians())
+        * Quat::from_rotation_z(turn)
+        * facing
 }
 
 /// How wide and high a box looks from the front once turned.
@@ -128,7 +181,7 @@ fn make(
 ) {
     let thumbs = &mut *thumbs;
     let Some(job) = &mut thumbs.job else {
-        let Some(scene) = thumbs.queue.pop_front() else {
+        let Some((scene, cells)) = thumbs.queue.pop_front() else {
             return;
         };
         let Some(bounds) = defs.bounds(&scene) else {
@@ -141,9 +194,10 @@ fn make(
                 .map(|lamp| commands.spawn(lamp).id())
                 .collect();
         }
-        let at = studio::turned(STAND, bounds.centre(), YAW.to_radians(), PITCH.to_radians());
+        let at = studio::turned(STAND, bounds.centre(), pose(&bounds, cells));
         let seen = seen_size(&bounds, at.rotation).max(Vec2::splat(1e-3)) / FILL;
-        let pixels = (seen / seen.max_element() * LONG_SIDE).round().as_uvec2();
+        let long_side = PIXELS_PER_CELL * f32::from(cells.0.max(cells.1));
+        let pixels = (seen / seen.max_element() * long_side).round().as_uvec2();
         let image = images.add(studio::picture(pixels));
         let subject = commands.spawn(item_scene(&scene, at)).id();
         let camera = commands

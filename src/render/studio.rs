@@ -14,7 +14,7 @@
 
 use bevy::{
     camera::{ImageRenderTarget, RenderTarget, ScalingMode, visibility::RenderLayers},
-    core_pipeline::tonemapping::Tonemapping,
+    core_pipeline::tonemapping::{DebandDither, Tonemapping},
     image::ImageSampler,
     prelude::*,
     render::render_resource::TextureFormat,
@@ -31,26 +31,28 @@ const CAMERA_BACK: f32 = 10.0;
 
 /// The lamps: colour, illuminance (lux) and where each shines from. A
 /// warm key from the upper left, a cool fill from the right and a rim
-/// from behind, over a soft ambient: the prototype viewer's set.
+/// from behind, over a soft ambient: the prototype viewer's set. At the
+/// camera's default exposure about 3,100 lux on a white surface is white,
+/// so the key alone leaves white cloth with its folds showing.
 const LAMPS: [(Color, f32, Vec3); 3] = [
     (
         Color::srgb(1.0, 0.957, 0.871),
-        5200.0,
+        2250.0,
         Vec3::new(-3.5, 5.0, 3.5),
     ),
     (
         Color::srgb(0.89, 0.93, 1.0),
-        2100.0,
+        850.0,
         Vec3::new(4.0, 1.0, 3.0),
     ),
     (
         Color::srgb(1.0, 0.969, 0.863),
-        5600.0,
+        2600.0,
         Vec3::new(2.0, 3.0, -4.0),
     ),
 ];
 const AMBIENT: Color = Color::srgb(0.93, 0.95, 1.0);
-const AMBIENT_BRIGHTNESS: f32 = 1500.0;
+const AMBIENT_BRIGHTNESS: f32 = 420.0;
 
 pub fn layers() -> RenderLayers {
     RenderLayers::layer(STUDIO_LAYER)
@@ -74,9 +76,8 @@ pub fn picture(size: UVec2) -> Image {
 }
 
 /// Where a thing whose middle is `centre` (in its own space) goes on a
-/// stand, turned by `yaw` then tipped by `pitch`, radians.
-pub fn turned(index: u8, centre: Vec3, yaw: f32, pitch: f32) -> Transform {
-    let rotation = Quat::from_rotation_x(pitch) * Quat::from_rotation_y(yaw);
+/// stand, turned by `rotation`.
+pub fn turned(index: u8, centre: Vec3, rotation: Quat) -> Transform {
     Transform {
         translation: stand(index) - rotation * centre,
         rotation,
@@ -103,6 +104,7 @@ pub fn camera(index: u8, target: Handle<Image>, width: f32, height: f32) -> impl
         Transform::from_translation(stand(index) + Vec3::Z * CAMERA_BACK)
             .looking_at(stand(index), Vec3::Y),
         Tonemapping::None,
+        DebandDither::Disabled,
         Msaa::Sample4,
         layers(),
         AmbientLight {

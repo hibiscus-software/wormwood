@@ -145,3 +145,25 @@ These replace the handoff's figures.
 - Reach (2 m, `inventory.ron`) is measured from the chest, not the eyes:
   from the eyes, something on the ground half a metre to one side of the
   feet was already out of reach.
+
+## Item pictures and names on tiles (Cody, during stage 18)
+
+- A picture shows the item's broadest side: something lying flat (a
+  dressing packet) is turned to show its face, not its edge. A stick (four
+  times longer than wide: the improvised splint) is laid from the top left
+  corner of its cells to the bottom right and not tilted, so it fills them.
+  Everything else is stood the way its cells run and tilted a little
+  (`ui/gear/thumbs.rs`).
+- Every item in a cell carries its short name (`label`) in capitals at the
+  top right, at 11 px on tiles too small for the prototype's 13 px name.
+  The prototype names only tiles larger than 82 px.
+- One cell size on the whole screen, 66 px (the Ground's): the worn pack's
+  grid, the pockets, the special slots and Quick Use. The prototype drew
+  them at 46, 52 and 65. A pack too wide for its column at 66 px would
+  still be drawn smaller (`layout::measure`); neither pack is.
+- Only a really flat thing is turned face-on (its thinnest side under 0.6
+  of the next): the Kramer roll and the gauze are seen from the side, as
+  they stand.
+- Pictures are drawn at 112 px a cell, twice what a cell shows, and the
+  studio's lamps are set so white cloth is not burnt out (about 3,100 lux
+  is white at the camera's default exposure).
