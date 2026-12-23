@@ -1,0 +1,9 @@
+// Discord Rich Presence (`src/app/presence`,
+// `docs/decisions/0025-menus-loading-presence.md`).
+(
+    // The ID of the Discord application named "Wormwood" (Developer
+    // Portal, General Information, "Application ID"), in quotes. It is
+    // public, not a secret. Empty turns the presence off. The application
+    // needs one Rich Presence art asset with the key `wormwood`.
+    application_id: "",
+)

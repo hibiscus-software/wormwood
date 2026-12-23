@@ -208,6 +208,7 @@ impl SettingsTab {
                         C::HudMinimap,
                         C::HudWeapon,
                         C::ShowHud,
+                        C::DiscordPresence,
                     ]),
                 ),
                 (

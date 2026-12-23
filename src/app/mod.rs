@@ -8,6 +8,7 @@
 
 mod asset_root;
 mod icon;
+mod presence;
 mod screenshot;
 mod states;
 mod window;
@@ -67,5 +68,6 @@ impl Plugin for AppPlugin {
         screenshot::build(app);
         window::build(app);
         icon::build(app);
+        presence::build(app);
     }
 }

@@ -18,7 +18,7 @@ without them, using procedural stand-ins).
 
 | Input             | Action                              |
 | ----------------- | ----------------------------------- |
-| Left click        | Capture the mouse                   |
+| Left click        | Capture the mouse (it is captured by itself as the loading screen lifts) |
 | Esc               | Pause menu (again: resume)          |
 | Mouse             | Look                                |
 | W A S D           | Move                                |
@@ -108,7 +108,8 @@ view, head motion), Graphics (the quality preset or the tier of each
 feature; TAA, bloom, film grain, vignette, lightning flashes, render scale
 and brightness), Audio (volumes), Controls (key bindings, mouse sensitivity,
 invert Y) and Interface (when each HUD group shows, HUD scale and opacity,
-exact bearing, interaction prompts, crosshair, high contrast). A new
+exact bearing, interaction prompts, crosshair, high contrast, Discord
+status). A new
 display mode is asked about for 15 seconds and taken back if not kept. The
 menus work with the mouse or with the arrows, Enter, Q / E (tabs) and Esc.
 
@@ -121,6 +122,21 @@ dusk mist, all-day haze, or off), the colour grading and the starting wind.
 `assets/settings.example.ron` lists every field with its default.
 The world starts at 09:00 on 15 October in Polesia (51° N); a game day lasts
 8 real hours by default.
+
+## Loading and Discord
+
+The game opens on a boot screen, then a loading screen that stays until the
+world is ready to play: the bar counts the bytes of the files the world
+needs, and the screen lifts once the terrain, the objects, the player and a
+first frame are there. Nothing moves or sounds before it lifts. The main
+menu of `docs/ui/menus/WORMWOOD_MENUS.md` is in the code but not shown yet.
+
+Discord Rich Presence (the logo, the world's clock and weather, health, the
+weight carried, the time played) is off until `assets/data/discord.ron`
+holds the ID of a Discord application named Wormwood that has an art asset
+with the key `wormwood`. Interface, "Discord status" turns it off for a
+player. Nothing about the person or the machine is sent. See
+`docs/decisions/0025-menus-loading-presence.md`.
 
 ## Textures
 
@@ -173,7 +189,7 @@ films come out the same on any machine. The films of stage 11 are in
 `physics`, `player`, `world`, `sky`, `weather`, `audio`, `render`, `ui`,
 `debug`. Design notes live
 in `docs/decisions/`, stage handoffs in `docs/handoffs/`, the UI guide in
-`docs/ui/WORMWOOD_UI_V3.md`.
+`docs/ui/WORMWOOD_UI_V3.md` and `docs/ui/menus/WORMWOOD_MENUS.md`.
 
 ## License
 

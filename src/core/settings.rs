@@ -280,6 +280,8 @@ pub struct InterfaceSettings {
     pub crosshair: bool,
     /// Icons at full brightness on a dark backing.
     pub high_contrast_icons: bool,
+    /// The game on the player's Discord profile (`src/app/presence`).
+    pub discord_presence: bool,
 }
 
 impl Default for InterfaceSettings {
@@ -296,6 +298,7 @@ impl Default for InterfaceSettings {
             interaction_prompts: true,
             crosshair: false,
             high_contrast_icons: false,
+            discord_presence: true,
         }
     }
 }

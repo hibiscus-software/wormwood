@@ -87,6 +87,7 @@ pub enum Choice {
     InteractionPrompts,
     Crosshair,
     HighContrastIcons,
+    DiscordPresence,
 }
 
 /// The kind of control an option has.
@@ -179,6 +180,7 @@ impl Choice {
             Self::InteractionPrompts => "Interaction prompts",
             Self::Crosshair => "Crosshair",
             Self::HighContrastIcons => "High contrast icons",
+            Self::DiscordPresence => "Discord status",
         }
     }
 
@@ -232,6 +234,9 @@ impl Choice {
             Self::InteractionPrompts => "Shows the key and the action for what can be used.",
             Self::Crosshair => "A small dot at the centre of the view.",
             Self::HighContrastIcons => "Draws HUD icons at full brightness on a dark backing.",
+            Self::DiscordPresence => {
+                "Shows the game, the time played and how you are doing on Discord."
+            }
         }
     }
 
@@ -249,7 +254,8 @@ impl Choice {
             | Self::ExactBearing
             | Self::InteractionPrompts
             | Self::Crosshair
-            | Self::HighContrastIcons => Control::Check,
+            | Self::HighContrastIcons
+            | Self::DiscordPresence => Control::Check,
             Self::Fov => slider(FOV),
             Self::RenderScale => slider(RENDER_SCALE),
             Self::Brightness => slider(BRIGHTNESS),
@@ -339,6 +345,7 @@ impl Choice {
             Self::InteractionPrompts => &mut s.interface.interaction_prompts,
             Self::Crosshair => &mut s.interface.crosshair,
             Self::HighContrastIcons => &mut s.interface.high_contrast_icons,
+            Self::DiscordPresence => &mut s.interface.discord_presence,
             _ => return None,
         })
     }

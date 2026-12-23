@@ -94,6 +94,9 @@
         crosshair: false,
         // Stronger panels and marks.
         high_contrast_icons: false,
+        // Shows the game on your Discord profile while it runs (needs an
+        // application ID in `assets/data/discord.ron`).
+        discord_presence: true,
     ),
     time: (
         // Real hours per game day.
