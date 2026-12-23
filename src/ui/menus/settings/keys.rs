@@ -30,11 +30,10 @@ pub enum BindAction {
     CheckHud,
     Interact,
     Inventory,
-    RotateItem,
 }
 
 impl BindAction {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 12] = [
         Self::Forward,
         Self::Back,
         Self::Left,
@@ -47,7 +46,6 @@ impl BindAction {
         Self::CheckHud,
         Self::Interact,
         Self::Inventory,
-        Self::RotateItem,
     ];
 
     pub fn label(self) -> &'static str {
@@ -64,7 +62,6 @@ impl BindAction {
             Self::CheckHud => "Check HUD",
             Self::Interact => "Interact",
             Self::Inventory => "Inventory",
-            Self::RotateItem => "Rotate item",
         }
     }
 
@@ -78,7 +75,6 @@ impl BindAction {
             Self::CheckHud => "Hold or tap to show the hidden parts of the HUD and the bearing.",
             Self::Interact => "Picks up what is under the crosshair.",
             Self::Inventory => "Opens and closes the inventory.",
-            Self::RotateItem => "Turns what you are dragging in the inventory.",
             _ => "Choose, then press the new key. Esc cancels.",
         }
     }
@@ -97,7 +93,6 @@ impl BindAction {
             Self::CheckHud => keys.check_hud,
             Self::Interact => keys.interact,
             Self::Inventory => keys.inventory,
-            Self::RotateItem => keys.rotate_item,
         }
     }
 
@@ -115,7 +110,6 @@ impl BindAction {
             Self::CheckHud => &mut keys.check_hud,
             Self::Interact => &mut keys.interact,
             Self::Inventory => &mut keys.inventory,
-            Self::RotateItem => &mut keys.rotate_item,
         }
     }
 }
@@ -243,8 +237,8 @@ mod tests {
         assert_eq!(swapped, Some(BindAction::Back));
         assert_eq!(keys.forward, KeyCode::KeyS);
         assert_eq!(keys.back, KeyCode::KeyW);
-        assert_eq!(bind(&mut keys, BindAction::Jump, KeyCode::KeyF), None);
-        assert_eq!(keys.jump, KeyCode::KeyF);
+        assert_eq!(bind(&mut keys, BindAction::Jump, KeyCode::KeyG), None);
+        assert_eq!(keys.jump, KeyCode::KeyG);
     }
 
     #[test]

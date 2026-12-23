@@ -25,9 +25,10 @@ pub const FREE_FLY_WITH: [KeyCode; 2] = [KeyCode::ShiftLeft, KeyCode::ShiftRight
 const SCROLL_PIXELS_PER_NOTCH: f32 = 100.0;
 
 /// Which physical keys drive which actions. Movement, sprint, jump, crouch,
-/// prone, walk, the HUD check, interact, the inventory and its rotate key
-/// come from the settings (rebindable in the menu), the Quick Use keys from
-/// the settings file; the rest are fixed.
+/// prone, walk, the HUD check, interact and the inventory come from the
+/// settings (rebindable in the menu); the inventory's rotate key and the
+/// Quick Use keys from the settings file (the menu's page is full); the
+/// rest are fixed.
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct KeyBindings {
     pub forward: KeyCode,
@@ -253,6 +254,7 @@ impl KeyBindings {
     /// a panel is open, and movement may well be bound to the arrows.
     pub fn is_fixed(&self, key: KeyCode) -> bool {
         [
+            self.rotate_item,
             self.descend,
             self.toggle_free_fly,
             self.toggle_physics_debug,

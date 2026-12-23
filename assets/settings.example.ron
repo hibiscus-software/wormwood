@@ -65,7 +65,8 @@
             interact: KeyF,
             // Opens and closes the inventory.
             inventory: Tab,
-            // Turns what is being dragged in the inventory.
+            // Turns what is being dragged in the inventory. Not in the menu
+            // (its page is full): change it here.
             rotate_item: KeyR,
             // Quick Use, keys 1 to 0. Not in the menu yet: change them here.
             quick_use: (Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Digit0),

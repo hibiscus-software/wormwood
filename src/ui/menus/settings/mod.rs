@@ -181,7 +181,6 @@ impl SettingsTab {
                     BindAction::CheckHud,
                     BindAction::Interact,
                     BindAction::Inventory,
-                    BindAction::RotateItem,
                 ]);
                 right.extend([Row::Option(C::Sensitivity), Row::Option(C::InvertY)]);
                 [
