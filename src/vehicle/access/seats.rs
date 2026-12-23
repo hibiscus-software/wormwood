@@ -75,8 +75,8 @@ impl Occupants {
 }
 
 /// Where a seat's occupant is in the vehicle's frame: the hips at the
-/// socket (moved by the seating's `hip_offset`), turned the way the seat
-/// faces. Its -Z is ahead of the occupant.
+/// socket (moved by the seating's `hip_offset` and the seat's own), turned
+/// the way the seat faces. Its -Z is ahead of the occupant.
 pub fn seat_frame(def: &VehicleDef, seat: usize) -> Transform {
     let socket = def
         .model
@@ -85,7 +85,8 @@ pub fn seat_frame(def: &VehicleDef, seat: usize) -> Transform {
     let rotation = Quat::from_rotation_y(def.seats[seat].facing.to_radians());
     let offset = def
         .seating
-        .map_or(Vec3::ZERO, |seating| Vec3::from(seating.hip_offset));
+        .map_or(Vec3::ZERO, |seating| Vec3::from(seating.hip_offset))
+        + Vec3::from(def.seats[seat].pose.hips);
     // The offset is given with x to the occupant's left and z ahead.
     let offset = rotation * Vec3::new(-offset.x, offset.y, -offset.z);
     Transform::from_translation(socket + offset).with_rotation(rotation)

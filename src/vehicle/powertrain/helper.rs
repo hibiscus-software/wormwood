@@ -75,6 +75,11 @@ impl Helper {
         if *self == Helper::Home && seen.engine_rpm < clutch.release_rpm {
             *self = Helper::TakeUp(1.0);
         }
+        // Handed a clutch that is not home (the driver's foot has just
+        // come off the pedal): it is taken up from where it is.
+        if *self == Helper::Home && seen.clutch < 1.0 {
+            *self = Helper::TakeUp(seen.clutch);
+        }
         let Helper::TakeUp(gone) = *self else {
             return (1.0, 1.0);
         };

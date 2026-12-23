@@ -151,7 +151,7 @@ fn draw(
         // drawn above; here the spheres, and each seat with the way it
         // faces.
         for (reached, _) in &def.access.interactions {
-            if let TargetRig::Sphere(node, radius) = *reached {
+            if let TargetRig::Sphere(node, radius, _) = *reached {
                 let at = place.transform_point(pose.to_root(def, node).translation);
                 gizmos.sphere(Isometry3d::from_translation(at), radius, target);
             }

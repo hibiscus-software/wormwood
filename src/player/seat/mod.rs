@@ -34,7 +34,8 @@ use crate::{
     character::skeleton::{Bone, CharacterSkeleton},
     core::Settings,
     vehicle::{
-        Definitions, EngineState, Occupants, Panels, Vehicle, VehicleDef, access::seat_frame,
+        AtTheWheel, Cab, Definitions, EngineState, Occupants, Panels, Vehicle, VehicleDef,
+        access::seat_frame,
     },
 };
 
@@ -518,6 +519,47 @@ pub(super) fn advance(
                 });
             }
         }
+    }
+}
+
+/// Says which vehicle the player drives: the one whose driving seat it
+/// rides in (handoff V5). In any other seat, and while getting in or
+/// out, it drives nothing. What the controls of the vehicle the keys
+/// drive refuse is passed on to the prompt.
+pub(super) fn at_the_wheel(
+    time: Res<Time>,
+    defs: Res<Definitions>,
+    tuning: Res<InteractTuning>,
+    mut at: ResMut<AtTheWheel>,
+    vehicles: Query<(&Vehicle, &Cab)>,
+    mut players: Query<(Option<&Seated>, &mut interact::Interact), With<Player>>,
+    mut told_until: Local<f32>,
+) {
+    let Ok((seated, mut prompt)) = players.single_mut() else {
+        if at.seated.is_some() {
+            at.seated = None;
+        }
+        return;
+    };
+    let driving = seated.filter(|seated| seated.riding()).and_then(|seated| {
+        let (vehicle, _) = vehicles.get(seated.vehicle).ok()?;
+        let def = defs.get(vehicle.def);
+        (def.chassis.is_some() && def.driving_seat() == Some(seated.seat)).then_some(seated.vehicle)
+    });
+    if at.seated != driving {
+        at.seated = driving;
+    }
+    let refused = at
+        .vehicle()
+        .and_then(|vehicle| vehicles.get(vehicle).ok())
+        // With the shifter held the overlay says it itself.
+        .filter(|(_, cab)| cab.knob.is_none())
+        .and_then(|(_, cab)| cab.refused.as_ref());
+    if let Some(refused) = refused
+        && refused.until != *told_until
+    {
+        *told_until = refused.until;
+        prompt.refuse(refused.text.clone(), time.elapsed_secs(), &tuning);
     }
 }
 

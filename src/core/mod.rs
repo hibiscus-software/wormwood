@@ -20,9 +20,9 @@ pub use quality::{
     TextureQuality, WeatherQuality,
 };
 pub use settings::{
-    AudioSettings, ControlSettings, DisplayMode, FlashLevel, FogSettings, GradingSettings,
-    GraphicsSettings, HudVisibility, InterfaceSettings, KeySettings, Settings, VideoSettings,
-    WindSettings,
+    AudioSettings, ControlSettings, Crosshair, DisplayMode, FlashLevel, FogSettings,
+    GradingSettings, GraphicsSettings, HudVisibility, InterfaceSettings, KeySettings, Settings,
+    VehicleKeys, VideoSettings, WindSettings,
 };
 
 /// Inserts [`Settings`] and the quality tier of each feature it selects;

@@ -35,14 +35,14 @@ pub fn full_torque(engine: &Engine, rpm: f32) -> f32 {
         // the starter's speed it fires weakly, enough to run up by itself
         // and not enough to pull the vehicle with it.
         let share = (rpm / first.0).max(0.0);
-        return first.1 * share * share;
+        return engine.torque_scale * first.1 * share * share;
     }
     if rpm >= last.0 {
-        return last.1;
+        return engine.torque_scale * last.1;
     }
     let above = curve.partition_point(|&(at, _)| at <= rpm);
     let ((low, from), (high, to)) = (curve[above - 1], curve[above]);
-    from + (to - from) * (rpm - low) / (high - low)
+    engine.torque_scale * (from + (to - from) * (rpm - low) / (high - low))
 }
 
 /// What the engine takes to turn at `rpm` with the throttle closed, N m.
@@ -179,6 +179,7 @@ pub(crate) mod tests {
                 (4000.0, 131.0),
                 (4500.0, 110.0),
             ],
+            torque_scale: 1.0,
             friction: 15.0,
             friction_per_rpm: 0.012,
             inertia: 0.25,

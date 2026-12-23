@@ -524,6 +524,7 @@ pub(super) fn build(app: &mut App) {
             "settings/graphics" => CaptureMenu::Settings(SettingsTab::Graphics),
             "settings/audio" => CaptureMenu::Settings(SettingsTab::Audio),
             "settings/controls" => CaptureMenu::Settings(SettingsTab::Controls),
+            "settings/driving" => CaptureMenu::Settings(SettingsTab::Driving),
             "settings/interface" => CaptureMenu::Settings(SettingsTab::Interface),
             _ => panic!(
                 "{MENU_ENV_VAR} must be pause, settings or settings/<video|graphics|audio|controls|interface>, \

@@ -122,6 +122,7 @@ impl Plugin for PlayerPlugin {
                 Update,
                 (
                     seat::advance,
+                    seat::at_the_wheel.before(crate::vehicle::controls::DriveSystems),
                     seat::follow,
                     seat::orbit::toggle,
                     seat::look,

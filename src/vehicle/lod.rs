@@ -110,6 +110,9 @@ pub struct WheelRig {
 #[derive(Component, Debug, Default)]
 pub struct LevelRig {
     pub parts: Vec<Option<(Entity, Quat)>>,
+    /// Where each part's node rests, relative to its parent: a part that
+    /// slides is moved from there.
+    pub parts_at: Vec<Vec3>,
     pub wheels: Vec<WheelRig>,
     /// The axle nodes with their rest transforms, where the level has
     /// them.
@@ -280,6 +283,15 @@ fn level_ready(
             .parts
             .iter()
             .map(|part| find(&part.node, "part"))
+            .collect(),
+        parts_at: def
+            .parts
+            .iter()
+            .map(|part| {
+                placed
+                    .get(part.node.as_str())
+                    .map_or(Vec3::ZERO, |rest| rest.translation)
+            })
             .collect(),
         wheels: def
             .wheels

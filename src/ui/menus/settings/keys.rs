@@ -13,7 +13,7 @@
 use bevy::prelude::*;
 
 use super::{PendingSettings, SettingsNotice};
-use crate::{core::KeySettings, input::KeyBindings, ui::widgets::focus::MenuKeysHeld};
+use crate::{core::ControlSettings, input::KeyBindings, ui::widgets::focus::MenuKeysHeld};
 
 /// A rebindable action.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,10 +30,26 @@ pub enum BindAction {
     CheckHud,
     Interact,
     Inventory,
+    // At the wheel (the Driving page).
+    Throttle,
+    Brake,
+    SteerLeft,
+    SteerRight,
+    Clutch,
+    Handbrake,
+    Shifter,
+    Ignition,
+    Horn,
+    Lights,
+    Wipers,
+    IndicatorLeft,
+    IndicatorRight,
+    FrontAxle,
+    Range,
 }
 
 impl BindAction {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 27] = [
         Self::Forward,
         Self::Back,
         Self::Left,
@@ -46,7 +62,44 @@ impl BindAction {
         Self::CheckHud,
         Self::Interact,
         Self::Inventory,
+        Self::Throttle,
+        Self::Brake,
+        Self::SteerLeft,
+        Self::SteerRight,
+        Self::Clutch,
+        Self::Handbrake,
+        Self::Shifter,
+        Self::Ignition,
+        Self::Horn,
+        Self::Lights,
+        Self::Wipers,
+        Self::IndicatorLeft,
+        Self::IndicatorRight,
+        Self::FrontAxle,
+        Self::Range,
     ];
+
+    /// A key of the driving seat: it is live only there, where the keys
+    /// of walking are not, so the two sets may share keys.
+    pub fn driving(self) -> bool {
+        Self::ALL
+            .iter()
+            .position(|&action| action == self)
+            .is_some_and(|at| at >= 12)
+    }
+
+    /// On foot, but live in a seat as well: no driving key may share its
+    /// key.
+    fn everywhere(self) -> bool {
+        matches!(self, Self::CheckHud | Self::Interact | Self::Inventory)
+    }
+
+    /// Whether the two could be asked for by one press.
+    fn meets(self, other: Self) -> bool {
+        self.driving() == other.driving()
+            || (self.everywhere() && other.driving())
+            || (self.driving() && other.everywhere())
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -62,6 +115,21 @@ impl BindAction {
             Self::CheckHud => "Check HUD",
             Self::Interact => "Interact",
             Self::Inventory => "Inventory",
+            Self::Throttle => "Throttle",
+            Self::Brake => "Brake",
+            Self::SteerLeft => "Steer left",
+            Self::SteerRight => "Steer right",
+            Self::Clutch => "Clutch",
+            Self::Handbrake => "Handbrake",
+            Self::Shifter => "Shifter",
+            Self::Ignition => "Ignition",
+            Self::Horn => "Horn",
+            Self::Lights => "Lights",
+            Self::Wipers => "Wipers",
+            Self::IndicatorLeft => "Indicator left",
+            Self::IndicatorRight => "Indicator right",
+            Self::FrontAxle => "Front axle",
+            Self::Range => "Low range",
         }
     }
 
@@ -75,11 +143,25 @@ impl BindAction {
             Self::CheckHud => "Hold or tap to show the hidden parts of the HUD and the bearing.",
             Self::Interact => "Picks up what is under the crosshair.",
             Self::Inventory => "Opens and closes the inventory.",
+            Self::Brake => "The foot brake. It never selects reverse.",
+            Self::Clutch => "The clutch pedal. A foot on it takes the clutch from the helper.",
+            Self::Handbrake => "Sets the handbrake, or lets it off.",
+            Self::Shifter => {
+                "Hold and move the mouse to move the gear lever. The clutch works itself."
+            }
+            Self::Ignition => "Tap to turn the ignition on or off. Hold with it on to start.",
+            Self::Lights => "Off, dim, bright.",
+            Self::IndicatorLeft | Self::IndicatorRight => {
+                "On or off. It cancels as the wheel comes back from the turn."
+            }
+            Self::FrontAxle => "Engages the front axle, or frees it.",
+            Self::Range => "Low or high range. Low needs the front axle and under 5 km/h.",
             _ => "Choose, then press the new key. Esc cancels.",
         }
     }
 
-    pub fn key(self, keys: &KeySettings) -> KeyCode {
+    pub fn key(self, controls: &ControlSettings) -> KeyCode {
+        let (keys, vehicle) = (&controls.keys, &controls.vehicle_keys);
         match self {
             Self::Forward => keys.forward,
             Self::Back => keys.back,
@@ -93,10 +175,26 @@ impl BindAction {
             Self::CheckHud => keys.check_hud,
             Self::Interact => keys.interact,
             Self::Inventory => keys.inventory,
+            Self::Throttle => vehicle.throttle,
+            Self::Brake => vehicle.brake,
+            Self::SteerLeft => vehicle.steer_left,
+            Self::SteerRight => vehicle.steer_right,
+            Self::Clutch => vehicle.clutch,
+            Self::Handbrake => vehicle.handbrake,
+            Self::Shifter => vehicle.shifter,
+            Self::Ignition => vehicle.ignition,
+            Self::Horn => vehicle.horn,
+            Self::Lights => vehicle.lights,
+            Self::Wipers => vehicle.wipers,
+            Self::IndicatorLeft => vehicle.indicator_left,
+            Self::IndicatorRight => vehicle.indicator_right,
+            Self::FrontAxle => vehicle.front_axle,
+            Self::Range => vehicle.range,
         }
     }
 
-    fn key_mut(self, keys: &mut KeySettings) -> &mut KeyCode {
+    fn key_mut(self, controls: &mut ControlSettings) -> &mut KeyCode {
+        let (keys, vehicle) = (&mut controls.keys, &mut controls.vehicle_keys);
         match self {
             Self::Forward => &mut keys.forward,
             Self::Back => &mut keys.back,
@@ -110,6 +208,21 @@ impl BindAction {
             Self::CheckHud => &mut keys.check_hud,
             Self::Interact => &mut keys.interact,
             Self::Inventory => &mut keys.inventory,
+            Self::Throttle => &mut vehicle.throttle,
+            Self::Brake => &mut vehicle.brake,
+            Self::SteerLeft => &mut vehicle.steer_left,
+            Self::SteerRight => &mut vehicle.steer_right,
+            Self::Clutch => &mut vehicle.clutch,
+            Self::Handbrake => &mut vehicle.handbrake,
+            Self::Shifter => &mut vehicle.shifter,
+            Self::Ignition => &mut vehicle.ignition,
+            Self::Horn => &mut vehicle.horn,
+            Self::Lights => &mut vehicle.lights,
+            Self::Wipers => &mut vehicle.wipers,
+            Self::IndicatorLeft => &mut vehicle.indicator_left,
+            Self::IndicatorRight => &mut vehicle.indicator_right,
+            Self::FrontAxle => &mut vehicle.front_axle,
+            Self::Range => &mut vehicle.range,
         }
     }
 }
@@ -118,13 +231,14 @@ impl BindAction {
 #[derive(Resource, Default, Debug)]
 pub struct Rebinding(pub Option<BindAction>);
 
-/// Binds `key` to `action`; an action that had `key` takes the old key
-/// and is returned.
-pub fn bind(keys: &mut KeySettings, action: BindAction, key: KeyCode) -> Option<BindAction> {
+/// Binds `key` to `action`; an action that had `key` and could be asked
+/// for by the same press takes the old key and is returned. Walking and
+/// driving keep their own keys: W is forward and the throttle.
+pub fn bind(keys: &mut ControlSettings, action: BindAction, key: KeyCode) -> Option<BindAction> {
     let old = action.key(keys);
     let other = BindAction::ALL
         .into_iter()
-        .find(|&other| other != action && other.key(keys) == key);
+        .find(|&other| other != action && other.meets(action) && other.key(keys) == key);
     if let Some(other) = other {
         *other.key_mut(keys) = old;
     }
@@ -171,8 +285,8 @@ pub(super) fn capture_key(
         ));
         return;
     }
-    let old = action.key(&pending.0.controls.keys);
-    match bind(&mut pending.0.controls.keys, action, key) {
+    let old = action.key(&pending.0.controls);
+    match bind(&mut pending.0.controls, action, key) {
         Some(other) => notice.say(format!(
             "{} was on {}: {} now has {}.",
             key_name(key),
@@ -232,13 +346,37 @@ mod tests {
 
     #[test]
     fn taking_a_used_key_swaps() {
-        let mut keys = KeySettings::default();
-        let swapped = bind(&mut keys, BindAction::Forward, KeyCode::KeyS);
+        let mut controls = ControlSettings::default();
+        let swapped = bind(&mut controls, BindAction::Forward, KeyCode::KeyS);
         assert_eq!(swapped, Some(BindAction::Back));
-        assert_eq!(keys.forward, KeyCode::KeyS);
-        assert_eq!(keys.back, KeyCode::KeyW);
-        assert_eq!(bind(&mut keys, BindAction::Jump, KeyCode::KeyG), None);
-        assert_eq!(keys.jump, KeyCode::KeyG);
+        assert_eq!(controls.keys.forward, KeyCode::KeyS);
+        assert_eq!(controls.keys.back, KeyCode::KeyW);
+        // G is the front axle's at the wheel: on foot it is free.
+        assert_eq!(bind(&mut controls, BindAction::Jump, KeyCode::KeyG), None);
+        assert_eq!(controls.keys.jump, KeyCode::KeyG);
+        assert_eq!(controls.vehicle_keys.front_axle, KeyCode::KeyG);
+    }
+
+    /// The driving keys swap among themselves, share keys with walking,
+    /// and give way to the keys that work in a seat as well.
+    #[test]
+    fn driving_keys_are_a_set_of_their_own() {
+        let mut controls = ControlSettings::default();
+        assert_eq!(controls.vehicle_keys.throttle, controls.keys.forward);
+        let swapped = bind(&mut controls, BindAction::Horn, KeyCode::KeyL);
+        assert_eq!(swapped, Some(BindAction::Lights));
+        assert_eq!(controls.vehicle_keys.horn, KeyCode::KeyL);
+        assert_eq!(controls.vehicle_keys.lights, KeyCode::KeyH);
+        // Sprint keeps Left Shift when the clutch moves off it.
+        assert_eq!(bind(&mut controls, BindAction::Clutch, KeyCode::KeyC), None);
+        assert_eq!(controls.keys.sprint, KeyCode::ShiftLeft);
+        assert_eq!(controls.keys.crouch, KeyCode::KeyC);
+        // Interact works at the wheel: a driving key that takes F hands
+        // it the key it had.
+        let swapped = bind(&mut controls, BindAction::Wipers, KeyCode::KeyF);
+        assert_eq!(swapped, Some(BindAction::Interact));
+        assert_eq!(controls.keys.interact, KeyCode::KeyO);
+        assert_eq!(BindAction::ALL.iter().filter(|a| a.driving()).count(), 15);
     }
 
     #[test]

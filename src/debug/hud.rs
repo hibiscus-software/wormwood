@@ -24,7 +24,7 @@ use bevy::prelude::*;
 
 use crate::{
     app::AppState,
-    core::{HudVisibility, Settings},
+    core::{Crosshair, HudVisibility, Settings},
     ui::hud::{
         aim::{HudPrompt, Prompt},
         weapon::{FireMode, HudWeapon, Weapon},
@@ -114,5 +114,7 @@ fn force(forced: Res<Forced>, mut settings: ResMut<Settings>) {
     }
     interface.high_contrast_icons |= forced.contrast;
     interface.exact_bearing |= forced.bearing;
-    interface.crosshair |= forced.crosshair;
+    if forced.crosshair && interface.aim_mark == Crosshair::Off {
+        interface.aim_mark = Crosshair::Dot;
+    }
 }

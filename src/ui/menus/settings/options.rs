@@ -13,7 +13,9 @@ use bevy::{
 };
 
 use crate::{
-    core::{DisplayMode, FlashLevel, GraphicsQuality, HudVisibility, QualityLevels, Settings},
+    core::{
+        Crosshair, DisplayMode, FlashLevel, GraphicsQuality, HudVisibility, QualityLevels, Settings,
+    },
     render::scale::MIN_RENDER_SCALE,
 };
 
@@ -88,6 +90,8 @@ pub enum Choice {
     Crosshair,
     HighContrastIcons,
     DiscordPresence,
+    AutomaticClutch,
+    DrivingReadout,
 }
 
 /// The kind of control an option has.
@@ -177,6 +181,8 @@ impl Choice {
             Self::HudScale => "HUD scale",
             Self::HudOpacity => "HUD opacity",
             Self::ExactBearing => "Exact bearing",
+            Self::AutomaticClutch => "Automatic clutch",
+            Self::DrivingReadout => "Driving readout",
             Self::InteractionPrompts => "Interaction prompts",
             Self::Crosshair => "Crosshair",
             Self::HighContrastIcons => "High contrast icons",
@@ -231,8 +237,18 @@ impl Choice {
             Self::HudScale => "The size of the HUD.",
             Self::HudOpacity => "How solid the HUD is drawn.",
             Self::ExactBearing => "Always shows the bearing in figures under the compass.",
+            Self::AutomaticClutch => {
+                "The clutch works itself whenever your foot is off the pedal. Off, only while \
+                 the shifter is held: pulling away and stopping are yours."
+            }
+            Self::DrivingReadout => {
+                "Speed, gear and tell-tales in the view from outside a vehicle you drive."
+            }
             Self::InteractionPrompts => "Shows the key and the action for what can be used.",
-            Self::Crosshair => "A small dot at the centre of the view.",
+            Self::Crosshair => {
+                "The mark at the centre of the view while something there can be used: \
+                 a dot, a cross, or both."
+            }
             Self::HighContrastIcons => "Draws HUD icons at full brightness on a dark backing.",
             Self::DiscordPresence => {
                 "Shows the game, the time played and how you are doing on Discord."
@@ -253,7 +269,8 @@ impl Choice {
             | Self::ShowHud
             | Self::ExactBearing
             | Self::InteractionPrompts
-            | Self::Crosshair
+            | Self::AutomaticClutch
+            | Self::DrivingReadout
             | Self::HighContrastIcons
             | Self::DiscordPresence => Control::Check,
             Self::Fov => slider(FOV),
@@ -278,7 +295,8 @@ impl Choice {
             | Self::HudStatus
             | Self::HudCompass
             | Self::HudMinimap
-            | Self::HudWeapon => Control::Stepper,
+            | Self::HudWeapon
+            | Self::Crosshair => Control::Stepper,
         }
     }
 
@@ -315,6 +333,7 @@ impl Choice {
             Self::HudCompass => s.interface.compass.label().into(),
             Self::HudMinimap => s.interface.minimap.label().into(),
             Self::HudWeapon => s.interface.weapon.label().into(),
+            Self::Crosshair => s.interface.aim_mark.label().into(),
             Self::HeadMotion
             | Self::RenderScale
             | Self::MasterVolume
@@ -342,8 +361,9 @@ impl Choice {
             Self::InvertY => &mut s.controls.invert_y,
             Self::ShowHud => &mut s.interface.show_hud,
             Self::ExactBearing => &mut s.interface.exact_bearing,
+            Self::AutomaticClutch => &mut s.controls.automatic_clutch_always,
+            Self::DrivingReadout => &mut s.interface.driving_readout,
             Self::InteractionPrompts => &mut s.interface.interaction_prompts,
-            Self::Crosshair => &mut s.interface.crosshair,
             Self::HighContrastIcons => &mut s.interface.high_contrast_icons,
             Self::DiscordPresence => &mut s.interface.discord_presence,
             _ => return None,
@@ -462,6 +482,10 @@ impl Choice {
         }
         if let Some(visibility) = self.visibility(s) {
             *visibility = cycle(&HudVisibility::ALL, *visibility, delta);
+            return;
+        }
+        if self == Self::Crosshair {
+            s.interface.aim_mark = cycle(&Crosshair::ALL, s.interface.aim_mark, delta);
             return;
         }
         let quality = &mut s.graphics.quality;
@@ -600,9 +624,17 @@ mod tests {
     fn checks_sliders_and_lists() {
         let list = FALLBACK_RESOLUTIONS;
         let mut s = Settings::default();
-        assert!(!Choice::Crosshair.checked(&s));
-        Choice::Crosshair.toggle(&mut s);
-        assert!(s.interface.crosshair && Choice::Crosshair.checked(&s));
+        assert!(!Choice::InvertY.checked(&s));
+        Choice::InvertY.toggle(&mut s);
+        assert!(s.controls.invert_y && Choice::InvertY.checked(&s));
+        // The crosshair steps through its styles and round to off.
+        assert_eq!(Choice::Crosshair.value(&s), "Dot");
+        Choice::Crosshair.step(&mut s, 1, &list);
+        assert_eq!(Choice::Crosshair.value(&s), "Cross");
+        Choice::Crosshair.step(&mut s, 1, &list);
+        assert_eq!(Choice::Crosshair.value(&s), "Dot and cross");
+        Choice::Crosshair.step(&mut s, 1, &list);
+        assert_eq!(s.interface.aim_mark, Crosshair::Off);
         // A dragged slider lands on its grid and stays in its range.
         Choice::HudScale.set_number(&mut s, 1.07);
         assert!((s.interface.hud_scale - 1.05).abs() < 1e-6);

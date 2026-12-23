@@ -1,0 +1,21 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/drive_films.py; change it there.
+0.2 seat driver
+0.2 course 0 40 0
+0.2 watch 1.5 1.6 -8
+2.0 tap ignition
+2.8 tap lights
+3.3 tap lights
+6.3 battery 30
+8.8 battery 20
+11.3 battery 14
+13.8 battery 8
+16.3 battery 4
+18.8 battery 2
+21.5 hold ignition 1
+24.5 hold ignition 0
+26.5 end

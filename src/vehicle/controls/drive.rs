@@ -1,0 +1,247 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The keys of whoever is at the wheel, every frame: pedals pressed at
+//! their rates, the wheel turned as far as the speed allows, the key, the
+//! horn, the gear lever under the mouse while the shifter is held, and
+//! the switches and levers that a press moves (through
+//! [`super::operate`]). This is the one writer of a driven vehicle's
+//! [`VehicleControls`]; the scripted checks write their own vehicle's.
+
+use bevy::prelude::*;
+
+use super::{
+    AtTheWheel, Cab, HandbrakeReleased, HandbrakeSet, Operate, Said, SwitchClicked,
+    TransferShifted, gate, hands,
+    operate::{Seen, operate},
+};
+use crate::{
+    core::Settings,
+    input::{Actions, Driving},
+    vehicle::{
+        AutoClutch, EngineState, Panels, RunningGear, Vehicle, VehicleControls,
+        debug::checks::CheckRun,
+        definition::{Definitions, powertrain::Gear},
+        dynamics::{Turn, wheel_shares},
+    },
+};
+
+/// The acceleration of gravity, m/s².
+const GRAVITY: f32 = 9.81;
+
+type Driven<'a> = (
+    &'a Vehicle,
+    &'a mut VehicleControls,
+    &'a mut AutoClutch,
+    &'a mut Cab,
+    &'a EngineState,
+    &'a RunningGear,
+    &'a Panels,
+);
+
+type Told<'w> = (
+    MessageWriter<'w, SwitchClicked>,
+    MessageWriter<'w, HandbrakeSet>,
+    MessageWriter<'w, HandbrakeReleased>,
+    MessageWriter<'w, TransferShifted>,
+);
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drive(
+    time: Res<Time>,
+    defs: Res<Definitions>,
+    actions: Res<Actions>,
+    settings: Option<Res<Settings>>,
+    at: Res<AtTheWheel>,
+    mut routed: ResMut<Driving>,
+    mut vehicles: Query<Driven, Without<CheckRun>>,
+    (mut clicked, mut set, mut released, mut shifted): Told,
+    mut had: Local<Option<Entity>>,
+) {
+    let (dt, now) = (time.delta_secs(), time.elapsed_secs());
+    let driven = at.vehicle().filter(|&vehicle| vehicles.contains(vehicle));
+    if routed.0 != driven.is_some() {
+        routed.0 = driven.is_some();
+    }
+    // Whoever had the wheel has let go of it: the pedals come up, the
+    // starter and the horn are let go and the clutch is the pedal's
+    // again, so that an engine left running in gear stalls as it would.
+    // The levers, the key and the switches stay as they were left.
+    if *had != driven {
+        if let Some((_, mut controls, mut auto, mut cab, ..)) =
+            had.and_then(|vehicle| vehicles.get_mut(vehicle).ok())
+        {
+            controls.throttle = 0.0;
+            controls.steer = 0.0;
+            controls.brake = 0.0;
+            controls.clutch = 0.0;
+            controls.starter = false;
+            controls.horn = false;
+            auto.0 = false;
+            cab.knob = None;
+            cab.hand = default();
+        }
+        *had = driven;
+    }
+    let Some((kind, mut controls, mut auto, mut cab, state, gear, panels)) =
+        driven.and_then(|vehicle| vehicles.get_mut(vehicle).ok())
+    else {
+        return;
+    };
+    let vehicle = driven.unwrap_or(Entity::PLACEHOLDER);
+    let def = defs.get(kind.def);
+    let Some(chassis) = &def.chassis else {
+        return;
+    };
+    let data = &chassis.controls;
+    let keys = actions.vehicle;
+    let mut next = *controls;
+
+    // The pedals.
+    let pedals = &data.pedals;
+    next.throttle = hands::pedal(
+        next.throttle,
+        keys.throttle,
+        pedals.throttle_press,
+        pedals.throttle_release,
+        dt,
+    );
+    next.brake = hands::pedal(
+        next.brake,
+        keys.brake,
+        pedals.brake_press,
+        pedals.brake_release,
+        dt,
+    );
+    next.clutch = hands::pedal(
+        next.clutch,
+        keys.clutch,
+        pedals.clutch_press,
+        pedals.clutch_release,
+        dt,
+    );
+
+    // The wheel.
+    let centres = &def.rig.wheel_centres;
+    let (front, rear) = (&chassis.axles[0], &chassis.axles[1]);
+    let wheelbase = (centres[rear.left].z - centres[front.left].z).abs();
+    let track = (centres[front.right].x - centres[front.left].x).abs();
+    let limit = hands::steer_limit(
+        &chassis.steering,
+        &data.steering,
+        gear.speed,
+        wheelbase,
+        track,
+    );
+    let shares = wheel_shares(def);
+    let at_rest = (shares[front.left] + shares[front.right]) * GRAVITY;
+    let carried = gear.wheels[front.left].load + gear.wheels[front.right].load;
+    next.steer = hands::steer_by_keys(
+        &chassis.steering,
+        &data.steering,
+        (next.steer, keys.steer),
+        (gear.speed, carried / at_rest.max(1.0)),
+        limit,
+        dt,
+    );
+
+    // The key and the horn.
+    if keys.key && data.ignition.requires_key {
+        cab.refuse(data.ignition.no_key.clone(), now);
+    } else {
+        (next.ignition, next.starter) = cab.hand.step(
+            (next.ignition, state.running),
+            keys.key,
+            data.ignition.hold_s,
+            dt,
+        );
+    }
+    next.horn = keys.horn;
+
+    // What a press moves.
+    let pressed = [
+        (keys.handbrake, Operate::Handbrake),
+        (keys.lights, Operate::Lights),
+        (keys.wipers, Operate::Wipers),
+        (keys.indicator_left, Operate::Indicator(Turn::Left)),
+        (keys.indicator_right, Operate::Indicator(Turn::Right)),
+        (keys.front_axle, Operate::FrontAxle),
+        (keys.range, Operate::Range),
+    ];
+    let seen = Seen { def, state, panels };
+    for (_, what) in pressed.into_iter().filter(|(pressed, _)| *pressed) {
+        match operate(what, &mut next, &seen) {
+            Ok(Some(Said::Switch(control))) => {
+                clicked.write(SwitchClicked { vehicle, control });
+            }
+            Ok(Some(Said::HandbrakeSet)) => {
+                set.write(HandbrakeSet { vehicle });
+            }
+            Ok(Some(Said::HandbrakeReleased)) => {
+                released.write(HandbrakeReleased { vehicle });
+            }
+            Ok(Some(Said::Transfer {
+                front_drive,
+                low_range,
+            })) => {
+                shifted.write(TransferShifted {
+                    vehicle,
+                    front_drive,
+                    low_range,
+                });
+            }
+            Ok(None) => {}
+            Err(why) => cab.refuse(why, now),
+        }
+    }
+
+    // The gear lever, under the mouse while the shifter is held. First
+    // and reverse have no synchromesh: on the move the knob stops at the
+    // mouth of their slots.
+    let always = settings
+        .as_ref()
+        .is_none_or(|settings| settings.controls.automatic_clutch_always);
+    if keys.shifter {
+        let shape = gate::Shape::of(&chassis.dash.gear);
+        let sensitivity = settings
+            .as_ref()
+            .map_or(1.0, |settings| settings.controls.mouse_sensitivity);
+        let per_count = shape.per_count(&data.gate) * sensitivity;
+        let knob = cab.knob.unwrap_or_else(|| shape.rest(next.gear));
+        // The mouse to the right leans the lever to the right, which is
+        // negative across; towards the player is back.
+        let by = Vec2::new(-keys.shift.x, keys.shift.y) * per_count;
+        let fast = gear.speed.abs() > chassis.powertrain.gearbox.crash_speed;
+        let held = next.gear;
+        let (knob, stopped) = shape.moved(&data.gate, knob, by, |gear| {
+            fast && gear != held && matches!(gear, Gear::First | Gear::Reverse)
+        });
+        if stopped.is_some() {
+            cab.refuse(data.gate.too_fast.clone(), now);
+        }
+        next.gear = shape.asked(&data.gate, knob, next.gear);
+        if cab.knob != Some(knob) {
+            cab.knob = Some(knob);
+        }
+    } else if cab.knob.is_some() {
+        // Let go: the gear that is asked for stays, and a lever between
+        // slots falls back to neutral. A gear that the box refused is
+        // not held against it any longer.
+        cab.knob = None;
+        if next.clutch > 0.0 && state.gear != next.gear {
+            next.gear = state.gear;
+        }
+    }
+    // The helper works the clutch while the shifter is held, and always
+    // if the setting says so; a foot on the pedal takes it over.
+    let helped = (keys.shifter || always) && next.clutch == 0.0;
+    if auto.0 != helped {
+        auto.0 = helped;
+    }
+    if *controls != next {
+        *controls = next;
+    }
+}

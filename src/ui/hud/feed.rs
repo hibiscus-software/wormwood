@@ -17,6 +17,7 @@ use super::{
     aim::{HudPrompt, Prompt},
     body::{HudBody, Stamina},
     compass::{CompassHeading, heading_from_forward},
+    drive::{HudDrive, Shifter, Slot, Strip},
     map_sheet,
     minimap::HudMinimap,
     selector::{HudSelector, Selector},
@@ -24,9 +25,10 @@ use super::{
 };
 use crate::{
     app::AppState,
-    core::time::WorldClock,
+    core::{Settings, time::WorldClock},
     input::{Actions, KeyBindings},
     player::{
+        CameraMode,
         interact::Interact,
         vitals::{
             VitalsRules,
@@ -35,6 +37,10 @@ use crate::{
         },
     },
     render::MainCamera,
+    vehicle::{
+        AtTheWheel, Cab, Definitions, EngineState, Vehicle, VehicleControls, controls::gate,
+        definition::powertrain::Lean,
+    },
     weather::{
         WeatherState,
         climate::{self, ClimateNow},
@@ -62,7 +68,7 @@ const MAP_ZOOM_STEP: f32 = 1.2;
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        (heading, status, minimap, prompt, body).after(TransformSystems::Propagate),
+        (heading, status, minimap, prompt, body, drive).after(TransformSystems::Propagate),
     )
     .add_systems(Update, draw_sheet.run_if(in_state(AppState::InGame)));
 }
@@ -282,4 +288,76 @@ fn status(
         },
     };
     hud.set_if_neq(value);
+}
+
+/// The vehicle the keys drive: the shifter while its key is held, and
+/// the readout in the view from outside.
+#[allow(clippy::too_many_arguments)]
+fn drive(
+    (actions, bindings, settings): (Res<Actions>, Res<KeyBindings>, Res<Settings>),
+    mode: Option<Res<CameraMode>>,
+    at: Res<AtTheWheel>,
+    defs: Res<Definitions>,
+    vehicles: Query<(&Vehicle, &Cab, &EngineState, &VehicleControls)>,
+    mut hud: ResMut<HudDrive>,
+) {
+    let found = at
+        .vehicle()
+        .and_then(|vehicle| vehicles.get(vehicle).ok())
+        .and_then(|(vehicle, cab, state, controls)| {
+            let chassis = defs.get(vehicle.def).chassis.as_ref()?;
+            Some((chassis, cab, state, controls))
+        });
+    let Some((chassis, cab, state, controls)) = found else {
+        hud.set_if_neq(HudDrive::default());
+        return;
+    };
+    let shifter = cab.knob.filter(|_| actions.vehicle.shifter).map(|knob| {
+        let shape = gate::Shape::of(&chassis.dash.gear);
+        // Across is positive to the left and fore negative forward: on
+        // the screen x is to the right and y up.
+        let span = (shape.ends.1 - shape.ends.0).max(1e-3);
+        let middle = 0.5 * (shape.ends.0 + shape.ends.1);
+        let boxed = |lean: Lean| {
+            Vec2::new(
+                -(lean.across - middle) / (0.5 * span),
+                -(lean.fore - shape.neutral.fore) / shape.throw,
+            )
+        };
+        let engine = &chassis.powertrain.engine;
+        let top = engine.limit_rpm + engine.limit_band_rpm;
+        Shifter {
+            slots: shape
+                .slots
+                .iter()
+                .map(|slot| Slot {
+                    label: slot.gear.name(),
+                    end: boxed(shape.rest(slot.gear)),
+                })
+                .collect(),
+            channel: (-1.0, 1.0),
+            neutral: 0.0,
+            knob: boxed(knob),
+            engaged: state.gear.name(),
+            asked: controls.gear.name(),
+            rpm: state.rpm / top,
+            limit: engine.limit_rpm / top,
+            four_wheel_drive: state.four_wheel_drive,
+            low_range: state.low_range,
+            front_key: bindings.vehicle.front_axle,
+            range_key: bindings.vehicle.range,
+            refusal: cab.refused.as_ref().map(|refused| refused.text.clone()),
+        }
+    });
+    let outside = mode.is_some_and(|mode| *mode == CameraMode::ThirdPerson);
+    let interface = &settings.interface;
+    let strip = (outside && interface.show_hud && interface.driving_readout).then(|| Strip {
+        kmh: (state.speed.abs() * 3.6).round() as u32,
+        gear: state.gear.name(),
+        lights: cab.head,
+        handbrake: controls.handbrake,
+        four_wheel_drive: state.four_wheel_drive,
+        low_range: state.low_range,
+    });
+    hud.set_if_neq(HudDrive { shifter, strip });
 }

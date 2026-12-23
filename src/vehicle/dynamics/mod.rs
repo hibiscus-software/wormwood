@@ -74,6 +74,22 @@ pub struct VehicleControls {
     pub tank: usize,
     pub lights: bool,
     pub high_beam: bool,
+    /// The wipers' switch.
+    pub wipers: bool,
+    /// The indicator stalk, and the hazard switch.
+    pub indicator: Turn,
+    pub hazard: bool,
+    /// The horn button is held.
+    pub horn: bool,
+}
+
+/// Where the indicator stalk is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Turn {
+    #[default]
+    Off,
+    Left,
+    Right,
 }
 
 /// One wheel, as of the last physics step.

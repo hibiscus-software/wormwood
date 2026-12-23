@@ -22,7 +22,7 @@ use bevy::{post_process::effect_stack::Vignette, prelude::*, render::view::Color
 use super::MainCamera;
 use crate::{
     core::{GradingSettings, GraphicsSettings, Settings},
-    sky::{SkyState, SkySystems, ground_illuminance, mesopic},
+    sky::{LampLight, SkyState, SkySystems, ground_illuminance, mesopic},
 };
 pub use grain::FilmGrain;
 
@@ -69,6 +69,7 @@ fn apply_grading(
     mut commands: Commands,
     settings: Res<Settings>,
     sky: Res<SkyState>,
+    lamps: Res<LampLight>,
     frames: Res<bevy::diagnostic::FrameCount>,
     mut cameras: Query<(Entity, &mut ColorGrading), With<MainCamera>>,
 ) {
@@ -79,7 +80,8 @@ fn apply_grading(
         brightness,
         ..
     } = settings.graphics;
-    let night = mesopic(ground_illuminance(&sky));
+    // By lamplight the eye sees colour again.
+    let night = mesopic(ground_illuminance(&sky) + lamps.lux.max(0.0));
     for (entity, mut current) in &mut cameras {
         let wanted = color_grading(grading, brightness, night);
         if *current != wanted {

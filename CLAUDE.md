@@ -194,11 +194,14 @@ stage and take precedence over any tool default.
   `src/input/actions.rs` and is recorded here and in `README.md`.
 - The debug panels (F4, F5, F8, F9, F10) share the arrow keys, Delete, Backspace
   and Enter; only one is open at a time (`input::OpenPanel`).
-- While the F10 panel's debug drive is on, the nearest vehicle is driven
-  and the player stands still: W throttle, S or Space brake, A/D steer,
-  Left Shift clutch, E/Q gear up and down, I key and starter, H handbrake,
-  G front axle, L range, T fuel tank, U automatic clutch, B lights. It
-  works the same from any seat of that vehicle.
+- The driving keys (`Settings.controls.vehicle_keys`, defaults; live only
+  in the driving seat): W throttle, S brake, A/D steer, Left Shift
+  clutch, Left Alt held the shifter (the mouse moves the gear lever),
+  Space handbrake, I key and starter, H horn, L lights, O wipers (P is
+  the debug clock's pause), Q/E indicators, G front axle, T range.
+- While the F10 panel's debug drive is on, the nearest vehicle with
+  nobody in its driving seat is driven by those same keys and the player
+  stands still. A vehicle with a driver is the driver's alone.
 - V is the view key (a game key, rebindable): in a seat, from the eyes or
   round the vehicle. It does nothing on foot.
 - The number keys are Quick Use in play. They are the weather presets

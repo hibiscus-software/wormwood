@@ -126,7 +126,7 @@ Enter 0.9 s, exit 0.7 s, seat to seat 0.8 s; nobody gets out above
 | | |
 | --- | --- |
 | Place | its top left corner 30 px right of and 24 px below the aim point |
-| Fill | `VOID`, opaque; hairline `STEEL` at 60 % |
+| Fill | the fill and hairline of every HUD panel (`HudLayout::fill`, `line`; it was opaque until Cody asked for it to match the rest of the HUD, during V5) |
 | Width | 132 px at least, as wide as its longest line |
 | Line | 26 px high, padding 8 × 5 px, at most 5 lines |
 | Highlighted line | `HOT` text with the F keycap (22 px) before it |

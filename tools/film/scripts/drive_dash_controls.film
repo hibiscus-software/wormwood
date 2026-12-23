@@ -1,0 +1,48 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/drive_films.py; change it there.
+0.2 seat driver
+2.5 aim ctrl_ignition
+3.5 interact
+4.7 interact
+5.9 aim ctrl_lights
+6.9 interact
+8.1 interact
+9.3 interact
+10.5 aim ctrl_wiper
+11.5 interact
+12.7 interact
+13.9 aim ctrl_hazard
+14.9 interact
+16.1 interact
+17.3 aim ctrl_fuel_sel
+18.3 interact
+19.5 interact
+20.7 aim ctrl_choke
+21.7 interact
+22.9 interact
+24.1 aim ctrl_throttle
+25.1 interact
+26.3 interact
+27.5 aim ctrl_ignition
+28.1 interact
+29.1 seat passenger
+30.6 aim ctrl_lights
+31.4 interact
+32.6 aim ctrl_lights
+33.4 interact
+34.6 aim ctrl_lights
+35.4 interact
+36.6 aim ctrl_ignition
+38.4 look 0 0 0.5
+39.2 keys 1 1
+40.7 tap handbrake
+41.2 tap lights
+41.7 hold ignition 1
+43.2 hold ignition 0
+43.7 shift 1
+45.7 keys 0 0
+47.2 end

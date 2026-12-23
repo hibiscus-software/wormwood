@@ -14,7 +14,7 @@ use bevy::{
 use super::cursor::CursorGrab;
 use crate::{
     app::Play,
-    core::{KeySettings, Settings},
+    core::{KeySettings, Settings, VehicleKeys},
 };
 
 /// The keys that, held, make the free-fly key toggle the free-fly camera.
@@ -66,22 +66,11 @@ pub struct KeyBindings {
     pub toggle_spawn_panel: KeyCode,
     pub toggle_vitals_panel: KeyCode,
     pub toggle_vehicle_panel: KeyCode,
-    /// The vehicle panel's debug drive (handoff V3, until V5 brings the
-    /// player's controls). Throttle, steering and brake are the movement
-    /// keys and jump; the clutch pedal is held; the rest are switched or
-    /// stepped by a press. The key turns the ignition on and, held, the
-    /// starter; with the engine running it turns it off.
-    pub drive_handbrake: KeyCode,
-    pub drive_front_axle: KeyCode,
-    pub drive_clutch: KeyCode,
-    pub drive_gear_up: KeyCode,
-    pub drive_gear_down: KeyCode,
-    pub drive_key: KeyCode,
-    pub drive_range: KeyCode,
-    pub drive_tank: KeyCode,
-    pub drive_auto_clutch: KeyCode,
-    /// Lights: off, dipped, high beam.
-    pub drive_lights: KeyCode,
+    /// The keys of whoever drives a vehicle (handoff V5): they act only
+    /// while [`Driving`] is set, from the driving seat or by the vehicle
+    /// panel's debug drive, and then the keys they share with the player
+    /// on foot (movement, sprint, jump) are theirs alone.
+    pub vehicle: VehicleKeys,
     /// The map key. Held, the scroll wheel zooms the minimap; on its own
     /// it will open the full map once there is one.
     pub map: KeyCode,
@@ -146,16 +135,7 @@ impl Default for KeyBindings {
             toggle_spawn_panel: KeyCode::F8,
             toggle_vitals_panel: KeyCode::F9,
             toggle_vehicle_panel: KeyCode::F10,
-            drive_handbrake: KeyCode::KeyH,
-            drive_front_axle: KeyCode::KeyG,
-            drive_clutch: KeyCode::ShiftLeft,
-            drive_gear_up: KeyCode::KeyE,
-            drive_gear_down: KeyCode::KeyQ,
-            drive_key: KeyCode::KeyI,
-            drive_range: KeyCode::KeyL,
-            drive_tank: KeyCode::KeyT,
-            drive_auto_clutch: KeyCode::KeyU,
-            drive_lights: KeyCode::KeyB,
+            vehicle: VehicleKeys::default(),
             map: KeyCode::KeyM,
             view: KeyCode::KeyV,
             screenshot: KeyCode::F12,
@@ -205,11 +185,40 @@ pub enum OpenPanel {
     Vehicle,
 }
 
-/// Set by the vehicle panel while its debug drive has the keys: the
-/// movement keys and jump then drive the vehicle and do not move the
-/// player.
+/// Set while the keys drive a vehicle (`vehicle::controls`): from its
+/// driving seat, or by the vehicle panel's debug drive. The vehicle keys
+/// then act, and the keys they share with the player on foot do not move
+/// the player.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DebugDrive(pub bool);
+pub struct Driving(pub bool);
+
+/// What the vehicle keys ask this frame. All of it is empty unless
+/// [`Driving`] is set.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VehicleActions {
+    /// The throttle, brake and clutch keys are held.
+    pub throttle: bool,
+    pub brake: bool,
+    pub clutch: bool,
+    /// The steering keys: 1 left, -1 right, 0 neither or both.
+    pub steer: f32,
+    /// The shifter key is held, and how far the mouse moved while it was
+    /// (counts: x right, y towards the player).
+    pub shifter: bool,
+    pub shift: Vec2,
+    /// The ignition key is held.
+    pub key: bool,
+    /// The horn key is held.
+    pub horn: bool,
+    /// Pressed this frame.
+    pub handbrake: bool,
+    pub lights: bool,
+    pub wipers: bool,
+    pub indicator_left: bool,
+    pub indicator_right: bool,
+    pub front_axle: bool,
+    pub range: bool,
+}
 
 /// Set while a screen that is not the pause menu needs the pointer (the
 /// Gear screen): the cursor is free, the view does not turn and the
@@ -272,27 +281,8 @@ pub struct Actions {
     pub toggle_spawn_panel: bool,
     pub toggle_vitals_panel: bool,
     pub toggle_vehicle_panel: bool,
-    /// The debug drive, while it has the keys ([`DebugDrive`]): `x` is
-    /// right, `y` is forward, as `movement`, which is then zero.
-    pub drive: Vec2,
-    /// Its brake is held (the jump key).
-    pub drive_brake: bool,
-    /// Its handbrake or front axle key was pressed this frame.
-    pub drive_handbrake: bool,
-    pub drive_front_axle: bool,
-    /// Its clutch pedal is held down.
-    pub drive_clutch: bool,
-    /// Gears to step by this frame: 1 up, -1 down.
-    pub drive_gear: i32,
-    /// Its key was pressed this frame, and is held.
-    pub drive_key: bool,
-    pub drive_key_held: bool,
-    /// Its range, tank, automatic clutch or lights key was pressed this
-    /// frame.
-    pub drive_range: bool,
-    pub drive_tank: bool,
-    pub drive_auto_clutch: bool,
-    pub drive_lights: bool,
+    /// The vehicle keys, while a vehicle is driven ([`Driving`]).
+    pub vehicle: VehicleActions,
     /// Scroll wheel notches turned while the map key is held: up is
     /// positive. Zero while the key is up.
     pub map_zoom: f32,
@@ -334,17 +324,8 @@ impl KeyBindings {
             self.toggle_spawn_panel,
             self.toggle_vitals_panel,
             self.toggle_vehicle_panel,
-            self.drive_handbrake,
-            self.drive_front_axle,
-            // The clutch is left out: it is Left Shift, which is sprint's
-            // until the player rebinds that, and must stay bindable.
-            self.drive_gear_up,
-            self.drive_gear_down,
-            self.drive_key,
-            self.drive_range,
-            self.drive_tank,
-            self.drive_auto_clutch,
-            self.drive_lights,
+            // The vehicle keys are left out: they act only at the wheel,
+            // and there the keys on foot do not.
             self.map,
             self.view,
             self.screenshot,
@@ -382,6 +363,7 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
         quick_use,
     } = settings.controls.keys;
     let next = KeyBindings {
+        vehicle: settings.controls.vehicle_keys,
         forward,
         back,
         left,
@@ -407,7 +389,7 @@ type Routing<'w> = (
     Res<'w, CursorGrab>,
     Res<'w, OpenPanel>,
     Res<'w, PointerFree>,
-    Res<'w, DebugDrive>,
+    Res<'w, Driving>,
 );
 
 pub(super) fn collect_actions(
@@ -448,25 +430,38 @@ pub(super) fn collect_actions(
     if keys.just_pressed(bindings.jump) && !driving.0 {
         actions.jump_pressed_at = Some(time.elapsed_secs_f64());
     }
-    // The debug drive takes the movement keys and jump from the player.
-    actions.drive = Vec2::ZERO;
-    actions.drive_brake = false;
+    // At the wheel the vehicle keys act, and the player's own movement,
+    // sprint and jump do not: the keys are the pedals'. The pointer is
+    // not the gear lever's while a screen has it.
+    actions.vehicle = VehicleActions::default();
     if driving.0 {
-        actions.drive = std::mem::take(&mut actions.movement);
-        actions.drive_brake = std::mem::take(&mut actions.jump_held);
+        let vehicle = &bindings.vehicle;
+        let shifter = keys.pressed(vehicle.shifter) && !pointer.0;
+        actions.vehicle = VehicleActions {
+            throttle: keys.pressed(vehicle.throttle),
+            brake: keys.pressed(vehicle.brake),
+            clutch: keys.pressed(vehicle.clutch),
+            steer: axis(vehicle.steer_left, vehicle.steer_right),
+            shifter,
+            shift: if shifter {
+                std::mem::take(&mut actions.look)
+            } else {
+                Vec2::ZERO
+            },
+            key: keys.pressed(vehicle.ignition),
+            horn: keys.pressed(vehicle.horn),
+            handbrake: keys.just_pressed(vehicle.handbrake),
+            lights: keys.just_pressed(vehicle.lights),
+            wipers: keys.just_pressed(vehicle.wipers),
+            indicator_left: keys.just_pressed(vehicle.indicator_left),
+            indicator_right: keys.just_pressed(vehicle.indicator_right),
+            front_axle: keys.just_pressed(vehicle.front_axle),
+            range: keys.just_pressed(vehicle.range),
+        };
+        actions.movement = Vec2::ZERO;
+        actions.sprint = false;
+        actions.jump_held = false;
     }
-    let pressed = |key: KeyCode| driving.0 && keys.just_pressed(key);
-    actions.drive_handbrake = pressed(bindings.drive_handbrake);
-    actions.drive_front_axle = pressed(bindings.drive_front_axle);
-    actions.drive_clutch = driving.0 && keys.pressed(bindings.drive_clutch);
-    actions.drive_gear =
-        pressed(bindings.drive_gear_up) as i32 - pressed(bindings.drive_gear_down) as i32;
-    actions.drive_key = pressed(bindings.drive_key);
-    actions.drive_key_held = driving.0 && keys.pressed(bindings.drive_key);
-    actions.drive_range = pressed(bindings.drive_range);
-    actions.drive_tank = pressed(bindings.drive_tank);
-    actions.drive_auto_clutch = pressed(bindings.drive_auto_clutch);
-    actions.drive_lights = pressed(bindings.drive_lights);
     // The wheel belongs to whichever key is held with it; turned on its
     // own it is `scroll`: the selector panel's, or a seated camera's.
     let notches = match mouse_scroll.unit {

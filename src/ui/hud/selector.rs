@@ -12,9 +12,10 @@
 //! (`HUD_STYLE.md`). The scroll wheel moves the highlight; with more
 //! than five actions the list scrolls under it.
 //!
-//! The panel is opaque, so that it reads over anything, and set further
-//! back from the aim point than the one-line prompt, so that the thing
-//! aimed at stays in view. The game writes [`HudSelector`] (`feed`); it
+//! The panel has the fill and hairline of the HUD's other panels (Cody,
+//! handoff V5: it was opaque), and is set further back from the aim
+//! point than the one-line prompt, so that the thing aimed at stays in
+//! view. The game writes [`HudSelector`] (`feed`); it
 //! knows nothing of what the lines do.
 
 use bevy::prelude::*;
@@ -106,12 +107,7 @@ fn spawn(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) {
                 display: Display::None,
                 ..default()
             },
-            // Opaque, unlike the HUD's other panels.
-            Ink::panel(
-                group,
-                color::VOID,
-                color::STEEL.with_alpha(metric::HUD_LINE_ALPHA),
-            ),
+            Ink::panel(group, layout.fill(), layout.line()),
         ))
         .id();
     for line in 0..LINES {

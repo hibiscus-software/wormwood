@@ -20,7 +20,7 @@ use super::{Vehicle, definition::Definitions, lod::LevelSystems};
 
 pub use panels::{PanelClosed, PanelOpened, Panels};
 pub use seats::{Occupants, seat_frame};
-pub use target::{Deed, Look, offered, resolve};
+pub use target::{Deed, Found, Look, offered, resolve};
 
 /// Moving the panels, before the pose is written to the scenes.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]

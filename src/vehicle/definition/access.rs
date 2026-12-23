@@ -81,6 +81,34 @@ pub struct Door {
     pub stand: (f32, f32),
 }
 
+/// How one leg of a seat's occupant is turned from the sitting clip,
+/// degrees (`character::animation::LegPose`).
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct LegDef {
+    /// The knee up.
+    pub lift: f32,
+    /// The knee away from the other leg; negative towards it.
+    pub out: f32,
+    /// The knee bent further.
+    pub bend: f32,
+    /// The toes up.
+    pub foot: f32,
+}
+
+/// How a seat's occupant sits in it: one sitting clip serves every seat,
+/// and this fits it to the room this one has.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct SeatPose {
+    /// Where the hips rest from the seat's socket, added to the seating's
+    /// `hip_offset`: x to the seat's left, y up, z the way it faces,
+    /// metres.
+    pub hips: (f32, f32, f32),
+    pub left: LegDef,
+    pub right: LegDef,
+}
+
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SeatDef {
@@ -92,6 +120,12 @@ pub struct SeatDef {
     /// positive to the left.
     #[serde(default)]
     pub facing: f32,
+    /// How the occupant is fitted to it.
+    #[serde(default)]
+    pub pose: SeatPose,
+    /// Whoever sits here has the controls.
+    #[serde(default)]
+    pub drives: bool,
     /// The ways in and out, in the order getting out tries them.
     pub doors: Vec<Door>,
 }
@@ -101,8 +135,27 @@ pub struct SeatDef {
 pub enum TargetDef {
     /// One of the definition's collision shapes: the look's first hit.
     Shape(String),
-    /// A sphere about a node, which the look may miss by the aim slack.
-    Sphere { node: String, radius: f32 },
+    /// A sphere about a node, which the look may miss by the aim slack;
+    /// not one that is `exact` (a switch among switches).
+    Sphere {
+        node: String,
+        radius: f32,
+        #[serde(default)]
+        exact: bool,
+    },
+}
+
+/// A control of the dashboard that the interact key works (handoff V5).
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UseDef {
+    Ignition,
+    Lights,
+    Wipers,
+    Hazard,
+    /// The fuel selector to this tank: 0 left, 1 right.
+    Tank(usize),
+    Choke,
+    HandThrottle,
 }
 
 /// What the interact key can do to a target.
@@ -116,15 +169,21 @@ pub enum ActionDef {
     },
     /// Gets into a seat, or moves to it from another.
     Sit { seat: String },
+    /// Works a control. The verb is the one for the state the control is
+    /// in: a switch's in the order of its states, one verb for a control
+    /// that is only set.
+    Use { control: UseDef, verbs: Vec<String> },
 }
 
 /// When a target is offered at all.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Condition {
     /// Only to someone who is not seated in the vehicle.
     Outside,
     /// Only to someone who is.
     Inside,
+    /// Only to someone in one of these seats: what is in their reach.
+    Seats(Vec<String>),
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -222,8 +281,9 @@ pub struct SeatRig {
 pub enum TargetRig {
     /// Index into the definition's `collision`.
     Shape(usize),
-    /// A node of the model and a radius.
-    Sphere(usize, f32),
+    /// A node of the model, a radius, and whether the look must meet it
+    /// exactly.
+    Sphere(usize, f32, bool),
 }
 
 /// What an action works on.
@@ -231,6 +291,7 @@ pub enum TargetRig {
 pub enum ActionRig {
     Toggle(usize),
     Sit(usize),
+    Use(UseDef),
 }
 
 /// Where everything the access data names is.
@@ -245,6 +306,11 @@ pub struct AccessRig {
 impl VehicleDef {
     pub fn panel(&self, id: &str) -> Option<usize> {
         self.panels.iter().position(|panel| panel.id == id)
+    }
+
+    /// The seat that has the controls.
+    pub fn driving_seat(&self) -> Option<usize> {
+        self.seats.iter().position(|seat| seat.drives)
     }
 
     pub fn seat(&self, id: &str) -> Option<usize> {
@@ -355,7 +421,11 @@ impl VehicleDef {
             }
             let target = match &def.target {
                 TargetDef::Shape(name) => TargetRig::Shape(shape(name, &by)?),
-                TargetDef::Sphere { node, radius } => {
+                TargetDef::Sphere {
+                    node,
+                    radius,
+                    exact,
+                } => {
                     let at = self
                         .model
                         .index(node)
@@ -363,7 +433,7 @@ impl VehicleDef {
                     if *radius <= 0.0 {
                         return Err(format!("{by} needs a radius above zero"));
                     }
-                    TargetRig::Sphere(at, *radius)
+                    TargetRig::Sphere(at, *radius, *exact)
                 }
             };
             let mut actions = Vec::new();
@@ -374,7 +444,20 @@ impl VehicleDef {
                         self.seat(seat)
                             .ok_or_else(|| format!("{by} names seat {seat}, which is not one"))?,
                     ),
+                    ActionDef::Use { control, verbs } => {
+                        if verbs.is_empty() {
+                            return Err(format!("{by} needs a verb"));
+                        }
+                        ActionRig::Use(*control)
+                    }
                 });
+            }
+            for condition in &def.when {
+                if let Condition::Seats(seats) = condition
+                    && let Some(seat) = seats.iter().find(|seat| self.seat(seat).is_none())
+                {
+                    return Err(format!("{by} names seat {seat}, which is not one"));
+                }
             }
             rig.interactions.push((target, actions));
         }

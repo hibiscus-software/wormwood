@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-use super::course::{SOAKED, run, run_at, value};
+use super::course::{SOAKED, run, run_at, run_laden, value};
 
 /// Started from cold it idles at 700 rpm, and comes back to it after a
 /// blip.
@@ -67,15 +67,21 @@ fn stalls() {
     assert!(value(&braked, "stalled_at_kmh") < 6.0);
 }
 
-/// 0 to 60 km/h through the gears. The handoff expected about 20 s; its
-/// own torque curve, ratios and kerb weight give about 9 (167 N m through
-/// 4.12 x 5.38 is 0.5 g at the wheels in first), and the model is held to
-/// what they give. See the decision record.
+/// 0 to 60 km/h through the gears with a driver of 80 kg, changing up
+/// at 3,800 rpm with the hand 0.7 s on the lever: 12 to 15 s (handoff
+/// V5; V3 gave 9 s). The handoff also asks for 100 km/h in 33 to 40 s
+/// with the top speed still 100 to 105: on the drag that V2's
+/// coast-down and V3's top speed fixed, the jeep only creeps up on its
+/// top speed, so it is held to getting within 3 km/h of 100 in 90 s
+/// and the time is printed. See decision 0030.
 #[test]
 fn accelerates_through_the_gears() {
-    let run = run(Check::Accel);
-    let to_60 = value(&run, "to_60_kmh_s");
-    assert!((8.0..11.0).contains(&to_60), "0 to 60 km/h in {to_60} s");
+    let run = run_laden(Check::Accel, FIXED_HZ, None, &[("driver", 80.0)]);
+    println!("accel: {}", run.summary());
+    let (to_60, to_100) = (value(&run, "to_60_kmh_s"), value(&run, "to_100_kmh_s"));
+    assert!((12.0..=15.0).contains(&to_60), "0 to 60 km/h in {to_60} s");
+    assert!(to_100 < 0.0 || to_100 > 33.0, "0 to 100 km/h in {to_100} s");
+    assert!(value(&run, "reached_kmh") > 97.0);
     assert!(value(&run, "most_rpm") < 4600.0);
 }
 

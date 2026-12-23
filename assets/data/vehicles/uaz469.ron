@@ -124,6 +124,20 @@
         (node: "pedal_clutch", axis: X, range: (-20.0, 20.0)),
         (node: "pedal_brake", axis: X, range: (-20.0, 20.0)),
         (node: "pedal_throttle", axis: X, range: (-20.0, 20.0)),
+        // The switches and what else the driver works (handoff V5,
+        // `src/vehicle/controls`). A part that `slides` is pulled along
+        // its axis, and its travel is in millimetres.
+        (node: "ctrl_ignition", axis: Z, range: (-120.0, 120.0)),
+        (node: "ctrl_lights", axis: Z, range: (-5.0, 30.0), slides: true),
+        (node: "ctrl_wiper", axis: Z, range: (-5.0, 30.0), slides: true),
+        (node: "ctrl_hazard", axis: Z, range: (-5.0, 30.0), slides: true),
+        (node: "ctrl_fuel_sel", axis: Z, range: (-90.0, 90.0)),
+        (node: "ctrl_choke", axis: Z, range: (-5.0, 40.0), slides: true),
+        (node: "ctrl_throttle", axis: Z, range: (-5.0, 40.0), slides: true),
+        (node: "horn_button", axis: Z, range: (-10.0, 10.0), slides: true),
+        (node: "indicator_stalk", axis: Z, range: (-25.0, 25.0)),
+        (node: "wiper_l", axis: Z, range: (-180.0, 180.0)),
+        (node: "wiper_r", axis: Z, range: (-180.0, 180.0)),
     ],
     // Every other moving node code will reach for.
     nodes: [
@@ -132,11 +146,8 @@
         "doortop_fl", "doortop_fr", "doortop_rl", "doortop_rr",
         "fuelcap_l", "fuelcap_r", "fuelneck_l", "fuelneck_r",
         "fuelcap_l_open", "fuelcap_r_open",
-        "ctrl_ignition", "ctrl_lights", "ctrl_wiper", "ctrl_choke",
-        "ctrl_throttle", "ctrl_fuel_sel", "ctrl_fan", "ctrl_hazard",
-        "ctrl_search", "ctrl_cargo", "ctrl_reset",
-        "wiper_l", "wiper_r",
-        "dial_speed", "indicator_oil_lamp",
+        "ctrl_fan", "ctrl_search", "ctrl_cargo", "ctrl_reset",
+        "dial_speed", "indicator_oil_lamp", "indicator_turn",
     ],
     sockets: [
         "socket_battery", "socket_radiator",
@@ -259,6 +270,16 @@
             id: "driver",
             name: "Driver's seat",
             socket: "socket_driver",
+            // Whoever sits here has the controls (handoff V5).
+            drives: true,
+            // The sitting clip's right knee lies where the gear lever
+            // swings and its feet reach below the floor: the right
+            // thigh is turned towards the left one, and both shins are
+            // bent back with the toes up.
+            pose: (
+                left: (bend: 21.0, foot: 24.0),
+                right: (out: -12.0, bend: 21.0, foot: 24.0),
+            ),
             doors: [
                 (panel: "door_fl", stand: (-1.45, 0.30)),
                 (panel: "door_fr", stand: (1.45, 0.30)),
@@ -447,6 +468,69 @@
             target: Sphere(node: "socket_rear_5", radius: 0.30),
             actions: [Sit(seat: "fold_right")],
         ),
+        // The dashboard's controls (handoff V5). Each is a small sphere
+        // at its node that the look must meet exactly; `verbs` are what
+        // the key would do in each state of the control, in order. They
+        // are offered to the seats in reach of them.
+        (
+            id: "ctrl_ignition",
+            kind: "switch",
+            name: "Ignition",
+            target: Sphere(node: "ctrl_ignition", radius: 0.032, exact: true),
+            actions: [Use(control: Ignition, verbs: ["Ignition on", "Ignition off"])],
+            when: [Seats(["driver"])],
+        ),
+        (
+            id: "ctrl_lights",
+            kind: "switch",
+            name: "Lights",
+            target: Sphere(node: "ctrl_lights", radius: 0.032, exact: true),
+            actions: [Use(control: Lights, verbs: ["Lights: dim", "Lights: bright", "Lights off"])],
+            when: [Seats(["driver", "passenger"])],
+        ),
+        (
+            id: "ctrl_wiper",
+            kind: "switch",
+            name: "Wipers",
+            target: Sphere(node: "ctrl_wiper", radius: 0.032, exact: true),
+            actions: [Use(control: Wipers, verbs: ["Wipers on", "Wipers off"])],
+            when: [Seats(["driver"])],
+        ),
+        (
+            id: "ctrl_hazard",
+            kind: "switch",
+            name: "Hazard lights",
+            target: Sphere(node: "ctrl_hazard", radius: 0.032, exact: true),
+            actions: [Use(control: Hazard, verbs: ["Hazards on", "Hazards off"])],
+            when: [Seats(["driver"])],
+        ),
+        (
+            id: "ctrl_fuel_sel",
+            kind: "fuel selector",
+            name: "Fuel selector",
+            target: Sphere(node: "ctrl_fuel_sel", radius: 0.032, exact: true),
+            actions: [
+                Use(control: Tank(0), verbs: ["Left tank"]),
+                Use(control: Tank(1), verbs: ["Right tank"]),
+            ],
+            when: [Seats(["driver", "passenger"])],
+        ),
+        (
+            id: "ctrl_choke",
+            kind: "knob",
+            name: "Choke",
+            target: Sphere(node: "ctrl_choke", radius: 0.032, exact: true),
+            actions: [Use(control: Choke, verbs: ["Pull the choke", "Push the choke in"])],
+            when: [Seats(["driver"])],
+        ),
+        (
+            id: "ctrl_throttle",
+            kind: "knob",
+            name: "Hand throttle",
+            target: Sphere(node: "ctrl_throttle", radius: 0.032, exact: true),
+            actions: [Use(control: HandThrottle, verbs: ["Pull the hand throttle", "Push the hand throttle in"])],
+            when: [Seats(["driver", "passenger"])],
+        ),
         // Folds forward onto the hood. The model wants the top, bows and
         // door tops off first; nothing takes those off yet.
         (
@@ -563,9 +647,10 @@
             // Ackermann.
             max_angle: 28.0,
             // Lock to lock at a standstill, seconds; half as fast at
-            // `slow_speed` m/s.
-            lock_time: 0.9,
-            slow_speed: 10.0,
+            // `slow_speed` m/s: 1.0 s standing, 2.5 s at 60 km/h
+            // (handoff V5).
+            lock_time: 1.0,
+            slow_speed: 11.1,
             wheel_turns: 3.0,
             wheel_part: "steering_wheel",
         ),
@@ -682,12 +767,20 @@
                     (4000.0, 131.0),
                     (4500.0, 110.0),
                 ],
+                // The share of it the engine gives as fitted. Handoff V5
+                // offered 0.85 to slow the jeep; it took the top speed
+                // to 94 km/h and stalled the idle, so it stays at 1 and
+                // the inertia below does the work (decision 0030).
+                torque_scale: 1.0,
                 // What it takes to turn with the throttle closed: N m,
                 // and N m for each rpm. Engine braking.
                 friction: 15.0,
                 friction_per_rpm: 0.012,
-                // With the flywheel, kg m2.
-                inertia: 0.25,
+                // With the flywheel, the clutch and the gearbox's input
+                // train, kg m2. 0.45 makes the jeep in first weigh 1.8
+                // times its mass to the engine, as such a driveline does
+                // (handoff V5: it was 0.25, and 0 to 60 km/h took 9 s).
+                inertia: 0.45,
                 // The idle circuit: the most throttle it adds by itself,
                 // and throttle for the engine's speed falling by all of
                 // idle.
@@ -737,13 +830,15 @@
                 // First and reverse have no synchromesh: above this road
                 // speed, m/s, they do not go in.
                 crash_speed: 1.7,
+                // Seconds the hand has the lever between two gears.
+                shift_time: 0.7,
             ),
             transfer: (
                 high: 1.0,
                 low: 1.94,
                 // Axle and hub reduction together.
                 final_drive: 5.38,
-                efficiency: 0.88,
+                efficiency: 0.85,
                 // Low range goes in only below this road speed, m/s
                 // (5 km/h), with the front axle engaged.
                 low_below: 1.4,
@@ -781,7 +876,17 @@
                 starter_a: 150.0,
                 ignition_a: 3.0,
                 lights_a: 10.0,
-                high_beam_a: 2.0,
+                // Dipped, the headlamps are two 45 W filaments and the
+                // rest the tail and dashboard lamps; on high beam the
+                // lot draws 20 A, which flattens a full battery in three
+                // hours with the engine off (handoff V5).
+                high_beam_a: 10.0,
+                // The wipers, the indicators while lit, the horn and the
+                // brake lamps.
+                wipers_a: 4.0,
+                indicators_a: 3.5,
+                horn_a: 6.0,
+                brake_lamps_a: 3.5,
                 // The generator gives up to this from `generator_rpm` up;
                 // a flat battery takes up to `charge_a`.
                 generator_a: 40.0,
@@ -813,15 +918,18 @@
             high_beam: (node: "dial_speed", material: "UAZ / Blue", glow: (0.3, 0.8, 6.0)),
             // The oil lamp is lit below this pressure, kgf/cm2.
             oil_lamp_below: 0.5,
-            // How the gear lever leans in each gear, degrees.
+            // How the gear lever leans in each gear, degrees: the
+            // pattern on the dashboard's plate ("схема переключения"),
+            // reverse left and forward, 1 and 2 in the middle, 3 and 4
+            // on the right. The shifter's gate is made from these.
             gear: (
                 part: "lever_gear",
                 neutral: (fore: 0.0, across: 0.0),
-                first: (fore: -7.0, across: 5.0),
-                second: (fore: 7.0, across: 5.0),
-                third: (fore: -7.0, across: 0.0),
-                fourth: (fore: 7.0, across: 0.0),
-                reverse: (fore: 7.0, across: -5.0),
+                first: (fore: -7.0, across: 0.0),
+                second: (fore: 7.0, across: 0.0),
+                third: (fore: -7.0, across: -5.0),
+                fourth: (fore: 7.0, across: -5.0),
+                reverse: (fore: -7.0, across: 5.0),
             ),
             // The front axle's lever: free, engaged.
             transfer_front: (part: "lever_transfer_a", off: 0.0, on: 9.0),
@@ -834,6 +942,141 @@
             pedal_throttle: (part: "pedal_throttle", off: 0.0, on: 16.0),
             // Seconds a lever takes to move.
             lever_time: 0.15,
+        ),
+        // Driving by hand (handoff V5, `src/vehicle/controls`). See
+        // `docs/decisions/0030-driving-controls.md`.
+        controls: (
+            // Seconds a held key takes to press a pedal right down, and
+            // the pedal to come up when the key is let go.
+            pedals: (
+                throttle_press: 0.25,
+                throttle_release: 0.15,
+                brake_press: 0.20,
+                brake_release: 0.10,
+                clutch_press: 0.10,
+                clutch_release: 0.20,
+            ),
+            // A held key asks for the lock that corners at `limit_g` on
+            // dry tarmac, never less than `least_angle` at the road
+            // wheels. Let go, the wheel comes back at `centre_rate`
+            // locks a second at `centre_speed` m/s, in proportion to
+            // speed (up to `centre_most` times that) and to the front
+            // tyres' load; not at all standing.
+            steering: (
+                limit_g: 0.6,
+                least_angle: 4.0,
+                centre_rate: 1.2,
+                centre_speed: 10.0,
+                centre_most: 2.0,
+            ),
+            // The gear lever's gate: the slots are the lever's leans in
+            // `dash.gear`. From the end of one slot to the end of the
+            // one opposite is `throw_cm` of mouse travel at a mouse that
+            // gives `counts_per_cm` (800 counts an inch). A gear is asked
+            // for `select` of the way down its slot and let go at
+            // `release`; one that is refused stops the knob at `mouth`;
+            // the knob drops into a slot from `snap` of the way to the
+            // next plane.
+            gate: (
+                throw_cm: 12.0,
+                counts_per_cm: 315.0,
+                select: 0.9,
+                release: 0.75,
+                mouth: 0.3,
+                snap: 0.45,
+                too_fast: "Too fast: no synchromesh",
+            ),
+            ignition: (
+                // The key held this long turns the starter.
+                hold_s: 0.3,
+                requires_key: false,
+                no_key: "No key",
+            ),
+            lamps: (
+                head: ["light_head_l", "light_head_r"],
+                // Each beam: lumens as Bevy counts them (candela times
+                // 4 pi), the cone's half angle, how far it lights and
+                // how far below the level it is aimed. Dipped, the beam
+                // is masked to a flat cut-off `dip` below the level,
+                // which meets the road 35 m ahead of lamps 0.99 m up;
+                // its `angle` is not used. Main beam is the bare cone,
+                // all but level, and reaches 90 m.
+                dim: (lumens: 150000.0, angle: 40.0, range: 60.0, dip: 1.6),
+                bright: (lumens: 400000.0, angle: 16.0, range: 110.0, dip: 0.6),
+                // Tungsten, about 2,900 K.
+                head_colour: (1.0, 0.72, 0.42),
+                head_lens: [(node: "body", material: "UAZ / Glass", near: Some("light_head_l"))],
+                head_glow: ((6.0, 4.3, 2.5), (22.0, 16.0, 9.0)),
+                tail: ["light_tail_l", "light_tail_r"],
+                tail_lumens: 60.0,
+                brake_lumens: 500.0,
+                tail_range: 8.0,
+                tail_colour: (1.0, 0.05, 0.02),
+                tail_lens: [(node: "body", material: "UAZ / Glass", near: Some("light_tail_l"))],
+                tail_glow: ((1.5, 0.08, 0.04), (7.0, 0.35, 0.15)),
+                brake_above: 0.05,
+                dash: "light_dash",
+                dash_lumens: 12.0,
+                dash_range: 1.6,
+                dash_colour: (1.0, 0.75, 0.45),
+                turn_lens: (node: "indicator_turn", material: "UAZ / Green"),
+                turn_glow: (0.3, 6.0, 0.6),
+                hazard_lens: (node: "ctrl_hazard", material: "UAZ / RedLens"),
+                hazard_glow: (6.0, 0.3, 0.2),
+                // Full brightness above the second share of the
+                // battery's charge, out below the first.
+                charge: (0.03, 0.25),
+                // What the eye adapts to behind the lamps, lux: about
+                // what the dipped beams put on the road 10 to 15 m
+                // ahead. The night beyond the beams goes black, as it
+                // does. Half of it 15 m from the jeep.
+                adapt_lux: (8.0, 20.0),
+                adapt_distance: 15.0,
+            ),
+            indicators: (
+                hz: 1.5,
+                // Armed once the wheel is a quarter of the way to lock
+                // its way; cancelled when it is back within a twentieth.
+                arm: 0.25,
+                cancel: 0.05,
+                stalk: "indicator_stalk",
+                stalk_angle: 10.0,
+            ),
+            wipers: (
+                // Each arm, where it parks and where the far end of its
+                // sweep is, degrees from the model's rest. The arms hang
+                // from the top of the screen, 0.49 m long on panes 0.44 m
+                // high: at rest they point 35 degrees in from straight
+                // down, and stay on their pane from 50 degrees in to 40
+                // out. They move together: both park leaning to the
+                // jeep's right.
+                arms: [("wiper_l", 15.0, -75.0), ("wiper_r", 75.0, -15.0)],
+                per_minute: 45.0,
+                blocked_by: Some("windshield"),
+                refusal: "Windshield is down",
+            ),
+            // Where each switch sits in each of its states: degrees, or
+            // millimetres for the ones that are pulled.
+            switches: (
+                // Off, on, starting.
+                ignition: (part: "ctrl_ignition", poses: [0.0, -45.0, -80.0]),
+                // Off, dim, bright.
+                lights: (part: "ctrl_lights", poses: [0.0, 8.0, 16.0]),
+                wipers: (part: "ctrl_wiper", poses: [0.0, 8.0]),
+                hazard: (part: "ctrl_hazard", poses: [0.0, 8.0]),
+                // Left tank, right tank.
+                fuel: (part: "ctrl_fuel_sel", poses: [40.0, -40.0]),
+                // In, out.
+                choke: (part: "ctrl_choke", poses: [0.0, 22.0]),
+                hand_throttle: (part: "ctrl_throttle", poses: [0.0, 22.0]),
+                // Let go, pressed.
+                horn: (part: "horn_button", poses: [0.0, -3.0]),
+                seconds: 0.12,
+                hand_throttle_out: 0.12,
+            ),
+            range_needs_front: "Engage the front axle first",
+            range_too_fast: "Too fast for the range lever",
+            front_needs_high: "Low range is in",
         ),
     )),
 )

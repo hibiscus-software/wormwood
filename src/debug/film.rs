@@ -56,13 +56,33 @@
 //! - `check <name> [seconds]`: start that vehicle check on the debug
 //!   course (`vehicle::debug::checks`), with the first vehicle on wheels
 //!   there is, after holding it at the check's start for that long
+//! - `course <x> <z> <yaw>`: stand the first vehicle on wheels on the
+//!   debug course (spawning it) at that place of it (metres; the pad is
+//!   60 m wide about x 0 from z 60 to z -700, the strip is along x -44),
+//!   turned `yaw` degrees from -Z, stopped, cold, handbrake on
 //! - `drive <right> <forward> [brake] [gear]`: hold the first vehicle's
 //!   steering (-1 to 1), throttle and brake (0 to 1 each) there with that
 //!   gear's lever (r, n, 1 to 4; first if none is given), as the debug
 //!   drive's keys would. The key is on, the starter is held until the
-//!   engine runs and the automatic clutch works the clutch
+//!   engine runs and the automatic clutch works the clutch. From then
+//!   on the script has the controls and the driving keys do nothing
 //! - `set <handbrake|front|low|lights|high_beam|key|starter|tank> <0|1>`:
 //!   that lever or switch of the vehicle `drive` holds
+//! - `keys <right> <forward> [brake] [clutch]`: hold the driving keys of
+//!   whoever is at the wheel (the player in the driving seat, or the
+//!   debug drive): the steering keys (-1 left, 1 right, 0 neither), the
+//!   throttle, brake and clutch keys (0 or 1 each). Unlike `drive` this
+//!   goes through the keys, so the pedals' and the wheel's rates apply
+//! - `tap <handbrake|lights|wipers|left|right|front|range|ignition>`:
+//!   press that driving key
+//! - `hold <ignition|horn|shifter|clutch> <0|1>`: hold that driving key
+//!   or let it go (the ignition key held is the starter)
+//! - `shift <r|n|1 to 4>`: hold the shifter key and move the mouse to walk
+//!   the knob along the gate to that gear, then let the key go
+//! - `clutch_always <0|1>`: the setting `automatic_clutch_always`
+//! - `battery <percent>`: the charge of the first vehicle's battery
+//! - `open <panel> <0|1>`: a door, lid or the windshield of the nearest
+//!   vehicle open or closed, whatever it needs (as the F10 panel does)
 //! - `dash <live|low|half|high|free>`: what the dashboards show
 //!   (`vehicle::dash::DashTest`)
 //! - `watch <right> <up> <back>`: film the checked vehicle from a camera
@@ -99,18 +119,22 @@ use bevy::{
 
 use super::{overlay::DebugOverlay, profile::FrameReport};
 use crate::{
-    input::Actions,
+    core::Settings,
+    input::{Actions, VehicleActions},
     player::{CameraMode, Movement, Player, PlayerCamera, PlayerLook, Puppet, seat::Seated},
     vehicle::{
-        AutoClutch, Definitions, EngineState, RunningGear, Vehicle, VehicleControls, VehiclePose,
+        AtTheWheel, AutoClutch, Cab, Definitions, EngineState, EngineSupplies, Panels, RunningGear,
+        Vehicle, VehicleControls, VehiclePose,
         access::seat_frame,
+        controls::{HornStarted, IgnitionTurned, SwitchClicked, TransferShifted, gate},
         dash::DashTest,
         debug::{
-            checks::{Check, CheckRun, Staged, StartCheck},
+            checks::{Check, CheckRun, Staged, StartCheck, put_on_course},
             course::COURSE_ORIGIN,
         },
         definition::Shape,
         definition::powertrain::Gear,
+        powertrain::{EngineStalled, EngineStarted, EngineStopped, GearGrind},
     },
     world::terrain::Heightmap,
 };
@@ -130,6 +154,16 @@ const WATCH_HEIGHT_S: f32 = 0.8;
 const SETTLE_S: f32 = 12.0;
 /// Frames stepped, unfilmed, before the script starts.
 const LEAD_IN_FRAMES: usize = 90;
+/// Seconds between the lines the log has of a driven vehicle.
+const LOG_EVERY_S: f32 = 0.25;
+/// Seconds a tap of the ignition key holds it.
+const KEY_TAP_S: f32 = 0.1;
+/// How fast the hand moves the gear lever's knob, degrees of lean a
+/// second, how long the shifter key is held once the knob is there, and
+/// when a shift that is going nowhere is given up, seconds.
+const SHIFT_HAND: f32 = 35.0;
+const SHIFT_DWELL_S: f32 = 0.6;
+const SHIFT_GIVEN_UP_S: f32 = 3.0;
 /// Frames to wait for the last pictures to be written before giving up.
 const SAVE_TIMEOUT_FRAMES: usize = 600;
 
@@ -144,6 +178,28 @@ enum Switch {
     Key,
     Starter,
     Tank,
+}
+
+/// A driving key a script presses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tap {
+    Handbrake,
+    Lights,
+    Wipers,
+    Left,
+    Right,
+    Front,
+    Range,
+    Ignition,
+}
+
+/// A driving key a script holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    Ignition,
+    Horn,
+    Shifter,
+    Clutch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -173,8 +229,17 @@ enum Command {
     AimAt(&'static str),
     CabSeat(&'static str),
     Check(Check, f32),
+    Course([f32; 3]),
     Drive(Vec2, f32, Gear),
     Set(Switch, bool),
+    /// Steering (right positive), throttle, brake, clutch keys.
+    Keys(f32, bool, bool, bool),
+    Tap(Tap),
+    Hold(Hold, bool),
+    Shift(Gear),
+    ClutchAlways(bool),
+    Battery(f32),
+    Open(&'static str, bool),
     Dash(DashTest),
     Watch(Vec3),
     Tripod(Vec3),
@@ -224,6 +289,13 @@ pub(super) struct Film {
     drive: Option<VehicleControls>,
     /// The film works the starter and the clutch for `drive`.
     crank: bool,
+    /// The driving keys the script holds.
+    keys: VehicleActions,
+    /// The ignition key is held until then, for a tap.
+    key_until: Option<f32>,
+    /// The gear the mouse is walking the knob to, since when, and when
+    /// it got there.
+    shift: Option<(Gear, f32, Option<f32>)>,
     /// How the checked vehicle is filmed, once a script says.
     watch: Option<Watch>,
     /// The height the vehicle camera has followed to.
@@ -334,6 +406,7 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                     .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: no such check in {line:?}")),
                 words.next().map_or(0.0, |held| number(Some(held), line)),
             ),
+            Some("course") => Command::Course(std::array::from_fn(|_| number(words.next(), line))),
             Some("drive") => Command::Drive(
                 Vec2::new(number(words.next(), line), number(words.next(), line)),
                 words.next().map_or(0.0, |brake| number(Some(brake), line)),
@@ -356,6 +429,57 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                     Some("tank") => Switch::Tank,
                     _ => panic!("{SCRIPT_ENV_VAR}: no such switch in {line:?}"),
                 },
+                number(words.next(), line) != 0.0,
+            ),
+            Some("keys") => Command::Keys(
+                number(words.next(), line),
+                number(words.next(), line) > 0.0,
+                words
+                    .next()
+                    .is_some_and(|word| number(Some(word), line) > 0.0),
+                words
+                    .next()
+                    .is_some_and(|word| number(Some(word), line) > 0.0),
+            ),
+            Some("tap") => Command::Tap(match words.next() {
+                Some("handbrake") => Tap::Handbrake,
+                Some("lights") => Tap::Lights,
+                Some("wipers") => Tap::Wipers,
+                Some("left") => Tap::Left,
+                Some("right") => Tap::Right,
+                Some("front") => Tap::Front,
+                Some("range") => Tap::Range,
+                Some("ignition") => Tap::Ignition,
+                _ => panic!("{SCRIPT_ENV_VAR}: no such driving key in {line:?}"),
+            }),
+            Some("hold") => Command::Hold(
+                match words.next() {
+                    Some("ignition") => Hold::Ignition,
+                    Some("horn") => Hold::Horn,
+                    Some("shifter") => Hold::Shifter,
+                    Some("clutch") => Hold::Clutch,
+                    _ => panic!("{SCRIPT_ENV_VAR}: no such driving key in {line:?}"),
+                },
+                number(words.next(), line) != 0.0,
+            ),
+            Some("shift") => Command::Shift(
+                words
+                    .next()
+                    .and_then(|name| {
+                        Gear::ALL
+                            .into_iter()
+                            .find(|gear| gear.name().eq_ignore_ascii_case(name))
+                    })
+                    .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: no such gear in {line:?}")),
+            ),
+            Some("clutch_always") => Command::ClutchAlways(number(words.next(), line) != 0.0),
+            Some("battery") => Command::Battery(number(words.next(), line) / 100.0),
+            Some("open") => Command::Open(
+                words
+                    .next()
+                    .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: which panel in {line:?}"))
+                    .to_owned()
+                    .leak(),
                 number(words.next(), line) != 0.0,
             ),
             Some("dash") => Command::Dash(match words.next() {
@@ -451,6 +575,9 @@ pub(super) fn from_env() -> Option<Film> {
         camera,
         drive: None,
         crank: false,
+        keys: VehicleActions::default(),
+        key_until: None,
+        shift: None,
         watch: None,
         watch_height: None,
         end_checked: None,
@@ -477,7 +604,77 @@ pub(super) fn from_env() -> Option<Film> {
 pub(super) fn build<M>(app: &mut App, film: Film, warmed_up: impl SystemCondition<M>) {
     app.insert_resource(film)
         .add_systems(Last, (start.run_if(warmed_up), roll).chain())
-        .add_systems(PostUpdate, follow.before(TransformSystems::Propagate));
+        .add_systems(
+            PostUpdate,
+            (follow.before(TransformSystems::Propagate), hear),
+        );
+}
+
+/// What the powertrain and the cab say, for the film's log.
+type Heard<'w, 's> = (
+    MessageReader<'w, 's, EngineStarted>,
+    MessageReader<'w, 's, EngineStopped>,
+    MessageReader<'w, 's, EngineStalled>,
+    MessageReader<'w, 's, GearGrind>,
+    MessageReader<'w, 's, SwitchClicked>,
+    MessageReader<'w, 's, IgnitionTurned>,
+    MessageReader<'w, 's, TransferShifted>,
+    MessageReader<'w, 's, HornStarted>,
+);
+
+/// Writes what the vehicles say and what their controls refuse to the
+/// log, with the film's time: the checks are read from it.
+fn hear(
+    film: Res<Film>,
+    (
+        mut started,
+        mut stopped,
+        mut stalled,
+        mut ground,
+        mut clicked,
+        mut turned,
+        mut shifted,
+        mut horn,
+    ): Heard,
+    cabs: Query<&Cab>,
+    mut told: Local<f32>,
+) {
+    let Some(at) = film.at else {
+        return;
+    };
+    for _ in started.read() {
+        info!("film: {at:.2} s engine started");
+    }
+    for _ in stopped.read() {
+        info!("film: {at:.2} s engine stopped");
+    }
+    for _ in stalled.read() {
+        info!("film: {at:.2} s engine stalled");
+    }
+    for grind in ground.read() {
+        info!("film: {at:.2} s gears ground at {}", grind.gear.name());
+    }
+    for click in clicked.read() {
+        info!("film: {at:.2} s switch clicked: {:?}", click.control);
+    }
+    for turn in turned.read() {
+        info!("film: {at:.2} s ignition turned to {:?}", turn.to);
+    }
+    for shift in shifted.read() {
+        info!(
+            "film: {at:.2} s transfer shifted: front axle {}, low range {}",
+            shift.front_drive, shift.low_range
+        );
+    }
+    for _ in horn.read() {
+        info!("film: {at:.2} s horn started");
+    }
+    for refused in cabs.iter().filter_map(|cab| cab.refused.as_ref()) {
+        if refused.until != *told {
+            *told = refused.until;
+            info!("film: {at:.2} s refused: {}", refused.text);
+        }
+    }
 }
 
 /// Starts the film once there is a player: from here time is stepped a
@@ -522,6 +719,9 @@ pub(super) struct Vehicles<'w, 's> {
     places: Query<'w, 's, &'static Transform, With<Vehicle>>,
     seated: Query<'w, 's, &'static mut Seated, With<Player>>,
     mode: Res<'w, CameraMode>,
+    wheel: ResMut<'w, AtTheWheel>,
+    defs: Res<'w, Definitions>,
+    settings: Option<Res<'w, Settings>>,
 }
 
 /// What a script drives a vehicle through.
@@ -529,6 +729,9 @@ type Driven = (
     &'static mut VehicleControls,
     &'static mut AutoClutch,
     &'static EngineState,
+    &'static Vehicle,
+    &'static Cab,
+    &'static RunningGear,
 );
 
 /// Presses the keys the script says are down this frame. Runs after the
@@ -636,6 +839,9 @@ pub(super) fn act(
                 vehicles.check.check = Some(asked);
                 vehicles.check.hold = hold;
             }
+            Command::Course(place) => vehicles
+                .commands
+                .run_system_cached_with(put_on_course, place),
             Command::Drive(held, brake, gear) => {
                 let held = held.clamp(Vec2::NEG_ONE, Vec2::ONE);
                 // The levers and switches stay as a script set them.
@@ -673,6 +879,57 @@ pub(super) fn act(
                     Switch::Tank => held.tank = usize::from(on),
                 }
             }
+            Command::Keys(right, throttle, brake, clutch) => {
+                // Left is positive.
+                film.keys.steer = -right.clamp(-1.0, 1.0).round();
+                film.keys.throttle = throttle;
+                film.keys.brake = brake;
+                film.keys.clutch = clutch;
+            }
+            Command::Tap(key) => {
+                let keys = &mut actions.vehicle;
+                match key {
+                    Tap::Handbrake => keys.handbrake = true,
+                    Tap::Lights => keys.lights = true,
+                    Tap::Wipers => keys.wipers = true,
+                    Tap::Left => keys.indicator_left = true,
+                    Tap::Right => keys.indicator_right = true,
+                    Tap::Front => keys.front_axle = true,
+                    Tap::Range => keys.range = true,
+                    Tap::Ignition => film.key_until = Some(at + KEY_TAP_S),
+                }
+            }
+            Command::Hold(key, held) => match key {
+                Hold::Ignition => film.keys.key = held,
+                Hold::Horn => film.keys.horn = held,
+                Hold::Shifter => film.keys.shifter = held,
+                Hold::Clutch => film.keys.clutch = held,
+            },
+            Command::Shift(gear) => film.shift = Some((gear, at, None)),
+            Command::ClutchAlways(on) => vehicles.commands.queue(move |world: &mut World| {
+                world
+                    .resource_mut::<Settings>()
+                    .controls
+                    .automatic_clutch_always = on;
+            }),
+            Command::Battery(charge) => vehicles.commands.queue(move |world: &mut World| {
+                let mut supplies = world.query::<&mut EngineSupplies>();
+                if let Some(mut supplies) = supplies.iter_mut(world).next() {
+                    supplies.charge = charge.clamp(0.0, 1.0);
+                }
+            }),
+            Command::Open(name, open) => vehicles.commands.queue(move |world: &mut World| {
+                let Some((_, _, vehicle, _)) = nearest_vehicle(world) else {
+                    return;
+                };
+                let panel = world
+                    .get::<Vehicle>(vehicle)
+                    .and_then(|kind| world.resource::<Definitions>().get(kind.def).panel(name));
+                match (panel, world.get_mut::<Panels>(vehicle)) {
+                    (Some(panel), Some(mut panels)) => panels.0[panel].set(open),
+                    _ => warn!("film: open: the nearest vehicle has no {name}"),
+                }
+            }),
             Command::Dash(mode) => *vehicles.dash = mode,
             Command::Watch(offset) => {
                 film.watch = Some(Watch::Beside(offset));
@@ -713,8 +970,103 @@ pub(super) fn act(
             Command::End => film.ended = true,
         }
     }
+    // The driving keys: what is held, a tap of the ignition key, and the
+    // mouse on the shifter.
+    let mut keys = film.keys;
+    if let Some(until) = film.key_until {
+        keys.key = true;
+        if at >= until {
+            film.key_until = None;
+        }
+    }
+    if let Some((gear, since, reached)) = film.shift {
+        keys.shifter = true;
+        let hand = vehicles
+            .wheel
+            .vehicle()
+            .and_then(|vehicle| vehicles.driven.get(vehicle).ok())
+            .and_then(|(controls, _, _, kind, cab, _)| {
+                let chassis = vehicles.defs.get(kind.def).chassis.as_ref()?;
+                let shape = gate::Shape::of(&chassis.dash.gear);
+                let knob = cab.knob.unwrap_or_else(|| shape.rest(controls.gear));
+                let to = shape.rest(gear);
+                let step = SHIFT_HAND * film.step;
+                // Out of a slot of another plane to the channel, along
+                // it, then into the slot.
+                let by = if (knob.across - to.across).abs() > 1e-3 {
+                    let out = shape.neutral.fore - knob.fore;
+                    if out.abs() > 1e-3 {
+                        Vec2::new(0.0, out.clamp(-step, step))
+                    } else {
+                        Vec2::new((to.across - knob.across).clamp(-step, step), 0.0)
+                    }
+                } else {
+                    Vec2::new(0.0, (to.fore - knob.fore).clamp(-step, step))
+                };
+                let sensitivity = vehicles
+                    .settings
+                    .as_ref()
+                    .map_or(1.0, |settings| settings.controls.mouse_sensitivity);
+                let per_count = shape.per_count(&chassis.controls.gate) * sensitivity;
+                Some(Vec2::new(-by.x, by.y) / per_count)
+            });
+        match (hand, reached) {
+            (Some(counts), None) if counts.length() > 1e-3 && at - since < SHIFT_GIVEN_UP_S => {
+                keys.shift = counts;
+            }
+            // There, or stopped at the mouth of a slot: the key is held
+            // a moment longer, for the clutch to finish.
+            (_, None) => film.shift = Some((gear, since, Some(at))),
+            (_, Some(reached)) if at - reached >= SHIFT_DWELL_S => film.shift = None,
+            _ => {}
+        }
+    }
+    let presses = actions.vehicle;
+    actions.vehicle = VehicleActions {
+        throttle: keys.throttle,
+        brake: keys.brake,
+        clutch: keys.clutch,
+        steer: keys.steer,
+        shifter: keys.shifter,
+        shift: keys.shift,
+        key: keys.key,
+        horn: keys.horn,
+        ..presses
+    };
+    // What the driven vehicle is doing, four times a second, for the
+    // film's log: the measurements are read from it.
+    if (at / LOG_EVERY_S).floor() != ((at - film.step) / LOG_EVERY_S).floor()
+        && let Some((controls, auto, engine, _, cab, gear)) = vehicles
+            .wheel
+            .vehicle()
+            .and_then(|vehicle| vehicles.driven.get(vehicle).ok())
+    {
+        info!(
+            "film: drive {at:.2} s  {:.1} km/h  gear {} (lever {})  {:.0} rpm  clutch {:.2}  \
+             throttle {:.2}  brake {:.2}  steer {:.2} of {:.2}  side {:.2} g  helper {}  key {:?}  \
+             lights {}  battery {:.0} %",
+            gear.speed * 3.6,
+            engine.gear.name(),
+            controls.gear.name(),
+            engine.rpm,
+            engine.clutch,
+            controls.throttle,
+            controls.brake,
+            gear.steer,
+            controls.steer,
+            gear.accel_g.x,
+            auto.0,
+            cab.key,
+            cab.head,
+            engine.battery * 100.0,
+        );
+    }
+    // A script that holds the controls has them to itself.
+    if vehicles.wheel.scripted != film.drive.is_some() {
+        vehicles.wheel.scripted = film.drive.is_some();
+    }
     if let Some(mut held) = film.drive
-        && let Some((mut controls, mut auto, engine)) = vehicles.driven.iter_mut().next()
+        && let Some((mut controls, mut auto, engine, ..)) = vehicles.driven.iter_mut().next()
     {
         if film.crank {
             // The starter until it runs, out of gear; the helper has the
@@ -950,9 +1302,9 @@ fn follow(
         return;
     }
     // The vehicle being checked, or the one the script drives.
-    // A camera fixed to a vehicle wants one whoever drives.
-    let driven =
-        film.drive.is_some() || matches!(film.watch, Some(Watch::Seat(_) | Watch::Cab(..)));
+    // A camera that watches a vehicle wants one whoever drives: the
+    // script's own keys in the seat do as well as its `drive`.
+    let driven = film.drive.is_some() || film.watch.is_some();
     let vehicle = vehicles
         .iter()
         .filter(|&(.., checked, staged)| checked || staged || driven)

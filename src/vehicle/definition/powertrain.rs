@@ -72,6 +72,10 @@ pub struct Engine {
     /// first entry it falls in a straight line to nothing at a standstill;
     /// above the last it stays.
     pub torque_curve: Vec<(f32, f32)>,
+    /// The share of that curve the engine gives as it is fitted, with
+    /// its fan, generator, air cleaner and exhaust (the published curve
+    /// is of the bare engine).
+    pub torque_scale: f32,
     /// What the engine takes to turn with the throttle closed: N m, and
     /// N m for each rpm.
     pub friction: f32,
@@ -130,6 +134,10 @@ pub struct Gearbox {
     /// First and reverse have no synchromesh: above this road speed (m/s)
     /// they do not go in at all.
     pub crash_speed: f32,
+    /// Seconds a driver's hand takes to move the lever from one gear to
+    /// the next: what the scripted driver of the acceleration check
+    /// takes, with no drive meanwhile.
+    pub shift_time: f32,
 }
 
 impl Gearbox {
@@ -199,6 +207,12 @@ pub struct Electrics {
     pub ignition_a: f32,
     pub lights_a: f32,
     pub high_beam_a: f32,
+    /// By the wipers, the indicators while they are lit, the horn and the
+    /// brake lamps.
+    pub wipers_a: f32,
+    pub indicators_a: f32,
+    pub horn_a: f32,
+    pub brake_lamps_a: f32,
     /// The generator gives up to this, from `generator_rpm` up.
     pub generator_a: f32,
     pub generator_rpm: f32,

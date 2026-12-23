@@ -11,7 +11,9 @@
 //! measured clear-sky table, plus an airglow/starlight floor. It is a pure
 //! function of the clock (no lag when scrubbing, reproducible screenshots).
 //! Below twilight levels a night compensation keeps night dark instead of
-//! metering it to mid-grey. The mesopic level ([`mesopic`]) drives the night
+//! metering it to mid-grey. Lamps about the camera ([`LampLight`]) are
+//! metered with the sky, as an eye behind headlamps sees the lit road and
+//! loses the dark beyond it. The mesopic level ([`mesopic`]) drives the night
 //! grading in `render::grading`.
 
 use bevy::{camera::Exposure, prelude::*};
@@ -81,8 +83,19 @@ pub struct ExposureBias {
     pub stops: f32,
 }
 
+/// Light from lamps about the camera that the eye opens down for, lux:
+/// what a scene lit by them must get to be shown at its normal
+/// brightness. Whoever lights lamps writes it (a vehicle's headlamps);
+/// it is added to what the sky gives. Without it a night's exposure,
+/// set for starlight, shows everything a lamp touches as white.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct LampLight {
+    pub lux: f32,
+}
+
 pub(super) fn build(app: &mut App) {
     app.init_resource::<ExposureBias>()
+        .init_resource::<LampLight>()
         .add_systems(Update, apply_exposure.in_set(SkySystems::Apply));
 }
 
@@ -164,6 +177,7 @@ pub fn mesopic(illuminance: f32) -> f32 {
 fn apply_exposure(
     state: Res<SkyState>,
     bias: Res<ExposureBias>,
+    lamps: Res<LampLight>,
     weather: Option<Res<WeatherState>>,
     storm: Option<Res<StormLocal>>,
     mut cameras: Query<&mut Exposure, With<MainCamera>>,
@@ -171,7 +185,8 @@ fn apply_exposure(
     // The meter reads the light under the clouds; the night floor (airglow,
     // starlight) is above them and dims the same way.
     let cover = weather.map_or(0.0, |weather| weather.cloud_cover);
-    let illuminance = ground_illuminance(&state) * under_storm(cover, storm.as_deref());
+    let illuminance =
+        ground_illuminance(&state) * under_storm(cover, storm.as_deref()) + lamps.lux.max(0.0);
     for mut exposure in &mut cameras {
         // A higher EV100 is a darker image.
         exposure.ev100 = ev100(illuminance) - bias.stops;

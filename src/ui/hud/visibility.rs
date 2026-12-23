@@ -23,13 +23,14 @@ use bevy::prelude::*;
 use super::{
     aim::HudPrompt,
     body::HudBody,
+    drive::HudDrive,
     selector::HudSelector,
     status::HudStatus,
     weapon::{HudWeapon, Weapon},
 };
 use crate::{
     app::{AppState, PauseState},
-    core::{HudVisibility, InterfaceSettings, Settings},
+    core::{Crosshair, HudVisibility, InterfaceSettings, Settings},
     input::Actions,
     ui::theme::{color, metric},
 };
@@ -61,9 +62,11 @@ pub enum HudGroup {
     Use,
     /// The stamina bar.
     Stamina,
+    /// The shifter overlay and the driving readout.
+    Drive,
 }
 
-const GROUPS: usize = 8;
+const GROUPS: usize = 9;
 
 /// How strongly each group shows now, 0 to 1 (the HUD's opacity
 /// included), and what else the groups need to know.
@@ -96,6 +99,8 @@ pub struct Happened {
     pub using: bool,
     /// Stamina is not full.
     pub tired: bool,
+    /// A vehicle is being driven and has something to show.
+    pub driving: bool,
 }
 
 /// The state of the rules between frames.
@@ -190,7 +195,9 @@ impl Reveal {
         }
         let flag = |shown: bool| f32::from(u8::from(settings.show_hud && shown));
         strength[HudGroup::Prompt as usize] = flag(settings.interaction_prompts && now.prompt);
-        strength[HudGroup::Crosshair as usize] = flag(settings.crosshair);
+        // The mark is there only while there is something to use.
+        strength[HudGroup::Crosshair as usize] =
+            flag(settings.aim_mark != Crosshair::Off && now.prompt);
         strength[HudGroup::Use as usize] = flag(now.using);
         self.stamina = if !settings.show_hud {
             0.0
@@ -200,6 +207,9 @@ impl Reveal {
             (self.stamina - dt / FADE_OUT).max(0.0)
         };
         strength[HudGroup::Stamina as usize] = self.stamina;
+        // The shifter is a control, not a readout: it shows with the
+        // HUD switched off too. (The readout is not fed then.)
+        strength[HudGroup::Drive as usize] = f32::from(u8::from(now.driving));
         (strength, checking && settings.show_hud)
     }
 }
@@ -295,7 +305,7 @@ pub(super) fn decide(
     (settings, actions): (Res<Settings>, Res<Actions>),
     (app, pause): GameStates,
     (status, weapon, body): (Res<HudStatus>, Res<HudWeapon>, Res<HudBody>),
-    aim: (Res<HudPrompt>, Res<HudSelector>),
+    aim: (Res<HudPrompt>, Res<HudSelector>, Res<HudDrive>),
     mut shown: ResMut<HudShown>,
     mut memory: Local<Memory>,
 ) {
@@ -326,6 +336,7 @@ pub(super) fn decide(
         prompt: aim.0.0.is_some() || aim.1.0.is_some(),
         using: body.busy(),
         tired: body.stamina.is_some_and(|stamina| stamina.share < 1.0),
+        driving: aim.2.shows(),
     };
     let interface = &settings.interface;
     let (mut strength, checking) = reveal.step(time.delta_secs(), on, now, interface);
@@ -411,6 +422,7 @@ mod tests {
         prompt: false,
         using: false,
         tired: false,
+        driving: false,
     };
     const IDLE: Happened = Happened {
         check: false,
@@ -472,7 +484,7 @@ mod tests {
 
         let hidden = InterfaceSettings {
             show_hud: false,
-            crosshair: true,
+            aim_mark: Crosshair::Cross,
             ..settings
         };
         let (shown, checking) = run(&mut reveal, 0.1, CHECK, &hidden);
@@ -575,14 +587,19 @@ mod tests {
         };
         let (shown, _) = run(&mut reveal, 0.1, target, &settings);
         assert_eq!(shown[HudGroup::Prompt as usize], 1.0);
-        assert_eq!(shown[HudGroup::Crosshair as usize], 0.0);
-        // A lost target clears at once.
+        assert_eq!(shown[HudGroup::Crosshair as usize], 1.0);
+        // A lost target clears both at once: the mark is there only
+        // while there is something to use.
         let (shown, _) = reveal.step(DT, true, IDLE, &settings);
         assert_eq!(shown[HudGroup::Prompt as usize], 0.0);
+        assert_eq!(shown[HudGroup::Crosshair as usize], 0.0);
         settings.interaction_prompts = false;
-        settings.crosshair = true;
+        settings.aim_mark = Crosshair::DotCross;
         let (shown, _) = run(&mut reveal, 0.1, target, &settings);
         assert_eq!(shown[HudGroup::Prompt as usize], 0.0);
         assert_eq!(shown[HudGroup::Crosshair as usize], 1.0);
+        settings.aim_mark = Crosshair::Off;
+        let (shown, _) = run(&mut reveal, 0.1, target, &settings);
+        assert_eq!(shown[HudGroup::Crosshair as usize], 0.0);
     }
 }

@@ -15,8 +15,11 @@ use bevy::prelude::*;
 
 use super::{
     super::{
-        RunningGear, Vehicle, VehicleControls,
-        definition::{Definitions, powertrain::Gear},
+        Cab, RunningGear, Vehicle, VehicleControls,
+        definition::{
+            Definitions,
+            powertrain::{Electrics, Gear},
+        },
     },
     Drivetrain, engine,
 };
@@ -118,6 +121,39 @@ pub struct EngineState {
     pub high_beam: bool,
 }
 
+/// What is switched on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Loads {
+    pub ignition: bool,
+    pub lights: bool,
+    pub high_beam: bool,
+    pub cranking: bool,
+    pub wipers: bool,
+    /// The indicator lamps are lit now.
+    pub indicators: bool,
+    pub horn: bool,
+    pub brake_lamps: bool,
+}
+
+/// Amperes drawn by what is switched on.
+pub fn drawn(electrics: &Electrics, loads: &Loads) -> f32 {
+    let mut drawn = 0.0;
+    let mut add = |on: bool, amperes: f32| {
+        if on {
+            drawn += amperes;
+        }
+    };
+    add(loads.ignition, electrics.ignition_a);
+    add(loads.lights, electrics.lights_a);
+    add(loads.lights && loads.high_beam, electrics.high_beam_a);
+    add(loads.cranking, electrics.starter_a);
+    add(loads.wipers, electrics.wipers_a);
+    add(loads.indicators, electrics.indicators_a);
+    add(loads.horn, electrics.horn_a);
+    add(loads.brake_lamps, electrics.brake_lamps_a);
+    drawn
+}
+
 pub(super) fn build(app: &mut App) {
     app.add_systems(FixedUpdate, supply);
 }
@@ -129,11 +165,12 @@ type Supplied<'a> = (
     &'a mut Drivetrain,
     &'a mut EngineSupplies,
     &'a mut EngineState,
+    Option<&'a Cab>,
 );
 
 fn supply(time: Res<Time>, defs: Res<Definitions>, mut vehicles: Query<Supplied>) {
     let dt = time.delta_secs();
-    for (vehicle, controls, gear, mut drivetrain, mut supplies, mut state) in &mut vehicles {
+    for (vehicle, controls, gear, mut drivetrain, mut supplies, mut state, cab) in &mut vehicles {
         let Some(chassis) = &defs.get(vehicle.def).chassis else {
             continue;
         };
@@ -183,19 +220,19 @@ fn supply(time: Res<Time>, defs: Res<Definitions>, mut vehicles: Query<Supplied>
         // The battery: what is switched on draws from it, the generator
         // feeds them and charges it.
         let electrics = &train.electrics;
-        let mut drawn = 0.0;
-        if controls.ignition {
-            drawn += electrics.ignition_a;
-        }
-        if controls.lights {
-            drawn += electrics.lights_a;
-            if controls.high_beam {
-                drawn += electrics.high_beam_a;
-            }
-        }
-        if drivetrain.cranking {
-            drawn += electrics.starter_a;
-        }
+        let drawn = drawn(
+            electrics,
+            &Loads {
+                ignition: controls.ignition,
+                lights: controls.lights,
+                high_beam: controls.high_beam,
+                cranking: drivetrain.cranking,
+                wipers: cab.is_some_and(|cab| cab.wipers_running),
+                indicators: cab.is_some_and(|cab| cab.turn_lit.0 || cab.turn_lit.1),
+                horn: cab.is_some_and(|cab| cab.horn),
+                brake_lamps: cab.is_some_and(|cab| cab.tail == 2),
+            },
+        );
         let spun = (rpm / electrics.generator_rpm - 0.8) / 0.4;
         let made = electrics.generator_a * spun.clamp(0.0, 1.0);
         let takes = electrics.charge_a * (1.0 - supplies.charge) + TRICKLE;
@@ -237,6 +274,74 @@ fn supply(time: Res<Time>, defs: Res<Definitions>, mut vehicles: Query<Supplied>
         };
         if *state != next {
             *state = next;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vehicle::tests::jeep_def;
+
+    /// Hours a full battery lasts with these on and the engine stopped.
+    fn hours(loads: &Loads) -> f32 {
+        let electrics = &jeep_def().chassis.as_ref().unwrap().powertrain.electrics;
+        electrics.battery_ah / drawn(electrics, loads)
+    }
+
+    /// Bright headlights left on flatten a full battery in about three
+    /// hours; dipped they last about twice as long, and everything else
+    /// that is switched on shortens it.
+    #[test]
+    fn lights_left_on_flatten_the_battery() {
+        let bright = Loads {
+            lights: true,
+            high_beam: true,
+            ..default()
+        };
+        let dim = Loads {
+            high_beam: false,
+            ..bright
+        };
+        assert!((2.5..=3.5).contains(&hours(&bright)), "{}", hours(&bright));
+        assert!((5.0..=7.0).contains(&hours(&dim)), "{}", hours(&dim));
+        // The high beam switch alone lights nothing.
+        let switch_only = Loads {
+            high_beam: true,
+            ..default()
+        };
+        let electrics = &jeep_def().chassis.as_ref().unwrap().powertrain.electrics;
+        assert_eq!(drawn(electrics, &switch_only), 0.0);
+        assert_eq!(drawn(electrics, &Loads::default()), 0.0);
+        // Each thing that is on draws its own current on top.
+        let mut last = drawn(electrics, &bright);
+        for more in [
+            Loads {
+                wipers: true,
+                ..bright
+            },
+            Loads {
+                wipers: true,
+                indicators: true,
+                ..bright
+            },
+            Loads {
+                wipers: true,
+                indicators: true,
+                horn: true,
+                ..bright
+            },
+            Loads {
+                wipers: true,
+                indicators: true,
+                horn: true,
+                brake_lamps: true,
+                ..bright
+            },
+        ] {
+            let now = drawn(electrics, &more);
+            assert!(now > last, "{more:?}");
+            last = now;
         }
     }
 }

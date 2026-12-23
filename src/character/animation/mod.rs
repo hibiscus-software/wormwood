@@ -29,6 +29,7 @@ pub mod blend;
 pub mod clips;
 mod driver;
 mod reach;
+mod sit;
 
 use bevy::{
     animation::{AnimatedBy, AnimationTargetId},
@@ -41,6 +42,7 @@ use bevy::{
 pub use clips::ClipSet;
 pub use driver::{AnimationDrive, AnimationReport, DrivePosture, Landing, Turning};
 pub use reach::Reach;
+pub use sit::{LegPose, SitPose};
 
 use super::{
     model::Assembled,
@@ -60,8 +62,9 @@ pub enum AnimationStages {
     Drive,
     /// After Bevy has applied the clips: the pose is fitted to the body.
     Fit,
-    /// Procedural layers: the reach for something (`reach`); stage 12
-    /// adds the spine following the aim and the lean.
+    /// Procedural layers: the legs fitted to a seat (`sit`) and the reach
+    /// for something (`reach`); stage 12 adds the spine following the aim
+    /// and the lean.
     Procedural,
     /// Stage 12: inverse kinematics (feet, hands).
     Ik,
@@ -101,7 +104,9 @@ struct ClipFile(Handle<Gltf>);
     AnimationReport,
     driver::DriverState,
     Reach,
-    reach::Reached
+    reach::Reached,
+    SitPose,
+    sit::Sat
 )]
 pub struct AnimationRig {
     /// The entity with the [`AnimationPlayer`].
@@ -138,7 +143,12 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Update, (build_graph, bind).chain())
         .add_systems(PostUpdate, driver::drive.in_set(AnimationStages::Drive))
         .add_systems(PostUpdate, fit_pelvis.in_set(AnimationStages::Fit))
-        .add_systems(PostUpdate, reach::reach.in_set(AnimationStages::Procedural));
+        .add_systems(
+            PostUpdate,
+            (sit::sit, reach::reach)
+                .chain()
+                .in_set(AnimationStages::Procedural),
+        );
 }
 
 fn load_clips(mut commands: Commands, set: Res<ClipSet>, asset_server: Res<AssetServer>) {

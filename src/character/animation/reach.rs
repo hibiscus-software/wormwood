@@ -44,7 +44,7 @@ pub struct Reached(Option<Quat>);
 
 /// Where a joint is in its character's own space: every transform from
 /// the joint up to, and not including, the character's.
-fn in_body(
+pub(super) fn in_body(
     joint: Entity,
     body: Entity,
     parents: &Query<&ChildOf>,
@@ -61,7 +61,7 @@ fn in_body(
 
 /// Turns a joint by `turn`, a rotation in the character's own space,
 /// about the joint itself.
-fn turn_joint(
+pub(super) fn turn_joint(
     joint: Entity,
     turn: Quat,
     body: Entity,

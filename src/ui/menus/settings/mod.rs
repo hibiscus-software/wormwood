@@ -9,6 +9,10 @@
 //! footer that stays where it is (`docs/ui/WORMWOOD_UI_V3.md`,
 //! "Settings").
 //!
+//! Controls has two pages inside it, General (walking and the mouse) and
+//! Driving (the keys of the driving seat), chosen by a row of smaller
+//! tabs at the top of the page; Q and E still go from tab to tab.
+//!
 //! Edits are staged in [`PendingSettings`]; nothing changes until Apply.
 //!
 //! - **Apply** copies them into [`Settings`] (the game follows from there)
@@ -71,6 +75,8 @@ const GUTTER: f32 = 38.0;
 const TITLE_WIDTH: f32 = 137.0;
 const TAB_WIDTH: f32 = 110.0;
 const UNDERLINE: f32 = 2.0;
+/// A tab of the pages inside a tab.
+const PAGE_TAB: Vec2 = Vec2::new(96.0, 28.0);
 const FOOTER_BUTTON: f32 = 100.0;
 /// Height of a line of an open list.
 const ITEM_HEIGHT: f32 = 26.0;
@@ -84,11 +90,23 @@ pub enum SettingsTab {
     Graphics,
     Audio,
     Controls,
+    Driving,
     Interface,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 5] = [
+    #[cfg(test)]
+    pub const ALL: [Self; 6] = [
+        Self::Video,
+        Self::Graphics,
+        Self::Audio,
+        Self::Controls,
+        Self::Driving,
+        Self::Interface,
+    ];
+
+    /// The tabs of the bar. Driving is a page inside Controls.
+    pub const BAR: [Self; 5] = [
         Self::Video,
         Self::Graphics,
         Self::Audio,
@@ -96,12 +114,30 @@ impl SettingsTab {
         Self::Interface,
     ];
 
+    /// The tab of the bar this page is under.
+    pub fn bar(self) -> Self {
+        match self {
+            Self::Driving => Self::Controls,
+            other => other,
+        }
+    }
+
+    /// The pages inside this page's tab, when it has more than one, each
+    /// with its name there.
+    fn pages(self) -> &'static [(Self, &'static str)] {
+        match self.bar() {
+            Self::Controls => &[(Self::Controls, "General"), (Self::Driving, "Driving")],
+            _ => &[],
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Video => "Video",
             Self::Graphics => "Graphics",
             Self::Audio => "Audio",
             Self::Controls => "Controls",
+            Self::Driving => "Driving",
             Self::Interface => "Interface",
         }
     }
@@ -117,6 +153,9 @@ impl SettingsTab {
             }
             Self::Audio => "Volumes. Master scales the others.",
             Self::Controls => "Choose a key, then press the new one. A key already in use swaps.",
+            Self::Driving => {
+                "The keys of the driving seat. They are their own set: W can be forward and throttle."
+            }
             Self::Interface => {
                 "What the HUD shows and when. Contextual parts appear when they matter."
             }
@@ -199,6 +238,34 @@ impl SettingsTab {
                     ("Actions and mouse", right),
                 ]
             }
+            Self::Driving => {
+                let mut right: Vec<Row> = keys(&[
+                    BindAction::Horn,
+                    BindAction::Lights,
+                    BindAction::Wipers,
+                    BindAction::IndicatorLeft,
+                    BindAction::IndicatorRight,
+                    BindAction::FrontAxle,
+                    BindAction::Range,
+                ]);
+                right.push(Row::Option(C::AutomaticClutch));
+                [
+                    (
+                        "Pedals, wheel and gears",
+                        keys(&[
+                            BindAction::Throttle,
+                            BindAction::Brake,
+                            BindAction::SteerLeft,
+                            BindAction::SteerRight,
+                            BindAction::Clutch,
+                            BindAction::Handbrake,
+                            BindAction::Shifter,
+                            BindAction::Ignition,
+                        ]),
+                    ),
+                    ("Switches and levers", right),
+                ]
+            }
             Self::Interface => [
                 (
                     "Visibility",
@@ -219,6 +286,7 @@ impl SettingsTab {
                         C::ExactBearing,
                         C::InteractionPrompts,
                         C::Crosshair,
+                        C::DrivingReadout,
                         C::HighContrastIcons,
                     ]),
                 ),
@@ -231,7 +299,20 @@ impl SettingsTab {
             Self::Video => settings.video = VideoSettings::default(),
             Self::Graphics => settings.graphics = GraphicsSettings::default(),
             Self::Audio => settings.audio = AudioSettings::default(),
-            Self::Controls => settings.controls = ControlSettings::default(),
+            // The walking keys and the mouse; the driving seat's are
+            // the Driving page's.
+            Self::Controls => {
+                settings.controls = ControlSettings {
+                    vehicle_keys: settings.controls.vehicle_keys,
+                    automatic_clutch_always: settings.controls.automatic_clutch_always,
+                    ..default()
+                };
+            }
+            Self::Driving => {
+                let fresh = ControlSettings::default();
+                settings.controls.vehicle_keys = fresh.vehicle_keys;
+                settings.controls.automatic_clutch_always = fresh.automatic_clutch_always;
+            }
             Self::Interface => settings.interface = InterfaceSettings::default(),
         }
     }
@@ -514,8 +595,11 @@ fn switch_tabs(input: Res<MenuInput>, mut active: ResMut<ActiveSettingsTab>) {
     if input.tab == 0 {
         return;
     }
-    let all = SettingsTab::ALL;
-    let at = all.iter().position(|&tab| tab == active.0).unwrap_or(0) as i32;
+    let all = SettingsTab::BAR;
+    let at = all
+        .iter()
+        .position(|&tab| tab == active.0.bar())
+        .unwrap_or(0) as i32;
     active.0 = all[(at + input.tab).rem_euclid(all.len() as i32) as usize];
 }
 
@@ -540,6 +624,41 @@ fn tab_button(ui: &UiAssets, which: SettingsTab) -> impl Bundle + use<> {
             Part::Label,
             Text::new(which.label().to_uppercase()),
             ui.semibold(metric::TEXT_OPTION),
+            TextColor(color::STEEL),
+        )],
+        observe(
+            move |_: On<Activate>, mut active: ResMut<ActiveSettingsTab>| {
+                active.set_if_neq(ActiveSettingsTab(which));
+            },
+        ),
+    )
+}
+
+/// A page inside a tab: a smaller tab in a row at the top of the page.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+struct PageTab(SettingsTab);
+
+fn page_button(ui: &UiAssets, which: SettingsTab, label: &str) -> impl Bundle + use<> {
+    (
+        Button,
+        Hovered::default(),
+        Look::Tab,
+        PageTab(which),
+        Node {
+            width: px(PAGE_TAB.x),
+            height: px(PAGE_TAB.y),
+            border: UiRect::bottom(px(UNDERLINE)),
+            padding: UiRect::top(px(UNDERLINE)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        BorderColor::all(Color::NONE),
+        children![(
+            Part::Label,
+            Text::new(label.to_uppercase()),
+            ui.semibold(metric::TEXT_CAPTION),
             TextColor(color::STEEL),
         )],
         observe(
@@ -577,7 +696,7 @@ fn spawn_settings_menu(mut commands: Commands, ui: Res<UiAssets>) {
         ..default()
     });
     tabs.with_children(|tabs| {
-        for which in SettingsTab::ALL {
+        for which in SettingsTab::BAR {
             tabs.spawn(tab_button(ui, which));
         }
     });
@@ -624,9 +743,12 @@ fn spawn_settings_menu(mut commands: Commands, ui: Res<UiAssets>) {
             children![
                 (
                     PageBody,
+                    // A tab with pages inside has their row first,
+                    // across both columns.
                     Node {
                         width: percent(100),
                         column_gap: px(GUTTER),
+                        flex_wrap: FlexWrap::Wrap,
                         ..default()
                     },
                 ),
@@ -851,6 +973,19 @@ fn fill_page(
         .entity(*body)
         .despawn_related::<Children>()
         .with_children(|page| {
+            let pages = active.0.pages();
+            if !pages.is_empty() {
+                page.spawn(Node {
+                    width: percent(100),
+                    margin: UiRect::bottom(px(8)),
+                    ..default()
+                })
+                .with_children(|row| {
+                    for &(which, label) in pages {
+                        row.spawn(page_button(ui, which, label));
+                    }
+                });
+            }
             for (side, (title, rows)) in active.0.columns().into_iter().enumerate() {
                 page.spawn(Node {
                     flex_grow: 1.0,
@@ -980,14 +1115,23 @@ fn show_list(
     });
 }
 
+/// A tab of the bar, or of the pages inside one.
+type AnyTab<'a> = AnyOf<(&'a SettingsTab, &'a PageTab)>;
+
 /// Marks the tab that is showing.
 fn show_tabs(
     active: Res<ActiveSettingsTab>,
     mut commands: Commands,
-    tabs: Query<(Entity, &SettingsTab, Has<Selected>)>,
+    tabs: Query<(Entity, AnyTab, Has<Selected>)>,
 ) {
     for (entity, tab, selected) in &tabs {
-        match (*tab == active.0, selected) {
+        // A tab of the bar is lit for every page inside it.
+        let lit = match tab {
+            (Some(tab), _) => *tab == active.0.bar(),
+            (_, Some(page)) => page.0 == active.0,
+            _ => false,
+        };
+        match (lit, selected) {
             (true, false) => {
                 commands.entity(entity).insert(Selected);
             }
@@ -1052,7 +1196,7 @@ fn show_bindings(
         let label = if waiting {
             "PRESS A KEY".to_string()
         } else {
-            key_name(action.key(&pending.0.controls.keys))
+            key_name(action.key(&pending.0.controls))
         };
         if text.0 != label {
             text.0 = label;
@@ -1154,7 +1298,10 @@ mod tests {
             for (title, rows) in tab.columns() {
                 assert_eq!(title.is_empty(), rows.is_empty(), "{tab:?}");
                 // A column fits the panel without scrolling.
-                assert!(rows.len() <= 7, "{tab:?} {title}");
+                assert!(
+                    rows.len() + usize::from(!tab.pages().is_empty()) <= 9,
+                    "{tab:?} {title}"
+                );
                 for row in rows {
                     assert!(!seen.contains(&row), "{row:?} is on two pages");
                     seen.push(row);
@@ -1171,7 +1318,7 @@ mod tests {
     #[test]
     fn reset_touches_only_its_page() {
         let mut settings = Settings::default();
-        settings.interface.crosshair = true;
+        settings.interface.aim_mark = crate::core::Crosshair::Cross;
         settings.audio.master = 0.2;
         SettingsTab::Interface.reset(&mut settings);
         assert_eq!(settings.interface, InterfaceSettings::default());

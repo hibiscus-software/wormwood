@@ -84,6 +84,30 @@ energy. A forced value is marked with `*`. A regime blends in over about
 | Delete            | Panel: clear the chosen zone's conditions                |
 | Backspace         | Panel: full health and needs, no active effects          |
 
+### Driving
+
+In the driver's seat (and, with the F10 panel's debug drive on, for the
+nearest vehicle with nobody in its driving seat). The defaults, in the
+settings file under `controls.vehicle_keys`:
+
+| Input             | Action                                                   |
+| ----------------- | -------------------------------------------------------- |
+| W                 | Throttle (full in 0.25 s)                                |
+| S                 | Brake (never reverse)                                    |
+| A / D             | Steer; let go, the wheel centres on the move             |
+| Left Shift        | Clutch pedal: a foot on it takes the clutch from the helper |
+| Left Alt held     | The shifter: the mouse moves the gear lever along its gate, the clutch works itself. Let go and the gear stays |
+| Space             | Handbrake on or off                                      |
+| I                 | The key: a tap turns the ignition on or off; held with it on, the starter |
+| H                 | Horn                                                     |
+| L                 | Lights: off, dim, bright                                 |
+| O                 | Wipers on or off                                         |
+| Q / E             | Left or right indicator; it cancels as the wheel comes back |
+| G                 | Front axle engaged or free                               |
+| T                 | Low or high range (low needs the front axle and under 5 km/h) |
+| V                 | The view: from the eyes, or round the vehicle            |
+| F                 | A tap works the dashboard control looked at (ignition, lights, wipers, hazards, fuel tap, choke, hand throttle); a hold gets out |
+
 ### Vehicles (temporary debug controls)
 
 | Input             | Action                                                   |
@@ -92,26 +116,15 @@ energy. A forced value is marked with `*`. A regime blends in over about
 | Up / Down         | Panel: pick a row                                        |
 | Left / Right      | Panel: change the vehicle and finish to spawn, the detail level, the corner to shove, a part's angle, the clip, what the dashboard shows, what the engine is left without, the check, the wheel, a tuning value, the seat |
 | Enter             | Panel: spawn 5 m ahead, remove, shove, play the clip, turn the debug drive on or off, set the vehicle upright, put up the test course, run the check, fit or take off the wheel, write the tuning to the data file, open or close a door or lid, put the player in the seat, put them out |
-| W                 | Debug drive on: throttle                                 |
-| S / Space         | Debug drive on: brake                                    |
-| A / D             | Debug drive on: steer                                    |
-| Left Shift        | Debug drive on: clutch pedal (nothing while the automatic clutch is on) |
-| E / Q             | Debug drive on: gear lever up or down (R, N, 1, 2, 3, 4) |
-| I                 | Debug drive on: the key. Ignition on and, held, the starter; with the engine running, off |
-| H                 | Debug drive on: handbrake on or off                      |
-| G                 | Debug drive on: front axle engaged or free               |
-| L                 | Debug drive on: low or high range (low needs the front axle and under 5 km/h) |
-| T                 | Debug drive on: left or right fuel tank                  |
-| U                 | Debug drive on: automatic clutch on or off               |
-| B                 | Debug drive on: lights off, dipped, high beam            |
 | Delete            | Panel: put the chosen part back at rest                  |
 | Backspace         | Panel: put the whole pose back at rest                   |
 
 The panel works on the vehicle nearest the camera. `WORMWOOD_VEHICLES`
 (see `src/vehicle/debug/place.rs`) parks vehicles at the start of play, handbrake on.
-The debug drive stands in for the driver's controls until the seat has
-its own (V5): it works while its row is on and the camera is not free-fly,
-from on foot (the player stands still meanwhile) or from any seat.
+The debug drive gives the driving keys above to the nearest vehicle that
+has nobody in its driving seat: it works while its row is on and the
+camera is not free-fly, from on foot (the player stands still meanwhile)
+or from any other seat. A vehicle with a driver is the driver's.
 The panel also lists every door, lid and cap with its state and how far
 open it is, who sits where and what they weigh, and what the player is
 looking at with what F offers there; with the panel open the things F

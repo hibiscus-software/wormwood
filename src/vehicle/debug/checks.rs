@@ -346,6 +346,8 @@ enum Shift {
 /// The engine speeds the driver changes up at, with the throttle down and
 /// without, and down at, rpm; and the least time between changes.
 const SHIFT_UP: f32 = 3600.0;
+/// Where the acceleration check changes up, rpm.
+const ACCEL_SHIFT_UP: f32 = 3800.0;
 const SHIFT_UP_EASY: f32 = 2600.0;
 const SHIFT_DOWN: f32 = 1100.0;
 const SHIFT_EVERY: f32 = 0.8;
@@ -394,6 +396,11 @@ pub struct CheckRun {
     /// at with the throttle down.
     shifted: f32,
     shift_up: f32,
+    /// Seconds the driver's hand has the lever between two gears (none:
+    /// the next gear is asked for at once), and the gear it is on its way
+    /// to with when it left the last.
+    lever_time: f32,
+    lever: Option<(Gear, f32)>,
     /// Gears that ground, stalls and starts since the check began.
     grinds: u32,
     stalls: u32,
@@ -426,6 +433,8 @@ impl CheckRun {
             eased: 1.0,
             shifted: f32::MIN,
             shift_up: SHIFT_UP,
+            lever_time: 0.0,
+            lever: None,
             grinds: 0,
             stalls: 0,
             starts: 0,
@@ -451,6 +460,14 @@ impl CheckRun {
         lever: Gear,
         (speed, radius, throttle): (f32, f32, f32),
     ) -> Gear {
+        if let Some((to, left)) = self.lever {
+            if self.time - left < self.lever_time {
+                return Gear::Neutral;
+            }
+            self.lever = None;
+            self.shifted = self.time;
+            return to;
+        }
         if matches!(lever, Gear::Neutral | Gear::Reverse) {
             self.shifted = self.time;
             return Gear::First;
@@ -480,6 +497,10 @@ impl CheckRun {
         };
         if wanted != lever {
             self.shifted = self.time;
+            if self.lever_time > 0.0 {
+                self.lever = Some((wanted, self.time));
+                return Gear::Neutral;
+            }
         }
         wanted
     }
@@ -604,6 +625,52 @@ pub fn begin(
         vehicle.insert(SleepingDisabled);
     } else {
         vehicle.remove::<SleepingDisabled>();
+    }
+    if asleep {
+        commands.queue_handled(WakeBody(entity), bevy::ecs::error::ignore);
+    }
+}
+
+/// Stands the first vehicle that can drive on the course (spawning the
+/// course if it is not there) at `x`, `z` of it, turned `yaw` degrees
+/// (0 faces -Z, along the pad and the strip), at rest with a cold,
+/// stopped engine and its handbrake on: where a film drives it from by
+/// the keys.
+pub fn put_on_course(
+    In([x, z, yaw]): In<[f32; 3]>,
+    mut commands: Commands,
+    defs: Res<Definitions>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    pieces: Query<(), With<course::CoursePiece>>,
+    vehicles: Query<(Entity, &Vehicle, Has<Sleeping>), With<RunningGear>>,
+) {
+    if pieces.is_empty() {
+        course::spawn(&mut commands, &mut meshes, &mut materials);
+    }
+    let Some((entity, vehicle, asleep)) = vehicles.iter().next() else {
+        warn!("vehicle: no vehicle to put on the course");
+        return;
+    };
+    let def = defs.get(vehicle.def);
+    let place = Transform::from_translation(COURSE_ORIGIN + Vec3::new(x, 0.0, z))
+        .with_rotation(Quat::from_rotation_y(yaw.to_radians()));
+    let mut vehicle = commands.entity(entity);
+    vehicle
+        .remove::<(CheckRun, Staged, SleepingDisabled)>()
+        .insert((
+            place,
+            LinearVelocity::ZERO,
+            AngularVelocity::ZERO,
+            VehicleControls {
+                handbrake: true,
+                ..default()
+            },
+            RunningGear::new(def),
+            AutoClutch(false),
+        ));
+    if let Some(chassis) = &def.chassis {
+        vehicle.insert(Drivetrain::new(chassis, def.wheels.nodes.len()));
     }
     if asleep {
         commands.queue_handled(WakeBody(entity), bevy::ecs::error::ignore);
@@ -1268,12 +1335,15 @@ fn run_checks(
             }
             Check::Accel => {
                 next.steer = keep_line(station.x);
-                // Flat out, each gear taken to where the next pulls best.
-                run.shift_up = 4200.0;
+                // Flat out, changing up at 3,800 rpm as a driver does
+                // (handoff V5), the foot off while the hand has the
+                // lever between two gears.
+                run.shift_up = ACCEL_SHIFT_UP;
+                run.lever_time = train.gearbox.shift_time;
                 if run.time < 1.0 {
                     shift = Shift::Hold(Gear::Neutral);
                 } else {
-                    next.throttle = 1.0;
+                    next.throttle = if run.lever.is_some() { 0.0 } else { 1.0 };
                     let since = run.time - 1.0;
                     // The speed each gear was left at.
                     let slot = match controls.gear {
@@ -1298,9 +1368,21 @@ fn run_checks(
                         .iter()
                         .fold(0.0f32, |most, wheel| most.max(wheel.slip_ratio));
                     run.most[1] = run.most[1].max(slip);
-                    if run.first[1].is_some() || since > 60.0 {
+                    if run.tally[3] == 0.0 && speed >= 100.0 * KMH {
+                        run.tally[3] = since;
+                    }
+                    if run.tally[3] > 0.0 || since > 90.0 {
                         run.set("to_30_kmh_s", run.first[0].unwrap_or(-1.0));
                         run.set("to_60_kmh_s", run.first[1].unwrap_or(-1.0));
+                        run.set(
+                            "to_100_kmh_s",
+                            if run.tally[3] > 0.0 {
+                                run.tally[3]
+                            } else {
+                                -1.0
+                            },
+                        );
+                        run.set("reached_kmh", speed / KMH);
                         run.set("first_left_at_kmh", run.tally[0] / KMH);
                         run.set("second_left_at_kmh", run.tally[1] / KMH);
                         run.set("third_left_at_kmh", run.tally[2] / KMH);

@@ -21,7 +21,7 @@ use bevy::{gltf::GltfMaterialName, prelude::*};
 use crate::character::materials::BoundTextures;
 
 use super::{
-    EngineState, Vehicle, VehicleControls, VehiclePose,
+    Cab, EngineState, Vehicle, VehicleControls, VehiclePose,
     definition::{
         Definitions, VehicleDef,
         powertrain::{Dash, Lamp, Needle, Throw},
@@ -170,6 +170,7 @@ type Shown<'a> = (
     &'a VehicleControls,
     &'a mut DashShown,
     &'a mut VehiclePose,
+    Option<&'a Cab>,
 );
 
 fn show(time: Res<Time>, defs: Res<Definitions>, test: Res<DashTest>, mut vehicles: Query<Shown>) {
@@ -177,7 +178,7 @@ fn show(time: Res<Time>, defs: Res<Definitions>, test: Res<DashTest>, mut vehicl
     if *test == DashTest::Free {
         return;
     }
-    for (vehicle, state, controls, mut shown, mut pose) in &mut vehicles {
+    for (vehicle, state, controls, mut shown, mut pose, cab) in &mut vehicles {
         let def = defs.get(vehicle.def);
         let (Some(chassis), Some(rig)) = (&def.chassis, &def.rig.dash) else {
             continue;
@@ -188,7 +189,10 @@ fn show(time: Res<Time>, defs: Res<Definitions>, test: Res<DashTest>, mut vehicl
             DashTest::At(share) => dials.map(|dial| dial.low + (dial.high - dial.low) * share),
             _ => readings(dash, state, chassis.powertrain.fuel.tank_l),
         };
-        let lean = dash.gear.pose(state.gear);
+        // The lever is where the hand holds it while the shifter has it
+        // (handoff V5), and otherwise where the gear that is in puts it.
+        let held = cab.and_then(|cab| cab.knob);
+        let lean = held.unwrap_or_else(|| dash.gear.pose(state.gear));
         let levers = [
             lean.fore,
             lean.across,
@@ -207,6 +211,10 @@ fn show(time: Res<Time>, defs: Res<Definitions>, test: Res<DashTest>, mut vehicl
             }
             for (lever, wanted) in next.levers.iter_mut().zip(levers) {
                 towards(lever, wanted, dt, dash.lever_time);
+            }
+            if held.is_some() {
+                next.levers[0] = levers[0];
+                next.levers[1] = levers[1];
             }
         }
         if *shown != next {

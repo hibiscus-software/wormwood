@@ -10,6 +10,7 @@
 
 pub mod access;
 pub mod chassis;
+pub mod controls;
 mod load;
 pub mod model;
 pub mod powertrain;
@@ -87,6 +88,8 @@ pub struct ModelRig {
     pub steering_wheel: Option<usize>,
     /// The parts that are the dashboard's.
     pub dash: Option<DashRig>,
+    /// What the driver's controls name.
+    pub controls: Option<controls::ControlsRig>,
 }
 
 /// An axis of a node's own frame.
@@ -142,13 +145,16 @@ pub struct Wheels {
     pub nodes: Vec<Wheel>,
 }
 
-/// A part that turns about one axis of its own frame.
+/// A part that turns about one axis of its own frame, or slides along it
+/// (a knob that is pulled).
 #[derive(Deserialize, Clone, Debug)]
 pub struct Part {
     pub node: String,
     pub axis: Axis,
-    /// Travel from the rest pose, degrees.
+    /// Travel from the rest pose: degrees, or millimetres if it slides.
     pub range: (f32, f32),
+    #[serde(default)]
+    pub slides: bool,
 }
 
 /// A vehicle, as its data file has it.
@@ -281,6 +287,10 @@ impl VehicleDef {
                 .chassis
                 .as_ref()
                 .and_then(|chassis| DashRig::find(self, &chassis.dash).ok()),
+            controls: self
+                .chassis
+                .as_ref()
+                .and_then(|chassis| controls::ControlsRig::find(self, &chassis.controls).ok()),
         };
         self.access = self.access_rig().unwrap_or_default();
     }

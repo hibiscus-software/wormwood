@@ -13,15 +13,32 @@ use bevy::prelude::*;
 
 use super::{
     super::{
+        EngineState, VehicleControls,
+        controls::{
+            Operate,
+            operate::{Seen, operate},
+        },
         definition::{
             VehicleDef,
-            access::{ActionDef, ActionRig, Condition, TargetRig, Way},
+            access::{ActionDef, ActionRig, Condition, TargetRig, UseDef, Way},
         },
         pose::VehiclePose,
     },
     panels::Panels,
     seats::Occupants,
 };
+
+/// A vehicle as the interact key finds it.
+#[derive(Clone, Copy)]
+pub struct Found<'a> {
+    pub def: &'a VehicleDef,
+    pub pose: &'a VehiclePose,
+    pub panels: &'a Panels,
+    pub occupants: &'a Occupants,
+    /// Where the controls are, and what the engine is doing; a vehicle
+    /// that is not driven has neither.
+    pub controls: Option<(&'a VehicleControls, &'a EngineState)>,
+}
 
 /// A seat is reached from outside through a door at least this far open.
 const WAY_IN: f32 = 0.5;
@@ -80,13 +97,10 @@ fn way_in(def: &VehicleDef, panels: &Panels, seat: usize) -> bool {
 /// than the slack in front of it: so a small thing on a surface (a fuel
 /// cap) is found before the surface, and a thing behind a closed panel
 /// is not found at all.
-pub fn resolve(
-    def: &VehicleDef,
-    pose: &VehiclePose,
-    panels: &Panels,
-    occupants: &Occupants,
-    look: &Look,
-) -> Option<(usize, f32)> {
+pub fn resolve(vehicle: &Found, look: &Look) -> Option<(usize, f32)> {
+    let Found {
+        def, pose, panels, ..
+    } = *vehicle;
     let mut found: Option<(usize, f32)> = None;
     for (at, (target, actions)) in def.access.interactions.iter().enumerate() {
         let distance = match *target {
@@ -94,10 +108,10 @@ pub fn resolve(
                 Some((hit, distance)) if hit == shape => distance,
                 _ => continue,
             },
-            TargetRig::Sphere(node, radius) => {
+            TargetRig::Sphere(node, radius, exact) => {
                 let centre = pose.to_root(def, node).translation;
-                let Some(distance) =
-                    enters(look.origin, look.direction, centre, radius + look.slack)
+                let slack = if exact { 0.0 } else { look.slack };
+                let Some(distance) = enters(look.origin, look.direction, centre, radius + slack)
                 else {
                     continue;
                 };
@@ -109,7 +123,7 @@ pub fn resolve(
                 // A seat is not reached through a shut door.
                 let seats = actions.iter().filter_map(|action| match action {
                     ActionRig::Sit(seat) => Some(*seat),
-                    ActionRig::Toggle(_) => None,
+                    ActionRig::Toggle(_) | ActionRig::Use(_) => None,
                 });
                 if look.seat.is_none()
                     && seats.clone().next().is_some()
@@ -122,7 +136,7 @@ pub fn resolve(
         };
         if distance > look.reach
             || found.is_some_and(|(_, nearest)| nearest <= distance)
-            || offered(def, panels, occupants, at, look.seat).is_empty()
+            || offered(vehicle, at, look.seat).is_empty()
         {
             continue;
         }
@@ -138,6 +152,32 @@ pub enum Deed {
     Toggle(usize),
     /// Get into this seat, or move to it.
     Sit(usize),
+    /// Work one of the controls.
+    Use(Operate),
+}
+
+/// The state a control is in, as its verbs are listed, and what using it
+/// does.
+fn used(control: UseDef, controls: &VehicleControls) -> (usize, Operate) {
+    match control {
+        UseDef::Ignition => (usize::from(controls.ignition), Operate::Ignition),
+        UseDef::Lights => (
+            match (controls.lights, controls.high_beam) {
+                (false, _) => 0,
+                (true, false) => 1,
+                (true, true) => 2,
+            },
+            Operate::Lights,
+        ),
+        UseDef::Wipers => (usize::from(controls.wipers), Operate::Wipers),
+        UseDef::Hazard => (usize::from(controls.hazard), Operate::Hazard),
+        UseDef::Tank(tank) => (0, Operate::Tank(tank)),
+        UseDef::Choke => (usize::from(controls.choke > 0.0), Operate::Choke),
+        UseDef::HandThrottle => (
+            usize::from(controls.hand_throttle > 0.0),
+            Operate::HandThrottle,
+        ),
+    }
 }
 
 /// One line the selector shows.
@@ -151,17 +191,19 @@ pub struct Offered {
 
 /// What an interaction offers someone in `seat` (or outside), in the
 /// order of its data.
-pub fn offered(
-    def: &VehicleDef,
-    panels: &Panels,
-    occupants: &Occupants,
-    interaction: usize,
-    seat: Option<usize>,
-) -> Vec<Offered> {
+pub fn offered(vehicle: &Found, interaction: usize, seat: Option<usize>) -> Vec<Offered> {
+    let Found {
+        def,
+        panels,
+        occupants,
+        controls,
+        ..
+    } = *vehicle;
     let data = &def.interactions[interaction];
     let met = data.when.iter().all(|condition| match condition {
         Condition::Outside => seat.is_none(),
         Condition::Inside => seat.is_some(),
+        Condition::Seats(seats) => seat.is_some_and(|seat| seats.contains(&def.seats[seat].id)),
     });
     if !met {
         return Vec::new();
@@ -192,6 +234,18 @@ pub fn offered(
                 .to_owned(),
                 blocked: None,
             }),
+            (ActionDef::Use { verbs, .. }, ActionRig::Use(control)) => {
+                let (controls, state) = controls?;
+                let (state_of, what) = used(control, controls);
+                // Tried on a copy: what would refuse it says so now.
+                let seen = Seen { def, state, panels };
+                let blocked = operate(what, &mut controls.clone(), &seen).err();
+                Some(Offered {
+                    deed: Deed::Use(what),
+                    verb: verbs[state_of.min(verbs.len() - 1)].clone(),
+                    blocked,
+                })
+            }
             _ => None,
         })
         .collect()
@@ -207,6 +261,8 @@ mod tests {
         pose: VehiclePose,
         panels: Panels,
         seats: Occupants,
+        controls: VehicleControls,
+        state: EngineState,
     }
 
     fn jeep() -> Jeep {
@@ -216,6 +272,8 @@ mod tests {
             pose: VehiclePose::rest(def),
             panels: Panels::closed(def),
             seats: Occupants::empty(def),
+            controls: VehicleControls::default(),
+            state: EngineState::default(),
         }
     }
 
@@ -242,22 +300,25 @@ mod tests {
                 .unwrap()
         }
 
-        fn found(&self, look: &Look) -> Option<&'static str> {
-            resolve(self.def, &self.pose, &self.panels, &self.seats, look)
-                .map(|(at, _)| self.def.interactions[at].id.as_str())
+        fn found(&self) -> Found<'_> {
+            Found {
+                def: self.def,
+                pose: &self.pose,
+                panels: &self.panels,
+                occupants: &self.seats,
+                controls: Some((&self.controls, &self.state)),
+            }
+        }
+
+        fn looked(&self, look: &Look) -> Option<&'static str> {
+            resolve(&self.found(), look).map(|(at, _)| self.def.interactions[at].id.as_str())
         }
 
         fn verbs(&self, id: &str, seat: Option<usize>) -> Vec<String> {
-            offered(
-                self.def,
-                &self.panels,
-                &self.seats,
-                self.interaction(id),
-                seat,
-            )
-            .into_iter()
-            .map(|offer| offer.verb)
-            .collect()
+            offered(&self.found(), self.interaction(id), seat)
+                .into_iter()
+                .map(|offer| offer.verb)
+                .collect()
         }
     }
 
@@ -281,13 +342,13 @@ mod tests {
         let mut look = from_left(1.2, -0.1);
         look.shape = Some((jeep.shape("col_door_fl"), 1.5));
         look.blocked_at = 1.5;
-        assert_eq!(jeep.found(&look), Some("door_fl"));
+        assert_eq!(jeep.looked(&look), Some("door_fl"));
         // The tub is nobody's target.
         look.shape = Some((jeep.shape("col_body_tub"), 1.5));
-        assert_eq!(jeep.found(&look), None);
+        assert_eq!(jeep.looked(&look), None);
         // Out of reach.
         look.shape = Some((jeep.shape("col_door_fl"), 2.1));
-        assert_eq!(jeep.found(&look), None);
+        assert_eq!(jeep.looked(&look), None);
     }
 
     /// A fuel cap on the quarter panel is found before the panel, from
@@ -305,23 +366,23 @@ mod tests {
             look.origin.x = cap.x - off;
             look.shape = Some((quarter, off));
             look.blocked_at = off;
-            assert_eq!(jeep.found(&look), Some("fuelcap_l"), "from {off} m");
+            assert_eq!(jeep.looked(&look), Some("fuelcap_l"), "from {off} m");
         }
         let mut look = from_left(cap.y, cap.z);
         look.origin.x = cap.x - 2.4;
         look.shape = Some((quarter, 2.4));
         look.blocked_at = 2.4;
-        assert_eq!(jeep.found(&look), None, "beyond reach");
+        assert_eq!(jeep.looked(&look), None, "beyond reach");
         // Aimed wide by more than the cap and the slack.
         let mut look = from_left(cap.y + 0.3, cap.z);
         look.origin.x = cap.x - 1.0;
         look.blocked_at = 1.0;
-        assert_eq!(jeep.found(&look), None);
+        assert_eq!(jeep.looked(&look), None);
         // Something in the way (a post half a metre off).
         let mut look = from_left(cap.y, cap.z);
         look.origin.x = cap.x - 1.5;
         look.blocked_at = 0.5;
-        assert_eq!(jeep.found(&look), None, "behind something");
+        assert_eq!(jeep.looked(&look), None, "behind something");
     }
 
     /// The nearest of two targets on the line wins.
@@ -335,15 +396,15 @@ mod tests {
         let seat = seat_at(&jeep, "driver");
         let mut look = from_left(seat.y, seat.z);
         look.reach = 4.0;
-        assert_eq!(jeep.found(&look), Some("seat_driver"));
+        assert_eq!(jeep.looked(&look), Some("seat_driver"));
         // From the other side the passenger seat is the nearer.
         look.origin.x = 2.4;
         look.direction = Vec3::NEG_X;
-        assert_eq!(jeep.found(&look), Some("seat_passenger"));
+        assert_eq!(jeep.looked(&look), Some("seat_passenger"));
         // A door in front of the seat is nearer than the seat.
         look.shape = Some((jeep.shape("col_door_fr"), 0.4));
         look.blocked_at = 0.4;
-        assert_eq!(jeep.found(&look), Some("door_fr"));
+        assert_eq!(jeep.looked(&look), Some("door_fr"));
     }
 
     fn seat_at(jeep: &Jeep, seat: &str) -> Vec3 {
@@ -359,18 +420,18 @@ mod tests {
         // The door's shape is nearly on the seat's sphere: the slack
         // alone would let the look through.
         look.blocked_at = 2.4 - 0.883;
-        assert_eq!(jeep.found(&look), None, "the door is shut");
+        assert_eq!(jeep.looked(&look), None, "the door is shut");
         jeep.open("door_fl");
-        assert_eq!(jeep.found(&look), Some("seat_driver"));
+        assert_eq!(jeep.looked(&look), Some("seat_driver"));
         // The middle of the bench is reached from either rear door.
         let middle = seat_at(&jeep, "rear_middle");
         let mut look = from_left(middle.y, middle.z);
         // Straight down on it, so that no other seat is on the line.
         look.origin = middle + Vec3::Y * 1.5;
         look.direction = Vec3::NEG_Y;
-        assert_eq!(jeep.found(&look), None, "both rear doors are shut");
+        assert_eq!(jeep.looked(&look), None, "both rear doors are shut");
         jeep.open("door_rr");
-        assert_eq!(jeep.found(&look), Some("seat_rear_middle"));
+        assert_eq!(jeep.looked(&look), Some("seat_rear_middle"));
         // The folding seats through the tailgate.
         let fold = seat_at(&jeep, "fold_left");
         let mut look = from_left(fold.y, fold.z);
@@ -378,18 +439,18 @@ mod tests {
         look.direction = Vec3::NEG_Z;
         // The shut gate stops the look.
         look.blocked_at = 3.2 - 1.9;
-        assert_eq!(jeep.found(&look), None);
+        assert_eq!(jeep.looked(&look), None);
         jeep.open("spare_carrier");
         jeep.open("tailgate");
         look.blocked_at = f32::INFINITY;
-        assert_eq!(jeep.found(&look), Some("seat_fold_left"));
+        assert_eq!(jeep.looked(&look), Some("seat_fold_left"));
         // Taken, it is not offered.
         let who = World::new().spawn_empty().id();
         jeep.seats
             .take(jeep.def.seat("fold_left").unwrap(), who, 80.0);
         // (The bench beyond it is out of this look's reach.)
         look.reach = 1.5;
-        assert_eq!(jeep.found(&look), None);
+        assert_eq!(jeep.looked(&look), None);
     }
 
     /// Each door leads to its seat, and says so by state.
@@ -402,13 +463,7 @@ mod tests {
             ("door_rl", "rear_left"),
             ("door_rr", "rear_right"),
         ] {
-            let offers = offered(
-                jeep.def,
-                &jeep.panels,
-                &jeep.seats,
-                jeep.interaction(door),
-                None,
-            );
+            let offers = offered(&jeep.found(), jeep.interaction(door), None);
             assert_eq!(offers.len(), 2);
             assert_eq!(
                 offers[0].deed,
@@ -440,8 +495,7 @@ mod tests {
     fn needs_block_with_their_reason() {
         let mut jeep = jeep();
         let gate = jeep.interaction("tailgate");
-        let offer =
-            |jeep: &Jeep| offered(jeep.def, &jeep.panels, &jeep.seats, gate, None).remove(0);
+        let offer = |jeep: &Jeep| offered(&jeep.found(), gate, None).remove(0);
         assert_eq!(
             offer(&jeep).blocked.as_deref(),
             Some("Spare wheel in the way")
@@ -465,7 +519,7 @@ mod tests {
         assert!(jeep.verbs("windshield", jeep.def.seat("driver")).is_empty());
         jeep.open("hood");
         let screen = jeep.interaction("windshield");
-        let offers = offered(jeep.def, &jeep.panels, &jeep.seats, screen, None);
+        let offers = offered(&jeep.found(), screen, None);
         assert_eq!(offers[0].blocked.as_deref(), Some("Hood is open"));
     }
 
@@ -515,19 +569,128 @@ mod tests {
             origin: spare + Vec3::Z * 1.0,
             ..look
         };
-        let (found, _) = resolve(def, &pose, &panels, &seats, &aimed).unwrap();
+        let wreck = |panels: &Panels, look: &Look| {
+            let found = Found {
+                def,
+                pose: &pose,
+                panels,
+                occupants: &seats,
+                controls: None,
+            };
+            resolve(&found, look).unwrap().0
+        };
+        let found = wreck(&panels, &aimed);
         assert_eq!(def.interactions[found].id, "spare_carrier");
         let low = Look {
             origin: Vec3::new(-0.6, 0.8, 3.0),
             ..look
         };
-        let (found, _) = resolve(def, &pose, &panels, &seats, &low).unwrap();
+        let found = wreck(&panels, &low);
+        let offers = |panels: &Panels| {
+            let vehicle = Found {
+                def,
+                pose: &pose,
+                panels,
+                occupants: &seats,
+                controls: None,
+            };
+            offered(&vehicle, found, None)
+        };
         assert_eq!(def.interactions[found].id, "tailgate");
-        let offers = offered(def, &panels, &seats, found, None);
-        assert_eq!(offers[0].blocked.as_deref(), Some("Spare wheel in the way"));
+        assert_eq!(
+            offers(&panels)[0].blocked.as_deref(),
+            Some("Spare wheel in the way")
+        );
         let carrier = def.panel("spare_carrier").unwrap();
         panels.0[carrier].set(true);
         panels.0[carrier].step(100.0, 1.0);
-        assert_eq!(offered(def, &panels, &seats, found, None)[0].blocked, None);
+        assert_eq!(offers(&panels)[0].blocked, None);
+    }
+
+    /// Every control of the dashboard is found from the driver's eyes
+    /// when it is looked at, and only it; each says what it would do in
+    /// the state it is in. The rear seats are offered none of them.
+    #[test]
+    fn the_dashboards_controls_are_found_from_the_front_seats() {
+        let mut jeep = jeep();
+        let driver = jeep.def.seat("driver");
+        let eye = seat_at(&jeep, "driver") + Vec3::new(0.0, 0.62, -0.05);
+        let controls = [
+            ("ctrl_ignition", "Ignition on"),
+            ("ctrl_lights", "Lights: dim"),
+            ("ctrl_wiper", "Wipers on"),
+            ("ctrl_hazard", "Hazards on"),
+            ("ctrl_fuel_sel", "Left tank"),
+            ("ctrl_choke", "Pull the choke"),
+            ("ctrl_throttle", "Pull the hand throttle"),
+        ];
+        for (id, verb) in controls {
+            let node = jeep.def.model.index(id).unwrap();
+            let at = jeep.pose.to_root(jeep.def, node).translation;
+            let look = Look {
+                origin: eye,
+                direction: (at - eye).normalize(),
+                reach: 2.0,
+                slack: 0.15,
+                shape: None,
+                blocked_at: f32::INFINITY,
+                seat: driver,
+            };
+            assert_eq!(jeep.looked(&look), Some(id));
+            assert_eq!(jeep.verbs(id, driver)[0], verb, "{id}");
+            assert!(jeep.verbs(id, jeep.def.seat("rear_left")).is_empty());
+            assert!(jeep.verbs(id, None).is_empty());
+        }
+        // The lights are in the passenger's reach; the ignition is not.
+        let passenger = jeep.def.seat("passenger");
+        assert_eq!(jeep.verbs("ctrl_lights", passenger), ["Lights: dim"]);
+        assert!(jeep.verbs("ctrl_ignition", passenger).is_empty());
+        // The verbs follow the state.
+        jeep.controls.lights = true;
+        assert_eq!(jeep.verbs("ctrl_lights", driver), ["Lights: bright"]);
+        jeep.controls.high_beam = true;
+        assert_eq!(jeep.verbs("ctrl_lights", driver), ["Lights off"]);
+        jeep.controls.ignition = true;
+        assert_eq!(jeep.verbs("ctrl_ignition", driver), ["Ignition off"]);
+        assert_eq!(
+            jeep.verbs("ctrl_fuel_sel", driver),
+            ["Left tank", "Right tank"]
+        );
+        // With the windshield down the wipers say why not.
+        jeep.open("windshield");
+        let wipers = offered(&jeep.found(), jeep.interaction("ctrl_wiper"), driver);
+        assert_eq!(wipers[0].blocked.as_deref(), Some("Windshield is down"));
+    }
+
+    /// The interact key on a control and that control's key do the same
+    /// thing: both are `operate` with the same `Operate`.
+    #[test]
+    fn a_control_does_by_the_interact_key_what_its_key_does() {
+        let jeep = jeep();
+        let driver = jeep.def.seat("driver");
+        for (id, what) in [
+            ("ctrl_ignition", Operate::Ignition),
+            ("ctrl_lights", Operate::Lights),
+            ("ctrl_wiper", Operate::Wipers),
+            ("ctrl_hazard", Operate::Hazard),
+        ] {
+            let offers = offered(&jeep.found(), jeep.interaction(id), driver);
+            assert_eq!(offers[0].deed, Deed::Use(what), "{id}");
+            let seen = Seen {
+                def: jeep.def,
+                state: &jeep.state,
+                panels: &jeep.panels,
+            };
+            let (mut by_key, mut by_hand) = (jeep.controls, jeep.controls);
+            let Deed::Use(deed) = offers[0].deed else {
+                unreachable!()
+            };
+            assert_eq!(
+                operate(what, &mut by_key, &seen),
+                operate(deed, &mut by_hand, &seen)
+            );
+            assert_eq!(by_key, by_hand);
+            assert_ne!(by_key, jeep.controls);
+        }
     }
 }

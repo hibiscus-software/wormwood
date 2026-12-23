@@ -14,7 +14,10 @@ use serde::Deserialize;
 
 use crate::world::terrain::Surface;
 
-use super::powertrain::{Dash, Powertrain};
+use super::{
+    controls::Controls,
+    powertrain::{Dash, Powertrain},
+};
 
 /// The springs and dampers, the same at every wheel but for the spring
 /// rate, which each axle sets by its frequency.
@@ -188,6 +191,7 @@ pub struct Chassis {
     pub tyres: Tyres,
     pub powertrain: Powertrain,
     pub dash: Dash,
+    pub controls: Controls,
 }
 
 /// One number of a chassis that the panel can change.
@@ -592,6 +596,9 @@ impl Chassis {
         if self.axles[1].driven != Driven::Always || self.axles[0].driven == Driven::Always {
             return Err("the rear axle is the one always driven, and the front is not".into());
         }
+        self.controls
+            .check()
+            .map_err(|reason| format!("controls: {reason}"))?;
         self.powertrain
             .check()
             .map_err(|reason| format!("powertrain: {reason}"))

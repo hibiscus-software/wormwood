@@ -13,8 +13,11 @@ use bevy::prelude::*;
 
 use super::PlayerBody;
 use crate::{
-    character::animation::{AnimationDrive, ClipSet, DrivePosture, Landing, Turning},
+    character::animation::{
+        AnimationDrive, ClipSet, DrivePosture, Landing, LegPose, SitPose, Turning,
+    },
     player::{CharacterState, Facing, Locomotion, Movement, Player, Posture, Stance, seat::Seated},
+    vehicle::{Definitions, Vehicle, definition::access::LegDef},
 };
 
 /// Below this speed, m/s, a standing body that turns shuffles its feet
@@ -25,6 +28,46 @@ const STILL: f32 = 1e-4;
 /// How long a turn left half done takes to finish, seconds for the whole
 /// clip.
 const TURN_FINISH_S: f32 = 0.7;
+
+/// How long the legs take to settle into a seat's own pose, seconds.
+const SIT_FIT_S: f32 = 0.3;
+
+fn leg(def: &LegDef) -> LegPose {
+    LegPose {
+        lift: def.lift.to_radians(),
+        out: def.out.to_radians(),
+        bend: def.bend.to_radians(),
+        foot: def.foot.to_radians(),
+    }
+}
+
+/// Fits the sitting body's legs to the seat it is in (the seat's `pose`
+/// in the vehicle's data).
+pub(super) fn fit_seat(
+    time: Res<Time>,
+    defs: Res<Definitions>,
+    vehicles: Query<&Vehicle>,
+    player: Single<Option<&Seated>, With<Player>>,
+    mut pose: Single<&mut SitPose, With<PlayerBody>>,
+) {
+    let seat = player.filter(|seated| seated.sitting()).and_then(|seated| {
+        let def = defs.get(vehicles.get(seated.vehicle).ok()?.def);
+        def.seats.get(seated.seat).map(|seat| seat.pose)
+    });
+    let step = time.delta_secs() / SIT_FIT_S;
+    let mut next = **pose;
+    match seat {
+        Some(seat) => {
+            // Changing seat, the legs go to the new one's as they are.
+            (next.left, next.right) = (leg(&seat.left), leg(&seat.right));
+            next.amount = (next.amount + step).min(1.0);
+        }
+        None => next.amount = (next.amount - step).max(0.0),
+    }
+    if **pose != next {
+        **pose = next;
+    }
+}
 
 /// What is carried from frame to frame.
 #[derive(Default)]

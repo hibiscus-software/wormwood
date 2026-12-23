@@ -19,7 +19,13 @@
 //! their dials, and takes the engine's supplies away. From handoff V4 it
 //! lists what opens and closes with its state and how far open it is,
 //! opens and closes each, puts the player in any seat and out again, and
-//! shows what the player's look rests on and is offered. Up and down choose
+//! shows what the player's look rests on and is offered. From handoff V5
+//! it shows what the driver asks (pedals, wheel, lever, key), the
+//! steering's limit and rate at this speed, the automatic clutch, every
+//! switch and what the battery gives, sets the lights to each of their
+//! states and switches `automatic_clutch_always`; with the dashboard
+//! "left alone" the switches and wipers can be posed by hand like any
+//! part, to find the poses stored in the data file. Up and down choose
 //! a row, left and right change it, Enter does it; Delete puts the row's
 //! part back at rest and Backspace the whole pose. It shares the arrow
 //! keys with the other debug panels, so only one is open at a time.
@@ -30,6 +36,7 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use crate::{
+    core::Settings,
     input::{Actions, OpenPanel},
     player::{Player, interact::Interact, seat},
     render::MainCamera,
@@ -38,16 +45,21 @@ use crate::{
 
 use super::{
     super::{
-        AutoClutch, DefId, Definitions, Drivetrain, EngineState, EngineSupplies, LevelRig,
+        AutoClutch, Cab, DefId, Definitions, Drivetrain, EngineState, EngineSupplies, LevelRig,
         Occupants, Panels, RunningGear, Vehicle, VehicleControls, VehicleDef, VehicleLod,
         VehiclePose,
+        controls::{
+            HandbrakeReleased, HandbrakeSet, HornStarted, HornStopped, IgnitionTurned,
+            IndicatorTick, Operate, SwitchClicked, TransferShifted, WiperPass, hands,
+            operate_in_world,
+        },
         dash::DashTest,
         definition::{
             BodyKind,
             chassis::{Chassis, Tunable, groups, tunables},
             save,
         },
-        dynamics::StepCost,
+        dynamics::{StepCost, steering},
         powertrain::{
             Backfire, EngineStalled, EngineStarted, EngineStopped, GearChanged, GearGrind, engine,
         },
@@ -104,6 +116,10 @@ enum Row {
     Eject,
     /// The debug drive on or off.
     Drive,
+    /// The settings' `automatic_clutch_always`.
+    ClutchAlways,
+    /// The lights: off, dim, bright.
+    Lights,
     /// The dashboard: live, its needles held along their dials, or left
     /// to be posed by hand.
     Needles,
@@ -187,7 +203,10 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<SpawnList>()
         .init_resource::<Said>()
         .add_systems(Startup, (spawn_panel, list))
-        .add_systems(Update, (toggle_panel, steer, listen, show_panel).chain());
+        .add_systems(
+            Update,
+            (toggle_panel, steer, listen, listen_to_cab, show_panel).chain(),
+        );
 }
 
 fn list(defs: Res<Definitions>, mut rows: ResMut<SpawnList>) {
@@ -269,6 +288,8 @@ fn rows(def: Option<&VehicleDef>, group: usize) -> Vec<Row> {
     if def.chassis.is_some() {
         rows.extend([
             Row::Drive,
+            Row::ClutchAlways,
+            Row::Lights,
             Row::Needles,
             Row::Supplies,
             Row::Upright,
@@ -402,18 +423,202 @@ fn listen(
             .read()
             .map(|said| format!("{} backfired", said.vehicle)),
     );
-    let old = said
-        .0
-        .iter()
-        .take_while(|(at, _)| now - at > SAID_FOR)
-        .count();
-    if old == 0 && heard.is_empty() {
-        return;
+    said.hear(now, heard);
+}
+
+impl Said {
+    /// Keeps the newest lines and drops the old.
+    fn hear(&mut self, now: f32, heard: Vec<String>) {
+        let old = self
+            .0
+            .iter()
+            .take_while(|(at, _)| now - at > SAID_FOR)
+            .count();
+        if old == 0 && heard.is_empty() {
+            return;
+        }
+        self.0.drain(..old);
+        self.0.extend(heard.into_iter().map(|line| (now, line)));
+        let over = self.0.len().saturating_sub(SAID);
+        self.0.drain(..over);
     }
-    said.0.drain(..old);
-    said.0.extend(heard.into_iter().map(|line| (now, line)));
-    let over = said.0.len().saturating_sub(SAID);
-    said.0.drain(..over);
+}
+
+/// The readers of the cab's messages.
+type CabSaid<'w, 's> = (
+    MessageReader<'w, 's, HornStarted>,
+    MessageReader<'w, 's, HornStopped>,
+    MessageReader<'w, 's, SwitchClicked>,
+    MessageReader<'w, 's, IndicatorTick>,
+    MessageReader<'w, 's, WiperPass>,
+    MessageReader<'w, 's, HandbrakeSet>,
+    MessageReader<'w, 's, HandbrakeReleased>,
+    MessageReader<'w, 's, IgnitionTurned>,
+    MessageReader<'w, 's, TransferShifted>,
+);
+
+/// Keeps what the cab says (handoff V5), with the powertrain's. The
+/// indicator's ticks and the wipers' passes are counted, not listed:
+/// they would crowd everything else out.
+fn listen_to_cab(
+    time: Res<Time>,
+    mut said: ResMut<Said>,
+    (
+        mut horn_on,
+        mut horn_off,
+        mut clicked,
+        mut ticks,
+        mut passes,
+        mut set,
+        mut released,
+        mut turned,
+        mut shifted,
+    ): CabSaid,
+    mut counted: Local<(u32, u32)>,
+) {
+    let mut heard: Vec<String> = Vec::new();
+    heard.extend(
+        horn_on
+            .read()
+            .map(|said| format!("{} horn started", said.vehicle)),
+    );
+    heard.extend(
+        horn_off
+            .read()
+            .map(|said| format!("{} horn stopped", said.vehicle)),
+    );
+    heard.extend(
+        clicked
+            .read()
+            .map(|said| format!("{} switch clicked: {:?}", said.vehicle, said.control)),
+    );
+    heard.extend(
+        set.read()
+            .map(|said| format!("{} handbrake set", said.vehicle)),
+    );
+    heard.extend(
+        released
+            .read()
+            .map(|said| format!("{} handbrake released", said.vehicle)),
+    );
+    heard.extend(
+        turned
+            .read()
+            .map(|said| format!("{} ignition turned to {:?}", said.vehicle, said.to)),
+    );
+    heard.extend(shifted.read().map(|said| {
+        format!(
+            "{} transfer shifted: front axle {}, {} range",
+            said.vehicle,
+            if said.front_drive { "in" } else { "free" },
+            if said.low_range { "low" } else { "high" },
+        )
+    }));
+    let mut last = None;
+    for tick in ticks.read().filter(|tick| tick.lit) {
+        counted.0 += 1;
+        last = Some(tick.vehicle);
+    }
+    for pass in passes.read().filter(|pass| pass.parked) {
+        counted.1 += 1;
+        last = Some(pass.vehicle);
+    }
+    if let Some(vehicle) = last {
+        heard.push(format!(
+            "{vehicle} indicator ticks {}, wiper sweeps {}",
+            counted.0, counted.1
+        ));
+    }
+    said.hear(time.elapsed_secs(), heard);
+}
+
+/// What the driver asks and what the cab is doing (handoff V5).
+fn driving(
+    out: &mut String,
+    def: &VehicleDef,
+    chassis: &Chassis,
+    (controls, cab, gear): (&VehicleControls, &Cab, &RunningGear),
+    (drivetrain, auto): (&Drivetrain, bool),
+) {
+    let centres = &def.rig.wheel_centres;
+    let (front, rear) = (&chassis.axles[0], &chassis.axles[1]);
+    let wheelbase = (centres[rear.left].z - centres[front.left].z).abs();
+    let track = (centres[front.right].x - centres[front.left].x).abs();
+    let limit = hands::steer_limit(
+        &chassis.steering,
+        &chassis.controls.steering,
+        gear.speed,
+        wheelbase,
+        track,
+    );
+    let inner = steering::wheel_angle(
+        steering::curvature(&chassis.steering, limit, wheelbase, track),
+        wheelbase,
+        -0.5 * track,
+    );
+    // Locks a second: what a step of a second would turn it by.
+    let rate = steering::turn_towards(&chassis.steering, 0.0, 1.0, gear.speed, 1.0).min(2.0);
+    let on = |on: bool| if on { "on" } else { "off" };
+    let _ = writeln!(
+        out,
+        "Driver: throttle {:.2}  brake {:.2}  clutch {:.2}  steer asked {:>5.2} (is {:>5.2})           lever {}  key {:?}{}",
+        controls.throttle,
+        controls.brake,
+        controls.clutch,
+        controls.steer,
+        gear.steer,
+        controls.gear.name(),
+        cab.key,
+        if cab.knob.is_some() {
+            "  shifter held"
+        } else {
+            ""
+        },
+    );
+    let _ = writeln!(
+        out,
+        "Steering: limit {:.2} of lock ({:.1} deg inner wheel), {:.2} locks/s            automatic clutch {} ({:?})",
+        limit,
+        inner.to_degrees(),
+        rate,
+        on(auto),
+        drivetrain.helper,
+    );
+    let _ = writeln!(
+        out,
+        "Switches: handbrake {}  front axle {}  range {}  lights {}  wipers {} ({:.2})           indicator {:?}{}  hazard {}  horn {}",
+        on(controls.handbrake),
+        if controls.front_drive { "in" } else { "free" },
+        if controls.low_range { "low" } else { "high" },
+        ["off", "dim", "bright"][usize::from(cab.head).min(2)],
+        on(controls.wipers),
+        cab.wiper_sweep,
+        controls.indicator,
+        if cab.turn_lit.0 || cab.turn_lit.1 {
+            " lit"
+        } else {
+            ""
+        },
+        on(controls.hazard),
+        on(cab.horn),
+    );
+    let electrics = &chassis.powertrain.electrics;
+    let _ = writeln!(
+        out,
+        "Tank {}  choke {:.1}  hand throttle {:.2}  lamps at {:.0} % of full           battery {:+.1} A, {:.1} Ah left",
+        if controls.tank == 0 { "left" } else { "right" },
+        controls.choke,
+        controls.hand_throttle,
+        cab.lamp_share * 100.0,
+        drivetrain.amps,
+        electrics.battery_ah * drivetrain_charge(drivetrain, cab),
+    );
+}
+
+/// The battery's charge, 0 to 1: the panel's rows have the supplies, the
+/// cab's lamps follow them.
+fn drivetrain_charge(_: &Drivetrain, cab: &Cab) -> f32 {
+    cab.charge
 }
 
 /// The engine's speed along a bar with its full-throttle torque under it,
@@ -567,7 +772,12 @@ fn steer(
     list: Res<SpawnList>,
     mut defs: ResMut<Definitions>,
     heightmap: Option<Res<Heightmap>>,
-    (mut panel, mut start, mut needles): (ResMut<Panel>, ResMut<StartCheck>, ResMut<DashTest>),
+    (mut panel, mut start, mut needles, mut settings): (
+        ResMut<Panel>,
+        ResMut<StartCheck>,
+        ResMut<DashTest>,
+        ResMut<Settings>,
+    ),
     pieces: Query<Entity, With<CoursePiece>>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     cameras: Query<&GlobalTransform, With<MainCamera>>,
@@ -633,6 +843,22 @@ fn steer(
                     seat::eject(world, who);
                 }
             }),
+            // The lights to each of their states, through the same
+            // function as the switch.
+            Row::Lights if press.x != 0 => {
+                let now = vehicles
+                    .get(entity)
+                    .ok()
+                    .and_then(|(.., controls, _, _)| controls)
+                    .map_or(0, |controls| {
+                        i32::from(controls.lights)
+                            + i32::from(controls.lights && controls.high_beam)
+                    });
+                let to = (now + press.x).clamp(0, 2) as u8;
+                commands.queue(move |world: &mut World| {
+                    let _ = operate_in_world(world, entity, Operate::LightsTo(to));
+                });
+            }
             _ => {}
         }
     }
@@ -667,6 +893,10 @@ fn steer(
         }
         Row::Draw if accept || press.x != 0 => panel.draw = !panel.draw,
         Row::Drive if accept || press.x != 0 => panel.drive = !panel.drive,
+        Row::ClutchAlways if accept || press.x != 0 => {
+            let controls = &mut settings.controls;
+            controls.automatic_clutch_always = !controls.automatic_clutch_always;
+        }
         Row::Needles if press.x != 0 => {
             let now = NEEDLES
                 .iter()
@@ -851,6 +1081,7 @@ type Shown<'a> = (
     Option<&'a VehicleControls>,
     Option<&'a CheckRun>,
     Option<(&'a Drivetrain, &'a EngineState, &'a AutoClutch)>,
+    Option<&'a Cab>,
 );
 
 /// The player's look.
@@ -864,7 +1095,7 @@ fn show_panel(
     list: Res<SpawnList>,
     defs: Res<Definitions>,
     state: Res<Panel>,
-    (needles, said): (Res<DashTest>, Res<Said>),
+    (needles, said, settings): (Res<DashTest>, Res<Said>, Res<Settings>),
     mut cost: ResMut<StepCost>,
     pieces: Query<(), With<CoursePiece>>,
     cameras: Query<&GlobalTransform, With<MainCamera>>,
@@ -923,14 +1154,25 @@ fn show_panel(
                     out,
                     "Debug drive     {}",
                     if state.drive {
-                        "on: W throttle, S or Space brake, A D steer, Left Shift clutch,\n    \
-                         E Q gear up and down, I key and starter, H handbrake, G front axle,\n    \
-                         L range, T fuel tank, U automatic clutch, B lights"
+                        "on: the nearest vehicle is driven by the driving keys, as from\n    \
+                         its seat. Off for a vehicle with someone in its driving seat."
                     } else {
                         "off"
                     }
                 );
             }
+            (Row::ClutchAlways, _) => {
+                let _ = write!(
+                    out,
+                    "Automatic clutch always {}",
+                    if settings.controls.automatic_clutch_always {
+                        "on"
+                    } else {
+                        "off: only while the shifter is held"
+                    }
+                );
+            }
+            (Row::Lights, _) => out.push_str("Lights          < off | dim | bright >"),
             (Row::Needles, _) => {
                 let mode = NEEDLES
                     .iter()
@@ -956,7 +1198,7 @@ fn show_panel(
             (Row::Check, _) => {
                 let _ = write!(out, "Run check       {}", Check::ALL[state.check].name());
             }
-            (Row::Fitted, Some(((.., gear, _, _, _), _))) => {
+            (Row::Fitted, Some(((.., gear, _, _, _, _), _))) => {
                 let name = def.map_or("", |def| def.wheels.nodes[state.wheel].node.as_str());
                 let fitted = gear.is_none_or(|gear| gear.wheels[state.wheel].fitted);
                 let _ = write!(
@@ -1054,7 +1296,7 @@ fn show_panel(
     }
     match (target, def) {
         (
-            Some(((entity, vehicle, _, lod, _, asleep, gear, controls, run, train), distance)),
+            Some(((entity, vehicle, _, lod, _, asleep, gear, controls, run, train, cab), distance)),
             Some(def),
         ) => {
             let finish = &def.finishes[vehicle.finish].name;
@@ -1093,6 +1335,15 @@ fn show_panel(
             }
             if let (Some((drivetrain, engine, auto)), Some(chassis)) = (train, &def.chassis) {
                 powertrain(&mut out, chassis, drivetrain, engine, auto.0);
+                if let (Some(controls), Some(cab), Some(gear)) = (controls, cab, gear) {
+                    driving(
+                        &mut out,
+                        def,
+                        chassis,
+                        (controls, cab, gear),
+                        (drivetrain, auto.0),
+                    );
+                }
             }
             for (_, line) in &said.0 {
                 let _ = writeln!(out, "  {line}");

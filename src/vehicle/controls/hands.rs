@@ -1,0 +1,381 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! What a driver's hands and feet do with keys, as functions of numbers:
+//! pedals pressed at a rate, the wheel turned as far as the speed allows
+//! and let come back, the key tapped or held, and the indicator cancelled
+//! by the wheel.
+
+use crate::vehicle::{
+    definition::{
+        chassis::Steering,
+        controls::{Indicators, KeySteering},
+    },
+    dynamics::{Turn, steering},
+};
+
+/// The acceleration of gravity, m/s².
+const GRAVITY: f32 = 9.81;
+
+/// A pedal under a key: pressed over `press` seconds while the key is
+/// held, let up over `release`.
+pub fn pedal(value: f32, held: bool, press: f32, release: f32, dt: f32) -> f32 {
+    if held {
+        (value + dt / press).min(1.0)
+    } else {
+        (value - dt / release).max(0.0)
+    }
+}
+
+/// The most lock (0 to 1) a key asks for at `speed` m/s: the lock that
+/// corners at `limit_g`, and never less than `least_angle` at the wheels.
+pub fn steer_limit(
+    steering: &Steering,
+    keys: &KeySteering,
+    speed: f32,
+    wheelbase: f32,
+    track: f32,
+) -> f32 {
+    let tightest = steering::curvature(steering, 1.0, wheelbase, track);
+    let least = keys.least_angle.to_radians().tan() / wheelbase;
+    let cornering = keys.limit_g * GRAVITY / (speed * speed).max(1e-3);
+    (cornering.max(least) / tightest).min(1.0)
+}
+
+/// What the keys ask of the wheel after `dt`: `key` is 1 (left), -1 or 0;
+/// `steer` is what they asked a moment ago. A held key turns it at the
+/// steering's rate towards the limit for the speed; let go, it comes back
+/// to the middle at a rate that rises with the speed and with what the
+/// front tyres carry (`front_load`, 1 at rest), and stays where it is at
+/// a standstill.
+pub fn steer_by_keys(
+    steering: &Steering,
+    keys: &KeySteering,
+    (steer, key): (f32, f32),
+    (speed, front_load): (f32, f32),
+    limit: f32,
+    dt: f32,
+) -> f32 {
+    if key != 0.0 {
+        return steering::turn_towards(steering, steer, key.signum() * limit, speed, dt);
+    }
+    let pace = (speed.abs() / keys.centre_speed.max(0.1)).min(keys.centre_most);
+    let step = keys.centre_rate * pace * front_load.clamp(0.0, 1.5) * dt;
+    let centred = steer - steer.clamp(-step, step);
+    // Faster than the limit allows, it is brought inside it all the same.
+    steering::turn_towards(steering, centred, centred.clamp(-limit, limit), speed, dt)
+}
+
+/// The hand on the ignition key.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct KeyHand {
+    /// Seconds the key has been held, while it is.
+    held_for: Option<f32>,
+    /// This press turned the ignition on, or has turned the starter: it
+    /// does not turn the ignition off when let go.
+    spent: bool,
+}
+
+/// Where the ignition switch is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Key {
+    #[default]
+    Off,
+    On,
+    Starting,
+}
+
+impl KeyHand {
+    /// Steps the hand: `held` is the key down. A tap turns the ignition
+    /// on, or off if it was on; held longer than `hold_s` with the
+    /// ignition on and the engine not running it turns the starter for as
+    /// long as it is held. Hands back the ignition and the starter.
+    pub fn step(
+        &mut self,
+        (ignition, running): (bool, bool),
+        held: bool,
+        hold_s: f32,
+        dt: f32,
+    ) -> (bool, bool) {
+        let mut ignition = ignition;
+        match (self.held_for, held) {
+            (None, true) => {
+                self.held_for = Some(0.0);
+                self.spent = !ignition;
+                ignition = true;
+            }
+            (Some(time), true) => self.held_for = Some(time + dt),
+            (Some(time), false) => {
+                if !self.spent && time < hold_s {
+                    ignition = false;
+                }
+                self.held_for = None;
+            }
+            (None, false) => {}
+        }
+        let starter = ignition && !running && self.held_for.is_some_and(|time| time >= hold_s);
+        self.spent |= starter;
+        (ignition, starter)
+    }
+}
+
+/// Where the switch is for an ignition and a starter.
+pub fn key_position(ignition: bool, starter: bool) -> Key {
+    match (ignition, starter) {
+        (false, _) => Key::Off,
+        (true, false) => Key::On,
+        (true, true) => Key::Starting,
+    }
+}
+
+/// Cancels the indicator once the wheel has been turned its way and has
+/// come back.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Canceller {
+    armed: bool,
+}
+
+impl Canceller {
+    /// `steer` is the wheel, 1 full left. Hands back where the stalk is.
+    pub fn step(&mut self, indicators: &Indicators, turn: Turn, steer: f32) -> Turn {
+        let way = match turn {
+            Turn::Off => {
+                self.armed = false;
+                return Turn::Off;
+            }
+            Turn::Left => steer,
+            Turn::Right => -steer,
+        };
+        if way >= indicators.arm {
+            self.armed = true;
+        } else if self.armed && way <= indicators.cancel {
+            self.armed = false;
+            return Turn::Off;
+        }
+        turn
+    }
+}
+
+/// Whether the indicator lamps are lit `since` seconds after they were
+/// switched on: lit first, at `hz` flashes a second.
+pub fn flashing(since: f32, hz: f32) -> bool {
+    (since * hz).fract() < 0.5
+}
+
+/// Where a wiper arm is, as a share of its sweep, `phase` (0 to 1) of the
+/// way through a sweep there and back.
+pub fn wiper_sweep(phase: f32) -> f32 {
+    0.5 - 0.5 * (phase * std::f32::consts::TAU).cos()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vehicle::tests::jeep_def;
+
+    const DT: f32 = 1.0 / 60.0;
+    const WHEELBASE: f32 = 2.380;
+    const TRACK: f32 = 1.442;
+
+    fn data() -> (&'static Steering, &'static KeySteering) {
+        let chassis = jeep_def().chassis.as_ref().unwrap();
+        (&chassis.steering, &chassis.controls.steering)
+    }
+
+    fn seconds(mut value: f32, held: bool, press: f32, release: f32) -> f32 {
+        let mut steps = 0;
+        while (held && value < 1.0) || (!held && value > 0.0) {
+            value = pedal(value, held, press, release, DT);
+            steps += 1;
+        }
+        steps as f32 * DT
+    }
+
+    /// The throttle is right down in 0.25 s and up in 0.15 s; the brake
+    /// is on in 0.20 s (the jeep's data).
+    #[test]
+    fn pedals_ramp_at_their_rates() {
+        let pedals = &jeep_def().chassis.as_ref().unwrap().controls.pedals;
+        let near = |time: f32, wanted: f32| assert!((time - wanted).abs() <= DT + 1e-4, "{time}");
+        near(
+            seconds(0.0, true, pedals.throttle_press, pedals.throttle_release),
+            0.25,
+        );
+        near(
+            seconds(1.0, false, pedals.throttle_press, pedals.throttle_release),
+            0.15,
+        );
+        near(
+            seconds(0.0, true, pedals.brake_press, pedals.brake_release),
+            0.20,
+        );
+        // Half pressed and let go, it comes up from where it was.
+        let half = (0..8).fold(0.0, |value, _| pedal(value, true, 0.25, 0.15, DT));
+        assert!(half > 0.5 && half < 0.6);
+        assert!(pedal(half, false, 0.25, 0.15, DT) < half);
+    }
+
+    /// Full lock standing; the lock for 0.6 g on the move; never less
+    /// than 4 degrees at the wheels.
+    #[test]
+    fn the_steering_limit_follows_the_speed() {
+        let (steering, keys) = data();
+        let limit = |kmh: f32| steer_limit(steering, keys, kmh / 3.6, WHEELBASE, TRACK);
+        assert_eq!(limit(0.0), 1.0);
+        assert_eq!(limit(15.0), 1.0);
+        let tightest = steering::curvature(steering, 1.0, WHEELBASE, TRACK);
+        for kmh in [25.0, 40.0, 50.0_f32] {
+            let speed = kmh / 3.6;
+            let g = limit(kmh) * tightest * speed * speed / GRAVITY;
+            assert!((g - 0.6).abs() < 1e-3, "{kmh} km/h: {g} g");
+        }
+        assert!(limit(25.0) > limit(40.0) && limit(40.0) > limit(50.0));
+        // From a little over 50 km/h the 4 degrees are more than 0.6 g
+        // asks for, and they are what the wheels still turn: 0.83 g at
+        // 60 km/h and more than the tyres have at 80.
+        for kmh in [60.0, 80.0, 300.0_f32] {
+            let angle = (limit(kmh) * tightest * WHEELBASE).atan().to_degrees();
+            assert!((angle - 4.0).abs() < 0.05, "{kmh} km/h: {angle}");
+        }
+    }
+
+    /// A held key stays inside the limit; lock to lock takes 1.0 s
+    /// standing and 2.5 s at 60 km/h.
+    #[test]
+    fn a_held_key_turns_at_the_steerings_rate() {
+        let (steering, keys) = data();
+        let time = |speed: f32| {
+            let (mut steer, mut steps) = (-1.0, 0);
+            while steer < 1.0 - 1e-5 {
+                steer = steer_by_keys(steering, keys, (steer, 1.0), (speed, 1.0), 1.0, DT);
+                steps += 1;
+            }
+            steps as f32 * DT
+        };
+        assert!((time(0.0) - 1.0).abs() < 0.03, "{}", time(0.0));
+        assert!(
+            (time(60.0 / 3.6) - 2.5).abs() < 0.06,
+            "{}",
+            time(60.0 / 3.6)
+        );
+        // At 80 km/h a key held for five seconds never asks for more than
+        // the limit.
+        let speed = 80.0 / 3.6;
+        let limit = steer_limit(steering, keys, speed, WHEELBASE, TRACK);
+        let mut steer = 0.0;
+        for _ in 0..300 {
+            steer = steer_by_keys(steering, keys, (steer, 1.0), (speed, 1.0), limit, DT);
+            assert!(steer <= limit + 1e-6);
+        }
+        assert!((steer - limit).abs() < 1e-5);
+    }
+
+    /// Let go, the wheel comes back faster the faster the jeep goes and
+    /// the more the front tyres carry, and not at all standing.
+    #[test]
+    fn the_wheel_centres_with_speed_and_load() {
+        let (steering, keys) = data();
+        let after = |speed: f32, load: f32| {
+            (0..30).fold(0.5, |steer, _| {
+                steer_by_keys(steering, keys, (steer, 0.0), (speed, load), 1.0, DT)
+            })
+        };
+        assert_eq!(after(0.0, 1.0), 0.5);
+        let (slow, fast) = (after(5.0, 1.0), after(10.0, 1.0));
+        assert!(slow < 0.5 && fast < slow, "{slow} {fast}");
+        assert!(after(10.0, 0.5) > fast);
+        assert_eq!(after(10.0, 0.0), 0.5);
+        // It stops in the middle and does not cross it.
+        let settled = (0..600).fold(-0.5, |steer, _| {
+            steer_by_keys(steering, keys, (steer, 0.0), (15.0, 1.0), 1.0, DT)
+        });
+        assert_eq!(settled, 0.0);
+    }
+
+    /// Off, on, starting: a tap turns it on, a hold cranks, letting go
+    /// leaves it on, a tap turns it off.
+    #[test]
+    fn the_key_taps_and_holds() {
+        let hold = 0.3;
+        let mut hand = KeyHand::default();
+        let mut state = (false, false);
+        let run = |hand: &mut KeyHand, state: &mut (bool, bool), running, held, steps| {
+            for _ in 0..steps {
+                *state = hand.step((state.0, running), held, hold, DT);
+            }
+        };
+        // A tap: on, and it stays on.
+        run(&mut hand, &mut state, false, true, 3);
+        assert_eq!(key_position(state.0, state.1), Key::On);
+        run(&mut hand, &mut state, false, false, 3);
+        assert_eq!(key_position(state.0, state.1), Key::On);
+        // Held: the starter after the hold, for as long as it is held.
+        run(&mut hand, &mut state, false, true, 10);
+        assert_eq!(key_position(state.0, state.1), Key::On);
+        run(&mut hand, &mut state, false, true, 20);
+        assert_eq!(key_position(state.0, state.1), Key::Starting);
+        // Let go before it catches: on, not running.
+        run(&mut hand, &mut state, false, false, 3);
+        assert_eq!(key_position(state.0, state.1), Key::On);
+        // Held again and it catches: the starter lets go by itself.
+        run(&mut hand, &mut state, false, true, 30);
+        assert!(state.1);
+        run(&mut hand, &mut state, true, true, 2);
+        assert_eq!(state, (true, false));
+        run(&mut hand, &mut state, true, false, 2);
+        assert_eq!(state, (true, false));
+        // A tap with the engine running: off.
+        run(&mut hand, &mut state, true, true, 3);
+        assert!(state.0);
+        run(&mut hand, &mut state, true, false, 1);
+        assert_eq!(key_position(state.0, state.1), Key::Off);
+        // From off, one long press turns it on and cranks.
+        run(&mut hand, &mut state, false, true, 30);
+        assert_eq!(key_position(state.0, state.1), Key::Starting);
+        run(&mut hand, &mut state, false, false, 1);
+        assert_eq!(key_position(state.0, state.1), Key::On);
+    }
+
+    /// The indicator stays on until the wheel has been turned its way and
+    /// has come back.
+    #[test]
+    fn the_indicator_cancels_after_the_turn() {
+        let indicators = &jeep_def().chassis.as_ref().unwrap().controls.indicators;
+        let mut canceller = Canceller::default();
+        let mut step = |turn, steer| canceller.step(indicators, turn, steer);
+        // Straight on, and a wobble: it stays.
+        assert_eq!(step(Turn::Left, 0.0), Turn::Left);
+        assert_eq!(step(Turn::Left, 0.1), Turn::Left);
+        assert_eq!(step(Turn::Left, 0.0), Turn::Left);
+        // Turning the other way does not cancel it.
+        assert_eq!(step(Turn::Left, -0.6), Turn::Left);
+        assert_eq!(step(Turn::Left, 0.0), Turn::Left);
+        // Into the turn, and back out of it.
+        assert_eq!(step(Turn::Left, 0.6), Turn::Left);
+        assert_eq!(step(Turn::Left, 0.2), Turn::Left);
+        assert_eq!(step(Turn::Left, 0.04), Turn::Off);
+        // The right one, the other way.
+        assert_eq!(step(Turn::Right, -0.5), Turn::Right);
+        assert_eq!(step(Turn::Right, 0.0), Turn::Off);
+        // Switched off by hand it forgets.
+        assert_eq!(step(Turn::Left, 0.6), Turn::Left);
+        assert_eq!(step(Turn::Off, 0.6), Turn::Off);
+        assert_eq!(step(Turn::Left, 0.0), Turn::Left);
+    }
+
+    #[test]
+    fn the_flasher_and_the_wipers_keep_time() {
+        // 1.5 Hz: lit for a third of a second, dark for a third.
+        assert!(flashing(0.0, 1.5) && flashing(0.3, 1.5));
+        assert!(!flashing(0.4, 1.5) && !flashing(0.6, 1.5));
+        assert!(flashing(0.7, 1.5));
+        // Parked at the start and the end of a sweep, across in the
+        // middle.
+        assert!(wiper_sweep(0.0).abs() < 1e-6);
+        assert!((wiper_sweep(0.5) - 1.0).abs() < 1e-6);
+        assert!(wiper_sweep(1.0).abs() < 1e-5);
+    }
+}

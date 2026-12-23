@@ -78,6 +78,7 @@ pub(super) fn build(app: &mut App) {
                 refit,
                 face_the_view,
                 animate::animate,
+                animate::fit_seat,
                 notes::write_notes,
             )
                 .chain()

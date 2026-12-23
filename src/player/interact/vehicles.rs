@@ -21,9 +21,10 @@ use crate::{
     physics::GameLayer,
     player::{CameraMode, Player, PlayerLook, seat, seat::Seated},
     vehicle::{
-        Definitions, Occupants, Panels, Vehicle, VehiclePose,
-        access::{Deed, Look, offered, resolve},
+        Definitions, EngineState, Occupants, Panels, Vehicle, VehicleControls, VehiclePose,
+        access::{Deed, Found, Look, offered, resolve},
         body::{VehicleBody, VehicleCollider},
+        controls::operate_in_world,
         definition::access::TargetRig,
     },
 };
@@ -32,7 +33,7 @@ use crate::{
 /// the vehicle's origin.
 const NEAR: f32 = 8.0;
 
-/// Opens or closes a panel, or gets into a seat.
+/// Opens or closes a panel, gets into a seat, or works a control.
 struct PartAct {
     vehicle: Entity,
     deed: Deed,
@@ -49,6 +50,7 @@ impl Act for PartAct {
                 })
             }
             Deed::Sit(to) => seat::board(world, who, self.vehicle, to),
+            Deed::Use(what) => operate_in_world(world, self.vehicle, what),
         }
     }
 }
@@ -61,6 +63,7 @@ type Looked<'a> = (
     &'a Panels,
     &'a Occupants,
     &'a VehicleBody,
+    Option<(&'a VehicleControls, &'a EngineState)>,
 );
 
 /// Looks at the vehicles near by. On foot the look's first hit names the
@@ -98,7 +101,7 @@ pub(in crate::player) fn look_at(
         let (hull, parent) = hulls.get(hit.entity).ok()?;
         Some((parent.parent(), hull.0, hit.distance))
     });
-    for (entity, vehicle, place, parts, panels, occupants, body) in &vehicles {
+    for (entity, vehicle, place, parts, panels, occupants, body, controls) in &vehicles {
         let seat = seated
             .filter(|seated| seated.vehicle == entity)
             .map(|seated| seated.seat);
@@ -148,7 +151,14 @@ pub(in crate::player) fn look_at(
             blocked_at: hit.map_or(f32::INFINITY, |hit| hit.distance),
             seat,
         };
-        let Some((interaction, distance)) = resolve(def, parts, panels, occupants, &look) else {
+        let found = Found {
+            def,
+            pose: parts,
+            panels,
+            occupants,
+            controls,
+        };
+        let Some((interaction, distance)) = resolve(&found, &look) else {
             continue;
         };
         let data = &def.interactions[interaction];
@@ -159,14 +169,15 @@ pub(in crate::player) fn look_at(
             },
             kind: data.kind.clone(),
             name: data.name.clone(),
-            offers: offered(def, panels, occupants, interaction, seat)
+            offers: offered(&found, interaction, seat)
                 .into_iter()
                 .map(|offer| Offer {
                     id: match offer.deed {
-                        Deed::Toggle(_) => "toggle",
-                        Deed::Sit(_) => "sit",
-                    }
-                    .to_owned(),
+                        Deed::Toggle(_) => "toggle".to_owned(),
+                        Deed::Sit(_) => "sit".to_owned(),
+                        // Each of a control's lines is remembered apart.
+                        Deed::Use(what) => format!("use {what:?}"),
+                    },
                     verb: offer.verb,
                     blocked: offer.blocked,
                     act: Arc::new(PartAct {

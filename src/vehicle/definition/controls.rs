@@ -1,0 +1,368 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! How a vehicle is driven by hand (handoff V5), as its data file has it
+//! (`chassis.controls`): how the keys become pedals and steering, the gear
+//! lever's gate, the key, the lamps, the wipers, the indicators and where
+//! each switch on the dashboard sits in each of its states.
+//! `super::super::controls` runs them.
+
+use serde::Deserialize;
+
+/// How fast a held key presses a pedal, and how fast it comes up when the
+/// key is let go: seconds for the whole travel.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Pedals {
+    pub throttle_press: f32,
+    pub throttle_release: f32,
+    pub brake_press: f32,
+    pub brake_release: f32,
+    pub clutch_press: f32,
+    pub clutch_release: f32,
+}
+
+/// Steering by keys. The rate the wheel turns at is the steering's own
+/// (`chassis.steering`); this is what a key asks for.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct KeySteering {
+    /// A held key asks for the lock that would corner this hard on dry
+    /// tarmac, g, and never less than `least_angle` at the road wheels,
+    /// degrees.
+    pub limit_g: f32,
+    pub least_angle: f32,
+    /// Let go, the wheel comes back to the middle at this rate (locks a
+    /// second) at `centre_speed` m/s with the front tyres carrying what
+    /// they do at rest: in proportion to the speed up to `centre_most`
+    /// times that, and to the front tyres' load. Not at all standing.
+    pub centre_rate: f32,
+    pub centre_speed: f32,
+    pub centre_most: f32,
+}
+
+/// The gear lever's gate, worked by the mouse while the shifter is held.
+/// Its slots are where the lever leans in each gear (`dash.gear`), joined
+/// by the neutral channel across them.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Gate {
+    /// Centimetres of mouse travel from the end of one slot to the end of
+    /// the one opposite, at a mouse sensitivity of 1, and how many counts
+    /// the mouse gives for a centimetre.
+    pub throw_cm: f32,
+    pub counts_per_cm: f32,
+    /// A gear is asked for with the knob this share of the way down its
+    /// slot, and let go once it is back to `release`.
+    pub select: f32,
+    pub release: f32,
+    /// A gear that is refused stops the knob this share of the way in.
+    pub mouth: f32,
+    /// The knob goes into a slot from this far to either side of it in
+    /// the channel, as a share of the distance between two planes.
+    pub snap: f32,
+    /// What the refusal line says of a gear without synchromesh on the
+    /// move.
+    pub too_fast: String,
+}
+
+/// The ignition switch.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Ignition {
+    /// The key held this long turns the starter, seconds; let go sooner
+    /// it was a tap.
+    pub hold_s: f32,
+    /// Nobody turns it without the key (handoff V7 has keys), and what
+    /// the prompt then says.
+    pub requires_key: bool,
+    pub no_key: String,
+}
+
+/// A lamp that lights the world: a cone from a node.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Beam {
+    /// Lumens, the cone's half angle (degrees) and how far it is lit,
+    /// metres.
+    pub lumens: f32,
+    pub angle: f32,
+    pub range: f32,
+    /// Degrees the beam's axis is aimed below the level.
+    pub dip: f32,
+}
+
+/// A lens that glows: the node it is drawn under and its material in the
+/// model. Where several meshes under the node share the material, the one
+/// about the node `near` is meant.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Lens {
+    pub node: String,
+    pub material: String,
+    #[serde(default)]
+    pub near: Option<String>,
+}
+
+/// The lamps.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Lamps {
+    /// The nodes the headlamps shine from, and their two beams.
+    pub head: Vec<String>,
+    pub dim: Beam,
+    pub bright: Beam,
+    /// Linear red, green, blue of a tungsten filament.
+    pub head_colour: (f32, f32, f32),
+    /// The headlamps' lenses and what they glow with: dim, bright.
+    pub head_lens: Vec<Lens>,
+    pub head_glow: [(f32, f32, f32); 2],
+    /// The tail lamps: their nodes, lumens with the lights on and under
+    /// braking, how far they light, and their colour.
+    pub tail: Vec<String>,
+    pub tail_lumens: f32,
+    pub brake_lumens: f32,
+    pub tail_range: f32,
+    pub tail_colour: (f32, f32, f32),
+    pub tail_lens: Vec<Lens>,
+    pub tail_glow: [(f32, f32, f32); 2],
+    /// The brake lamps light with the pedal further down than this.
+    pub brake_above: f32,
+    /// The lamp that lights the dashboard with the lights on.
+    pub dash: String,
+    pub dash_lumens: f32,
+    pub dash_range: f32,
+    pub dash_colour: (f32, f32, f32),
+    /// The tell-tale that flashes with the indicators, and the lens of
+    /// the hazard switch.
+    pub turn_lens: Lens,
+    pub turn_glow: (f32, f32, f32),
+    pub hazard_lens: Lens,
+    pub hazard_glow: (f32, f32, f32),
+    /// The lamps are at full brightness with the battery above the second
+    /// share of its charge, and out below the first.
+    pub charge: (f32, f32),
+    /// What the eye of someone at the vehicle adapts to with the
+    /// headlamps dipped and on main beam, lux (`sky::LampLight`), and the
+    /// distance from the vehicle at which that has fallen to half,
+    /// metres.
+    pub adapt_lux: (f32, f32),
+    pub adapt_distance: f32,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Indicators {
+    /// Flashes a second.
+    pub hz: f32,
+    /// The indicator is armed once the wheel is turned this far its way
+    /// (a share of full lock) and cancels when it comes back inside
+    /// `cancel`.
+    pub arm: f32,
+    pub cancel: f32,
+    /// The stalk: the part, and its angle for left (right is the other
+    /// way).
+    pub stalk: String,
+    pub stalk_angle: f32,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Wipers {
+    /// The arms, each a part, with the angle it is parked at and the
+    /// angle at the far end of its sweep.
+    pub arms: Vec<(String, f32, f32)>,
+    /// Sweeps there and back a minute.
+    pub per_minute: f32,
+    /// They do not run with this panel open at all, and what the prompt
+    /// then says.
+    pub blocked_by: Option<String>,
+    pub refusal: String,
+}
+
+/// A switch on the dashboard: the part, and where it sits in each of its
+/// states (degrees, or millimetres for one that slides).
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Switch {
+    pub part: String,
+    pub poses: Vec<f32>,
+}
+
+/// The switches, with their states in order.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Switches {
+    /// Off, on, starting.
+    pub ignition: Switch,
+    /// Off, dim, bright.
+    pub lights: Switch,
+    /// Off, on.
+    pub wipers: Switch,
+    /// Off, on.
+    pub hazard: Switch,
+    /// Left tank, right tank.
+    pub fuel: Switch,
+    /// In, out.
+    pub choke: Switch,
+    pub hand_throttle: Switch,
+    /// Let go, pressed.
+    pub horn: Switch,
+    /// Seconds a switch takes to move.
+    pub seconds: f32,
+    /// What the hand throttle holds the engine at when pulled, 0 to 1.
+    pub hand_throttle_out: f32,
+}
+
+impl Switches {
+    pub fn all(&self) -> [&Switch; 8] {
+        [
+            &self.ignition,
+            &self.lights,
+            &self.wipers,
+            &self.hazard,
+            &self.fuel,
+            &self.choke,
+            &self.hand_throttle,
+            &self.horn,
+        ]
+    }
+}
+
+/// How the vehicle is driven by hand.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Controls {
+    pub pedals: Pedals,
+    pub steering: KeySteering,
+    pub gate: Gate,
+    pub ignition: Ignition,
+    pub lamps: Lamps,
+    pub indicators: Indicators,
+    pub wipers: Wipers,
+    pub switches: Switches,
+    /// What the refusal line says when the range lever is refused: with
+    /// the front axle free, and on the move (the speed is the transfer
+    /// case's own, `transfer.low_below`).
+    pub range_needs_front: String,
+    pub range_too_fast: String,
+    /// And when the front axle's lever is, with low range in.
+    pub front_needs_high: String,
+}
+
+/// Where what the controls name is in the definition.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ControlsRig {
+    /// The switches' parts, in the order of [`Switches::all`].
+    pub switches: [usize; 8],
+    pub stalk: usize,
+    /// The wiper arms' parts.
+    pub wipers: Vec<usize>,
+    /// The panel that stops the wipers.
+    pub blocked_by: Option<usize>,
+    /// The nodes of the headlamps, the tail lamps and the dashboard's
+    /// lamp, in the model.
+    pub head: Vec<usize>,
+    pub tail: Vec<usize>,
+    pub dash: usize,
+}
+
+impl ControlsRig {
+    /// Finds what the controls name, or says what is missing.
+    pub fn find(def: &super::VehicleDef, controls: &Controls) -> Result<Self, String> {
+        let part = |name: &str| {
+            def.parts
+                .iter()
+                .position(|part| part.node == name)
+                .ok_or_else(|| format!("the controls name {name}, which is not a part"))
+        };
+        let node = |name: &String| {
+            def.model
+                .index(name)
+                .filter(|_| def.lights.contains(name))
+                .ok_or_else(|| format!("the controls name {name}, which is not in `lights`"))
+        };
+        let mut switches = [0; 8];
+        for (at, switch) in controls.switches.all().into_iter().enumerate() {
+            switches[at] = part(&switch.part)?;
+            let (low, high) = def.parts[switches[at]].range;
+            if switch.poses.iter().any(|pose| !(low..=high).contains(pose)) {
+                return Err(format!("{} is posed outside its travel", switch.part));
+            }
+        }
+        let wipers = &controls.wipers;
+        Ok(Self {
+            switches,
+            stalk: part(&controls.indicators.stalk)?,
+            wipers: wipers
+                .arms
+                .iter()
+                .map(|(arm, ..)| part(arm))
+                .collect::<Result<_, _>>()?,
+            blocked_by: match &wipers.blocked_by {
+                Some(panel) => {
+                    Some(def.panel(panel).ok_or_else(|| {
+                        format!("the wipers name panel {panel}, which is not one")
+                    })?)
+                }
+                None => None,
+            },
+            head: controls
+                .lamps
+                .head
+                .iter()
+                .map(node)
+                .collect::<Result<_, _>>()?,
+            tail: controls
+                .lamps
+                .tail
+                .iter()
+                .map(node)
+                .collect::<Result<_, _>>()?,
+            dash: node(&controls.lamps.dash)?,
+        })
+    }
+}
+
+impl Controls {
+    pub fn check(&self) -> Result<(), String> {
+        let pedals = &self.pedals;
+        let times = [
+            pedals.throttle_press,
+            pedals.throttle_release,
+            pedals.brake_press,
+            pedals.brake_release,
+            pedals.clutch_press,
+            pedals.clutch_release,
+            self.switches.seconds,
+            self.ignition.hold_s,
+        ];
+        if times.iter().any(|time| *time <= 0.0) {
+            return Err("the controls' times are above zero".into());
+        }
+        let gate = &self.gate;
+        if gate.throw_cm <= 0.0
+            || gate.counts_per_cm <= 0.0
+            || !(gate.release < gate.select && gate.select <= 1.0)
+            || !(0.0..gate.release).contains(&gate.mouth)
+        {
+            return Err("the gate needs a throw, and mouth < release < select <= 1".into());
+        }
+        if self.indicators.hz <= 0.0 || self.indicators.cancel >= self.indicators.arm {
+            return Err("the indicators flash, and cancel inside where they arm".into());
+        }
+        if self.wipers.per_minute <= 0.0 {
+            return Err("the wipers need a rate".into());
+        }
+        let states = [3, 3, 2, 2, 2, 2, 2, 2];
+        for (switch, states) in self.switches.all().into_iter().zip(states) {
+            if switch.poses.len() != states {
+                return Err(format!("{} has {states} states", switch.part));
+            }
+        }
+        Ok(())
+    }
+}

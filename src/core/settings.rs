@@ -217,22 +217,86 @@ impl Default for KeySettings {
     }
 }
 
+/// The keys of whoever drives a vehicle (handoff V5). They act only at
+/// the wheel, so they may be keys that mean something else on foot. Bound
+/// on the menu's Driving page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VehicleKeys {
+    pub throttle: KeyCode,
+    /// The foot brake. It never selects reverse.
+    pub brake: KeyCode,
+    pub steer_left: KeyCode,
+    pub steer_right: KeyCode,
+    /// The clutch pedal, down while held.
+    pub clutch: KeyCode,
+    /// Sets the handbrake, or lets it off.
+    pub handbrake: KeyCode,
+    /// Held, shows the gear lever's gate and gives the lever to the
+    /// mouse.
+    pub shifter: KeyCode,
+    /// Tapped, the ignition on, or off if it is on; held with it on, the
+    /// starter.
+    pub ignition: KeyCode,
+    /// Sounds while held.
+    pub horn: KeyCode,
+    /// Off, dim, bright.
+    pub lights: KeyCode,
+    pub wipers: KeyCode,
+    pub indicator_left: KeyCode,
+    pub indicator_right: KeyCode,
+    /// The front axle's lever.
+    pub front_axle: KeyCode,
+    /// The range lever.
+    pub range: KeyCode,
+}
+
+impl Default for VehicleKeys {
+    fn default() -> Self {
+        Self {
+            throttle: KeyCode::KeyW,
+            brake: KeyCode::KeyS,
+            steer_left: KeyCode::KeyA,
+            steer_right: KeyCode::KeyD,
+            clutch: KeyCode::ShiftLeft,
+            handbrake: KeyCode::Space,
+            shifter: KeyCode::AltLeft,
+            ignition: KeyCode::KeyI,
+            horn: KeyCode::KeyH,
+            lights: KeyCode::KeyL,
+            // P is the debug clock's pause (CLAUDE.md, "Debug keys").
+            wipers: KeyCode::KeyO,
+            indicator_left: KeyCode::KeyQ,
+            indicator_right: KeyCode::KeyE,
+            front_axle: KeyCode::KeyG,
+            range: KeyCode::KeyT,
+        }
+    }
+}
+
 /// Keys and mouse (the menu's Controls tab).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ControlSettings {
     pub keys: KeySettings,
+    pub vehicle_keys: VehicleKeys,
     /// Mouse look speed, 1.0 is the default rate.
     pub mouse_sensitivity: f32,
     pub invert_y: bool,
+    /// The automatic clutch pulls a vehicle away and stops it whenever
+    /// the driver's foot is off the clutch, not only while the shifter is
+    /// held. Off, the clutch is the driver's but for the shifter.
+    pub automatic_clutch_always: bool,
 }
 
 impl Default for ControlSettings {
     fn default() -> Self {
         Self {
             keys: KeySettings::default(),
+            vehicle_keys: VehicleKeys::default(),
             mouse_sensitivity: 1.0,
             invert_y: false,
+            automatic_clutch_always: true,
         }
     }
 }
@@ -259,6 +323,38 @@ impl HudVisibility {
     }
 }
 
+/// The mark at the aim point. It is drawn only while the look rests on
+/// something that can be used (a door, a control, an item to pick up).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Crosshair {
+    Off,
+    #[default]
+    Dot,
+    Cross,
+    DotCross,
+}
+
+impl Crosshair {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Dot, Self::Cross, Self::DotCross];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Dot => "Dot",
+            Self::Cross => "Cross",
+            Self::DotCross => "Dot and cross",
+        }
+    }
+
+    pub fn dot(self) -> bool {
+        matches!(self, Self::Dot | Self::DotCross)
+    }
+
+    pub fn cross(self) -> bool {
+        matches!(self, Self::Cross | Self::DotCross)
+    }
+}
+
 /// The HUD (the menu's Interface tab; `docs/ui/WORMWOOD_UI_V3.md`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -277,11 +373,17 @@ pub struct InterfaceSettings {
     /// The bearing in figures under the compass, always.
     pub exact_bearing: bool,
     pub interaction_prompts: bool,
-    pub crosshair: bool,
+    /// The mark at the aim point and its style. (`crosshair` was a
+    /// checkbox before; a settings file that still has it is read
+    /// without it.)
+    pub aim_mark: Crosshair,
     /// Icons at full brightness on a dark backing.
     pub high_contrast_icons: bool,
     /// The game on the player's Discord profile (`src/app/presence`).
     pub discord_presence: bool,
+    /// The strip with speed, gear and tell-tales shown while a vehicle is
+    /// driven in the view from outside.
+    pub driving_readout: bool,
 }
 
 impl Default for InterfaceSettings {
@@ -296,9 +398,10 @@ impl Default for InterfaceSettings {
             hud_opacity: 1.0,
             exact_bearing: false,
             interaction_prompts: true,
-            crosshair: false,
+            aim_mark: Crosshair::Dot,
             high_contrast_icons: false,
             discord_presence: true,
+            driving_readout: true,
         }
     }
 }

@@ -6,7 +6,9 @@
 
 //! At the aim point: the interaction prompt (an outlined keycap and a
 //! short verb, a little right of and below the centre, so the object
-//! stays in view) and the optional crosshair dot.
+//! stays in view) and the crosshair: a dot, a cross or both
+//! (`Settings.interface.aim_mark`), there only while the look rests on
+//! something that can be used.
 //!
 //! The game writes [`HudPrompt`] while a valid target is in reach and
 //! clears it the moment it is not; the prompt goes at once. `feed` writes
@@ -19,15 +21,29 @@ use super::{
     selector::HudSelector,
     visibility::{HudGroup, Ink, hud_text},
 };
-use crate::ui::{
-    menus::settings::key_name,
-    theme::{UiAssets, color, metric},
+use crate::{
+    core::Settings,
+    ui::{
+        menus::settings::key_name,
+        theme::{UiAssets, color, metric},
+    },
 };
 
 /// The prompt starts this far right of and below the aim point.
 const PROMPT_OFFSET: Vec2 = Vec2::new(17.0, 14.0);
 const KEYCAP: f32 = 22.0;
 const DOT: f32 = 2.0;
+/// A tick of the cross: its length, and how far from the middle it
+/// starts.
+const TICK: f32 = 6.0;
+const TICK_GAP: f32 = 4.0;
+
+/// A piece of the mark at the aim point.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Dot,
+    Tick,
+}
 
 /// What can be done to the thing aimed at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +81,7 @@ impl Plugin for AimPlugin {
             Update,
             (
                 spawn_aim.run_if(rebuild).in_set(HudSystems::Build),
-                update_prompt.in_set(HudSystems::Fill),
+                (update_prompt, style_mark).in_set(HudSystems::Fill),
             ),
         );
     }
@@ -131,24 +147,52 @@ fn spawn_aim(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) 
         ],
     ));
 
+    // The mark: a dot, four ticks about it, or both. Each is light
+    // inside a dark edge, to hold over sky and ground.
     let group = HudGroup::Crosshair;
     let dot = layout.len(DOT);
-    commands.spawn((
-        HudRoot(group),
-        GlobalZIndex(HUD_Z),
-        Node {
-            width: px(dot + 2.0),
-            height: px(dot + 2.0),
-            border: UiRect::all(px(1)),
-            ..from_centre(Vec2::splat(-(dot + 2.0) / 2.0))
-        },
-        // A light dot inside a dark edge, to hold over sky and ground.
-        Ink::panel(
-            group,
-            color::HOT.with_alpha(0.9),
-            color::VOID.with_alpha(0.55),
-        ),
-    ));
+    let (long, gap) = (layout.len(TICK), layout.len(TICK_GAP));
+    let piece = |part: Mark, size: Vec2, middle: Vec2| {
+        (
+            HudRoot(group),
+            part,
+            GlobalZIndex(HUD_Z),
+            Node {
+                width: px(size.x + 2.0),
+                height: px(size.y + 2.0),
+                border: UiRect::all(px(1)),
+                ..from_centre(middle - (size + 2.0) / 2.0)
+            },
+            Ink::panel(
+                group,
+                color::HOT.with_alpha(0.9),
+                color::VOID.with_alpha(0.55),
+            ),
+        )
+    };
+    commands.spawn(piece(Mark::Dot, Vec2::splat(dot), Vec2::ZERO));
+    let out = gap + long / 2.0;
+    for way in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+        // Along its own way a tick is `long`, across it as thick as the
+        // dot.
+        let size = way.abs() * long + way.yx().abs() * dot;
+        commands.spawn(piece(Mark::Tick, size, way * out));
+    }
+}
+
+/// Shows the pieces of the style the settings choose.
+fn style_mark(settings: Res<Settings>, mut pieces: Query<(&Mark, &mut Node)>) {
+    let style = settings.interface.aim_mark;
+    for (piece, mut node) in &mut pieces {
+        let shown = match piece {
+            Mark::Dot => style.dot(),
+            Mark::Tick => style.cross(),
+        };
+        let display = if shown { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+    }
 }
 
 fn update_prompt(

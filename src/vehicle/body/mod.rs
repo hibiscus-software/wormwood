@@ -25,6 +25,7 @@ use crate::physics::GameLayer;
 
 use super::{
     Vehicle,
+    controls::Cab,
     dash::DashShown,
     definition::{BodyKind, Definitions, Shape, VehicleDef},
     dynamics::{RunningGear, VehicleControls},
@@ -131,6 +132,7 @@ fn add_body(
                     EngineSupplies::default(),
                     AutoClutch::default(),
                     DashShown::default(),
+                    Cab::default(),
                     SleepThreshold {
                         linear: SLEEP_BELOW,
                         angular: SLEEP_BELOW,

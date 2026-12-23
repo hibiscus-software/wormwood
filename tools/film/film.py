@@ -22,7 +22,9 @@ the `BLENDER` variable, or `blender` on the path.
 `--tag` is added to the films' names, for a script filmed more than once
 (with other items, say). The game's own variables pass through, so
 `WORMWOOD_ITEMS`, `WORMWOOD_GEAR_SCRIPT` and `WORMWOOD_BALLAST` set what is
-on the ground, what is carried and how heavy it is.
+on the ground, what is carried and how heavy it is. The films are at 13:00
+under scattered cloud unless `WORMWOOD_CAPTURE_TIME` or
+`WORMWOOD_CAPTURE_WEATHER` say otherwise.
 
 `--view scripted` is for a script that places the camera itself (`watch`,
 `tripod`): one film, named after the script alone.
@@ -114,8 +116,8 @@ def main():
                 WORMWOOD_CAPTURE=os.path.join(work, f"{title}.png"),
                 WORMWOOD_CAPTURE_FRAMES="1000000",
                 WORMWOOD_CAPTURE_WARMUP="100",
-                WORMWOOD_CAPTURE_TIME="13",
-                WORMWOOD_CAPTURE_WEATHER="scattered",
+                WORMWOOD_CAPTURE_TIME=os.environ.get("WORMWOOD_CAPTURE_TIME", "13"),
+                WORMWOOD_CAPTURE_WEATHER=os.environ.get("WORMWOOD_CAPTURE_WEATHER", "scattered"),
                 WORMWOOD_CAPTURE_QUALITY=arguments.quality,
                 WORMWOOD_CAPTURE_DISPLAY=arguments.display,
                 WORMWOOD_CAPTURE_RESOLUTION=arguments.size,

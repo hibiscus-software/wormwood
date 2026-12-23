@@ -19,7 +19,7 @@ use super::{
 use crate::ui::theme::{UiAssets, color, metric};
 
 const GROUP: HudGroup = HudGroup::Weapon;
-const WIDTH: f32 = 232.0;
+pub(super) const WIDTH: f32 = 232.0;
 /// The three rows; together the panel's 100.
 const AMMO_ROW: f32 = 39.0;
 const MODE_ROW: f32 = 31.0;

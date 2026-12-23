@@ -168,6 +168,8 @@ pub(super) fn check(def: &VehicleDef) -> Result<(), String> {
                 ));
             }
             DashRig::find(def, &chassis.dash).map_err(|reason| format!("{id}: {reason}"))?;
+            super::controls::ControlsRig::find(def, &chassis.controls)
+                .map_err(|reason| format!("{id}: {reason}"))?;
         }
         _ => {}
     }

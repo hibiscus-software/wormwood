@@ -1,0 +1,44 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/drive_films.py; change it there.
+0.2 seat driver
+0.2 course 0 40 0
+0.2 watch 0 2.2 7.5
+2.0 tap ignition
+2.8 hold ignition 1
+5.3 hold ignition 0
+6.8 tap handbrake
+7.3 shift 1
+8.9 keys 0 1
+12.3 keys 0 0
+12.45 shift 2
+13.75 keys 0 1
+16.75 keys 0 0
+16.9 shift 3
+18.2 keys 0 1
+25.2 keys 0 0
+25.35 shift 4
+26.65 keys 0 1
+35.22 keys 0 0
+35.32 keys 0 0
+35.47 shift 3
+36.77 keys 0 1
+38.77 keys 0 0
+38.92 shift 2
+40.22 keys 0 1
+41.72 keys 0 0 1
+46.22 keys 0 0
+46.37 shift n
+47.97 shift r
+49.57 keys 0 1
+52.07 keys 0 0 1
+54.57 keys 0 0
+54.72 shift n
+56.32 keys 0 0
+56.52 tap handbrake
+57.32 tap ignition
+59.32 hold_interact 0.6
+62.82 end

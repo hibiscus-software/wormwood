@@ -7,13 +7,16 @@
 //! Vehicles: what each is (`definition`, one data file a vehicle), its
 //! scenes and detail levels (`lod`), the pose of its moving parts (`pose`)
 //! and its clips, how it stands and moves on its wheels (`dynamics`), the
-//! engine and gears that turn them (`powertrain`) and the dashboard that
-//! shows it (`dash`). See `docs/decisions/0026-vehicle-import.md`,
-//! `0027-suspension-tyres.md` and `0028-engine-gears.md`.
+//! engine and gears that turn them (`powertrain`), the dashboard that
+//! shows it (`dash`), how it is got into (`access`) and how it is driven
+//! by hand (`controls`). See `docs/decisions/0026-vehicle-import.md`,
+//! `0027-suspension-tyres.md`, `0028-engine-gears.md`,
+//! `0029-interaction-seats.md` and `0030-driving-controls.md`.
 
 pub mod access;
 pub mod body;
 pub mod clips;
+pub mod controls;
 pub mod dash;
 pub mod debug;
 pub mod definition;
@@ -29,6 +32,7 @@ pub(crate) mod tests;
 use bevy::prelude::*;
 
 pub use access::{Occupants, Panels};
+pub use controls::{AtTheWheel, Cab};
 pub use definition::{DefId, Definitions, VehicleDef};
 pub use dynamics::{RunningGear, VehicleControls};
 pub use lod::{LevelRig, VehicleLod};
@@ -48,6 +52,7 @@ impl Plugin for VehiclePlugin {
         access::build(app);
         dynamics::build(app);
         powertrain::build(app);
+        controls::build(app);
         dash::build(app);
         debug::build(app);
     }

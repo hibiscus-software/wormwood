@@ -63,7 +63,23 @@ impl VehiclePose {
     }
 
     fn part_turn(&self, def: &VehicleDef, part: usize) -> Quat {
+        if def.parts[part].slides {
+            return Quat::IDENTITY;
+        }
         Quat::from_axis_angle(def.parts[part].axis.vector(), self.parts[part].to_radians())
+    }
+
+    /// How far the node part `part` is on has slid from rest, in its own
+    /// frame, metres: the parts on it that slide, together.
+    pub(super) fn node_slide(&self, def: &VehicleDef, part: usize) -> Vec3 {
+        let node = def.rig.parts[part];
+        def.rig
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|&(other, &at)| at == node && def.parts[other].slides)
+            .map(|(other, _)| def.parts[other].axis.vector() * (self.parts[other] * 1e-3))
+            .sum()
     }
 
     /// The turn of the node part `part` is on: this part's and that of
@@ -105,7 +121,11 @@ impl VehiclePose {
     pub fn local(&self, def: &VehicleDef, node: usize, rest: &Transform) -> Transform {
         let rig = &def.rig;
         let turn = if let Some(part) = rig.parts.iter().position(|&at| at == node) {
-            self.node_turn(def, part)
+            return Transform {
+                translation: rest.translation + rest.rotation * self.node_slide(def, part),
+                rotation: rest.rotation * self.node_turn(def, part),
+                scale: rest.scale,
+            };
         } else if let Some(wheel) = rig.wheels.iter().position(|&(at, _)| at == node) {
             self.spin_turn(def, wheel)
         } else if let Some(wheel) = rig
@@ -149,6 +169,14 @@ fn apply_pose(
             continue;
         }
         let def = defs.get(vehicle.def);
+        for (part, node) in rig.parts.iter().enumerate() {
+            if def.parts[part].slides
+                && let Some((entity, rest)) = *node
+                && let Ok(mut transform) = transforms.get_mut(entity)
+            {
+                transform.translation = rig.parts_at[part] + rest * pose.node_slide(def, part);
+            }
+        }
         let mut turn = |node: Option<(Entity, Quat)>, by: Quat, before: Quat| {
             if let Some((entity, rest)) = node
                 && let Ok(mut transform) = transforms.get_mut(entity)
