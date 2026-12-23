@@ -1,0 +1,30 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/seat_films.py; change it there.
+0.2 cab 2.4 2.0 4.1 0.0 0.8 2.0
+0.5 stand -0.95 2.95
+0.6 aim col_body_spare
+1.2 aim col_body_spare
+1.6 interact
+3.4 stand -0.6 2.85
+3.5 aim col_tailgate
+4.1 aim col_tailgate
+4.5 interact
+5.8 aim socket_rear_4
+6.6 interact
+9.2 look 70 -5 0.8
+10.3 look -70 -5 1.2
+11.8 look 0 0 0.6
+12.6 hold_interact 0.6
+14.8 stand -0.10 2.85
+15.1 aim socket_rear_5
+15.9 interact
+18.5 look 70 -5 0.8
+19.6 look -70 -5 1.2
+21.1 look 0 0 0.6
+21.9 hold_interact 0.6
+24.1 stand -0.10 2.85
+24.9 end

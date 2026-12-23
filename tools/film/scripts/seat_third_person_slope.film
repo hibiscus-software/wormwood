@@ -1,0 +1,42 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/seat_films.py; change it there.
+0.5 check park 2.5
+1.0 seat driver
+2.5 view
+4.0 look 90 -15 2
+6.3 look 180 -15 2
+8.6 look 270 -15 2
+10.9 look 360 -15 2
+13.2 look 360 10 1.5
+15.2 look 360 -75 2
+17.7 look 300 -20 1.5
+19.7 wheel -1
+20.0 wheel -1
+20.3 wheel -1
+20.6 wheel -1
+20.9 wheel -1
+21.2 wheel -1
+21.5 wheel -1
+21.8 wheel 1
+22.1 wheel 1
+22.4 wheel 1
+22.7 wheel 1
+23.0 wheel 1
+23.3 wheel 1
+23.6 wheel 1
+23.9 wheel 1
+24.2 wheel 1
+24.5 wheel 1
+24.8 wheel 1
+25.1 wheel 1
+25.4 wheel 1
+25.7 look 90 -5 2
+28.7 look 60 8 2
+31.7 view
+33.2 view
+34.7 view
+36.2 end

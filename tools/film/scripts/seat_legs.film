@@ -1,0 +1,26 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/seat_films.py; change it there.
+0.2 seat driver
+0.5 cab 0.38 1.30 0.12 -0.04 0.80 -0.16
+3.2 cab -0.20 1.12 -0.02 -0.42 0.95 -0.48
+5.9 cab 0.62 1.25 0.15 -0.45 0.85 -0.05
+8.6 cab 0.38 1.30 0.12 -0.04 0.80 -0.16
+9.1 set key 0
+9.3 drive 0 0 0 1
+10.5 drive 0 0 0 2
+11.7 drive 0 0 0 3
+12.9 drive 0 0 0 4
+14.1 drive 0 0 0 r
+15.3 drive 0 0 0 n
+16.5 cab 0.62 1.25 0.15 -0.45 0.85 -0.05
+17.0 seat passenger
+18.2 seat rear_left
+19.4 seat rear_middle
+20.6 seat rear_right
+21.8 seat fold_left
+23.0 seat fold_right
+24.7 end

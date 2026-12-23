@@ -42,6 +42,13 @@
 //!   the nearest vehicle's own frame (metres: +X its right, +Z behind it)
 //! - `aim <x> <y> <z>`: turn the view to that point of the nearest
 //!   vehicle, in its own frame, from on foot or from a seat
+//! - `aim <name>`: turn the view to that part of the nearest vehicle as
+//!   it is posed: the middle of a collision shape, or a node's origin
+//! - `wall <x> <z> <yaw> <length> <height>`: stand a plain wall by the
+//!   nearest vehicle, in its own frame (0.3 m thick, `length` along the
+//!   wall's own X turned `yaw` degrees, centred on the place): something
+//!   for a door to open against, an exit to be blocked by and a camera
+//!   to be kept out of
 //! - `look <azimuth> <pitch> [seconds]`: turn the view there (degrees,
 //!   azimuth clockwise from north), over that long. In a seat the
 //!   azimuth is from the way the seat faces; in the view round a vehicle
@@ -95,13 +102,14 @@ use crate::{
     input::Actions,
     player::{CameraMode, Movement, Player, PlayerCamera, PlayerLook, Puppet, seat::Seated},
     vehicle::{
-        AutoClutch, Definitions, EngineState, RunningGear, Vehicle, VehicleControls,
+        AutoClutch, Definitions, EngineState, RunningGear, Vehicle, VehicleControls, VehiclePose,
         access::seat_frame,
         dash::DashTest,
         debug::{
             checks::{Check, CheckRun, Staged, StartCheck},
             course::COURSE_ORIGIN,
         },
+        definition::Shape,
         definition::powertrain::Gear,
     },
     world::terrain::Heightmap,
@@ -160,7 +168,9 @@ enum Command {
     /// A seat by name, or out.
     Seat(Option<&'static str>),
     Stand(Vec2),
+    Wall([f32; 5]),
     Aim(Vec3),
+    AimAt(&'static str),
     CabSeat(&'static str),
     Check(Check, f32),
     Drive(Vec2, f32, Gear),
@@ -295,11 +305,23 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                 number(words.next(), line),
                 number(words.next(), line),
             )),
-            Some("aim") => Command::Aim(Vec3::new(
-                number(words.next(), line),
-                number(words.next(), line),
-                number(words.next(), line),
-            )),
+            Some("wall") => Command::Wall(std::array::from_fn(|_| number(words.next(), line))),
+            Some("aim") => {
+                let rest: Vec<&str> = words.by_ref().collect();
+                match rest[..] {
+                    [name] if name.parse::<f32>().is_err() => {
+                        Command::AimAt(name.to_owned().leak())
+                    }
+                    _ => {
+                        let mut numbers = rest.into_iter();
+                        Command::Aim(Vec3::new(
+                            number(numbers.next(), line),
+                            number(numbers.next(), line),
+                            number(numbers.next(), line),
+                        ))
+                    }
+                }
+            }
             Some("seat") => Command::Seat(match words.next() {
                 Some("out") => None,
                 Some(name) => Some(name.to_owned().leak()),
@@ -547,7 +569,25 @@ pub(super) fn act(
             Command::Crouch => actions.crouch_tap = true,
             Command::Prone => actions.prone = true,
             Command::Walk => actions.toggle_walk = true,
-            Command::Interact => actions.interact = true,
+            Command::Interact => {
+                actions.interact = true;
+                // What the key is pressed on, for the film's log.
+                vehicles.commands.queue(|world: &mut World| {
+                    let mut players = world.query::<&crate::player::interact::Interact>();
+                    for interact in players.iter(world) {
+                        match &interact.target {
+                            Some(target) => info!(
+                                "film: interact on {} ({}) at {:.2} m: {}",
+                                target.name,
+                                target.kind,
+                                target.distance,
+                                target.offers[interact.highlight.min(target.offers.len() - 1)].verb
+                            ),
+                            None => info!("film: interact on nothing"),
+                        }
+                    }
+                });
+            }
             Command::Inventory => actions.toggle_inventory = true,
             Command::Quick(slot) => actions.quick_use = Some(slot),
             Command::Vitals => actions.toggle_vitals_panel = true,
@@ -576,6 +616,20 @@ pub(super) fn act(
                 vehicles
                     .commands
                     .queue(move |world: &mut World| aim(world, at));
+            }
+            Command::Wall(wall) => {
+                vehicles
+                    .commands
+                    .queue(move |world: &mut World| stand_wall(world, wall));
+            }
+            Command::AimAt(name) => {
+                film.turn = None;
+                vehicles
+                    .commands
+                    .queue(move |world: &mut World| match part_place(world, name) {
+                        Some(at) => aim(world, at),
+                        None => warn!("film: aim: the nearest vehicle has no {name}"),
+                    });
             }
             Command::CabSeat(name) => film.watch = Some(Watch::Seat(name)),
             Command::Check(asked, hold) => {
@@ -761,6 +815,63 @@ fn stand(world: &mut World, at: Vec2) {
     }
 }
 
+/// How thick a film's wall is, and how far it goes into the ground,
+/// metres.
+const WALL_THICK: f32 = 0.3;
+const WALL_SUNK: f32 = 1.0;
+
+/// Stands a wall by the nearest vehicle: x, z, yaw (degrees), length and
+/// height, in the vehicle's frame.
+fn stand_wall(world: &mut World, [x, z, yaw, length, height]: [f32; 5]) {
+    let Some((_, _, _, place)) = nearest_vehicle(world) else {
+        return;
+    };
+    let size = Vec3::new(length, height + WALL_SUNK, WALL_THICK);
+    let mesh = world
+        .resource_mut::<Assets<Mesh>>()
+        .add(Cuboid::from_size(size));
+    let material = world
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial {
+            base_color: Color::srgb(0.45, 0.43, 0.40),
+            perceptual_roughness: 0.9,
+            ..default()
+        });
+    let middle = Vec3::new(x, (height - WALL_SUNK) * 0.5, z);
+    world.spawn((
+        Name::new("Film wall"),
+        Mesh3d(mesh),
+        MeshMaterial3d(material),
+        avian3d::prelude::RigidBody::Static,
+        avian3d::prelude::Collider::cuboid(size.x, size.y, size.z),
+        crate::physics::GameLayer::terrain(),
+        Transform::from_translation(place.transform_point(middle))
+            .with_rotation(place.rotation * Quat::from_rotation_y(yaw.to_radians())),
+    ));
+}
+
+/// Where a part of the nearest vehicle is as it is posed, in the
+/// vehicle's frame: the middle of a collision shape, or a node's origin.
+fn part_place(world: &mut World, name: &str) -> Option<Vec3> {
+    let (_, _, vehicle, _) = nearest_vehicle(world)?;
+    let def = world
+        .resource::<Definitions>()
+        .get(world.get::<Vehicle>(vehicle)?.def);
+    let node = def.model.index(name)?;
+    let middle = match &def.model.nodes[node].shape {
+        Some(Shape::Hull(points)) if !points.is_empty() => {
+            let (low, high) = points.iter().fold(
+                (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+                |(low, high), point| (low.min(*point), high.max(*point)),
+            );
+            (low + high) * 0.5
+        }
+        _ => Vec3::ZERO,
+    };
+    let pose = world.get::<VehiclePose>(vehicle)?;
+    Some(pose.to_root(def, node).transform_point(middle))
+}
+
 /// Turns the view to a point of the nearest vehicle, in its frame.
 fn aim(world: &mut World, at: Vec3) {
     let Some((who, root, _, place)) = nearest_vehicle(world) else {
@@ -839,8 +950,9 @@ fn follow(
         return;
     }
     // The vehicle being checked, or the one the script drives.
-    // A seat camera wants one whoever drives.
-    let driven = film.drive.is_some() || matches!(film.watch, Some(Watch::Seat(_)));
+    // A camera fixed to a vehicle wants one whoever drives.
+    let driven =
+        film.drive.is_some() || matches!(film.watch, Some(Watch::Seat(_) | Watch::Cab(..)));
     let vehicle = vehicles
         .iter()
         .filter(|&(.., checked, staged)| checked || staged || driven)

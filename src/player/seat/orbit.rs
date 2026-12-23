@@ -22,6 +22,7 @@ use crate::{
     physics::GameLayer,
     player::{CameraMode, Player, PlayerCamera, PlayerLook, camera::LOOK_RATE, interact::Interact},
     vehicle::{Definitions, Vehicle, body::VehicleBody},
+    world::terrain::Heightmap,
 };
 
 /// How high the camera starts above the level of its pivot, degrees.
@@ -117,6 +118,7 @@ pub(in crate::player) fn orbit(
     (actions, settings, mode): (Res<Actions>, Res<Settings>, Res<CameraMode>),
     defs: Res<Definitions>,
     spatial: SpatialQuery,
+    heightmap: Option<Res<Heightmap>>,
     vehicles: Query<(Entity, &Vehicle, &Transform, &VehicleBody), Without<PlayerCamera>>,
     mut players: Query<(Entity, &mut Seated, &Interact), With<Player>>,
     mut look: ResMut<PlayerLook>,
@@ -186,7 +188,17 @@ pub(in crate::player) fn orbit(
                 &filter,
             )
         })
-        .map_or(orbit.distance, |hit| hit.distance.max(NEAREST));
+        .map_or(orbit.distance, |hit| hit.distance);
+    // The cast has let the camera through the ground at a shallow angle
+    // (found on the meadow's slope, 0.1 m under it): the terrain's own
+    // height is asked as well.
+    let room = heightmap
+        .map_or(room, |heightmap| {
+            over_ground(pivot, back, room, third.clearance, |x, z| {
+                heightmap.height_at(x, z)
+            })
+        })
+        .max(NEAREST);
     orbit.shown = if room < orbit.shown {
         room
     } else {
@@ -195,9 +207,39 @@ pub(in crate::player) fn orbit(
 
     camera.translation = pivot + back * orbit.shown;
     camera.rotation = rotation;
+
     look.yaw = orbit.yaw.rem_euclid(std::f32::consts::TAU);
     look.pitch = -orbit.elevation;
     seated.orbit = Some(orbit);
+}
+
+/// How far the camera's ray is stepped when it is tried against the
+/// ground, metres.
+const GROUND_STEP: f32 = 0.1;
+
+/// How far from `pivot` along `back` the camera may go, up to `room`,
+/// and stay `clearance` over the ground whose height `ground` gives.
+fn over_ground(
+    pivot: Vec3,
+    back: Vec3,
+    room: f32,
+    clearance: f32,
+    ground: impl Fn(f32, f32) -> f32,
+) -> f32 {
+    let clear = |distance: f32| {
+        let at = pivot + back * distance;
+        at.y >= ground(at.x, at.z) + clearance
+    };
+    let steps = (room / GROUND_STEP).ceil() as usize;
+    let mut reached = 0.0;
+    for step in 1..=steps {
+        let distance = (step as f32 * GROUND_STEP).min(room);
+        if !clear(distance) {
+            return reached;
+        }
+        reached = distance;
+    }
+    reached
 }
 
 /// Back to the body's own eyes and field of view, when the ride ends.
@@ -221,6 +263,23 @@ pub(super) fn restore(world: &mut World, who: Entity) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The camera stops short of ground that rises to meet it, and goes
+    /// all the way out over ground that does not.
+    #[test]
+    fn the_camera_stays_over_the_ground() {
+        let pivot = Vec3::new(0.0, 1.2, 0.0);
+        let back = Vec3::new(0.0, -0.17364818, 0.98480775);
+        // Level: 0.25 m over it is reached 5.47 m out.
+        let level = over_ground(pivot, back, 5.5, 0.25, |_, _| 0.0);
+        assert!((5.3..=5.5).contains(&level), "{level}");
+        // Rising 1 in 5 behind the vehicle: sooner.
+        let rising = over_ground(pivot, back, 5.5, 0.25, |_, z| 0.2 * z);
+        assert!((2.4..=2.6).contains(&rising), "{rising}");
+        // Falling away: nothing stops it.
+        let falling = over_ground(pivot, back, 5.5, 0.25, |_, z| -0.5 * z);
+        assert_eq!(falling, 5.5);
+    }
 
     /// The wheel brings the camera nearer and farther a step a notch and
     /// stops at the limits.

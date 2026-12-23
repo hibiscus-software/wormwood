@@ -10,7 +10,7 @@ person and from a free camera beside the body, and makes an MP4 of each.
         [--character <id>] [--exe <game>] [--blender <blender>]
         [--quality <tier>] [--size <width>x<height>] [--keep <folder>]
         [--display <mode>] [--tag <word>]
-        [--view <first_person|free_fly|scripted>]
+        [--view <first_person|free_fly|scripted>] [--fps <frames a second>]
 
 Without names every script is filmed. The game is run once for each film,
 one run at a time, with `WORMWOOD_FILM` (see `src/debug/film.rs`): the
@@ -86,6 +86,7 @@ def main():
     parser.add_argument("--display", default="windowed")
     parser.add_argument("--tag")
     parser.add_argument("--view", choices=[view for view, _ in VIEWS] + ["scripted"])
+    parser.add_argument("--fps", type=int, default=RATE)
     arguments = parser.parse_args()
 
     names = arguments.scripts or sorted(
@@ -121,7 +122,7 @@ def main():
                 WORMWOOD_CAPTURE_VSYNC="0",
                 WORMWOOD_FILM=frames,
                 WORMWOOD_FILM_SCRIPT=os.path.join(HERE, "scripts", f"{name}.film"),
-                WORMWOOD_FILM_FPS=str(RATE),
+                WORMWOOD_FILM_FPS=str(arguments.fps),
             )
             if camera:
                 environment["WORMWOOD_FILM_CAMERA"] = FAR.get(name, camera)
@@ -140,7 +141,7 @@ def main():
                     "--",
                     frames,
                     os.path.join(os.path.abspath(arguments.out), f"{title}.mp4"),
-                    str(RATE),
+                    str(arguments.fps),
                 ],
                 check=True,
                 stdout=subprocess.DEVNULL,
