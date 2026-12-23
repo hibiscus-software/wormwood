@@ -12,5 +12,13 @@
         // The share of that time at which the hand is on the item and it
         // enters the inventory.
         contact: 0.5,
+        // For something on the ground the body goes down to this stance
+        // (0 standing, 1 the full crouch) and the back bends forward by
+        // this many degrees. Both grow less the higher the thing lies and
+        // are nothing from `stoop_below` metres above the feet, where the
+        // arm alone reaches it. A prone body only puts its arm out.
+        stoop: 0.8,
+        bend_degrees: 55.0,
+        stoop_below: 0.75,
     ),
 )

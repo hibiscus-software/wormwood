@@ -104,3 +104,27 @@ Read from the two Quaternius libraries in `assets/source/animations/`
   leaves, or when it is taken. Dropping onto a chosen Ground cell gives the
   item that cell. Reach is membership of `Ground`: nothing outside it can
   be acted on.
+
+## Picking up (steps 5 and 6)
+
+- F asks the inventory for the same action the Gear menu offers (`Take`,
+  or `Equip` for a pack when none is worn; with one worn it opens Gear).
+  The item enters the inventory at the contact (half way through the
+  0.7 s), not at the press; the inventory checks reach and room again then.
+- The look finds the item its ray hits, or the one it passes within
+  `aim_slack` (0.15 m) of: a dressing packet in grass is thinner than the
+  crosshair.
+- The motion is procedural, not a clip. UAL1 `PickUp_Table` (0.83 s) is the
+  nearest clip, but it is a table-height reach and is not in the retargeted
+  set; no node of the graph uses a mask yet, and a masked one-shot is stage
+  12's work. Instead the stance is asked down (`Stance::stoop`, so the
+  capsule, the eye and the legs' crouch blend follow as for any crouch), and
+  `character::animation::reach` bends the spine and turns the right arm
+  onto the item in `AnimationStages::Procedural`. How deep depends on how
+  low the item lies; prone, only the arm goes out.
+- `HandTargets` does not exist. `player::interact::pick_up_hand_target` is
+  the hook: it says where the hand goes and how far it has got, and feeds
+  the procedural reach today.
+- While it lasts the body goes no faster than a walk (`Locomotion::busy`)
+  and a second press is ignored. All numbers are in
+  `assets/data/interact.ron`.

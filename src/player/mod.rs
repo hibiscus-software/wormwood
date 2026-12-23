@@ -110,7 +110,12 @@ impl Plugin for PlayerPlugin {
                 (
                     locomotion::state::publish,
                     interact::pose.before(crate::inventory::world::WorldItemSystems),
-                    (interact::look_for, interact::press, interact::pick_up)
+                    (
+                        interact::look_for,
+                        interact::press,
+                        interact::pick_up,
+                        interact::show_pick_up,
+                    )
                         .chain()
                         .after(crate::inventory::world::WorldItemSystems),
                 )

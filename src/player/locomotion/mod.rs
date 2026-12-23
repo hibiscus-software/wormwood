@@ -37,6 +37,8 @@ const SPRINT_SIDEWAYS: f32 = 0.1;
 pub struct Locomotion {
     /// The slow walk is on.
     pub walk: bool,
+    /// The hands are busy (picking something up): no faster than a walk.
+    pub busy: bool,
     /// The last time the body came down hard enough to show.
     pub landed: Option<Landed>,
     /// Seconds since the feet were last on the ground.
@@ -176,19 +178,21 @@ pub(super) fn drive(
         // The top speed: by posture and stance, then direction, slope and
         // a heavy landing just made.
         let on_feet = matches!(*posture, Posture::Upright | Posture::Airborne);
+        let walking = locomotion.walk || locomotion.busy;
         let sprinting = actions.sprint
+            && !locomotion.busy
             && on_feet
             && input.y > 0.0
             && input.x.abs() < SPRINT_SIDEWAYS
             && stance.height < SPRINT_STANCE;
         let mut top = match *posture {
             Posture::ToProne { .. } | Posture::FromProne { .. } => 0.0,
-            Posture::Prone if locomotion.walk => speeds.crawl_walk,
+            Posture::Prone if walking => speeds.crawl_walk,
             Posture::Prone => speeds.crawl,
             Posture::Upright | Posture::Airborne => {
                 let (tall, low) = if sprinting {
                     (speeds.sprint, speeds.crouch)
-                } else if locomotion.walk {
+                } else if walking {
                     (speeds.walk, speeds.crouch_walk)
                 } else {
                     (speeds.jog, speeds.crouch)

@@ -51,6 +51,9 @@ pub struct Stance {
     pub wanted: f32,
     /// The last crouch height used; the full crouch until one is.
     pub crouch: f32,
+    /// A stoop for something on the ground: the body goes at least this
+    /// low while it lasts, whatever is asked for (`interact`).
+    pub stoop: f32,
     /// Prone is asked for.
     pub prone: bool,
     /// What the last look for room found.
@@ -65,6 +68,7 @@ impl Default for Stance {
             height: 0.0,
             wanted: 0.0,
             crouch: 1.0,
+            stoop: 0.0,
             prone: false,
             clearance: Clearance::Clear,
             rate: 0.0,
@@ -282,7 +286,7 @@ pub(super) fn update(
                 } else {
                     let next = smooth_damp(
                         stance.height,
-                        stance.wanted,
+                        stance.wanted.max(stance.stoop),
                         &mut stance.rate,
                         tuning.change_time,
                         dt,

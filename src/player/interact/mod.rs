@@ -17,6 +17,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::{
+    character::animation::Reach,
     core::tiered_textures::on_disk,
     input::{Actions, PointerFree},
     inventory::{
@@ -30,7 +31,7 @@ use crate::{
     physics::GameLayer,
 };
 
-use super::{Eye, Player, PlayerLook};
+use super::{Eye, Locomotion, Player, PlayerLook, Posture, Stance, body::PlayerBody, stance::ease};
 
 /// The data file, under `assets/`.
 const TUNING_FILE: &str = "data/interact.ron";
@@ -52,6 +53,9 @@ pub struct InteractTuning {
 pub struct PickUpTuning {
     pub seconds: f32,
     pub contact: f32,
+    pub stoop: f32,
+    pub bend_degrees: f32,
+    pub stoop_below: f32,
 }
 
 impl InteractTuning {
@@ -65,8 +69,12 @@ impl InteractTuning {
     fn parse(text: &str, from: &str) -> Self {
         let tuning: Self = ron::from_str(text).unwrap_or_else(|error| panic!("{from}: {error}"));
         assert!(
-            tuning.pick_up.seconds > 0.0 && (0.0..=1.0).contains(&tuning.pick_up.contact),
-            "{TUNING_FILE}: picking up takes time, and contact is a share of it"
+            tuning.pick_up.seconds > 0.0
+                && tuning.pick_up.contact > 0.0
+                && tuning.pick_up.contact < 1.0
+                && tuning.pick_up.stoop_below > 0.0,
+            "{TUNING_FILE}: picking up takes time, contact is a share of it, and \
+             stoop_below is a height"
         );
         tuning
     }
@@ -105,6 +113,43 @@ pub struct PickUp {
     pub seconds: f32,
     /// Whether the hand has been on the item yet.
     pub taken: bool,
+}
+
+/// Where the picking hand is wanted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HandTarget {
+    /// The place, in the world.
+    pub at: Vec3,
+    /// How far the hand has gone there: 0 at its side, 1 on the item.
+    pub amount: f32,
+    /// How low the item lies: 1 on the ground, 0 at `stoop_below` or
+    /// higher.
+    pub low: f32,
+}
+
+/// THE HAND-REACH HOOK. Says where the picking hand goes at `now`: out
+/// to the item until the contact, then back. Today it feeds the
+/// procedural reach (`character::animation::Reach`); when hands get
+/// inverse kinematics (`HandTargets`, a later stage), that is fed from
+/// here and nothing else in the pick-up changes.
+pub fn pick_up_hand_target(
+    pick_up: &PickUp,
+    tuning: &PickUpTuning,
+    feet: Vec3,
+    now: f32,
+) -> HandTarget {
+    let through = ((now - pick_up.started) / pick_up.seconds).clamp(0.0, 1.0);
+    let amount = if through < tuning.contact {
+        ease(through / tuning.contact)
+    } else {
+        1.0 - ease((through - tuning.contact) / (1.0 - tuning.contact))
+    };
+    let above = pick_up.at.y - feet.y;
+    HandTarget {
+        at: pick_up.at,
+        amount,
+        low: (1.0 - above / tuning.stoop_below).clamp(0.0, 1.0),
+    }
 }
 
 /// What the player is looking at within reach and what the interact key
@@ -309,6 +354,64 @@ pub(super) fn pick_up(
     interact.pick_up = (since < pick_up.seconds).then_some(pick_up);
 }
 
+type Stooping<'a> = (
+    &'a Transform,
+    &'a Interact,
+    &'a Posture,
+    &'a mut Stance,
+    &'a mut Locomotion,
+);
+
+/// Shows a pick-up on the body: it stoops, bends its back and puts its
+/// hand out, and goes no faster than a walk meanwhile. Lying down, only
+/// the arm reaches.
+pub(super) fn show_pick_up(
+    time: Res<Time>,
+    tuning: Res<InteractTuning>,
+    player: Single<Stooping, With<Player>>,
+    mut body: Single<&mut Reach, With<PlayerBody>>,
+) {
+    let (transform, interact, posture, mut stance, mut locomotion) = player.into_inner();
+    let hand = interact.pick_up.map(|pick_up| {
+        pick_up_hand_target(
+            &pick_up,
+            &tuning.pick_up,
+            transform.translation,
+            time.elapsed_secs(),
+        )
+    });
+    let on_feet = !posture.low();
+    let (stoop, reach) = match hand {
+        Some(hand) => {
+            let low = if on_feet { hand.low } else { 0.0 };
+            // Down until the hand is there, then up again.
+            let going = interact.pick_up.is_some_and(|pick_up| !pick_up.taken);
+            (
+                if going {
+                    tuning.pick_up.stoop * low
+                } else {
+                    0.0
+                },
+                Reach {
+                    amount: hand.amount,
+                    bend: tuning.pick_up.bend_degrees.to_radians() * low,
+                    target: hand.at,
+                },
+            )
+        }
+        None => (0.0, Reach::default()),
+    };
+    if stance.stoop != stoop {
+        stance.stoop = stoop;
+    }
+    if locomotion.busy != hand.is_some() {
+        locomotion.busy = hand.is_some();
+    }
+    if **body != reach {
+        **body = reach;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,5 +432,39 @@ mod tests {
         assert_eq!(find(2.0, 0.1), Some(ItemId(2)));
         assert_eq!(find(1.0, 0.1), None, "nothing behind what stops the look");
         assert_eq!(find(2.0, 0.01), None);
+    }
+
+    /// The hand goes out to the item by the contact and is back at the
+    /// end; only what lies low is stooped for.
+    #[test]
+    fn the_hand_goes_out_and_back() {
+        let tuning = InteractTuning::from_repository().pick_up;
+        let pick_up = PickUp {
+            item: ItemId(1),
+            action: ActionId::Take,
+            at: Vec3::new(0.0, 10.0, -1.0),
+            started: 5.0,
+            seconds: tuning.seconds,
+            taken: false,
+        };
+        let feet = Vec3::new(0.0, 10.0, 0.0);
+        let at =
+            |share: f32| pick_up_hand_target(&pick_up, &tuning, feet, 5.0 + tuning.seconds * share);
+        assert_eq!(at(0.0).amount, 0.0);
+        assert!((at(tuning.contact).amount - 1.0).abs() < 1e-5);
+        assert!(at(1.0).amount.abs() < 1e-5);
+        let mut last = 0.0;
+        for step in 0..=20 {
+            let amount = at(tuning.contact * step as f32 / 20.0).amount;
+            assert!(
+                amount >= last,
+                "the hand does not go back before the contact"
+            );
+            last = amount;
+        }
+        assert_eq!(at(0.3).low, 1.0, "on the ground");
+        let table =
+            pick_up_hand_target(&pick_up, &tuning, feet - Vec3::Y * tuning.stoop_below, 5.0);
+        assert_eq!(table.low, 0.0, "nothing at hand height is stooped for");
     }
 }
