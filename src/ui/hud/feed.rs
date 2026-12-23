@@ -15,6 +15,7 @@ use bevy::{prelude::*, transform::TransformSystems};
 
 use super::{
     aim::{HudPrompt, Prompt},
+    body::HudBody,
     compass::{CompassHeading, heading_from_forward},
     map_sheet,
     minimap::HudMinimap,
@@ -25,7 +26,10 @@ use crate::{
     core::time::WorldClock,
     input::{Actions, KeyBindings},
     inventory::{Definitions, Items},
-    player::interact::Interact,
+    player::{
+        interact::Interact,
+        vitals::using::{UseSaid, Using},
+    },
     render::MainCamera,
     weather::{
         WeatherState,
@@ -54,7 +58,7 @@ const MAP_ZOOM_STEP: f32 = 1.2;
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        (heading, status, minimap, prompt).after(TransformSystems::Propagate),
+        (heading, status, minimap, prompt, body).after(TransformSystems::Propagate),
     )
     .add_systems(Update, draw_sheet.run_if(in_state(AppState::InGame)));
 }
@@ -93,6 +97,37 @@ fn prompt(
     if *said != now {
         hud.0 = now.clone();
         *said = now;
+    }
+}
+
+/// How long what came of a use is said, seconds.
+const SAID_FOR: f32 = 2.0;
+
+/// The ring of the item being used, and what came of the last use.
+fn body(
+    time: Res<Time<Real>>,
+    using: Option<Single<&Using>>,
+    mut said: MessageReader<UseSaid>,
+    mut until: Local<f32>,
+    mut hud: ResMut<HudBody>,
+) {
+    let now = time.elapsed_secs();
+    let mut next = HudBody {
+        using: using
+            .and_then(|using| using.0)
+            .map(|using| using.progress()),
+        said: hud.said.clone().filter(|_| now < *until),
+    };
+    if let Some(UseSaid(text)) = said.read().last() {
+        next.said = Some(text.clone());
+        *until = now + SAID_FOR;
+    }
+    // A new use starts with nothing said.
+    if next.using.is_some() && hud.using.is_none() {
+        next.said = None;
+    }
+    if *hud != next {
+        *hud = next;
     }
 }
 

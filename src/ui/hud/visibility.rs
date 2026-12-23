@@ -22,6 +22,7 @@ use bevy::prelude::*;
 
 use super::{
     aim::HudPrompt,
+    body::HudBody,
     status::HudStatus,
     weapon::{HudWeapon, Weapon},
 };
@@ -55,9 +56,11 @@ pub enum HudGroup {
     /// The interaction prompt beside the aim point.
     Prompt,
     Crosshair,
+    /// The ring of an item being used, and what came of it.
+    Use,
 }
 
-const GROUPS: usize = 6;
+const GROUPS: usize = 7;
 
 /// How strongly each group shows now, 0 to 1 (the HUD's opacity
 /// included), and what else the groups need to know.
@@ -86,6 +89,8 @@ pub struct Happened {
     /// moved this frame, and whether its magazine is empty.
     pub weapon: Option<(bool, bool)>,
     pub prompt: bool,
+    /// An item is being used, or something was just said of one.
+    pub using: bool,
 }
 
 /// The state of the rules between frames.
@@ -179,6 +184,7 @@ impl Reveal {
         let flag = |shown: bool| f32::from(u8::from(settings.show_hud && shown));
         strength[HudGroup::Prompt as usize] = flag(settings.interaction_prompts && now.prompt);
         strength[HudGroup::Crosshair as usize] = flag(settings.crosshair);
+        strength[HudGroup::Use as usize] = flag(now.using);
         (strength, checking && settings.show_hud)
     }
 }
@@ -274,7 +280,7 @@ pub(super) fn decide(
     settings: Res<Settings>,
     actions: Res<Actions>,
     (app, pause): GameStates,
-    (status, weapon, prompt): (Res<HudStatus>, Res<HudWeapon>, Res<HudPrompt>),
+    (status, weapon, prompt, body): (Res<HudStatus>, Res<HudWeapon>, Res<HudPrompt>, Res<HudBody>),
     mut shown: ResMut<HudShown>,
     mut memory: Local<Memory>,
 ) {
@@ -303,6 +309,7 @@ pub(super) fn decide(
             .as_ref()
             .map(|weapon| (weapon_event, weapon.rounds == 0)),
         prompt: prompt.0.is_some(),
+        using: body.busy(),
     };
     let interface = &settings.interface;
     let (mut strength, checking) = reveal.step(time.delta_secs(), on, now, interface);
@@ -386,6 +393,7 @@ mod tests {
         navigating: false,
         weapon: None,
         prompt: false,
+        using: false,
     };
     const IDLE: Happened = Happened {
         check: false,

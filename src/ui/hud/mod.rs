@@ -6,8 +6,8 @@
 
 //! In-game HUD (`docs/ui/WORMWOOD_UI_V3.md`): weather and clock (top
 //! left), the compass (top centre), the minimap (top right), the weapon
-//! (bottom right), and the interaction prompt and crosshair at the aim
-//! point.
+//! (bottom right), the interaction prompt and crosshair at the aim
+//! point, and under it the ring of an item being used.
 //!
 //! Each group reads one resource; [`feed`] is the only place that looks
 //! at the camera, the clock and the weather to keep those current.
@@ -16,6 +16,7 @@
 //! changes, so text is always set at its real size.
 
 pub mod aim;
+pub mod body;
 pub mod compass;
 mod feed;
 mod map_sheet;
@@ -148,6 +149,7 @@ impl Plugin for HudPlugin {
                 minimap::MinimapPlugin,
                 weapon::WeaponPlugin,
                 aim::AimPlugin,
+                body::BodyPlugin,
             ));
         visibility::build(app);
         feed::build(app);

@@ -18,6 +18,7 @@
 
 pub mod load;
 pub mod needs;
+pub mod using;
 
 use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
@@ -37,6 +38,7 @@ use crate::{
 };
 use load::{Burden, LoadRules};
 use needs::{Boosts, Doing, Needs, Vitals};
+use using::{Effects, Using};
 
 /// What the body's condition allows: multipliers on `movement.ron`.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -293,6 +295,8 @@ type Mortal<'a> = (
     &'a mut Ground,
     &'a mut Health,
     &'a mut Vitals,
+    &'a mut Effects,
+    &'a mut Using,
     &'a mut Transform,
     &'a mut LinearVelocity,
 );
@@ -308,7 +312,7 @@ pub(super) fn die(
     mut items: ResMut<Items>,
     mut player: Single<Mortal, With<Player>>,
 ) {
-    let (holder, ground, health, vitals, place, velocity) = &mut *player;
+    let (holder, ground, health, vitals, effects, using, place, velocity) = &mut *player;
     if !health.dead() {
         return;
     }
@@ -331,6 +335,8 @@ pub(super) fn die(
     }
     **health = Health::full(&rules);
     **vitals = Vitals::full(vitals_rules.needs());
+    effects.0.clear();
+    using.0 = None;
     place.translation = Vec3::new(0.0, heightmap.height_at(0.0, 0.0) + 0.05, 0.0);
     velocity.0 = Vec3::ZERO;
 }

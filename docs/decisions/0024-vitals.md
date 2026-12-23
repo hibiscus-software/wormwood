@@ -69,3 +69,35 @@ inventory note (0022 was already in use), so it is 0024.
 - The burden is weighed again only when the inventory or the boosts
   change.
 - The Gear header shows the soft limit as it stands.
+
+## Using items (step 11)
+
+- `player::vitals::using`. Anything asks for a use with the `UseItem`
+  message (the Gear menu and inspector, a Quick Use key in play); the
+  player's own system decides, runs the timer and says what came of it
+  (`UseSaid`). The Gear screen tells it while open, the HUD under the
+  ring otherwise. With the Gear screen open a Quick Use key inspects its
+  item instead.
+- The target: the worst condition the item treats (heavy bleed, then
+  light bleed, then fracture), on the zone that has it with the least of
+  its health left; else, for an item that heals, the most damaged zone
+  that is not destroyed, by share of its health. Something swallowed or
+  injected is aimed at the body and always starts.
+- The target is found again when the timer ends. If what it was for has
+  gone meanwhile, nothing is spent.
+- A medkit stops the bleeds it treats on its zone, then heals that zone
+  until it is full or the pool is empty. Stopping a bleed draws nothing
+  from the pool; a medkit that only stopped a bleed is not used up.
+- Cancelled by sprinting, by death, and by the item leaving the place it
+  was in when the use began (moved, dropped). A cancelled use spends
+  nothing. A second use asked for meanwhile is refused ("Busy").
+- One list, `Effects`, holds timed effects and after-effects alike; each
+  has a wait and a length. A second dose of the same kind of item takes
+  the place of the first's lasting effects (two adrenalines are not four
+  times the recovery); come-downs already owed still come.
+- Only five medical items have models (gauze, IPP-1, Esmarch, the two
+  splints), so only stopping bleeds and fixing fractures can be seen in
+  the game. Healing, the drugs and their effects are built and tested but
+  no item uses them yet.
+- The ring is 24 square marks under the aim point, lit clockwise: the
+  HUD draws with plain nodes and has no arc.

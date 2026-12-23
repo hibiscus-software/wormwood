@@ -78,6 +78,8 @@ impl Plugin for PlayerPlugin {
             .insert_resource(interact::InteractTuning::load())
             .insert_resource(vitals::VitalsRules::load())
             .init_resource::<vitals::Chance>()
+            .add_message::<vitals::using::UseItem>()
+            .add_message::<vitals::using::UseSaid>()
             .add_message::<interact::OpenGear>()
             .init_resource::<CameraMode>()
             .init_resource::<PlayerLook>()
@@ -128,6 +130,8 @@ impl Plugin for PlayerPlugin {
                 Update,
                 (
                     vitals::land_hard,
+                    vitals::using::treat,
+                    vitals::using::work,
                     vitals::weigh,
                     vitals::need,
                     vitals::die,
@@ -229,6 +233,8 @@ fn spawn_player(
             crate::character::health::Health::full(&health),
             vitals::needs::Vitals::full(vitals.needs()),
             vitals::needs::Boosts::default(),
+            vitals::using::Effects::default(),
+            vitals::using::Using::default(),
             vitals::load::Burden::none(&vitals.load),
         ))
         .id();

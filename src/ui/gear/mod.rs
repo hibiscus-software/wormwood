@@ -42,7 +42,12 @@ use crate::{
     player::{
         Player,
         interact::OpenGear,
-        vitals::{VitalsRules, load::Burden, needs::Vitals},
+        vitals::{
+            VitalsRules,
+            load::Burden,
+            needs::Vitals,
+            using::{UseItem, UseSaid},
+        },
     },
     ui::{
         hud::{HudHidden, status::HudStatus},
@@ -75,6 +80,8 @@ pub struct Gear {
     bags: Vec<windows::Bag>,
     /// The window held by its title bar, and where on it.
     moving: Option<(ItemId, Vec2)>,
+    /// The item the menu or the inspector asked to have used.
+    use_asked: Option<ItemId>,
 }
 
 /// The figures the screen shows that are not the inventory's own: the
@@ -186,6 +193,7 @@ impl Plugin for GearPlugin {
                         .chain()
                         .in_set(GearSystems::Act)
                         .run_if(is_open),
+                    using.in_set(GearSystems::Act).after(act),
                     (paint, canvas::show).chain().in_set(GearSystems::Paint),
                 ),
             );
@@ -393,6 +401,43 @@ impl Gear {
     }
 }
 
+/// Passes on what is to be used: what the menu or the inspector asked
+/// for, and a Quick Use key's item. In play the key uses its item; with
+/// the screen open it inspects it. What the player's systems say of a use
+/// is told here while the screen is open (the HUD tells it in play).
+fn using(
+    time: Res<Time<Real>>,
+    actions: Res<Actions>,
+    items: Res<Items>,
+    holder: Single<&Holder, With<Player>>,
+    mut gear: ResMut<Gear>,
+    mut ask: MessageWriter<UseItem>,
+    mut said: MessageReader<UseSaid>,
+) {
+    let linked = actions
+        .quick_use
+        .and_then(|slot| items.quick(**holder, slot));
+    if gear.use_asked.is_none() && linked.is_none() && said.is_empty() {
+        return;
+    }
+    let gear = &mut *gear;
+    if let Some(id) = gear.use_asked.take() {
+        ask.write(UseItem(id));
+    }
+    if let Some(id) = linked {
+        if !gear.open {
+            ask.write(UseItem(id));
+        } else if gear.menu.is_none() && gear.confirm.is_none() && !gear.hand.dragging() {
+            gear.inspector = Some(inspect::Inspector::new(id));
+        }
+    }
+    for UseSaid(text) in said.read() {
+        if gear.open {
+            gear.hand.tell(text.clone(), time.elapsed_secs());
+        }
+    }
+}
+
 /// Does an action of the menu.
 fn perform(gear: &mut Gear, reach: &mut hand::Reach, id: ItemId, action: ActionId, now: f32) {
     let view = reach.view();
@@ -413,8 +458,11 @@ fn perform(gear: &mut Gear, reach: &mut hand::Reach, id: ItemId, action: ActionI
             gear.inspector = Some(inspect::Inspector::new(id));
             return;
         }
-        // Using comes with the vitals.
-        ActionId::Use => return,
+        // The player's own systems do the using and say what came of it.
+        ActionId::Use => {
+            gear.use_asked = Some(id);
+            return;
+        }
         ActionId::Drop if def.is_pack() && view.items.inside(id).next().is_some() => {
             gear.confirm = Some(menu::Confirm { id, plan: None });
             return;

@@ -46,7 +46,7 @@ impl Zone {
         Self::RightLeg,
     ];
 
-    #[expect(dead_code, reason = "item use and the vitals panel come next")]
+    #[expect(dead_code, reason = "the vitals panel comes next")]
     pub fn label(self) -> &'static str {
         match self {
             Self::Head => "Head",
@@ -154,7 +154,6 @@ pub struct ZoneState {
 }
 
 /// Something wrong with a zone.
-#[expect(dead_code, reason = "item use and the vitals panel come next")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Condition {
     LightBleed,
@@ -200,7 +199,6 @@ impl Health {
             .any(|zone| zone.vital() && self.destroyed(zone))
     }
 
-    #[expect(dead_code, reason = "item use and the vitals panel come next")]
     pub fn has(&self, zone: Zone, condition: Condition) -> bool {
         let state = self.zone(zone);
         match condition {
@@ -248,7 +246,6 @@ impl Health {
 
     /// Gives health back to a zone that is not destroyed, as far as it
     /// goes. Returns how much it took.
-    #[expect(dead_code, reason = "item use and the vitals panel come next")]
     pub fn heal(&mut self, rules: &HealthRules, zone: Zone, amount: f32) -> f32 {
         if self.destroyed(zone) || amount.is_nan() || amount <= 0.0 {
             return 0.0;
