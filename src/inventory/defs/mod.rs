@@ -13,7 +13,10 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use serde::Deserialize;
 
+pub mod bounds;
 pub mod load;
+
+pub use bounds::Bounds;
 
 /// The place of a definition in [`Definitions`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -251,6 +254,8 @@ impl ItemDef {
 pub struct Definitions {
     defs: Vec<ItemDef>,
     by_id: HashMap<String, DefId>,
+    /// The bounds of each scene a definition names, by its path.
+    bounds: HashMap<String, Bounds>,
 }
 
 impl Definitions {
@@ -260,11 +265,38 @@ impl Definitions {
             .enumerate()
             .map(|(at, def)| (def.id.clone(), DefId(at as u16)))
             .collect();
-        Self { defs, by_id }
+        Self {
+            defs,
+            by_id,
+            bounds: HashMap::new(),
+        }
     }
 
     pub fn get(&self, id: DefId) -> &ItemDef {
         &self.defs[usize::from(id.0)]
+    }
+
+    /// The bounds of a scene, where its file was there to be read.
+    pub fn bounds(&self, scene: &str) -> Option<Bounds> {
+        self.bounds.get(scene).copied()
+    }
+
+    /// Every scene the definitions name.
+    pub fn scenes(&self) -> impl Iterator<Item = &str> {
+        self.defs.iter().flat_map(|def| {
+            std::iter::once(&def.models)
+                .chain(def.finishes.iter().map(|finish| &finish.models))
+                .chain(def.poses.iter().map(|pose| &pose.models))
+                .flat_map(|models| {
+                    [
+                        Some(models.inventory.as_str()),
+                        models.worn.as_deref(),
+                        models.world.as_deref(),
+                    ]
+                })
+                .flatten()
+                .filter(|scene| !scene.is_empty())
+        })
     }
 
     pub fn find(&self, id: &str) -> Option<DefId> {

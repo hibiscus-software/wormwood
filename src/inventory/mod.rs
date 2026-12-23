@@ -15,7 +15,9 @@ pub mod actions;
 pub mod defs;
 pub mod instance;
 pub mod placement;
+pub mod scene;
 pub mod storage;
+pub mod world;
 
 #[cfg(test)]
 mod tests;
@@ -31,5 +33,7 @@ impl Plugin for InventoryPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Definitions::load())
             .init_resource::<Items>();
+        scene::build(app);
+        world::build(app);
     }
 }

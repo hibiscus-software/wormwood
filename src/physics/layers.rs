@@ -19,11 +19,14 @@ pub enum GameLayer {
     Player,
     /// Simulated props.
     Dynamic,
+    /// Items lying in the world: they rest on the ground and on props,
+    /// and the player walks through them.
+    Item,
 }
 
 impl GameLayer {
     pub fn terrain() -> CollisionLayers {
-        CollisionLayers::new(Self::Terrain, [Self::Player, Self::Dynamic])
+        CollisionLayers::new(Self::Terrain, [Self::Player, Self::Dynamic, Self::Item])
     }
 
     pub fn player() -> CollisionLayers {
@@ -31,7 +34,14 @@ impl GameLayer {
     }
 
     pub fn dynamic() -> CollisionLayers {
-        CollisionLayers::new(Self::Dynamic, [Self::Terrain, Self::Player, Self::Dynamic])
+        CollisionLayers::new(
+            Self::Dynamic,
+            [Self::Terrain, Self::Player, Self::Dynamic, Self::Item],
+        )
+    }
+
+    pub fn item() -> CollisionLayers {
+        CollisionLayers::new(Self::Item, [Self::Terrain, Self::Dynamic, Self::Item])
     }
 
     /// What the player's movement queries collide with.

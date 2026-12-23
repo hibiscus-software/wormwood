@@ -12,6 +12,7 @@
 mod body;
 mod camera;
 mod controller;
+mod interact;
 mod locomotion;
 mod movement;
 mod stance;
@@ -104,7 +105,11 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 Update,
-                locomotion::state::publish.run_if(in_state(AppState::InGame)),
+                (
+                    locomotion::state::publish,
+                    interact::pose.before(crate::inventory::world::WorldItemSystems),
+                )
+                    .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
                 PostUpdate,
@@ -190,7 +195,10 @@ fn spawn_player(
     let measurements = &measured.0;
     let feet = Vec3::new(0.0, heightmap.height_at(0.0, 0.0) + 0.05, 0.0);
     let player = commands
-        .spawn(player_body(feet, measurements, &movement))
+        .spawn((
+            player_body(feet, measurements, &movement),
+            interact::holder(),
+        ))
         .id();
     commands.spawn((body::player_character(&character.0, *look), ChildOf(player)));
 

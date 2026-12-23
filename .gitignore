@@ -20,6 +20,13 @@ Thumbs.db
 # since rebuilding them needs Unreal and Cody's Epic account. See
 # docs/decisions/0009c-metahuman.md.
 !/assets/textures/character/**/*.ktx2
+# And the item models' maps: Cody's own, and their sources are not public
+# (CLAUDE.md, Textures; docs/decisions/0023-inventory.md). Two BB-102
+# finishes are other people's camouflage patterns and stay local until
+# Cody says they may be committed.
+!/assets/textures/items/**/*.ktx2
+/assets/textures/items/GEAR_PACK_BB102/GEAR_PACK_BB102_MULTICAM_BaseColor.*
+/assets/textures/items/GEAR_PACK_BB102/GEAR_PACK_BB102_ATACS_FG_BaseColor.*
 /assets/textures/**/*.calibration.ron
 
 # Generated plant models stay local (rebuilt with

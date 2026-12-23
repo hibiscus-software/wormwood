@@ -1,0 +1,15 @@
+// How things are picked up and put down (`src/inventory`). Lengths in
+// metres.
+(
+    // How far from the eye something can be taken, and how far away what
+    // lies around still shows in the Ground grid.
+    reach: 2.0,
+    // A dropped item is put this far in front of whoever drops it, at
+    // chest height.
+    drop_ahead: 1.0,
+    // The chest's height as a share of the eyes'.
+    chest_height: 0.78,
+    // No side of an item's collider is thinner than this, so that a flat
+    // thing does not fall through the ground.
+    thinnest_collider: 0.02,
+)

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use crate::core::tiered_textures::on_disk;
 
-use super::{Definitions, ItemDef, Models};
+use super::{Bounds, Definitions, ItemDef, Models};
 
 /// The folder of definition files, under `assets/`.
 const ITEMS_FOLDER: &str = "data/items";
@@ -40,7 +40,14 @@ impl Definitions {
             }
         }
         check(&defs);
-        Self::new(defs)
+        let mut definitions = Self::new(defs);
+        let scenes: Vec<String> = definitions.scenes().map(str::to_owned).collect();
+        for scene in scenes {
+            if let Some(bounds) = Bounds::read(&scene) {
+                definitions.bounds.insert(scene, bounds);
+            }
+        }
+        definitions
     }
 }
 

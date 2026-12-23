@@ -52,3 +52,55 @@ Read from the two Quaternius libraries in `assets/source/animations/`
 | UAL2 | `Farm_Harvest` | 2.500 | bends to the ground, long |
 | UAL2 | `Consume` | 1.333 | for using an item, later |
 | UAL2 | `Bandage_Loop` | 0.667 | for dressing a wound, later |
+
+## How the assets are kept
+
+- `tools/items/import_items.py <folder>` unpacks Cody's archives, untouched,
+  under `assets/source/items/` (local) and writes each scene to
+  `assets/models/items/<ITEM_ID>/` **with no linked image**: every material
+  names its maps in `extras` (`base_color`, `normal`, `orm`), as the
+  character files do, and `character::materials` binds
+  `assets/textures/items/<ITEM_ID>/<map>.<tier>.ktx2` at the texture
+  quality tier. A glTF loader would otherwise load the PNGs it links.
+- The maps are jobs `item_*` in `assets/textures/compress.ron`: BC7 sRGB
+  base colour, BC5 normal, BC7 ORM, full mip chains. Ultra is the source
+  size (2048 for the packs, 4096 for the medical items); the packs' High is
+  also 2048, since they fill the inspector.
+- Unlike the characters' ORM, an item's ORM has real metal in blue (the
+  Kramer splint's wire, buckles); the item files keep `metallicFactor: 1`.
+- Models and KTX2 files are committed through LFS (about 550 MB of
+  textures), as the handoff asks: the sources are Cody's and not public, so
+  a clone could not rebuild them. Recorded as an exception in `CLAUDE.md`.
+- The MultiCam and A-TACS FG base colours are gitignored. A finish is
+  "present" when its scene file and its base colour are on disk
+  (`Definitions::load`); a finish that is not is left out of the spawn
+  panel.
+- The medical archive keeps all its items in one folder with shared
+  `maps/`; the import gives each item id its own folder. `kramer_flat` is
+  not imported.
+
+## World items
+
+- `Items` (a resource) is the authority: it says which instances are in
+  the world. `inventory::world` gives each of those a body and removes the
+  body of any that has gone elsewhere, every time `Items` changes, so a
+  move can never leave a body behind or an instance without one.
+- A body is a box collider from the model's bounds (read from the glTF
+  accessors when the definitions load; no side thinner than 2 cm), mass the
+  instance's loaded weight, dynamic, and it sleeps once settled (Avian's
+  default).
+- A new collision layer, `GameLayer::Item`: items rest on the terrain and
+  on props and lie on each other; the player's capsule and its movement
+  queries do not see them, so items never push or trip the player.
+- The medical items lie as their lighter "world" mesh; the packs as their
+  inventory scene.
+- A drop is placed 1 m in front of the holder at chest height (0.78 of
+  the eye height), facing the way the holder looks. Numbers in
+  `assets/data/inventory.ron`.
+- **Ground.** Each holder has a `Ground`: the world items within 2 m of
+  its eyes, each with the cell of the 8 × 18 grid it was given. An item
+  coming into reach takes the first free place in row order (nearest
+  first); it keeps that cell while it stays in reach and loses it when it
+  leaves, or when it is taken. Dropping onto a chosen Ground cell gives the
+  item that cell. Reach is membership of `Ground`: nothing outside it can
+  be acted on.
