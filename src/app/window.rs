@@ -20,7 +20,7 @@ use crate::core::{DisplayMode, Settings, VideoSettings};
 pub fn window_plugin(settings: &Settings) -> WindowPlugin {
     let video = &settings.video;
     let mut window = Window {
-        title: "wormwood".into(),
+        title: "Wormwood".into(),
         resolution: (video.resolution.x, video.resolution.y).into(),
         present_mode: present_mode(video.vsync),
         position: WindowPosition::Centered(MonitorSelection::Primary),

@@ -7,6 +7,7 @@
 //! Plugin wiring, app states and window setup.
 
 mod asset_root;
+mod icon;
 mod screenshot;
 mod states;
 mod window;
@@ -65,5 +66,6 @@ impl Plugin for AppPlugin {
         states::build(app);
         screenshot::build(app);
         window::build(app);
+        icon::build(app);
     }
 }
