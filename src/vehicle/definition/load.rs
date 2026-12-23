@@ -12,6 +12,7 @@
 use crate::core::tiered_textures::on_disk;
 
 use super::{BodyKind, Definitions, Model, VehicleDef};
+use crate::vehicle::dash::DashRig;
 
 /// The folder of definition files, under `assets/`.
 const VEHICLES_FOLDER: &str = "data/vehicles";
@@ -164,6 +165,7 @@ pub(super) fn check(def: &VehicleDef) -> Result<(), String> {
                     chassis.steering.wheel_part
                 ));
             }
+            DashRig::find(def, &chassis.dash).map_err(|reason| format!("{id}: {reason}"))?;
         }
         _ => {}
     }

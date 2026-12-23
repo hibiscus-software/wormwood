@@ -1,0 +1,10 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/check_films.py; change it there.
+0.2 watch 2.5 2.2 7
+0.2 check engine_brake_high 2.5
+0.2 end_checked 1.0
+120 end

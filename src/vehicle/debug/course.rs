@@ -105,6 +105,25 @@ pub const SIDE_HEIGHT: f32 = 4.0;
 /// The parking slope: 25 degrees of tarmac, rising towards -Z.
 pub const PARK_LINE: f32 = 128.0;
 pub const PARK_ANGLE: f32 = 25.0;
+/// The strip: tarmac long enough to find the top speed on, beside the pad.
+pub const STRIP_LINE: f32 = -44.0;
+pub const STRIP_END: f32 = -3200.0;
+/// The long slope: 15 degrees up towards -Z for `LONG_RUN` metres over
+/// the ground in two lanes (tarmac along `LONG_LINE`, grass along
+/// `LONG_GRASS_LINE`), a flat top, then 15 degrees down for `LONG_DOWN`
+/// metres of tarmac.
+pub const LONG_LINE: f32 = 156.0;
+pub const LONG_GRASS_LINE: f32 = 164.0;
+pub const LONG_ANGLE: f32 = 15.0;
+pub const LONG_RUN: f32 = 60.0;
+pub const LONG_TOP: f32 = 24.0;
+pub const LONG_DOWN: f32 = 260.0;
+
+/// The height of the long slope's top.
+pub fn long_height() -> f32 {
+    LONG_RUN * LONG_ANGLE.to_radians().tan()
+}
+
 /// The middle of the steady circle and of the slalom's first cone.
 pub const CIRCLE_CENTRE: Vec3 = Vec3::new(0.0, 0.0, -130.0);
 pub const CIRCLE_RADIUS: f32 = 20.0;
@@ -243,6 +262,64 @@ pub fn pieces() -> Vec<Piece> {
         (0.0, 0.0),
         (-30.0, rise),
     ));
+    pieces.push(slab(
+        "strip",
+        Surface::Tarmac,
+        STRIP_LINE,
+        10.0,
+        (60.0, 0.0),
+        (STRIP_END, 0.0),
+    ));
+    let (top, fall) = (long_height(), LONG_ANGLE.to_radians().tan());
+    let over = -LONG_RUN - LONG_TOP;
+    let foot = top - LONG_DOWN * fall;
+    for (surface, x) in [
+        (Surface::Tarmac, LONG_LINE),
+        (Surface::Grass, LONG_GRASS_LINE),
+    ] {
+        pieces.push(slab(
+            "long approach",
+            surface,
+            x,
+            8.0,
+            (30.0, 0.0),
+            (0.0, 0.0),
+        ));
+        pieces.push(slab(
+            "long slope",
+            surface,
+            x,
+            8.0,
+            (0.0, 0.0),
+            (-LONG_RUN, top),
+        ));
+    }
+    pieces.extend([
+        slab(
+            "long top",
+            Surface::Tarmac,
+            LONG_LINE + 4.0,
+            16.0,
+            (-LONG_RUN, top),
+            (over, top),
+        ),
+        slab(
+            "long descent",
+            Surface::Tarmac,
+            LONG_LINE,
+            8.0,
+            (over, top),
+            (over - LONG_DOWN, foot),
+        ),
+        slab(
+            "long run-out",
+            Surface::Tarmac,
+            LONG_LINE,
+            8.0,
+            (over - LONG_DOWN, foot),
+            (over - LONG_DOWN - 80.0, foot),
+        ),
+    ]);
     pieces
 }
 

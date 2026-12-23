@@ -67,10 +67,11 @@
     // The coarsest level casts no shadow; the one before it casts where
     // far plants do (decision 0018).
     shadows: [Always, Always, Far, Never],
-    // Kerb weight (2,450 kg loaded, for later). The centre of mass is 0.62 m above the ground, on the
+    // Kerb weight (2,450 kg loaded, for later). The centre of mass is
+    // 0.72 m above the ground (with fuel and a driver; handoff V3), on the
     // centreline, 1.10 m behind the front axle (which is at z = -1.19).
     mass_kg: 1650.0,
-    centre_of_mass: (0.0, 0.62, -0.09),
+    centre_of_mass: (0.0, 0.72, -0.09),
     // The inertia tensor is that of a box of this size (the body: width,
     // height, length) at the mass, about the centre of mass, each axis
     // scaled by `inertia_scale`.
@@ -104,6 +105,22 @@
         // Needs the top, bows and door tops off and the hood closed.
         (node: "windshield", axis: X, range: (-114.0, 0.0)),
         (node: "steering_wheel", axis: Z, range: (-540.0, 540.0)),
+        // The dashboard's needles and the driver's levers and pedals
+        // (handoff V3, `src/vehicle/dash.rs`). The gear lever leans two
+        // ways, so it is two parts on one node.
+        (node: "needle_speed", axis: Z, range: (-260.0, 20.0)),
+        (node: "needle_amp", axis: Z, range: (-70.0, 70.0)),
+        (node: "needle_oil", axis: Z, range: (-120.0, 20.0)),
+        (node: "needle_temp", axis: Z, range: (-120.0, 20.0)),
+        (node: "needle_fuel", axis: Z, range: (-60.0, 90.0)),
+        (node: "lever_gear", axis: X, range: (-15.0, 15.0)),
+        (node: "lever_gear", axis: Z, range: (-15.0, 15.0)),
+        (node: "lever_transfer_a", axis: X, range: (-15.0, 15.0)),
+        (node: "lever_transfer_b", axis: X, range: (-15.0, 15.0)),
+        (node: "lever_handbrake", axis: X, range: (-30.0, 30.0)),
+        (node: "pedal_clutch", axis: X, range: (-20.0, 20.0)),
+        (node: "pedal_brake", axis: X, range: (-20.0, 20.0)),
+        (node: "pedal_throttle", axis: X, range: (-20.0, 20.0)),
     ],
     // Every other moving node code will reach for.
     nodes: [
@@ -115,12 +132,8 @@
         "ctrl_ignition", "ctrl_lights", "ctrl_wiper", "ctrl_choke",
         "ctrl_throttle", "ctrl_fuel_sel", "ctrl_fan", "ctrl_hazard",
         "ctrl_search", "ctrl_cargo", "ctrl_reset",
-        "needle_speed", "needle_amp", "needle_oil", "needle_temp",
-        "needle_fuel",
         "wiper_l", "wiper_r",
-        "pedal_clutch", "pedal_brake", "pedal_throttle",
-        "lever_gear", "lever_transfer_a", "lever_transfer_b",
-        "lever_handbrake",
+        "dial_speed", "indicator_oil_lamp",
     ],
     sockets: [
         "socket_battery", "socket_radiator",
@@ -150,10 +163,12 @@
         "fuelcap_l_open", "fuelcap_l_close",
         "fuelcap_r_open", "fuelcap_r_close",
     ],
-    // The running gear (handoff V2, `src/vehicle/dynamics`). One rigid body
-    // on four cast wheels; every number below can be changed from the F10
-    // panel and written back here. See
-    // `docs/decisions/0027-suspension-tyres.md` for where each came from.
+    // The running gear (handoff V2, `src/vehicle/dynamics`) and what turns
+    // it (handoff V3, `src/vehicle/powertrain`). One rigid body on four
+    // cast wheels; every number below but the torque curve can be changed
+    // from the F10 panel and written back here. See
+    // `docs/decisions/0027-suspension-tyres.md` and
+    // `0028-engine-gears.md` for where each came from.
     chassis: Some((
         suspension: (
             // From where a wheel rests, metres.
@@ -177,7 +192,10 @@
         // `anti_roll` is newtons moved across for each metre one wheel
         // stands above the other; the leaf springs sit `spring_track`
         // apart; side force reaches the body at `roll_centre` above the
-        // ground.
+        // ground. `bump_cut` takes that much off an axle's upward travel
+        // and `roll_limit` is the most one of its wheels may stand above
+        // the other: the rear tyres are that close to the body
+        // (`tools/vehicles/arch_clearance.py`).
         axles: [
             (
                 node: "axle_front",
@@ -187,9 +205,10 @@
                 anti_roll: 4000.0,
                 spring_track: 1.0,
                 roll_centre: 0.4,
+                bump_cut: 0.0,
+                roll_limit: 0.0,
                 steered: true,
                 driven: Selectable,
-                handbrake: false,
             ),
             (
                 node: "axle_rear",
@@ -199,10 +218,10 @@
                 anti_roll: 0.0,
                 spring_track: 1.0,
                 roll_centre: 0.4,
+                bump_cut: 0.01,
+                roll_limit: 0.04,
                 steered: false,
                 driven: Always,
-                // It acts on the transmission, so on the rear axle here.
-                handbrake: true,
             ),
         ],
         steering: (
@@ -218,13 +237,19 @@
         ),
         brakes: (
             // What all four drums hold at full pedal, in g, and the front
-            // axle's share of it.
+            // axle's share of it. The handbrake is a drum on the transfer
+            // case's rear output: it holds the rear axle, and the front
+            // one too when that is engaged.
             peak_g: 0.8,
             front_bias: 0.8,
             handbrake_g: 0.5,
         ),
         aero: (
-            drag_coefficient: 0.6,
+            // Tuned so that fourth tops out at 100 to 105 km/h on 55 kW
+            // (handoff V3): it stands for everything that grows with the
+            // square of the speed, the tyres' and the driveline's share
+            // included, not for the body's shape alone (about 0.6).
+            drag_coefficient: 1.0,
             frontal_area: 2.9,
         ),
         tyres: (
@@ -297,12 +322,180 @@
                 sink: 0.0,
             ),
         ),
-        // DEBUG DRIVE, replaced by handoff V3 (engine and gearbox): a push
-        // at the driven wheels of `force_g` of the vehicle's weight, cut
-        // back to `power_kw` at speed.
-        drive: (
-            force_g: 0.7,
-            power_kw: 55.0,
+        // The engine and what it turns (handoff V3). The UMZ-451MI and the
+        // military UAZ-469's driveline, from published figures.
+        powertrain: (
+            engine: (
+                idle_rpm: 700.0,
+                // The fuel is cut over `limit_band_rpm` centred on
+                // `limit_rpm`.
+                limit_rpm: 4500.0,
+                limit_band_rpm: 200.0,
+                // Dragged below this a running engine stops.
+                stall_rpm: 350.0,
+                // Full-throttle torque (N m) against rpm: 167 N m at
+                // 2,200, 55 kW at 4,000.
+                torque_curve: [
+                    (600.0, 120.0),
+                    (1000.0, 145.0),
+                    (1500.0, 160.0),
+                    (2200.0, 167.0),
+                    (3000.0, 158.0),
+                    (4000.0, 131.0),
+                    (4500.0, 110.0),
+                ],
+                // What it takes to turn with the throttle closed: N m,
+                // and N m for each rpm. Engine braking.
+                friction: 15.0,
+                friction_per_rpm: 0.012,
+                // With the flywheel, kg m2.
+                inertia: 0.25,
+                // The idle circuit: the most throttle it adds by itself,
+                // and throttle for the engine's speed falling by all of
+                // idle.
+                idle_authority: 0.35,
+                idle_gain: 2.0,
+                // How hard the torque shakes as it is lugged down from
+                // idle to stalling, N m.
+                lug_shudder: 40.0,
+                // What turns a stopped engine over its compression, N m:
+                // what holds the jeep parked in gear.
+                compression: 120.0,
+                // The starter: torque at a standstill on a full battery,
+                // and the speed at which it gives none.
+                starter_torque: 150.0,
+                starter_rpm: 400.0,
+                // It fires once it has turned above `catch_rpm` this
+                // long: at the thermostat's temperature, and at 0 C.
+                catch_rpm: 250.0,
+                catch_warm_s: 0.6,
+                catch_cold_s: 1.5,
+                // A sharp lift of the throttle above this speed bangs in
+                // the exhaust this often.
+                backfire_rpm: 3000.0,
+                backfire_chance: 0.05,
+            ),
+            clutch: (
+                // What it holds fully home, N m.
+                capacity: 260.0,
+                // The automatic clutch: seconds to take up after a shift;
+                // pulling away it bites from `bite_rpm` and is home at
+                // `home_rpm`; braked to a stop it lets go below
+                // `release_rpm`.
+                engage_time: 0.4,
+                bite_rpm: 800.0,
+                home_rpm: 1400.0,
+                release_rpm: 500.0,
+            ),
+            gearbox: (
+                first: 4.12,
+                second: 2.64,
+                third: 1.58,
+                fourth: 1.0,
+                reverse: 5.22,
+                // Without the clutch a gear goes in only with the engine
+                // within this of the speed the gear wants, rpm.
+                match_rpm: 150.0,
+                // First and reverse have no synchromesh: above this road
+                // speed, m/s, they do not go in.
+                crash_speed: 1.7,
+            ),
+            transfer: (
+                high: 1.0,
+                low: 1.94,
+                // Axle and hub reduction together.
+                final_drive: 5.38,
+                efficiency: 0.88,
+                // Low range goes in only below this road speed, m/s
+                // (5 km/h), with the front axle engaged.
+                low_below: 1.4,
+            ),
+            fuel: (
+                // Two tanks of this many litres; the selector takes one.
+                tank_l: 39.0,
+                // Litres an hour at idle, and for each kWh at the
+                // flywheel on top of it.
+                idle_lph: 1.2,
+                per_kwh: 0.6,
+                // The carburettor's bowl: what the engine runs on after
+                // the tank is dry.
+                bowl_l: 0.015,
+            ),
+            cooling: (
+                thermostat_c: 85.0,
+                // Warming, C a second: at idle, and added at full power.
+                warm_idle: 0.07,
+                warm_power: 0.3,
+                // The share of its excess over the air shed each second
+                // standing, and added for each m/s of road speed; and of
+                // its excess over the thermostat's temperature, by the
+                // radiator.
+                shed: 0.0006,
+                shed_speed: 0.00004,
+                radiator: 0.05,
+                // Mid-October in Polesia.
+                air_c: 8.0,
+            ),
+            electrics: (
+                battery_ah: 60.0,
+                // Amperes drawn by the starter, the ignition, the lights
+                // and (added) high beam.
+                starter_a: 150.0,
+                ignition_a: 3.0,
+                lights_a: 10.0,
+                high_beam_a: 2.0,
+                // The generator gives up to this from `generator_rpm` up;
+                // a flat battery takes up to `charge_a`.
+                generator_a: 40.0,
+                generator_rpm: 1000.0,
+                charge_a: 20.0,
+            ),
+        ),
+        // The dashboard (`src/vehicle/dash.rs`). Each needle is a part;
+        // its angle (degrees of the part) is stored at two readings and
+        // read off between them. The sweeps start from what the model's
+        // author stored on the needles and were checked against the dials
+        // in the panel.
+        dash: (
+            // km/h.
+            speed: (part: "needle_speed", low: 0.0, low_angle: 0.0, high: 120.0, high_angle: -240.0),
+            // Amperes into the battery.
+            amp: (part: "needle_amp", low: -30.0, low_angle: 51.0, high: 30.0, high_angle: -51.0),
+            // kgf/cm2.
+            oil: (part: "needle_oil", low: 0.0, low_angle: 0.0, high: 6.0, high_angle: -102.0),
+            // C.
+            temp: (part: "needle_temp", low: 40.0, low_angle: 0.0, high: 120.0, high_angle: -102.0),
+            // The selected tank, empty to full.
+            fuel: (part: "needle_fuel", low: 0.0, low_angle: 66.3, high: 1.0, high_angle: -35.7),
+            // Seconds a needle takes over most of a change.
+            needle_time: 0.25,
+            // The lamps: the node the lens is under, the lens's material
+            // in the model, and what it glows with when lit.
+            oil_lamp: (node: "indicator_oil_lamp", material: "UAZ / RedLens", glow: (6.0, 0.3, 0.2)),
+            high_beam: (node: "dial_speed", material: "UAZ / Blue", glow: (0.3, 0.8, 6.0)),
+            // The oil lamp is lit below this pressure, kgf/cm2.
+            oil_lamp_below: 0.5,
+            // How the gear lever leans in each gear, degrees.
+            gear: (
+                part: "lever_gear",
+                neutral: (fore: 0.0, across: 0.0),
+                first: (fore: -7.0, across: 5.0),
+                second: (fore: 7.0, across: 5.0),
+                third: (fore: -7.0, across: 0.0),
+                fourth: (fore: 7.0, across: 0.0),
+                reverse: (fore: 7.0, across: -5.0),
+            ),
+            // The front axle's lever: free, engaged.
+            transfer_front: (part: "lever_transfer_a", off: 0.0, on: 9.0),
+            // The range lever: high, low.
+            transfer_range: (part: "lever_transfer_b", off: -5.0, on: 9.0),
+            handbrake: (part: "lever_handbrake", off: 0.0, on: -18.0),
+            // The pedals: let go, pressed.
+            pedal_clutch: (part: "pedal_clutch", off: 0.0, on: 16.0),
+            pedal_brake: (part: "pedal_brake", off: 0.0, on: 16.0),
+            pedal_throttle: (part: "pedal_throttle", off: 0.0, on: 16.0),
+            // Seconds a lever takes to move.
+            lever_time: 0.15,
         ),
     )),
 )

@@ -6,10 +6,11 @@
 # Written by tools/vehicles/check_films.py; change it there.
 0.2 watch -7 2.5 4
 0.5 drive 0 0 1
-2.0 drive 0 0.45
-6.0 drive 0.35 0.25
-7.5 drive -0.35 0.25
-9.5 drive 0.35 0.25
-11.0 drive 0 0.3
-13.0 drive 0 0 1
-17.0 end
+3.0 drive 0 0.6 0 1
+6.0 drive 0 0.5 0 2
+8.0 drive 0.35 0.4 0 2
+9.5 drive -0.35 0.4 0 2
+11.5 drive 0.35 0.4 0 2
+13.0 drive 0 0.4 0 2
+15.0 drive 0 0 1 n
+19.0 end

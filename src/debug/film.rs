@@ -36,15 +36,25 @@
 //! - `check <name> [seconds]`: start that vehicle check on the debug
 //!   course (`vehicle::debug::checks`), with the first vehicle on wheels
 //!   there is, after holding it at the check's start for that long
-//! - `drive <right> <forward> [brake]`: hold the first vehicle's steering
-//!   and throttle there (-1 to 1 each) and its brake (0 to 1), as the
-//!   debug drive's keys would
+//! - `drive <right> <forward> [brake] [gear]`: hold the first vehicle's
+//!   steering (-1 to 1), throttle and brake (0 to 1 each) there with that
+//!   gear's lever (r, n, 1 to 4; first if none is given), as the debug
+//!   drive's keys would. The key is on, the starter is held until the
+//!   engine runs and the automatic clutch works the clutch
+//! - `set <handbrake|front|low|lights|high_beam|key|starter|tank> <0|1>`:
+//!   that lever or switch of the vehicle `drive` holds
+//! - `dash <live|low|half|high|free>`: what the dashboards show
+//!   (`vehicle::dash::DashTest`)
 //! - `watch <right> <up> <back>`: film the checked vehicle from a camera
 //!   that keeps that offset from it (metres, along the course's axes:
 //!   right is +X, back is +Z) and follows its height loosely; it films a
 //!   vehicle that `drive` holds the same way
 //! - `tripod <x> <y> <z>`: film the checked vehicle from a camera standing
 //!   at that place on the course, turning to keep it in view
+//! - `cab <x> <y> <z> <to x> <to y> <to z>`: film from a camera fixed to
+//!   the vehicle at that place in its own frame (metres: +X its right, +Y
+//!   up, -Z ahead), looking at that point of it: the dashboard, the
+//!   levers, the pedals
 //! - `end_checked <seconds>`: the film is over that long after the check
 //!   is
 //! - `end`: the film is over
@@ -70,11 +80,13 @@ use crate::{
     input::Actions,
     player::{CameraMode, Movement, Player, PlayerCamera, PlayerLook, Puppet},
     vehicle::{
-        RunningGear, VehicleControls,
+        AutoClutch, EngineState, RunningGear, VehicleControls,
+        dash::DashTest,
         debug::{
             checks::{Check, CheckRun, Staged, StartCheck},
             course::COURSE_ORIGIN,
         },
+        definition::powertrain::Gear,
     },
 };
 
@@ -96,6 +108,19 @@ const LEAD_IN_FRAMES: usize = 90;
 /// Frames to wait for the last pictures to be written before giving up.
 const SAVE_TIMEOUT_FRAMES: usize = 600;
 
+/// A lever or switch a script sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Switch {
+    Handbrake,
+    Front,
+    Low,
+    Lights,
+    HighBeam,
+    Key,
+    Starter,
+    Tank,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Command {
     Move(Vec2),
@@ -113,9 +138,12 @@ enum Command {
     Panel(Press),
     Scroll(f32),
     Check(Check, f32),
-    Drive(Vec2, f32),
+    Drive(Vec2, f32, Gear),
+    Set(Switch, bool),
+    Dash(DashTest),
     Watch(Vec3),
     Tripod(Vec3),
+    Cab(Vec3, Vec3),
     EndChecked(f32),
     Look {
         azimuth: f32,
@@ -141,6 +169,9 @@ enum Watch {
     Beside(Vec3),
     /// A place on the course.
     Tripod(Vec3),
+    /// Fixed to the vehicle: where, and the point looked at, both in its
+    /// own frame.
+    Cab(Vec3, Vec3),
 }
 
 /// A film being made.
@@ -154,6 +185,8 @@ pub(super) struct Film {
     camera: Option<Vec3>,
     /// What the script holds a vehicle's controls at.
     drive: Option<VehicleControls>,
+    /// The film works the starter and the clutch for `drive`.
+    crank: bool,
     /// How the checked vehicle is filmed, once a script says.
     watch: Option<Watch>,
     /// The height the vehicle camera has followed to.
@@ -236,7 +269,35 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
             Some("drive") => Command::Drive(
                 Vec2::new(number(words.next(), line), number(words.next(), line)),
                 words.next().map_or(0.0, |brake| number(Some(brake), line)),
+                words.next().map_or(Gear::First, |name| {
+                    Gear::ALL
+                        .into_iter()
+                        .find(|gear| gear.name().eq_ignore_ascii_case(name))
+                        .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: no such gear in {line:?}"))
+                }),
             ),
+            Some("set") => Command::Set(
+                match words.next() {
+                    Some("handbrake") => Switch::Handbrake,
+                    Some("front") => Switch::Front,
+                    Some("low") => Switch::Low,
+                    Some("lights") => Switch::Lights,
+                    Some("high_beam") => Switch::HighBeam,
+                    Some("key") => Switch::Key,
+                    Some("starter") => Switch::Starter,
+                    Some("tank") => Switch::Tank,
+                    _ => panic!("{SCRIPT_ENV_VAR}: no such switch in {line:?}"),
+                },
+                number(words.next(), line) != 0.0,
+            ),
+            Some("dash") => Command::Dash(match words.next() {
+                Some("live") => DashTest::Live,
+                Some("low") => DashTest::At(0.0),
+                Some("half") => DashTest::At(0.5),
+                Some("high") => DashTest::At(1.0),
+                Some("free") => DashTest::Free,
+                _ => panic!("{SCRIPT_ENV_VAR}: no such dashboard mode in {line:?}"),
+            }),
             Some("watch") => Command::Watch(Vec3::new(
                 number(words.next(), line),
                 number(words.next(), line),
@@ -247,6 +308,18 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                 number(words.next(), line),
                 number(words.next(), line),
             )),
+            Some("cab") => Command::Cab(
+                Vec3::new(
+                    number(words.next(), line),
+                    number(words.next(), line),
+                    number(words.next(), line),
+                ),
+                Vec3::new(
+                    number(words.next(), line),
+                    number(words.next(), line),
+                    number(words.next(), line),
+                ),
+            ),
             Some("end_checked") => Command::EndChecked(number(words.next(), line)),
             Some("look") => Command::Look {
                 azimuth: number(words.next(), line),
@@ -302,6 +375,7 @@ pub(super) fn from_env() -> Option<Film> {
         script: parse(&text),
         camera,
         drive: None,
+        crank: false,
         watch: None,
         watch_height: None,
         end_checked: None,
@@ -366,8 +440,16 @@ fn start(
 pub(super) struct Vehicles<'w, 's> {
     check: ResMut<'w, StartCheck>,
     runs: Query<'w, 's, &'static CheckRun>,
-    driven: Query<'w, 's, &'static mut VehicleControls, (Without<CheckRun>, Without<Staged>)>,
+    driven: Query<'w, 's, Driven, (Without<CheckRun>, Without<Staged>)>,
+    dash: ResMut<'w, DashTest>,
 }
+
+/// What a script drives a vehicle through.
+type Driven = (
+    &'static mut VehicleControls,
+    &'static mut AutoClutch,
+    &'static EngineState,
+);
 
 /// Presses the keys the script says are down this frame. Runs after the
 /// capture has cleared the frame's input.
@@ -421,21 +503,50 @@ pub(super) fn act(
                 vehicles.check.check = Some(asked);
                 vehicles.check.hold = hold;
             }
-            Command::Drive(held, brake) => {
+            Command::Drive(held, brake, gear) => {
                 let held = held.clamp(Vec2::NEG_ONE, Vec2::ONE);
+                // The levers and switches stay as a script set them.
+                let was = film.drive.unwrap_or(VehicleControls {
+                    ignition: true,
+                    ..default()
+                });
                 film.drive = Some(VehicleControls {
                     // Left is positive.
                     steer: -held.x,
-                    throttle: held.y,
+                    throttle: held.y.max(0.0),
                     brake: brake.clamp(0.0, 1.0),
+                    gear,
+                    ..was
+                });
+                film.crank = true;
+            }
+            Command::Set(switch, on) => {
+                let held = film.drive.get_or_insert(VehicleControls {
+                    ignition: true,
                     ..default()
                 });
+                match switch {
+                    Switch::Handbrake => held.handbrake = on,
+                    Switch::Front => held.front_drive = on,
+                    Switch::Low => held.low_range = on,
+                    Switch::Lights => held.lights = on,
+                    Switch::HighBeam => held.high_beam = on,
+                    Switch::Key => held.ignition = on,
+                    Switch::Starter => {
+                        held.starter = on;
+                        // The script has the starter itself.
+                        film.crank = false;
+                    }
+                    Switch::Tank => held.tank = usize::from(on),
+                }
             }
+            Command::Dash(mode) => *vehicles.dash = mode,
             Command::Watch(offset) => {
                 film.watch = Some(Watch::Beside(offset));
                 film.watch_height = None;
             }
             Command::Tripod(place) => film.watch = Some(Watch::Tripod(place)),
+            Command::Cab(from, to) => film.watch = Some(Watch::Cab(from, to)),
             Command::EndChecked(seconds) => film.end_checked = Some(seconds),
             Command::Look {
                 azimuth,
@@ -454,11 +565,23 @@ pub(super) fn act(
             Command::End => film.ended = true,
         }
     }
-    if let Some(held) = film.drive
-        && let Some(mut controls) = vehicles.driven.iter_mut().next()
-        && *controls != held
+    if let Some(mut held) = film.drive
+        && let Some((mut controls, mut auto, engine)) = vehicles.driven.iter_mut().next()
     {
-        *controls = held;
+        if film.crank {
+            // The starter until it runs, out of gear; the helper has the
+            // clutch.
+            held.starter = held.ignition && !engine.running;
+            if held.starter {
+                held.gear = Gear::Neutral;
+            }
+            if !auto.0 {
+                auto.0 = true;
+            }
+        }
+        if *controls != held {
+            *controls = held;
+        }
     }
     if let Some(seconds) = film.end_checked
         && vehicles.runs.iter().any(|run| run.done)
@@ -531,6 +654,10 @@ fn follow(
         (Some((Watch::Tripod(place), vehicle)), _) => {
             transform.translation = COURSE_ORIGIN + place;
             transform.look_at(vehicle.translation + Vec3::Y * LOOK_AT_HEIGHT, Vec3::Y);
+        }
+        (Some((Watch::Cab(from, to), vehicle)), _) => {
+            transform.translation = vehicle.transform_point(from);
+            transform.look_at(vehicle.transform_point(to), vehicle.up());
         }
         (None, Some(offset)) => {
             let frame = Quat::from_rotation_y(film.start_yaw);
@@ -628,7 +755,14 @@ mod tests {
         assert_eq!(script[3].1, Command::Watch(Vec3::new(4.0, 2.0, 6.0)));
         assert!(matches!(script[4].1, Command::Check(check, 0.0) if check.name() == "rest"));
         let script = parse("0 drive -0.5 1\n1 drive 0 0 1\n2 end\n");
-        assert_eq!(script[0].1, Command::Drive(Vec2::new(-0.5, 1.0), 0.0));
-        assert_eq!(script[1].1, Command::Drive(Vec2::ZERO, 1.0));
+        assert_eq!(
+            script[0].1,
+            Command::Drive(Vec2::new(-0.5, 1.0), 0.0, Gear::First)
+        );
+        assert_eq!(script[1].1, Command::Drive(Vec2::ZERO, 1.0, Gear::First));
+        let script = parse("0 drive 0 1 0 r\n1 set handbrake 1\n2 dash half\n3 end\n");
+        assert_eq!(script[0].1, Command::Drive(Vec2::Y, 0.0, Gear::Reverse));
+        assert_eq!(script[1].1, Command::Set(Switch::Handbrake, true));
+        assert_eq!(script[2].1, Command::Dash(DashTest::At(0.5)));
     }
 }

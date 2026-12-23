@@ -11,12 +11,15 @@
 pub mod chassis;
 mod load;
 pub mod model;
+pub mod powertrain;
 pub mod save;
 
 use bevy::prelude::*;
 use serde::Deserialize;
 
 pub use chassis::Chassis;
+
+use super::dash::DashRig;
 pub use model::{Model, Shape};
 
 /// Index of a definition in [`Definitions`].
@@ -80,6 +83,8 @@ pub struct ModelRig {
     pub wheel_centres: Vec<Vec3>,
     /// The part that is the steering wheel.
     pub steering_wheel: Option<usize>,
+    /// The parts that are the dashboard's.
+    pub dash: Option<DashRig>,
 }
 
 /// An axis of a node's own frame.
@@ -254,6 +259,10 @@ impl VehicleDef {
                     .iter()
                     .position(|part| part.node == chassis.steering.wheel_part)
             }),
+            dash: self
+                .chassis
+                .as_ref()
+                .and_then(|chassis| DashRig::find(self, &chassis.dash).ok()),
         };
     }
 

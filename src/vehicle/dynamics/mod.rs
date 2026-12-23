@@ -16,9 +16,10 @@
 //! - `step`: the physics step, in Avian's `PhysicsSchedule`.
 //!
 //! What drives it is [`VehicleControls`]; what it does is in
-//! [`RunningGear`]. Nothing here reads a key: the debug drive
-//! (`super::debug::drive`) writes the controls until handoff V3's engine
-//! and V5's player do.
+//! [`RunningGear`]. The wheels are turned by the powertrain
+//! (`super::powertrain`, handoff V3), which the step steps with them.
+//! Nothing here reads a key: the debug drive (`super::debug::drive`)
+//! writes the controls until handoff V5's player does.
 
 pub mod steering;
 mod step;
@@ -34,22 +35,45 @@ use crate::world::terrain::Surface;
 
 use super::{
     Vehicle,
-    definition::{Definitions, VehicleDef},
+    definition::{Definitions, VehicleDef, powertrain::Gear},
     pose::{AxlePose, VehiclePose},
 };
 
-/// What the driver asks of a vehicle.
+/// What the driver asks of a vehicle: the pedals, the wheel, the levers,
+/// the key and the switches. Levers and switches are where the driver
+/// holds them; whether a gear goes in is the powertrain's to say
+/// (`EngineState` has what is in).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct VehicleControls {
-    /// -1 (full reverse) to 1.
+    /// 0 to 1 of the pedal.
     pub throttle: f32,
     /// -1 (full right lock) to 1 (full left).
     pub steer: f32,
     /// 0 to 1 of the pedal.
     pub brake: f32,
+    /// 0 (up) to 1 (down) of the pedal. The automatic clutch
+    /// (`powertrain::AutoClutch`) works the clutch itself and does not
+    /// look at it.
+    pub clutch: f32,
     pub handbrake: bool,
-    /// The front axle is driven too.
+    /// The gear the lever is held in or against.
+    pub gear: Gear,
+    /// The transfer case's range lever.
+    pub low_range: bool,
+    /// The front axle's lever: engaged.
     pub front_drive: bool,
+    /// The key is on.
+    pub ignition: bool,
+    /// The starter is held.
+    pub starter: bool,
+    /// The hand throttle: the least throttle the engine gets, 0 to 1.
+    pub hand_throttle: f32,
+    /// The choke, 0 to 1. Kept and not yet used (handoff V7).
+    pub choke: f32,
+    /// The fuel selector: 0 the left tank, 1 the right.
+    pub tank: usize,
+    pub lights: bool,
+    pub high_beam: bool,
 }
 
 /// One wheel, as of the last physics step.
@@ -89,6 +113,9 @@ pub struct WheelState {
     pub wetness: f32,
     /// Where the tyre is holding the ground, while it holds.
     anchor: Option<Vec3>,
+    /// Standing with the tyre holding the ground: the force it was held
+    /// with along the wheel's heading, N, and the hold's share.
+    stood: Option<(f32, f32)>,
     /// The travel a step ago, if the wheel was on the ground then.
     last_travel: Option<f32>,
     /// The sideways force a step ago, along the body's right.
@@ -116,6 +143,7 @@ impl Default for WheelState {
             surface: None,
             wetness: 0.0,
             anchor: None,
+            stood: None,
             last_travel: None,
             side_force: 0.0,
         }
@@ -226,7 +254,7 @@ fn wake_on_controls(
     mut vehicles: Query<(Entity, &VehicleControls, &mut RunningGear), With<Sleeping>>,
 ) {
     for (entity, controls, mut gear) in &mut vehicles {
-        if *controls != gear.woke_with || controls.throttle != 0.0 {
+        if *controls != gear.woke_with || controls.throttle != 0.0 || controls.starter {
             gear.woke_with = *controls;
             commands.queue(WakeBody(entity));
         }

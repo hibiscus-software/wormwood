@@ -44,19 +44,22 @@ impl Spring {
     /// not hold its wheel down.
     #[cfg(test)]
     pub fn force(&self, suspension: &Suspension, travel: f32, speed: f32, dt: f32) -> f32 {
-        self.force_closing(suspension, travel, speed, speed, dt)
+        self.force_closing(suspension, travel, speed, speed, 0.0, dt)
     }
 
     /// The same, where the body is known to be closing on the wheel at
     /// `closing` m/s now. `speed` is measured over the step before, which
     /// is what the damper wants on a bump but is half a step late for a
-    /// stop that turns the body round within two steps.
+    /// stop that turns the body round within two steps. The bump stop is
+    /// met `cut` metres sooner than the suspension's travel says (an axle
+    /// with less room above it).
     pub fn force_closing(
         &self,
         suspension: &Suspension,
         travel: f32,
         speed: f32,
         closing: f32,
+        cut: f32,
         dt: f32,
     ) -> f32 {
         let ratio = if speed >= 0.0 {
@@ -66,7 +69,7 @@ impl Spring {
         };
         let damper = 2.0 * ratio * (self.rate * self.mass).sqrt() * speed
             + suspension.leaf_friction * self.preload * (speed / FRICTION_SPEED).clamp(-1.0, 1.0);
-        let mut stop = self.bump_stop(suspension, travel, closing, dt);
+        let mut stop = self.bump_stop(suspension, travel + cut, closing, dt);
         if closing < 0.0 {
             stop *= suspension.bump_stop_return;
         }
@@ -139,6 +142,7 @@ pub fn axle_loads(
         at_spring(travel.left, travel.right),
         at_spring(travel.left_speed, travel.right_speed),
         at_spring(travel.left_closing, travel.right_closing),
+        axle.bump_cut,
         dt,
     );
     let right = springs.1.force_closing(
@@ -146,15 +150,53 @@ pub fn axle_loads(
         at_spring(travel.right, travel.left),
         at_spring(travel.right_speed, travel.left_speed),
         at_spring(travel.right_closing, travel.left_closing),
+        axle.bump_cut,
         dt,
     );
     let (sum, difference) = (left + right, (left - right) * ratio);
-    let across =
-        axle.anti_roll * (travel.left - travel.right) + side_force * axle.roll_centre / track;
+    let tilt = travel.left - travel.right;
+    let across = axle.anti_roll * tilt
+        + side_force * axle.roll_centre / track
+        + roll_stop(
+            axle,
+            suspension,
+            springs,
+            (tilt, travel.left_closing - travel.right_closing),
+            dt,
+        );
     (
         (0.5 * (sum + difference) + across).max(0.0),
         (0.5 * (sum - difference) - across).max(0.0),
     )
+}
+
+/// The stop a rigid axle meets when one wheel stands `roll_limit` above
+/// the other: newtons moved from the lower wheel to the higher, growing
+/// as a bump stop's does, so that past the limit the body rolls with the
+/// axle. `tilt` is the left wheel's travel less the right's and `closing`
+/// how fast that is growing, m/s. As the bump stop's, the force is the
+/// one a step that knew its own end would use, so a hard stop is a dead
+/// stop and never a kick.
+pub fn roll_stop(
+    axle: &Axle,
+    suspension: &Suspension,
+    springs: (Spring, Spring),
+    (tilt, closing): (f32, f32),
+    dt: f32,
+) -> f32 {
+    let into = tilt.abs() - axle.roll_limit;
+    if axle.roll_limit <= 0.0 || into <= 0.0 {
+        return 0.0;
+    }
+    let length = suspension.bump_stop_length;
+    let rate = suspension.bump_stop_rate * 0.5 * (springs.0.rate + springs.1.rate);
+    let force = rate * into * into / length;
+    let tangent = 2.0 * rate * into / length;
+    // What it moves across pushes one side up and the other down: the
+    // tilt answers twice over, each side with its own mass.
+    let ease = 1.0 / springs.0.mass + 1.0 / springs.1.mass;
+    let closing = closing * tilt.signum();
+    ((force + dt * tangent * closing) / (1.0 + dt * dt * tangent * ease)).max(0.0) * tilt.signum()
 }
 
 #[cfg(test)]
@@ -187,9 +229,10 @@ mod tests {
             anti_roll,
             spring_track,
             roll_centre: 0.4,
+            bump_cut: 0.0,
+            roll_limit: 0.0,
             steered: false,
             driven: Driven::Never,
-            handbrake: false,
         }
     }
 
@@ -316,6 +359,55 @@ mod tests {
             DT,
         );
         assert!((left - (440.0 * G + springs.0.rate * 0.03)).abs() < 1e-1);
+    }
+
+    /// An axle with less room meets its bump stop sooner, and one with a
+    /// roll limit stands against being tilted past it.
+    #[test]
+    fn an_axle_can_have_stops_of_its_own() {
+        let springs = (Spring::of(440.0, 1.7, G), Spring::of(440.0, 1.7, G));
+        let suspension = suspension();
+        let bounced = |travel: f32| AxleTravel {
+            left: travel,
+            right: travel,
+            ..Default::default()
+        };
+        let mut cut = axle(1.0, 0.0);
+        cut.bump_cut = 0.01;
+        let load = |axle: &Axle, travel: f32| {
+            axle_loads(axle, &suspension, springs, bounced(travel), 1.442, 0.0, DT).0
+        };
+        // The stop starts 0.02 m before the end: at 0.08, or 0.07.
+        assert_eq!(load(&cut, 0.069), load(&axle(1.0, 0.0), 0.069));
+        assert!(load(&cut, 0.075) > load(&axle(1.0, 0.0), 0.075));
+        // And it is the same stop, a centimetre sooner.
+        let stop = |axle: &Axle, travel: f32, free: f32| load(axle, travel) - load(axle, free);
+        let plain = axle(1.0, 0.0);
+        let (sooner, later) = (
+            stop(&cut, 0.075, 0.065) - (load(&plain, 0.075) - load(&plain, 0.065)),
+            stop(&plain, 0.085, 0.075) - (load(&plain, 0.075) - load(&plain, 0.065)),
+        );
+        assert!(
+            (sooner - later).abs() < 0.01 * later,
+            "{sooner} against {later}"
+        );
+
+        let mut limited = axle(1.0, 0.0);
+        limited.roll_limit = 0.04;
+        let tilted = |axle: &Axle, tilt: f32| {
+            let travel = AxleTravel {
+                left: 0.5 * tilt,
+                right: -0.5 * tilt,
+                ..Default::default()
+            };
+            let (left, right) = axle_loads(axle, &suspension, springs, travel, 1.442, 0.0, DT);
+            left - right
+        };
+        assert_eq!(tilted(&limited, 0.04), tilted(&axle(1.0, 0.0), 0.04));
+        let (free, stopped) = (tilted(&axle(1.0, 0.0), 0.06), tilted(&limited, 0.06));
+        assert!(stopped > 2.0 * free, "{stopped} against {free}");
+        // The other way round it pushes the other way.
+        assert!((tilted(&limited, -0.06) + stopped).abs() < 1.0);
     }
 
     #[test]

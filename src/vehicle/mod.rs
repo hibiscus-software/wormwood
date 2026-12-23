@@ -6,17 +6,20 @@
 
 //! Vehicles: what each is (`definition`, one data file a vehicle), its
 //! scenes and detail levels (`lod`), the pose of its moving parts (`pose`)
-//! and its clips, and how it stands and moves on its wheels (`dynamics`).
-//! See `docs/decisions/0026-vehicle-import.md` and
-//! `docs/decisions/0027-suspension-tyres.md`.
+//! and its clips, how it stands and moves on its wheels (`dynamics`), the
+//! engine and gears that turn them (`powertrain`) and the dashboard that
+//! shows it (`dash`). See `docs/decisions/0026-vehicle-import.md`,
+//! `0027-suspension-tyres.md` and `0028-engine-gears.md`.
 
 pub mod body;
 pub mod clips;
+pub mod dash;
 pub mod debug;
 pub mod definition;
 pub mod dynamics;
 pub mod lod;
 pub mod pose;
+pub mod powertrain;
 mod spawn;
 
 #[cfg(test)]
@@ -28,6 +31,7 @@ pub use definition::{DefId, Definitions, VehicleDef};
 pub use dynamics::{RunningGear, VehicleControls};
 pub use lod::{LevelRig, VehicleLod};
 pub use pose::VehiclePose;
+pub use powertrain::{AutoClutch, Drivetrain, EngineState, EngineSupplies};
 pub use spawn::{Vehicle, spawn_vehicle, vehicle};
 
 pub struct VehiclePlugin;
@@ -40,6 +44,8 @@ impl Plugin for VehiclePlugin {
         pose::build(app);
         body::build(app);
         dynamics::build(app);
+        powertrain::build(app);
+        dash::build(app);
         debug::build(app);
     }
 }

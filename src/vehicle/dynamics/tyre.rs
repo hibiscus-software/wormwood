@@ -4,9 +4,10 @@
  * root directory of this project.
  */
 
-//! The tyre: grip against slip, the friction circle that shares it between
-//! driving and cornering, and a wheel's spin, which is its own state so
-//! that a wheel can lock or spin away from the ground's speed.
+//! The tyre: grip against slip, and the friction circle that shares it
+//! between driving and cornering. A wheel's spin is its own state, so that
+//! a wheel can lock or spin away from the ground's speed; it is stepped
+//! with the rest of the driveline in `powertrain::line`.
 //!
 //! Plain functions of numbers, in the wheel's own frame on the ground:
 //! forward along the way it points, side to its right.
@@ -56,7 +57,7 @@ pub fn load_factor(sensitivity: f32, load: f32, resting: f32) -> f32 {
     (1.0 - sensitivity * (load / resting - 1.0)).clamp(0.5, 1.0 + sensitivity)
 }
 
-/// What a wheel meets in one step.
+/// What a tyre meets in one step.
 #[derive(Clone, Copy, Debug)]
 pub struct Rolling<'a> {
     pub grip: &'a Grip,
@@ -72,44 +73,29 @@ pub struct Rolling<'a> {
     /// Newtons on the ground.
     pub load: f32,
     pub radius: f32,
-    /// kg m².
-    pub inertia: f32,
-    /// Torque turning the wheel forward, N m.
-    pub drive: f32,
-    /// Torque that can only slow it (brakes, rolling resistance), N m.
-    pub resist: f32,
 }
 
-/// What the wheel did in the step.
+/// What the tyre does at one spin of its wheel.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Rolled {
-    /// The spin at the end, rad/s, positive rolling forward.
-    pub spin: f32,
-    /// Force on the vehicle, forward and to the right, newtons: the mean
-    /// over the step.
-    pub forward: f32,
-    pub sideways: f32,
+pub struct Felt {
+    /// Force on the vehicle, forward and to the right, newtons.
+    pub push: f32,
+    pub side: f32,
     pub slip_ratio: f32,
     /// Radians; positive with the wheel drifting to its right.
     pub slip_angle: f32,
-    /// Held still by the brakes at the end of the step.
-    pub locked: bool,
+    /// How the forward force answers the spin, newtons for each rad/s,
+    /// while the grip still rises with slip; nothing past the peak.
+    pub answer: f32,
 }
 
-/// The spin is stepped this many times within a physics step: it changes
-/// far faster than the body's speed does.
-const SPIN_STEPS: usize = 8;
-
-/// Rolls a wheel spinning at `spin` through `dt` seconds with the
-/// ground's speed held.
+/// The tyre's forces with its wheel spinning at `spin` rad/s.
 ///
-/// Each small step takes the tyre's force from the slip and turns the
-/// wheel with the drive torque against it and the resisting torque
-/// against its turning, stopping it dead if that would reverse it. While
-/// the grip still rises with slip the force follows the spin so closely
-/// that a plain step would overshoot; there the step is taken knowing how
-/// the force will answer (a linearly implicit step).
-pub fn roll(spin: f32, rolling: &Rolling, dt: f32) -> Rolled {
+/// While the grip still rises with slip the force follows the spin so
+/// closely that a plain step of the spin would overshoot; `answer` lets
+/// the step be taken knowing how the force will answer (a linearly
+/// implicit step, in `powertrain::line`).
+pub fn feel(spin: f32, rolling: &Rolling) -> Felt {
     let Rolling {
         grip,
         scale,
@@ -118,49 +104,26 @@ pub fn roll(spin: f32, rolling: &Rolling, dt: f32) -> Rolled {
         sideways,
         load,
         radius,
-        inertia,
         ..
     } = *rolling;
     let against = forward.abs().max(rolling.floor);
     let side = -sideways / against;
-    let step = dt / SPIN_STEPS as f32;
     let long_peak = grip.long.peak / grip.long.stiffness;
     let lat_peak = grip.lat.peak / grip.lat.stiffness;
-    let mut spin = spin;
-    let mut rolled = Rolled::default();
-    for _ in 0..SPIN_STEPS {
-        let ratio = (spin * radius - forward) / against;
-        let (long, lat) = combined(grip, ratio, side, falloff);
-        let push = load * scale * long;
-        // How the forward force answers the spin, while it still rises.
-        let rising = (ratio / long_peak).hypot(side / lat_peak) < 1.0;
-        let answer = if rising {
+    let ratio = (spin * radius - forward) / against;
+    let (long, lat) = combined(grip, ratio, side, falloff);
+    let rising = (ratio / long_peak).hypot(side / lat_peak) < 1.0;
+    Felt {
+        push: load * scale * long,
+        side: load * scale * lat,
+        slip_ratio: ratio,
+        slip_angle: (-side).atan(),
+        answer: if rising {
             load * scale * grip.long.stiffness * radius / against
         } else {
             0.0
-        };
-        let turning = rolling.drive - push * radius;
-        let gain = step / inertia / (1.0 + step * answer * radius / inertia);
-        spin = if spin == 0.0 {
-            // Standing: it starts only against what resists it.
-            if turning.abs() <= rolling.resist {
-                0.0
-            } else {
-                gain * (turning - rolling.resist * turning.signum())
-            }
-        } else {
-            let next = spin + gain * (turning - rolling.resist * spin.signum());
-            // Nothing that only resists can turn a wheel backwards.
-            if next * spin < 0.0 { 0.0 } else { next }
-        };
-        rolled.forward += push / SPIN_STEPS as f32;
-        rolled.sideways += load * scale * lat / SPIN_STEPS as f32;
-        rolled.slip_ratio = ratio;
+        },
     }
-    rolled.spin = spin;
-    rolled.slip_angle = (-side).atan();
-    rolled.locked = spin == 0.0 && rolling.resist > 0.0;
-    rolled
 }
 
 #[cfg(test)]
@@ -247,103 +210,5 @@ mod tests {
         // But the grip in newtons still grows with the load.
         let grip = |load: f32| load * load_factor(0.12, load, 4000.0);
         assert!(grip(6000.0) > grip(4000.0));
-    }
-
-    fn rolling(grip: &Grip, forward: f32, drive: f32, resist: f32) -> Rolling<'_> {
-        Rolling {
-            grip,
-            scale: 1.0,
-            falloff: FALLOFF,
-            forward,
-            sideways: 0.0,
-            floor: 1.0,
-            load: 4000.0,
-            radius: 0.395,
-            inertia: 2.5,
-            drive,
-            resist,
-        }
-    }
-
-    const DT: f32 = 1.0 / 60.0;
-
-    #[test]
-    fn a_free_wheel_keeps_the_grounds_speed() {
-        let grip = tarmac();
-        // From standing on ground passing at 10 m/s it spins up and stays.
-        let mut spin = 0.0;
-        for _ in 0..120 {
-            spin = roll(spin, &rolling(&grip, 10.0, 0.0, 0.0), DT).spin;
-        }
-        assert!((spin * 0.395 - 10.0).abs() < 1e-3, "{spin}");
-        let rolled = roll(spin, &rolling(&grip, 10.0, 0.0, 0.0), DT);
-        assert!(rolled.forward.abs() < 1.0);
-        assert!(!rolled.locked);
-    }
-
-    #[test]
-    fn a_hard_brake_locks_the_wheel_and_it_slides() {
-        let grip = tarmac();
-        let mut spin = 10.0 / 0.395;
-        let mut rolled = Rolled::default();
-        for _ in 0..60 {
-            // More brake torque than the tyre can turn the wheel against.
-            rolled = roll(spin, &rolling(&grip, 10.0, 0.0, 3000.0), DT);
-            spin = rolled.spin;
-        }
-        assert!(rolled.locked);
-        assert_eq!(spin, 0.0);
-        assert!((rolled.slip_ratio + 1.0).abs() < 1e-6);
-        // Sliding grip, pushing the vehicle back.
-        assert!((rolled.forward + 0.7 * 4000.0).abs() < 1.0, "{rolled:?}");
-    }
-
-    #[test]
-    fn a_light_brake_slows_without_locking() {
-        let grip = tarmac();
-        let mut spin = 10.0 / 0.395;
-        let mut rolled = Rolled::default();
-        for _ in 0..60 {
-            rolled = roll(spin, &rolling(&grip, 10.0, 0.0, 600.0), DT);
-            spin = rolled.spin;
-        }
-        assert!(!rolled.locked);
-        // The tyre passes the brake's torque on to the ground.
-        assert!((rolled.forward + 600.0 / 0.395).abs() < 5.0, "{rolled:?}");
-        assert!(rolled.slip_ratio < 0.0 && rolled.slip_ratio > -0.1);
-    }
-
-    #[test]
-    fn too_much_torque_spins_the_wheel_up() {
-        let grip = tarmac();
-        let mut spin = 0.0;
-        let mut rolled = Rolled::default();
-        for _ in 0..60 {
-            rolled = roll(spin, &rolling(&grip, 0.0, 2500.0, 0.0), DT);
-            spin = rolled.spin;
-        }
-        assert!(rolled.slip_ratio > 1.0);
-        assert!((rolled.forward - 0.7 * 4000.0).abs() < 1.0);
-    }
-
-    /// The spin settles without ringing however stiff the tyre is against
-    /// the wheel's small inertia: a step change in drive ends at a steady
-    /// slip, approached from one side.
-    #[test]
-    fn the_spin_does_not_ring() {
-        let grip = tarmac();
-        let mut spin = 2.0 / 0.395;
-        let mut last = 0.0;
-        for step in 0..120 {
-            let rolled = roll(spin, &rolling(&grip, 2.0, 500.0, 0.0), DT);
-            if step > 0 {
-                assert!(rolled.slip_ratio >= last - 1e-5, "step {step}");
-            }
-            last = rolled.slip_ratio;
-            spin = rolled.spin;
-        }
-        // The drive's force, all of it on the ground.
-        let rolled = roll(spin, &rolling(&grip, 2.0, 500.0, 0.0), DT);
-        assert!((rolled.forward - 500.0 / 0.395).abs() < 2.0, "{rolled:?}");
     }
 }

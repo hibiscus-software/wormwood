@@ -10,13 +10,16 @@
 //! 2. Each wheel's cylinder is cast down from the top of its travel; the
 //!    hit gives the travel, the contact and the ground under it.
 //! 3. Each axle's springs make the loads on its two wheels.
-//! 4. Each wheel's tyre makes its forces from its slip and spins the
-//!    wheel on; below walking pace the tyre holds the ground instead.
-//! 5. Load and tyre forces are put on the body at the contact, with the
+//! 4. The powertrain reads the key, the levers and the pedals, and the
+//!    driveline is stepped as one (`powertrain::line`): the engine, the
+//!    clutch, the gears and every wheel with its tyre and brake.
+//! 5. Below walking pace a tyre holds the ground instead of slipping.
+//! 6. Load and tyre forces are put on the body at the contact, with the
 //!    air's drag at the centre of mass.
 //!
 //! The forces never wake a body: a parked vehicle sleeps, and it is the
-//! controls that wake it (`super::wake_on_controls`).
+//! controls that wake it (`super::wake_on_controls`). An engine that
+//! turns keeps its vehicle awake.
 
 use std::time::Instant;
 
@@ -37,10 +40,14 @@ use super::{
         Vehicle,
         definition::{
             Definitions, VehicleDef,
-            chassis::{Axle, Chassis, Driven},
+            chassis::{Chassis, Grip},
+        },
+        powertrain::{
+            AutoClutch, Drivetrain, EngineSupplies, Told, engine,
+            line::{self, Wheel},
         },
     },
-    RunningGear, StepCost, VehicleControls, WheelState, steering,
+    RunningGear, StepCost, VehicleControls, steering,
     suspension::{AxleTravel, Spring, axle_loads},
     tyre::{self, Rolling},
     wheel_shares,
@@ -67,6 +74,9 @@ const HOLD_DRIFT: f32 = 0.15;
 /// A wheel carries no more than this many times its resting load as far
 /// as the hold is concerned.
 const HOLD_LOAD: f32 = 1.5;
+/// An engine that turns keeps its body awake. Its shake is not modelled,
+/// so a force too small to matter (newtons) says so to the physics.
+const AWAKE: f32 = 1e-3;
 
 /// What the ground is, for tyres.
 #[derive(SystemParam)]
@@ -113,46 +123,11 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// The torque (N m) at each wheel turning it forward, and the torque the
-/// brakes can hold it with.
-fn torques(
-    def: &VehicleDef,
-    chassis: &Chassis,
-    controls: &VehicleControls,
-    wheels: &[WheelState],
-) -> (Vec<f32>, Vec<f32>) {
-    let radius = def.wheels.radius;
+/// The torque (N m) the brake pedal holds each wheel with.
+fn brakes(def: &VehicleDef, chassis: &Chassis, controls: &VehicleControls) -> Vec<f32> {
     let weight = def.mass_kg * GRAVITY;
-    let mut drive = vec![0.0; wheels.len()];
-    let mut brake = vec![0.0; wheels.len()];
-    let driven: Vec<_> = chassis
-        .axles
-        .iter()
-        .filter(|axle| match axle.driven {
-            Driven::Always => true,
-            Driven::Selectable => controls.front_drive,
-            Driven::Never => false,
-        })
-        .collect();
-    if !driven.is_empty() && controls.throttle != 0.0 {
-        let spin = driven
-            .iter()
-            .map(|axle| wheels[axle.left].spin + wheels[axle.right].spin)
-            .sum::<f32>()
-            / (2.0 * driven.len() as f32);
-        // A push, cut back to the power at speed. An open differential:
-        // each wheel of an axle gets the same torque, so one that spins
-        // free runs the speed up and takes the push from the other.
-        let push = chassis.drive.force_g * weight * radius;
-        let power = chassis.drive.power_kw * 1000.0 / spin.abs().max(1e-3);
-        let torque = controls.throttle.clamp(-1.0, 1.0) * push.min(power);
-        for axle in &driven {
-            for wheel in [axle.left, axle.right] {
-                drive[wheel] = torque / (2.0 * driven.len() as f32);
-            }
-        }
-    }
-    let pedal = controls.brake.clamp(0.0, 1.0) * chassis.brakes.peak_g * weight * radius;
+    let pedal = controls.brake.clamp(0.0, 1.0) * chassis.brakes.peak_g * weight * def.wheels.radius;
+    let mut brake = vec![0.0; def.wheels.nodes.len()];
     let rear_axles = (chassis.axles.len() - 1).max(1) as f32;
     for (at, axle) in chassis.axles.iter().enumerate() {
         let share = if at == 0 {
@@ -160,17 +135,44 @@ fn torques(
         } else {
             (1.0 - chassis.brakes.front_bias) / rear_axles
         };
-        let hand = if controls.handbrake && axle.handbrake {
-            chassis.brakes.handbrake_g * weight * radius
-        } else {
-            0.0
-        };
         for wheel in [axle.left, axle.right] {
-            brake[wheel] = 0.5 * (pedal * share + hand);
+            brake[wheel] = 0.5 * pedal * share;
         }
     }
-    (drive, brake)
+    brake
 }
+
+/// A wheel on the ground, before its tyre is stepped.
+struct Tread<'a> {
+    landing: &'a Landing,
+    grip: &'a Grip,
+    /// What the grip is scaled by: wetness, load, the drum.
+    scale: f32,
+    /// Brake and rolling resistance, N m.
+    resist: f32,
+    /// Of the tyre, or of the drum the corner stands on.
+    radius: f32,
+    /// The wheel's own forward and right, along the ground.
+    ahead: Vec3,
+    aside: Vec3,
+    /// The contact's speed over the ground along them.
+    forward: f32,
+    sideways: f32,
+    found: Option<Surface>,
+    wetness: f32,
+}
+
+/// The vehicles the step works on.
+type Stepped<'a> = (
+    Entity,
+    &'a Vehicle,
+    &'a VehicleControls,
+    &'a mut RunningGear,
+    &'a mut Drivetrain,
+    &'a EngineSupplies,
+    &'a AutoClutch,
+    Forces,
+);
 
 pub(super) fn step(
     time: Res<Time>,
@@ -178,7 +180,8 @@ pub(super) fn step(
     spatial: SpatialQuery,
     ground: Ground,
     mut cost: ResMut<StepCost>,
-    mut vehicles: Query<(&Vehicle, &VehicleControls, &mut RunningGear, Forces), Without<Sleeping>>,
+    mut told: Told,
+    mut vehicles: Query<Stepped, Without<Sleeping>>,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
@@ -188,13 +191,19 @@ pub(super) fn step(
     // The ground and props: never a vehicle's own hulls.
     let filter = SpatialQueryFilter::from_mask([GameLayer::Terrain, GameLayer::Dynamic]);
     let mut stepped = 0;
-    for (vehicle, controls, mut gear, mut forces) in &mut vehicles {
+    for (entity, vehicle, controls, mut gear, mut drivetrain, supplies, auto, mut forces) in
+        &mut vehicles
+    {
         let def = defs.get(vehicle.def);
         let Some(chassis) = &def.chassis else {
             continue;
         };
         stepped += 1;
         let gear = &mut *gear;
+        let drivetrain = &mut *drivetrain;
+        if drivetrain.running || drivetrain.cranking || drivetrain.crank.speed != 0.0 {
+            forces.apply_force(Vec3::Y * AWAKE);
+        }
         let mut forces = forces.non_waking();
         let (at, turn) = (forces.position(), forces.rotation());
         let (right, up, forward) = (turn * Vec3::X, turn * Vec3::Y, turn * Vec3::NEG_Z);
@@ -345,9 +354,11 @@ pub(super) fn step(
             };
         }
 
-        // 4. The tyres.
-        let (drive, brake) = torques(def, chassis, controls, &gear.wheels);
+        // 4. The driveline: what each wheel meets, then all of it stepped
+        // together with the engine.
+        let brake = brakes(def, chassis, controls);
         let tyres = &chassis.tyres;
+        let mut treads: Vec<Option<Tread>> = Vec::with_capacity(gear.wheels.len());
         for (at_wheel, wheel) in gear.wheels.iter_mut().enumerate() {
             let resting = shares[at_wheel] * GRAVITY;
             let load = loads[at_wheel];
@@ -357,88 +368,171 @@ pub(super) fn step(
             let landing = landings[at_wheel]
                 .as_ref()
                 .filter(|_| wheel.grounded && load > 0.0);
-            let Some(landing) = landing else {
+            let tread = landing.and_then(|landing| {
+                let (point, normal) = (landing.point, landing.normal);
+                // The wheel's frame on the ground.
+                let heading = turn * Quat::from_rotation_y(wheel.steer) * Vec3::NEG_Z;
+                let ahead = (heading - normal * heading.dot(normal)).try_normalize()?;
+                let aside = ahead.cross(normal);
+                let (found, wetness) = ground.under(landing.entity, point);
+                let grip = tyres.grip(found.unwrap_or(Surface::Tarmac));
+                // Soft ground: the wheel settles in with its load.
+                let sunk = grip.sink * (load / resting).min(1.0);
+                wheel.sink += (sunk - wheel.sink) * (dt / SINK_TIME).min(1.0);
+                let sink_share = if grip.sink > 0.0 {
+                    (wheel.sink / grip.sink).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let rolling_share =
+                    grip.rolling + wetness * grip.wet_rolling + sink_share * tyres.sink_resistance;
+                let mut scale = (1.0 - wetness * (1.0 - grip.wet_grip))
+                    * tyre::load_factor(tyres.load_sensitivity, load, resting);
+                let (resist, contact_radius) = if wheel.fitted {
+                    (brake[at_wheel] + rolling_share * load * radius, radius)
+                } else {
+                    // A bare drum does not roll: it drags.
+                    scale *= tyres.drum_grip;
+                    (f32::MAX, drum)
+                };
+                let over_ground = forces.velocity_at_point(point);
+                Some(Tread {
+                    landing,
+                    grip,
+                    scale,
+                    resist,
+                    radius: contact_radius,
+                    ahead,
+                    aside,
+                    forward: over_ground.dot(ahead),
+                    sideways: over_ground.dot(aside),
+                    found,
+                    wetness,
+                })
+            });
+            if tread.is_none() {
                 // In the air: the wheel turns freely against its brake.
                 wheel.centre = at + turn * (centres[at_wheel] - Vec3::Y * suspension.travel_down);
                 wheel.point = wheel.centre - up * radius;
                 wheel.normal = up;
                 wheel.surface = None;
                 wheel.anchor = None;
+                wheel.stood = None;
                 wheel.slip_ratio = 0.0;
                 wheel.slip_angle = 0.0;
                 wheel.sink = 0.0;
-                wheel.spin += dt * drive[at_wheel] / tyres.wheel_inertia;
-                let slowed = dt * brake[at_wheel] / tyres.wheel_inertia;
-                wheel.spin = if wheel.spin.abs() <= slowed {
-                    0.0
-                } else {
-                    wheel.spin - slowed * wheel.spin.signum()
-                };
-                wheel.locked = wheel.spin == 0.0 && brake[at_wheel] > 0.0;
-                wheel.angle += wheel.spin * dt;
-                continue;
-            };
-            let (point, normal) = (landing.point, landing.normal);
-            let (found, wetness) = ground.under(landing.entity, point);
-            let grip = tyres.grip(found.unwrap_or(Surface::Tarmac));
-            // Soft ground: the wheel settles in with its load.
-            let sunk = grip.sink * (load / resting).min(1.0);
-            wheel.sink += (sunk - wheel.sink) * (dt / SINK_TIME).min(1.0);
-            let sink_share = if grip.sink > 0.0 {
-                (wheel.sink / grip.sink).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let rolling_share =
-                grip.rolling + wetness * grip.wet_rolling + sink_share * tyres.sink_resistance;
-            let mut scale = (1.0 - wetness * (1.0 - grip.wet_grip))
-                * tyre::load_factor(tyres.load_sensitivity, load, resting);
-            let (drive, resist, contact_radius) = if wheel.fitted {
-                (
-                    drive[at_wheel],
-                    brake[at_wheel] + rolling_share * load * radius,
-                    radius,
-                )
-            } else {
-                // A bare drum does not roll: it drags.
-                scale *= tyres.drum_grip;
-                (0.0, f32::MAX, drum)
-            };
-
-            // The wheel's frame on the ground.
-            let heading = turn * Quat::from_rotation_y(wheel.steer) * Vec3::NEG_Z;
-            let Some(ahead) = (heading - normal * heading.dot(normal)).try_normalize() else {
-                continue;
-            };
-            let aside = ahead.cross(normal);
-            let over_ground = forces.velocity_at_point(point);
-            let (forward_speed, side_speed) = (over_ground.dot(ahead), over_ground.dot(aside));
-            let rolled = tyre::roll(
-                wheel.spin,
-                &Rolling {
-                    grip,
-                    scale,
-                    falloff: tyres.falloff,
-                    forward: forward_speed,
-                    sideways: side_speed,
-                    floor: tyres.low_speed.max(0.1),
-                    load,
-                    radius: contact_radius,
+            }
+            treads.push(tread);
+        }
+        let met: Vec<Wheel> = treads
+            .iter()
+            .enumerate()
+            .map(|(at_wheel, tread)| match tread {
+                Some(tread) => Wheel {
+                    rolling: Some(Rolling {
+                        grip: tread.grip,
+                        scale: tread.scale,
+                        falloff: tyres.falloff,
+                        forward: tread.forward,
+                        sideways: tread.sideways,
+                        floor: tyres.low_speed.max(0.1),
+                        load: loads[at_wheel],
+                        radius: tread.radius,
+                    }),
+                    resist: tread.resist,
                     inertia: tyres.wheel_inertia,
-                    drive,
-                    resist,
+                    stood: gear.wheels[at_wheel].stood,
                 },
-                dt,
-            );
+                None => Wheel {
+                    rolling: None,
+                    resist: brake[at_wheel],
+                    inertia: tyres.wheel_inertia,
+                    stood: None,
+                },
+            })
+            .collect();
+        let mut spins: Vec<f32> = gear.wheels.iter().map(|wheel| wheel.spin).collect();
+        let rear = &chassis.axles[1];
+        let crown = 0.5 * (spins[rear.left] + spins[rear.right]);
+        let (line, firing) = drivetrain.prepare(
+            entity,
+            def,
+            chassis,
+            controls,
+            supplies,
+            *auto,
+            (speed, crown),
+            dt,
+            &mut told,
+        );
+        let motor = &chassis.powertrain.engine;
+        let mut crank = drivetrain.crank;
+        let ran = line::run(
+            &line,
+            &met,
+            &mut spins,
+            &mut crank,
+            &mut |crank| engine::turn(motor, &firing, crank.speed, crank.angle, crank.turn),
+            dt,
+        );
+        drivetrain.crank = crank;
+        drivetrain.finish(entity, chassis, &line, &ran, dt, &mut told);
+
+        // What can hold each wheel still: its own brake, and its share of
+        // what holds the driveline (the handbrake, a stopped engine in
+        // gear). The axles share that by the weight on them when they are
+        // tied; an open differential gives each wheel half of its axle's,
+        // and no more than its other wheel can stand against.
+        let stands: Vec<f32> = met
+            .iter()
+            .enumerate()
+            .map(|(at_wheel, wheel)| match &wheel.rolling {
+                Some(rolling) => {
+                    wheel.resist
+                        + rolling.grip.long.peak * rolling.scale * loads[at_wheel] * rolling.radius
+                }
+                None => wheel.resist,
+            })
+            .collect();
+        let held = drivetrain.holds(chassis, &line);
+        let on = |axle: [usize; 2]| loads[axle[0]] + loads[axle[1]];
+        let (on_front, on_rear) = (on(line.front), on(line.rear));
+        let rear_share = if !line.tied {
+            1.0
+        } else if on_front + on_rear > 0.0 {
+            on_rear / (on_front + on_rear)
+        } else {
+            0.5
+        };
+        let mut holds: Vec<f32> = met.iter().map(|wheel| wheel.resist).collect();
+        for (axle, share) in [(line.rear, rear_share), (line.front, 1.0 - rear_share)] {
+            for (wheel, other) in [(axle[0], axle[1]), (axle[1], axle[0])] {
+                holds[wheel] += (0.5 * held * share).min(stands[other]);
+            }
+        }
+
+        for (at_wheel, wheel) in gear.wheels.iter_mut().enumerate() {
+            let rolled = ran.wheels[at_wheel];
+            wheel.spin = rolled.spin;
+            wheel.angle += rolled.spin * dt;
+            wheel.locked = rolled.locked;
+            let Some(tread) = &treads[at_wheel] else {
+                continue;
+            };
+            let resting = shares[at_wheel] * GRAVITY;
+            let load = loads[at_wheel];
+            let (point, normal) = (tread.landing.point, tread.landing.normal);
+            let (ahead, aside) = (tread.ahead, tread.aside);
+            let (forward_speed, side_speed) = (tread.forward, tread.sideways);
             let (mut push, mut side) = (rolled.forward, rolled.sideways);
 
-            // Below about `low_speed` the tyre holds: it takes the
+            // 5. Below about `low_speed` the tyre holds: it takes the
             // contact's speed off and pulls back to where it gripped, as
-            // far as its grip (and, lengthwise, its brake) allows. A wheel
-            // that turns holds only sideways.
+            // far as its grip (and, lengthwise, what holds the wheel
+            // still) allows. A wheel that turns holds only sideways.
             let pace = forward_speed
                 .hypot(side_speed)
-                .max((rolled.spin * contact_radius).abs());
+                .max((rolled.spin * tread.radius).abs());
             let hold = 1.0 - smoothstep(0.5 * tyres.low_speed, 1.5 * tyres.low_speed, pace);
             if hold > 0.0 {
                 let mass = load.min(HOLD_LOAD * resting) / GRAVITY;
@@ -450,13 +544,13 @@ pub(super) fn step(
                 };
                 let mut held_side = pull(side_speed, across);
                 let mut held_push = if rolled.locked {
-                    let most = resist / contact_radius;
+                    let most = holds[at_wheel] / tread.radius;
                     pull(forward_speed, along).clamp(-most, most)
                 } else {
                     along = 0.0;
                     push
                 };
-                let most = grip.lat.peak * scale * load;
+                let most = tread.grip.lat.peak * tread.scale * load;
                 let asked = held_push.hypot(held_side);
                 if asked > most {
                     // Slipping: the grip follows, a limit's stretch behind.
@@ -469,59 +563,26 @@ pub(super) fn step(
                     }
                 }
                 wheel.anchor = Some(point - ahead * along - aside * across);
+                wheel.stood = rolled.locked.then_some((held_push, hold));
                 push += (held_push - push) * hold;
                 side += (held_side - side) * hold;
             } else {
                 wheel.anchor = None;
+                wheel.stood = None;
             }
 
-            // 5. On the body.
+            // 6. On the body.
             let force = normal * load + ahead * push + aside * side;
             forces.apply_force_at_point(force, point);
             wheel.force = force;
             wheel.side_force = (ahead * push + aside * side).dot(right);
-            wheel.spin = rolled.spin;
-            wheel.angle += rolled.spin * dt;
             wheel.slip_ratio = rolled.slip_ratio;
             wheel.slip_angle = rolled.slip_angle;
-            wheel.locked = rolled.locked;
-            wheel.centre = landing.centre - up * wheel.sink;
+            wheel.centre = tread.landing.centre - up * wheel.sink;
             wheel.point = point;
             wheel.normal = normal;
-            wheel.surface = found;
-            wheel.wetness = wetness;
-        }
-
-        // The transfer case has no differential: with the front axle
-        // engaged the two propeller shafts turn as one, so what one axle
-        // spins ahead of the other goes to the other.
-        let coupled: Vec<&Axle> = chassis
-            .axles
-            .iter()
-            .filter(|axle| match axle.driven {
-                Driven::Always => true,
-                Driven::Selectable => controls.front_drive,
-                Driven::Never => false,
-            })
-            .collect();
-        if coupled.len() > 1 {
-            let of = |wheels: &[WheelState], axle: &Axle| {
-                0.5 * (wheels[axle.left].spin + wheels[axle.right].spin)
-            };
-            let shared = coupled
-                .iter()
-                .map(|axle| of(&gear.wheels, axle))
-                .sum::<f32>()
-                / coupled.len() as f32;
-            for axle in coupled {
-                let change = shared - of(&gear.wheels, axle);
-                for wheel in [axle.left, axle.right] {
-                    // A locked brake or a bare drum does not turn.
-                    if gear.wheels[wheel].fitted && !gear.wheels[wheel].locked {
-                        gear.wheels[wheel].spin += change;
-                    }
-                }
-            }
+            wheel.surface = tread.found;
+            wheel.wetness = tread.wetness;
         }
 
         // The air.

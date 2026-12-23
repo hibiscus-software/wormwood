@@ -7,4 +7,4 @@
 0.2 watch 0.5 1.8 7
 0.2 check side_slope 2.5
 0.2 end_checked 2.0
-80 end
+100 end

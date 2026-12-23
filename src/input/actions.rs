@@ -66,12 +66,22 @@ pub struct KeyBindings {
     pub toggle_spawn_panel: KeyCode,
     pub toggle_vitals_panel: KeyCode,
     pub toggle_vehicle_panel: KeyCode,
-    /// The vehicle panel's debug drive (handoff V2, until V3 to V5 bring
-    /// the real controls): the handbrake and the front axle's drive, each
-    /// switched by a press. Throttle, steering and brake are the movement
-    /// keys and jump.
+    /// The vehicle panel's debug drive (handoff V3, until V5 brings the
+    /// player's controls). Throttle, steering and brake are the movement
+    /// keys and jump; the clutch pedal is held; the rest are switched or
+    /// stepped by a press. The key turns the ignition on and, held, the
+    /// starter; with the engine running it turns it off.
     pub drive_handbrake: KeyCode,
     pub drive_front_axle: KeyCode,
+    pub drive_clutch: KeyCode,
+    pub drive_gear_up: KeyCode,
+    pub drive_gear_down: KeyCode,
+    pub drive_key: KeyCode,
+    pub drive_range: KeyCode,
+    pub drive_tank: KeyCode,
+    pub drive_auto_clutch: KeyCode,
+    /// Lights: off, dipped, high beam.
+    pub drive_lights: KeyCode,
     /// The map key. Held, the scroll wheel zooms the minimap; on its own
     /// it will open the full map once there is one.
     pub map: KeyCode,
@@ -135,6 +145,14 @@ impl Default for KeyBindings {
             toggle_vehicle_panel: KeyCode::F10,
             drive_handbrake: KeyCode::KeyH,
             drive_front_axle: KeyCode::KeyG,
+            drive_clutch: KeyCode::ShiftLeft,
+            drive_gear_up: KeyCode::KeyE,
+            drive_gear_down: KeyCode::KeyQ,
+            drive_key: KeyCode::KeyI,
+            drive_range: KeyCode::KeyL,
+            drive_tank: KeyCode::KeyT,
+            drive_auto_clutch: KeyCode::KeyU,
+            drive_lights: KeyCode::KeyB,
             map: KeyCode::KeyM,
             screenshot: KeyCode::F12,
             summon_storm: KeyCode::F6,
@@ -249,6 +267,19 @@ pub struct Actions {
     /// Its handbrake or front axle key was pressed this frame.
     pub drive_handbrake: bool,
     pub drive_front_axle: bool,
+    /// Its clutch pedal is held down.
+    pub drive_clutch: bool,
+    /// Gears to step by this frame: 1 up, -1 down.
+    pub drive_gear: i32,
+    /// Its key was pressed this frame, and is held.
+    pub drive_key: bool,
+    pub drive_key_held: bool,
+    /// Its range, tank, automatic clutch or lights key was pressed this
+    /// frame.
+    pub drive_range: bool,
+    pub drive_tank: bool,
+    pub drive_auto_clutch: bool,
+    pub drive_lights: bool,
     /// Scroll wheel notches turned while the map key is held: up is
     /// positive. Zero while the key is up.
     pub map_zoom: f32,
@@ -401,8 +432,18 @@ pub(super) fn collect_actions(
         actions.drive = std::mem::take(&mut actions.movement);
         actions.drive_brake = std::mem::take(&mut actions.jump_held);
     }
-    actions.drive_handbrake = driving.0 && keys.just_pressed(bindings.drive_handbrake);
-    actions.drive_front_axle = driving.0 && keys.just_pressed(bindings.drive_front_axle);
+    let pressed = |key: KeyCode| driving.0 && keys.just_pressed(key);
+    actions.drive_handbrake = pressed(bindings.drive_handbrake);
+    actions.drive_front_axle = pressed(bindings.drive_front_axle);
+    actions.drive_clutch = driving.0 && keys.pressed(bindings.drive_clutch);
+    actions.drive_gear =
+        pressed(bindings.drive_gear_up) as i32 - pressed(bindings.drive_gear_down) as i32;
+    actions.drive_key = pressed(bindings.drive_key);
+    actions.drive_key_held = driving.0 && keys.pressed(bindings.drive_key);
+    actions.drive_range = pressed(bindings.drive_range);
+    actions.drive_tank = pressed(bindings.drive_tank);
+    actions.drive_auto_clutch = pressed(bindings.drive_auto_clutch);
+    actions.drive_lights = pressed(bindings.drive_lights);
     // The wheel belongs to whichever key is held with it; turned on its
     // own it does nothing here (it is the stage 13 camera's).
     let notches = match mouse_scroll.unit {

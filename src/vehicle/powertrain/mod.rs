@@ -1,0 +1,477 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The engine and what it turns (handoff V3): a petrol engine, a clutch, a
+//! four-speed gearbox with reverse, a two-range transfer case with a front
+//! axle that can be engaged, and the handbrake on its output.
+//!
+//! - `engine`: the engine as functions of numbers.
+//! - `line`: the crank, the couplings and the wheels stepped as one.
+//! - `helper`: the automatic clutch.
+//! - `supplies`: fuel, coolant, battery and what is published.
+//!
+//! What comes in is [`VehicleControls`] (pedals, levers, key), the
+//! [`AutoClutch`] switch and [`EngineSupplies`]. What goes out, for the
+//! handoffs that follow, is [`EngineState`] and the messages below, and
+//! nothing else. [`Drivetrain`] is the working state: the vehicle's
+//! physics step (`dynamics::step`) steps it with the wheels, and only the
+//! debug panel reads it besides.
+
+pub mod engine;
+pub mod helper;
+pub mod line;
+mod supplies;
+
+use bevy::{ecs::system::SystemParam, prelude::*};
+
+use crate::physics::GRAVITY;
+
+use self::{
+    engine::Firing,
+    helper::{Helper, Seen},
+    line::{Crank, Line, Ran},
+};
+use super::{
+    VehicleControls,
+    definition::{VehicleDef, chassis::Chassis, powertrain::Gear},
+};
+
+pub use supplies::{EngineState, EngineSupplies};
+
+/// A running engine may be below its stalling speed for this long after
+/// it fires, seconds: it fires at the starter's speed.
+const CATCH_GRACE: f32 = 0.5;
+/// A refused gear grinds this often while the lever is held against it,
+/// seconds.
+const GRIND_EVERY: f32 = 0.3;
+/// The clutch counts as let go below this, for a gear to go in.
+const CLUTCH_OPEN: f32 = 0.1;
+/// The bowl's fuel reaches every turn of the engine above this share of
+/// it; below, turns miss.
+const BOWL_LOW: f32 = 0.3;
+/// A throttle let go by more than this within [`LIFT_TIME`] seconds is a
+/// sharp lift.
+const LIFT: f32 = 0.5;
+const LIFT_TIME: f32 = 0.15;
+
+/// Whether the automatic clutch helper works the clutch. Off, the clutch
+/// follows the pedal exactly and the engine can be stalled.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AutoClutch(pub bool);
+
+/// The engine fired.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct EngineStarted {
+    pub vehicle: Entity,
+}
+
+/// The engine was switched off.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct EngineStopped {
+    pub vehicle: Entity,
+}
+
+/// The engine was dragged below its stalling speed, or ran dry.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct EngineStalled {
+    pub vehicle: Entity,
+}
+
+/// A gear went in or out, or the transfer case changed.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct GearChanged {
+    pub vehicle: Entity,
+    pub gear: Gear,
+    pub low_range: bool,
+    pub four_wheel_drive: bool,
+}
+
+/// A gear was pushed at and did not go in. Sent again every 0.3 s for as
+/// long as the lever is held against it.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct GearGrind {
+    pub vehicle: Entity,
+    /// The gear asked for.
+    pub gear: Gear,
+}
+
+/// The exhaust banged on a sharp lift of the throttle.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Backfire {
+    pub vehicle: Entity,
+}
+
+/// The writers of the powertrain's messages.
+#[derive(SystemParam)]
+pub struct Told<'w> {
+    started: MessageWriter<'w, EngineStarted>,
+    stopped: MessageWriter<'w, EngineStopped>,
+    stalled: MessageWriter<'w, EngineStalled>,
+    changed: MessageWriter<'w, GearChanged>,
+    grind: MessageWriter<'w, GearGrind>,
+    backfire: MessageWriter<'w, Backfire>,
+}
+
+/// Torques along the driveline over the last physics step, N m, for the
+/// debug panel.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Torques {
+    /// At the flywheel.
+    pub engine: f32,
+    /// Through the clutch.
+    pub clutch: f32,
+    /// Out of the gearbox.
+    pub gearbox: f32,
+    /// Out of the transfer case, to both propeller shafts together.
+    pub transfer: f32,
+    /// At each axle's crown wheel, after the final drive and the losses:
+    /// front, rear.
+    pub axles: [f32; 2],
+    /// At each wheel.
+    pub wheels: Vec<f32>,
+}
+
+/// The powertrain's working state.
+#[derive(Component, Clone, Debug)]
+pub struct Drivetrain {
+    pub crank: Crank,
+    /// The engine burns fuel.
+    pub running: bool,
+    /// The starter turns it.
+    pub cranking: bool,
+    /// Seconds turned above the catching speed with the starter.
+    turned_for: f32,
+    /// Seconds since it fired.
+    since_catch: f32,
+    pub gear: Gear,
+    pub low_range: bool,
+    pub four_wheel_drive: bool,
+    /// The clutch, 0 (let go) to 1 (home).
+    pub clutch: f32,
+    /// It passes no less than is asked of it: the engine and the gearbox
+    /// turn as one.
+    pub clutch_locked: bool,
+    pub helper: Helper,
+    /// Seconds until a refused gear grinds again.
+    grind_in: f32,
+    /// The throttle a moment ago, to see a sharp lift.
+    throttle_was: f32,
+    lifted: bool,
+    /// Litres in each tank and in the carburettor's bowl.
+    pub tanks: [f32; 2],
+    pub bowl: f32,
+    /// Coolant, °C.
+    pub temperature: f32,
+    /// The throttle in effect (idle circuit and limiter included) and the
+    /// share of full torque at this speed.
+    pub throttle: f32,
+    /// The engine against the gearbox's input, rpm.
+    pub slip_rpm: f32,
+    pub torques: Torques,
+    /// Litres an hour, amperes into the battery, kgf/cm² of oil.
+    pub fuel_lph: f32,
+    pub amps: f32,
+    pub oil: f32,
+}
+
+impl Drivetrain {
+    pub fn new(chassis: &Chassis, wheels: usize) -> Self {
+        let train = &chassis.powertrain;
+        Self {
+            crank: Crank::default(),
+            running: false,
+            cranking: false,
+            turned_for: 0.0,
+            since_catch: 0.0,
+            gear: Gear::Neutral,
+            low_range: false,
+            four_wheel_drive: false,
+            clutch: 1.0,
+            clutch_locked: false,
+            helper: Helper::Home,
+            grind_in: 0.0,
+            throttle_was: 0.0,
+            lifted: false,
+            tanks: [train.fuel.tank_l; 2],
+            bowl: train.fuel.bowl_l,
+            temperature: train.cooling.air_c,
+            throttle: 0.0,
+            slip_rpm: 0.0,
+            torques: Torques {
+                wheels: vec![0.0; wheels],
+                ..Default::default()
+            },
+            fuel_lph: 0.0,
+            amps: 0.0,
+            oil: 0.0,
+        }
+    }
+
+    pub fn rpm(&self) -> f32 {
+        engine::rpm(self.crank.speed)
+    }
+
+    /// The engine at idle, warm, as if it had been started and left: for
+    /// the checks, which begin with it running.
+    pub fn running(chassis: &Chassis, wheels: usize) -> Self {
+        let train = &chassis.powertrain;
+        let mut drivetrain = Self::new(chassis, wheels);
+        drivetrain.running = true;
+        drivetrain.since_catch = CATCH_GRACE;
+        drivetrain.crank.speed = engine::rad_s(train.engine.idle_rpm);
+        drivetrain.temperature = train.cooling.thermostat_c;
+        drivetrain
+    }
+
+    /// Engine turns for one of the crown wheels with `gear` in.
+    pub fn ratio(&self, chassis: &Chassis, gear: Gear) -> f32 {
+        let train = &chassis.powertrain;
+        let range = if self.low_range {
+            train.transfer.low
+        } else {
+            train.transfer.high
+        };
+        train.gearbox.ratio(gear) * range * train.transfer.final_drive
+    }
+
+    fn changed(&self, vehicle: Entity) -> GearChanged {
+        GearChanged {
+            vehicle,
+            gear: self.gear,
+            low_range: self.low_range,
+            four_wheel_drive: self.four_wheel_drive,
+        }
+    }
+
+    /// Before the wheels are stepped: the key and the starter, the levers
+    /// and the clutch. `speed` is the vehicle's, forward, m/s; `crown` the
+    /// rear crown wheel's, rad/s. Hands back the driveline for the step
+    /// and what is asked of the engine.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare(
+        &mut self,
+        vehicle: Entity,
+        def: &VehicleDef,
+        chassis: &Chassis,
+        controls: &VehicleControls,
+        supplies: &EngineSupplies,
+        auto: AutoClutch,
+        (speed, crown): (f32, f32),
+        dt: f32,
+        told: &mut Told,
+    ) -> (Line, Firing) {
+        let train = &chassis.powertrain;
+        let (motor, gearbox, transfer) = (&train.engine, &train.gearbox, &train.transfer);
+        let rpm = self.rpm();
+
+        // The key and the starter.
+        let sparks = controls.ignition && supplies.sparks();
+        if self.running && !sparks {
+            self.running = false;
+            told.stopped.write(EngineStopped { vehicle });
+        }
+        let starter = if controls.starter && controls.ignition {
+            supplies.starter()
+        } else {
+            0.0
+        };
+        self.cranking = starter > 0.0;
+        let fed = self.bowl > 0.0;
+        if self.cranking && !self.running && sparks && fed && rpm > motor.catch_rpm {
+            self.turned_for += dt;
+            if self.turned_for >= engine::catch_time(motor, &train.cooling, self.temperature) {
+                self.running = true;
+                self.since_catch = 0.0;
+                told.started.write(EngineStarted { vehicle });
+            }
+        } else {
+            self.turned_for = 0.0;
+        }
+
+        // The transfer case. Low range needs the front axle engaged and
+        // the vehicle near enough standing; the front axle cannot be let
+        // go while low range is in.
+        let was = (self.low_range, self.four_wheel_drive);
+        if controls.front_drive || !self.low_range {
+            self.four_wheel_drive = controls.front_drive;
+        }
+        let mut refused = None;
+        if controls.low_range != self.low_range {
+            let slow = speed.abs() < transfer.low_below;
+            if slow && (self.four_wheel_drive || !controls.low_range) {
+                self.low_range = controls.low_range;
+            } else {
+                refused = Some(self.gear);
+            }
+        }
+        if was != (self.low_range, self.four_wheel_drive) {
+            told.changed.write(self.changed(vehicle));
+        }
+
+        // The clutch: the helper's, or the pedal's.
+        let mut throttle = controls
+            .throttle
+            .max(controls.hand_throttle)
+            .clamp(0.0, 1.0);
+        let shifting = controls.gear != self.gear;
+        if auto.0 {
+            let seen = Seen {
+                clutch: self.clutch,
+                engine_rpm: rpm,
+                shaft_rpm: engine::rpm(self.ratio(chassis, self.gear) * crown),
+                idle_rpm: motor.idle_rpm,
+                shifting,
+                in_gear: self.gear != Gear::Neutral,
+            };
+            let (clutch, share) = self.helper.step(&train.clutch, &seen, dt);
+            self.clutch = clutch;
+            throttle *= share;
+        } else {
+            self.clutch = 1.0 - controls.clutch.clamp(0.0, 1.0);
+            self.helper = Helper::Home;
+        }
+
+        // The gear lever. With the clutch let go a gear goes straight in;
+        // without it only when the engine is near the speed the gear
+        // wants. First and reverse have no synchromesh and do not go in on
+        // the move at all. A gear that is refused leaves the box in
+        // neutral: the lever came out of the old one to try.
+        if shifting {
+            let wanted = controls.gear;
+            let crash = matches!(wanted, Gear::First | Gear::Reverse);
+            let matched =
+                (rpm - engine::rpm(self.ratio(chassis, wanted) * crown)).abs() < gearbox.match_rpm;
+            let goes_in = wanted == Gear::Neutral
+                || ((self.clutch < CLUTCH_OPEN || matched)
+                    && !(crash && speed.abs() > gearbox.crash_speed));
+            if goes_in {
+                self.gear = wanted;
+                told.changed.write(self.changed(vehicle));
+            } else {
+                if self.gear != Gear::Neutral {
+                    self.gear = Gear::Neutral;
+                    told.changed.write(self.changed(vehicle));
+                }
+                refused = Some(wanted);
+            }
+        }
+        self.grind_in = (self.grind_in - dt).max(0.0);
+        if let Some(gear) = refused
+            && self.grind_in == 0.0
+        {
+            self.grind_in = GRIND_EVERY;
+            told.grind.write(GearGrind { vehicle, gear });
+        }
+
+        // A sharp lift at speed may bang in the exhaust.
+        self.throttle_was += (throttle - self.throttle_was) * (dt / LIFT_TIME).min(1.0);
+        let lifted = self.throttle_was - throttle > LIFT;
+        if lifted
+            && !self.lifted
+            && self.running
+            && rpm > motor.backfire_rpm
+            && engine::fires(self.crank.turn.wrapping_add(7919), motor.backfire_chance)
+        {
+            told.backfire.write(Backfire { vehicle });
+        }
+        self.lifted = lifted;
+
+        let weight = def.mass_kg * GRAVITY;
+        let (front, rear) = (&chassis.axles[0], &chassis.axles[1]);
+        let line = Line {
+            ratio: self.ratio(chassis, self.gear),
+            clutch: train.clutch.capacity * self.clutch,
+            brake: if controls.handbrake {
+                chassis.brakes.handbrake_g * weight * def.wheels.radius
+            } else {
+                0.0
+            },
+            loss: 1.0 - transfer.efficiency,
+            tied: self.four_wheel_drive,
+            rear: [rear.left, rear.right],
+            front: [front.left, front.right],
+            engine_inertia: motor.inertia,
+        };
+        let firing = Firing {
+            running: self.running,
+            throttle,
+            fuel: (self.bowl / (BOWL_LOW * train.fuel.bowl_l)).clamp(0.0, 1.0),
+            starter,
+        };
+        (line, firing)
+    }
+
+    /// After the wheels are stepped: whether the engine still runs, and
+    /// what the driveline did.
+    pub fn finish(
+        &mut self,
+        vehicle: Entity,
+        chassis: &Chassis,
+        line: &Line,
+        ran: &Ran,
+        dt: f32,
+        told: &mut Told,
+    ) {
+        let train = &chassis.powertrain;
+        let motor = &train.engine;
+        let rpm = self.rpm();
+        self.since_catch += dt;
+        if self.running && rpm < motor.stall_rpm && !self.cranking && self.since_catch > CATCH_GRACE
+        {
+            self.running = false;
+            told.stalled.write(EngineStalled { vehicle });
+        }
+        self.clutch_locked = ran.clutch_locked;
+        self.throttle = ran.throttle;
+        let (front, rear) = (line.front, line.rear);
+        let crown = 0.5 * (ran.wheels[rear[0]].spin + ran.wheels[rear[1]].spin);
+        self.slip_rpm = if line.ratio == 0.0 {
+            0.0
+        } else {
+            rpm - engine::rpm(line.ratio * crown)
+        };
+        let range = if self.low_range {
+            train.transfer.low
+        } else {
+            train.transfer.high
+        };
+        let gearbox = ran.clutch * train.gearbox.ratio(self.gear);
+        let at = |axle: [usize; 2]| ran.wheels[axle[0]].driven + ran.wheels[axle[1]].driven;
+        self.torques.engine = ran.engine;
+        self.torques.clutch = ran.clutch;
+        self.torques.gearbox = gearbox;
+        self.torques.transfer = gearbox * range;
+        self.torques.axles = [at(front), at(rear)];
+        self.torques.wheels.clear();
+        self.torques
+            .wheels
+            .extend(ran.wheels.iter().map(|wheel| wheel.driven));
+    }
+
+    /// What the driveline can hold the crown wheels still with, N m at
+    /// the crown wheels: the handbrake, and a stopped engine's compression
+    /// through the gears and the clutch.
+    pub fn holds(&self, chassis: &Chassis, line: &Line) -> f32 {
+        let motor = &chassis.powertrain.engine;
+        let parked = !self.running && self.crank.speed == 0.0 && line.ratio != 0.0;
+        let through = if parked {
+            line.clutch.min(motor.compression) * line.ratio.abs()
+        } else {
+            0.0
+        };
+        line.brake + through
+    }
+}
+
+pub(super) fn build(app: &mut App) {
+    app.add_message::<EngineStarted>()
+        .add_message::<EngineStopped>()
+        .add_message::<EngineStalled>()
+        .add_message::<GearChanged>()
+        .add_message::<GearGrind>()
+        .add_message::<Backfire>();
+    supplies::build(app);
+}

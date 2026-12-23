@@ -25,9 +25,11 @@ use crate::physics::GameLayer;
 
 use super::{
     Vehicle,
+    dash::DashShown,
     definition::{BodyKind, Definitions, Shape, VehicleDef},
     dynamics::{RunningGear, VehicleControls},
     pose::VehiclePose,
+    powertrain::{AutoClutch, Drivetrain, EngineState, EngineSupplies},
 };
 
 /// A vehicle may sleep once it is slower than this (m/s and rad/s): well
@@ -117,10 +119,15 @@ fn add_body(
                 NoAutoCenterOfMass,
                 NoAutoAngularInertia,
             ));
-            if def.chassis.is_some() {
+            if let Some(chassis) = &def.chassis {
                 body.insert((
                     RunningGear::new(def),
                     VehicleControls::default(),
+                    Drivetrain::new(chassis, def.wheels.nodes.len()),
+                    EngineState::default(),
+                    EngineSupplies::default(),
+                    AutoClutch::default(),
+                    DashShown::default(),
                     SleepThreshold {
                         linear: SLEEP_BELOW,
                         angular: SLEEP_BELOW,

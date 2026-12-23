@@ -5,7 +5,8 @@
  */
 
 //! The checks of handoff V2, run headless on the test course with the real
-//! UAZ-469 data. Each prints what it measured (`cargo test vehicle::tests
+//! UAZ-469 data, driven through handoff V3's engine and gears (its own
+//! checks are in `super::engine`). Each prints what it measured (`cargo test vehicle::tests
 //! -- --nocapture`); the numbers in
 //! `docs/decisions/0027-suspension-tyres.md` are these.
 
@@ -17,19 +18,20 @@ use bevy::{mesh::MeshPlugin, prelude::*, time::TimeUpdateStrategy};
 use crate::{
     physics::{FIXED_HZ, GRAVITY},
     vehicle::{
-        Definitions, RunningGear, VehicleControls, body,
+        AutoClutch, Definitions, Drivetrain, RunningGear, VehicleControls, body,
         debug::{
-            checks::{self, Check, CheckRun},
+            checks::{self, Check, CheckRun, Parked},
             course,
         },
+        definition::powertrain::Gear,
         dynamics::{self, StepCost},
-        vehicle,
+        powertrain, vehicle,
     },
     world::terrain::{Surface, ground::SurfaceWater},
 };
 
 /// The course with nothing drawn, and the vehicle's systems.
-fn course_app(frames_a_second: f64) -> App {
+pub(super) fn course_app(frames_a_second: f64) -> App {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -47,6 +49,7 @@ fn course_app(frames_a_second: f64) -> App {
     .insert_resource(Definitions::load());
     body::build(&mut app);
     dynamics::build(&mut app);
+    powertrain::build(&mut app);
     checks::build(&mut app);
     for piece in course::pieces() {
         app.world_mut().spawn(course::body(&piece, Vec3::ZERO));
@@ -59,7 +62,7 @@ fn course_app(frames_a_second: f64) -> App {
 }
 
 /// A UAZ-469 on the course, where `at` puts it.
-fn jeep(app: &mut App, at: Transform) -> Entity {
+pub(super) fn jeep(app: &mut App, at: Transform) -> Entity {
     let defs = app.world().resource::<Definitions>();
     let def = defs.find("uaz469").unwrap();
     let bundle = vehicle(defs, def, 0, at);
@@ -67,7 +70,7 @@ fn jeep(app: &mut App, at: Transform) -> Entity {
 }
 
 /// Soaked: rain on wet ground.
-const SOAKED: SurfaceWater = SurfaceWater {
+pub(super) const SOAKED: SurfaceWater = SurfaceWater {
     soak: 1.0,
     film: 1.0,
     puddles: 0.5,
@@ -75,7 +78,7 @@ const SOAKED: SurfaceWater = SurfaceWater {
 };
 
 /// Runs a check to its end at `frames_a_second` and hands back the run.
-fn run_at(check: Check, frames_a_second: f64, water: Option<SurfaceWater>) -> CheckRun {
+pub(super) fn run_at(check: Check, frames_a_second: f64, water: Option<SurfaceWater>) -> CheckRun {
     let mut app = course_app(frames_a_second);
     if let Some(water) = water {
         app.insert_resource(water);
@@ -109,11 +112,11 @@ fn run_at(check: Check, frames_a_second: f64, water: Option<SurfaceWater>) -> Ch
     panic!("{} did not finish", check.name());
 }
 
-fn run(check: Check) -> CheckRun {
+pub(super) fn run(check: Check) -> CheckRun {
     run_at(check, FIXED_HZ, None)
 }
 
-fn value(run: &CheckRun, name: &str) -> f32 {
+pub(super) fn value(run: &CheckRun, name: &str) -> f32 {
     run.value(name)
         .unwrap_or_else(|| panic!("{} measured no {name}", run.check.name()))
 }
@@ -153,16 +156,17 @@ fn settles_after_a_drop() {
     }
 }
 
-/// Coasting from 50 km/h on flat tarmac: the distance is recorded. Rolling
-/// resistance 0.015 and the drag of Cd 0.60 on 2.9 m² stop 1,650 kg in
-/// 475 m (the two forces integrated by hand); the four wheels' spin adds
-/// 4 % to what has to be stopped, which makes it about 495 m, and the
-/// model is held to that.
+/// Coasting in neutral from 50 km/h on flat tarmac: the distance is
+/// recorded. Rolling resistance 0.015 and the drag of 1.0 on 2.9 m²
+/// (handoff V3's, tuned for the top speed) stop 1,650 kg in 411 m (the two
+/// forces integrated by hand); the four wheels' spin adds 4 % to what has
+/// to be stopped, which makes it about 428 m, and the last metres are
+/// rolled at a crawl. The model is held to that.
 #[test]
 fn rolls_down_from_50() {
     let run = run(Check::RollDown);
     let distance = value(&run, "distance_m");
-    assert!((distance - 495.0).abs() < 25.0, "{distance} m");
+    assert!((distance - 432.0).abs() < 20.0, "{distance} m");
 }
 
 /// Braking from 60 km/h on each surface, dry and soaked: the distance is
@@ -200,16 +204,19 @@ fn brakes_from_60() {
     }
 }
 
-/// The 20 m circle: it reaches the tyres' grip, and it slides before it
-/// tips or tips at about 0.75 g, whichever the chassis does; the result is
-/// recorded.
+/// The 20 m circle: it slides, tips, or (an open differential and a
+/// lightened inner wheel) spins its power away, whichever the chassis
+/// does; the result is recorded, with the rear axle driving and with
+/// both.
 #[test]
 fn circles_until_it_slides_or_tips() {
-    let run = run(Check::Circle);
-    let ended = value(&run, "ended");
-    assert!(ended > 0.0, "it neither slid nor tipped");
-    let most = value(&run, "most_g");
-    assert!((0.6..0.95).contains(&most), "{most} g");
+    for four in [false, true] {
+        let run = run(Check::Circle { four });
+        let ended = value(&run, "ended");
+        assert!(ended > 0.0, "it neither slid nor tipped nor ran out");
+        let most = value(&run, "most_g");
+        assert!((0.6..0.95).contains(&most), "{most} g");
+    }
 }
 
 /// The slalom at 40 and 60 km/h: it rolls, recovers, and does not flip at
@@ -245,12 +252,10 @@ fn one_wheel_bump_tilts_the_axle() {
     assert!(value(&run, "roll_after_deg") < 1.0);
 }
 
-/// Up and down 30 degrees of dirt, and along 20 degrees of side slope.
+/// Down 30 degrees of dirt, and along 20 degrees of side slope. (Up it is
+/// handoff V3's: `super::engine`.)
 #[test]
-fn climbs_descends_and_crosses_slopes() {
-    let climb = run(Check::Climb);
-    assert_eq!(value(&climb, "climbed"), 1.0);
-    assert!(value(&climb, "nose_up_deg") > 27.0);
+fn descends_and_crosses_slopes() {
     let descent = run(Check::Descent);
     assert_eq!(value(&descent, "down"), 1.0);
     assert!(value(&descent, "fastest_kmh") < 20.0, "it ran away");
@@ -262,18 +267,20 @@ fn climbs_descends_and_crosses_slopes() {
 }
 
 /// Parked on 25 degrees of tarmac on the handbrake: no creep in 30 s. The
-/// handbrake is on the rear axle, so this is nose up the slope; nose down
-/// the rear wheels carry too little and it is recorded, not required.
+/// handbrake is on the transmission, so with the rear axle alone this is
+/// nose up the slope. (The other ways of parking are in `super::engine`.)
 #[test]
 fn parks_on_25_degrees() {
-    let run = run(Check::Park);
+    let run = run(Check::Park {
+        nose_down: false,
+        with: Parked::Handbrake,
+    });
     assert_eq!(value(&run, "held"), 1.0);
     assert!(
         value(&run, "moved_mm") < 1.0,
         "{} mm",
         value(&run, "moved_mm")
     );
-    self::run(Check::ParkDown);
 }
 
 /// A 0.15 m kerb at walking pace: up without stopping.
@@ -290,7 +297,7 @@ fn climbs_a_kerb() {
 fn results_do_not_depend_on_the_frame_rate() {
     for (check, name) in [
         (Check::Brake(Surface::Tarmac), "distance_m"),
-        (Check::Circle, "most_g"),
+        (Check::Circle { four: false }, "most_g"),
     ] {
         let results: Vec<f32> = [30.0, 60.0, 144.0]
             .into_iter()
@@ -340,7 +347,9 @@ fn a_corner_without_its_wheel_stands_on_its_drum() {
         -corner.y, gear.wheels[0].load
     );
     assert!(gear.wheels[0].grounded && gear.wheels[0].load > 1000.0);
-    assert!((-0.23..-0.16).contains(&corner.y), "corner at {}", corner.y);
+    // (Less since handoff V3: the rear axle's roll stop keeps the body
+    // from leaning over the low corner as far as it did.)
+    assert!((-0.20..-0.12).contains(&corner.y), "corner at {}", corner.y);
     assert!(world.get::<LinearVelocity>(entity).unwrap().length() < 0.05);
 }
 
@@ -362,6 +371,18 @@ fn cost() {
             })
             .collect();
         app.update();
+        // Engines running, the helper on the clutch.
+        for &entity in &jeeps {
+            let world = app.world_mut();
+            let drivetrain = {
+                let defs = world.resource::<Definitions>();
+                let def = defs.get(defs.find("uaz469").unwrap());
+                Drivetrain::running(def.chassis.as_ref().unwrap(), def.wheels.nodes.len())
+            };
+            world
+                .entity_mut(entity)
+                .insert((drivetrain, AutoClutch(true)));
+        }
         // Moving: about 30 km/h down the pad, weaving, so every tyre works
         // and no two meet.
         let drive = |app: &mut App, step: u32| {
@@ -371,8 +392,10 @@ fn cost() {
             for &entity in &jeeps {
                 let speed = app.world().get::<LinearVelocity>(entity).unwrap().length();
                 *app.world_mut().get_mut::<VehicleControls>(entity).unwrap() = VehicleControls {
-                    throttle: if speed < 8.0 { 0.3 } else { 0.05 },
+                    throttle: if speed < 8.0 { 0.6 } else { 0.2 },
                     steer: 0.3 * (step as f32 / FIXED_HZ as f32 * 1.5).sin(),
+                    ignition: true,
+                    gear: if moving { Gear::Second } else { Gear::Neutral },
                     ..default()
                 };
             }

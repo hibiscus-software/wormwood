@@ -5,13 +5,16 @@
  */
 
 //! The running gear of a vehicle as its data file has it (`chassis`):
-//! suspension, axles, steering, brakes, drag, tyres and the debug drive.
-//! Every number the vehicle panel can tune is listed in [`tunables`], and
-//! `save` writes them back to the file.
+//! suspension, axles, steering, brakes, drag, tyres, and from handoff V3
+//! the powertrain and the dashboard (`super::powertrain`). Every number
+//! the vehicle panel can tune is listed in [`tunables`], and `save` writes
+//! them back to the file.
 
 use serde::Deserialize;
 
 use crate::world::terrain::Surface;
+
+use super::powertrain::{Dash, Powertrain};
 
 /// The springs and dampers, the same at every wheel but for the spring
 /// rate, which each axle sets by its frequency.
@@ -65,10 +68,16 @@ pub struct Axle {
     /// body, metres. Side force below it tilts the body; the rest goes
     /// straight into the outer wheel.
     pub roll_centre: f32,
+    /// How much less this axle's wheels rise than `Suspension::travel_up`
+    /// before they meet their bump stops, metres.
+    #[serde(default)]
+    pub bump_cut: f32,
+    /// The most one wheel may stand above the other, metres, before the
+    /// axle meets a stop and the body has to roll with it. Zero: no stop.
+    #[serde(default)]
+    pub roll_limit: f32,
     pub steered: bool,
     pub driven: Driven,
-    /// The handbrake acts on this axle.
-    pub handbrake: bool,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -91,7 +100,9 @@ pub struct Brakes {
     pub peak_g: f32,
     /// The share of it at the front axle.
     pub front_bias: f32,
-    /// What the handbrake can hold, in g of the whole vehicle.
+    /// What the handbrake can hold, in g of the whole vehicle. It is a
+    /// drum on the transfer case's output to the axle that is always
+    /// driven, so it reaches the other axle only with that one engaged.
     pub handbrake_g: f32,
 }
 
@@ -164,16 +175,6 @@ impl Tyres {
     }
 }
 
-/// The debug drive of handoff V2: a force at the driven wheels. **V3
-/// replaces it with the engine and gearbox.**
-#[derive(Deserialize, Clone, Debug, PartialEq)]
-pub struct Drive {
-    /// The push at full throttle, in g of the whole vehicle.
-    pub force_g: f32,
-    /// The power it is cut back to at speed, kW.
-    pub power_kw: f32,
-}
-
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Chassis {
     pub suspension: Suspension,
@@ -183,7 +184,8 @@ pub struct Chassis {
     pub brakes: Brakes,
     pub aero: Aero,
     pub tyres: Tyres,
-    pub drive: Drive,
+    pub powertrain: Powertrain,
+    pub dash: Dash,
 }
 
 /// One number of a chassis that the panel can change.
@@ -289,6 +291,8 @@ pub fn tunables() -> Vec<Tunable> {
         tune!("rear axle", "anti-roll (N/m)", 500.0, axles[1].anti_roll),
         tune!("rear axle", "spring track (m)", 0.02, axles[1].spring_track),
         tune!("rear axle", "roll centre (m)", 0.01, axles[1].roll_centre),
+        tune!("rear axle", "bump cut (m)", 0.005, axles[1].bump_cut),
+        tune!("rear axle", "roll limit (m)", 0.005, axles[1].roll_limit),
         tune!("steering", "inner lock (deg)", 0.5, steering.max_angle),
         tune!("steering", "lock to lock (s)", 0.05, steering.lock_time),
         tune!("steering", "half rate at (m/s)", 0.5, steering.slow_speed),
@@ -303,9 +307,9 @@ pub fn tunables() -> Vec<Tunable> {
         tune!("tyres", "falloff (x peak slip)", 0.25, tyres.falloff),
         tune!("tyres", "hold below (m/s)", 0.1, tyres.low_speed),
         tune!("tyres", "sink resistance", 0.005, tyres.sink_resistance),
-        tune!("debug drive", "push (g)", 0.01, drive.force_g),
-        tune!("debug drive", "power (kW)", 1.0, drive.power_kw),
     ];
+    list.extend(powertrain());
+    list.extend(dash());
     surface!(list, "tarmac", tarmac);
     surface!(list, "gravel", gravel);
     surface!(list, "grass", grass);
@@ -313,6 +317,203 @@ pub fn tunables() -> Vec<Tunable> {
     surface!(list, "sand", sand);
     surface!(list, "snow", snow);
     list
+}
+
+macro_rules! needle {
+    ($list:ident, $name:ident) => {
+        $list.extend([
+            tune!(
+                "needles",
+                concat!(stringify!($name), " low (deg)"),
+                1.0,
+                dash.$name.low_angle
+            ),
+            tune!(
+                "needles",
+                concat!(stringify!($name), " high (deg)"),
+                1.0,
+                dash.$name.high_angle
+            ),
+        ]);
+    };
+}
+
+macro_rules! throw {
+    ($list:ident, $label:expr, $name:ident) => {
+        $list.extend([
+            tune!("levers", concat!($label, " off (deg)"), 0.5, dash.$name.off),
+            tune!("levers", concat!($label, " on (deg)"), 0.5, dash.$name.on),
+        ]);
+    };
+}
+
+macro_rules! gear_pose {
+    ($list:ident, $label:expr, $name:ident) => {
+        $list.extend([
+            tune!(
+                "gear lever",
+                concat!($label, " fore (deg)"),
+                0.5,
+                dash.gear.$name.fore
+            ),
+            tune!(
+                "gear lever",
+                concat!($label, " across (deg)"),
+                0.5,
+                dash.gear.$name.across
+            ),
+        ]);
+    };
+}
+
+/// The dashboard's stored poses: needle sweeps and lever positions.
+fn dash() -> Vec<Tunable> {
+    let mut list = Vec::new();
+    needle!(list, speed);
+    needle!(list, amp);
+    needle!(list, oil);
+    needle!(list, temp);
+    needle!(list, fuel);
+    gear_pose!(list, "neutral", neutral);
+    gear_pose!(list, "first", first);
+    gear_pose!(list, "second", second);
+    gear_pose!(list, "third", third);
+    gear_pose!(list, "fourth", fourth);
+    gear_pose!(list, "reverse", reverse);
+    throw!(list, "front axle", transfer_front);
+    throw!(list, "range", transfer_range);
+    throw!(list, "handbrake", handbrake);
+    throw!(list, "clutch pedal", pedal_clutch);
+    throw!(list, "brake pedal", pedal_brake);
+    throw!(list, "throttle pedal", pedal_throttle);
+    list
+}
+
+/// The powertrain's numbers. The torque curve is a table and is changed
+/// in the file.
+fn powertrain() -> Vec<Tunable> {
+    vec![
+        tune!("engine", "idle (rpm)", 10.0, powertrain.engine.idle_rpm),
+        tune!("engine", "limit (rpm)", 50.0, powertrain.engine.limit_rpm),
+        tune!(
+            "engine",
+            "limit band (rpm)",
+            10.0,
+            powertrain.engine.limit_band_rpm
+        ),
+        tune!(
+            "engine",
+            "stalls below (rpm)",
+            10.0,
+            powertrain.engine.stall_rpm
+        ),
+        tune!("engine", "friction (N m)", 1.0, powertrain.engine.friction),
+        tune!(
+            "engine",
+            "friction per rpm",
+            0.001,
+            powertrain.engine.friction_per_rpm
+        ),
+        tune!("engine", "inertia (kg m2)", 0.01, powertrain.engine.inertia),
+        tune!(
+            "engine",
+            "idle authority",
+            0.01,
+            powertrain.engine.idle_authority
+        ),
+        tune!("engine", "idle gain", 0.1, powertrain.engine.idle_gain),
+        tune!(
+            "engine",
+            "lug shudder (N m)",
+            5.0,
+            powertrain.engine.lug_shudder
+        ),
+        tune!(
+            "engine",
+            "compression (N m)",
+            5.0,
+            powertrain.engine.compression
+        ),
+        tune!(
+            "engine",
+            "starter (N m)",
+            5.0,
+            powertrain.engine.starter_torque
+        ),
+        tune!(
+            "engine",
+            "starter free (rpm)",
+            10.0,
+            powertrain.engine.starter_rpm
+        ),
+        tune!(
+            "engine",
+            "catches above (rpm)",
+            10.0,
+            powertrain.engine.catch_rpm
+        ),
+        tune!(
+            "engine",
+            "catch, warm (s)",
+            0.05,
+            powertrain.engine.catch_warm_s
+        ),
+        tune!(
+            "engine",
+            "catch, cold (s)",
+            0.05,
+            powertrain.engine.catch_cold_s
+        ),
+        tune!("clutch", "capacity (N m)", 5.0, powertrain.clutch.capacity),
+        tune!("clutch", "take-up (s)", 0.05, powertrain.clutch.engage_time),
+        tune!("clutch", "bites at (rpm)", 10.0, powertrain.clutch.bite_rpm),
+        tune!("clutch", "home at (rpm)", 10.0, powertrain.clutch.home_rpm),
+        tune!(
+            "clutch",
+            "lets go below (rpm)",
+            10.0,
+            powertrain.clutch.release_rpm
+        ),
+        tune!("gearbox", "1st", 0.01, powertrain.gearbox.first),
+        tune!("gearbox", "2nd", 0.01, powertrain.gearbox.second),
+        tune!("gearbox", "3rd", 0.01, powertrain.gearbox.third),
+        tune!("gearbox", "4th", 0.01, powertrain.gearbox.fourth),
+        tune!("gearbox", "reverse", 0.01, powertrain.gearbox.reverse),
+        tune!(
+            "gearbox",
+            "match within (rpm)",
+            10.0,
+            powertrain.gearbox.match_rpm
+        ),
+        tune!(
+            "gearbox",
+            "crash below (m/s)",
+            0.1,
+            powertrain.gearbox.crash_speed
+        ),
+        tune!("transfer", "high", 0.01, powertrain.transfer.high),
+        tune!("transfer", "low", 0.01, powertrain.transfer.low),
+        tune!(
+            "transfer",
+            "final drive",
+            0.01,
+            powertrain.transfer.final_drive
+        ),
+        tune!(
+            "transfer",
+            "efficiency",
+            0.01,
+            powertrain.transfer.efficiency
+        ),
+        tune!(
+            "transfer",
+            "low below (m/s)",
+            0.1,
+            powertrain.transfer.low_below
+        ),
+        tune!("fuel", "idle (L/h)", 0.1, powertrain.fuel.idle_lph),
+        tune!("fuel", "per kWh (L)", 0.01, powertrain.fuel.per_kwh),
+    ]
 }
 
 /// The groups of [`tunables`], in order.
@@ -350,6 +551,15 @@ impl Chassis {
                     None => return Err(format!("axle {} names wheel {wheel}", axle.node)),
                 }
             }
+            if axle.bump_cut < 0.0
+                || axle.bump_cut >= suspension.travel_up - suspension.bump_stop_length
+                || axle.roll_limit < 0.0
+            {
+                return Err(format!(
+                    "axle {}: the bump cut must leave travel below the stop",
+                    axle.node
+                ));
+            }
             if axle.frequency_hz <= 0.0 || axle.spring_track <= 0.0 {
                 return Err(format!(
                     "axle {} needs a frequency and a spring track",
@@ -377,6 +587,11 @@ impl Chassis {
         if self.steering.lock_time <= 0.0 || self.steering.max_angle <= 0.0 {
             return Err("steering needs a lock and a lock time".into());
         }
-        Ok(())
+        if self.axles[1].driven != Driven::Always || self.axles[0].driven == Driven::Always {
+            return Err("the rear axle is the one always driven, and the front is not".into());
+        }
+        self.powertrain
+            .check()
+            .map_err(|reason| format!("powertrain: {reason}"))
     }
 }

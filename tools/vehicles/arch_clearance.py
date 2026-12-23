@@ -9,6 +9,7 @@ of their travel and steering (handoff V2).
 
 Usage: python -I tools/vehicles/arch_clearance.py <scene.gltf>
     [--up <m>] [--down <m>] [--lock <degrees>] [--over <m>] [--rim <m>]
+    [--roll <m>]
 
 The wheels are the meshes under the `axle_*` nodes named `wheel_*`; the
 body is every other mesh outside those nodes. Each tyre is taken as the
@@ -21,7 +22,11 @@ inside the tyres. Vertices nearer the wheel's axis than `--rim` are left
 out: inside the rim are the drum and the ends of the axle, and what the
 body's own mesh has there (spring seats, shackles) is not the arch.
 Prints, for each wheel, the body parts it cuts and how
-deep, and otherwise the least clearance and where. Standard library only.
+deep, and otherwise the least clearance and where; and the least distance
+from a tyre's side wall to what stands beside it. `--roll` is the most one
+wheel of an axle may stand above the other (handoff V3 limits the rear
+axle's roll with it): the one-up, one-down poses are held to it. Standard
+library only.
 """
 import argparse
 import array
@@ -142,6 +147,7 @@ def main():
     parser.add_argument("--lock", type=float, default=28.0)
     parser.add_argument("--over", type=float, default=0.02)
     parser.add_argument("--rim", type=float, default=0.20)
+    parser.add_argument("--roll", type=float)
     arguments = parser.parse_args()
     scene = Scene(arguments.scene)
     nodes = range(len(scene.gltf["nodes"]))
@@ -167,7 +173,12 @@ def main():
     wheelbase = max(axles) - front
     # (left lift, right lift) of an axle.
     up, down, over = arguments.up, -arguments.down, arguments.up + arguments.over
-    lifts = [(up, up), (down, down), (up, down), (down, up), (over, over), (over, down), (down, over)]
+    # One wheel up and the other as far below it as the axle may roll.
+    roll = up - down if arguments.roll is None else min(arguments.roll, up - down)
+    lifts = [(up, up), (down, down), (over, over)]
+    for high, low in ((up, up - roll), (down + roll, down), (over, over - roll)):
+        lifts += [(high, low), (low, high)]
+    beside = {}
     lock = math.radians(arguments.lock)
     worst = {}
     for z, names in axles.items():
@@ -202,12 +213,16 @@ def main():
                         # ...and the wheel's (it turns about its own centre).
                         x, zed = x - side, p[2] - z
                         x, zed = x * cos_steer - zed * sin_steer, x * sin_steer + zed * cos_steer
-                        if abs(x) >= half:
-                            continue
-                        radius = radii[min(int(abs(x) / half * BINS), BINS - 1)]
                         from_axis = math.hypot(y, zed)
                         if from_axis < arguments.rim:
                             continue
+                        if abs(x) >= half:
+                            # Beside the tyre, level with its side wall.
+                            aside = abs(x) - half
+                            if from_axis < radii[BINS - 1] and aside < beside.get(key, (1.0,))[0]:
+                                beside[key] = (aside, part, p)
+                            continue
+                        radius = radii[min(int(abs(x) / half * BINS), BINS - 1)]
                         gap = from_axis - radius
                         if gap < 0.0:
                             # Inside: how deep, by the shortest way out.
@@ -224,6 +239,13 @@ def main():
         if not cuts and poses:
             gap, pose, part, p = poses[0]
             print(f"  clear: least {gap * 1000:.0f} mm, to {part}, at {pose}")
+        sides = sorted((gap, pose, part, p) for (wheel, pose), (gap, part, p) in beside.items() if wheel == name)
+        if sides:
+            gap, pose, part, p = sides[0]
+            print(
+                f"  beside: least {gap * 1000:.0f} mm, to {part}, at {pose}"
+                f" (near {p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f})"
+            )
 
 
 if __name__ == "__main__":

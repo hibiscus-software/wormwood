@@ -1,0 +1,10 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/check_films.py; change it there.
+0.2 cab -0.30 1.36 0.05 0.02 1.20 -0.42
+0.2 check empty_tank 2.5
+0.2 end_checked 2.0
+120 end

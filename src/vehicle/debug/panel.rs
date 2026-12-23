@@ -11,7 +11,12 @@
 //! also switches the debug drive on, stands a vehicle back upright, runs
 //! the checks on the test course, takes wheels off, tunes every number of
 //! the chassis (a group at a time) and writes them back to the data file;
-//! and it shows what each wheel and the body are doing. Up and down choose
+//! and it shows what each wheel and the body are doing. From handoff V3
+//! it shows the powertrain as well (the engine's speed against its torque
+//! curve, the gear, the clutch, the torque at each stage of the driveline
+//! and at each wheel, fuel, temperature and battery, and what the
+//! powertrain last said), holds the dashboard's needles at the ends of
+//! their dials, and takes the engine's supplies away. Up and down choose
 //! a row, left and right change it, Enter does it; Delete puts the row's
 //! part back at rest and Backspace the whole pose. It shares the arrow
 //! keys with the other debug panels, so only one is open at a time.
@@ -29,14 +34,18 @@ use crate::{
 
 use super::{
     super::{
-        DefId, Definitions, LevelRig, RunningGear, Vehicle, VehicleControls, VehicleDef,
-        VehicleLod, VehiclePose,
+        AutoClutch, DefId, Definitions, Drivetrain, EngineState, EngineSupplies, LevelRig,
+        RunningGear, Vehicle, VehicleControls, VehicleDef, VehicleLod, VehiclePose,
+        dash::DashTest,
         definition::{
             BodyKind,
-            chassis::{Tunable, groups, tunables},
+            chassis::{Chassis, Tunable, groups, tunables},
             save,
         },
         dynamics::StepCost,
+        powertrain::{
+            Backfire, EngineStalled, EngineStarted, EngineStopped, GearChanged, GearGrind, engine,
+        },
         spawn_vehicle,
     },
     checks::{Check, CheckRun, StartCheck},
@@ -83,6 +92,11 @@ enum Row {
     Clip,
     /// The debug drive on or off.
     Drive,
+    /// The dashboard: live, its needles held along their dials, or left
+    /// to be posed by hand.
+    Needles,
+    /// What the engine is given: everything, or no fuel, battery or spark.
+    Supplies,
     /// Stands the vehicle back on its wheels where it is.
     Upright,
     /// The test course, there or not.
@@ -112,6 +126,8 @@ pub struct Panel {
     /// Whether the debug drive has the movement keys.
     pub drive: bool,
     check: usize,
+    /// Which of `SUPPLIES` the engine was last left with.
+    supplies: usize,
     wheel: usize,
     group: usize,
     /// What the last save said.
@@ -121,6 +137,33 @@ pub struct Panel {
     repeat: f32,
 }
 
+/// The dashboard's test modes, in the order the row steps through them.
+const NEEDLES: [(DashTest, &str); 5] = [
+    (DashTest::Live, "live"),
+    (DashTest::At(0.0), "needles at the low marks"),
+    (DashTest::At(0.5), "needles half way"),
+    (DashTest::At(1.0), "needles at the high marks"),
+    (DashTest::Free, "left alone: pose the parts by hand"),
+];
+
+/// What the engine can be left without.
+const SUPPLIES: [&str; 5] = [
+    "all there",
+    "no fuel",
+    "no battery",
+    "no spark",
+    "flat battery",
+];
+
+/// How many of the powertrain's messages the panel keeps, and for how
+/// long, seconds.
+const SAID: usize = 5;
+const SAID_FOR: f32 = 8.0;
+
+/// What the powertrain last said, newest last, with when.
+#[derive(Resource, Default)]
+struct Said(Vec<(f32, String)>);
+
 /// What can be spawned: every definition in each of its finishes.
 #[derive(Resource, Default)]
 struct SpawnList(Vec<(DefId, usize)>);
@@ -128,8 +171,9 @@ struct SpawnList(Vec<(DefId, usize)>);
 pub(super) fn build(app: &mut App) {
     app.init_resource::<Panel>()
         .init_resource::<SpawnList>()
+        .init_resource::<Said>()
         .add_systems(Startup, (spawn_panel, list))
-        .add_systems(Update, (toggle_panel, steer, show_panel).chain());
+        .add_systems(Update, (toggle_panel, steer, listen, show_panel).chain());
 }
 
 fn list(defs: Res<Definitions>, mut rows: ResMut<SpawnList>) {
@@ -207,6 +251,8 @@ fn rows(def: Option<&VehicleDef>, group: usize) -> Vec<Row> {
     if def.chassis.is_some() {
         rows.extend([
             Row::Drive,
+            Row::Needles,
+            Row::Supplies,
             Row::Upright,
             Row::Course,
             Row::Check,
@@ -247,16 +293,14 @@ fn telemetry(
     if let Some(controls) = controls {
         let _ = writeln!(
             out,
-            "Throttle {:>5.2}  steer {:>5.2}  brake {:>4.2}  handbrake {}  front axle {}",
+            "Throttle {:>4.2}  steer {:>5.2}  brake {:>4.2}  clutch pedal {:>4.2}  handbrake {}  \
+             lever {}",
             controls.throttle,
             gear.steer,
             controls.brake,
+            controls.clutch,
             if controls.handbrake { "on" } else { "off" },
-            if controls.front_drive {
-                "driven"
-            } else {
-                "free"
-            },
+            controls.gear.name(),
         );
     }
     out.push_str("wheel     on  travel   load  slip   angle  rpm   ground  wet\n");
@@ -290,6 +334,160 @@ fn telemetry(
             *cost = StepCost::default();
         }
     }
+}
+
+/// Keeps what the powertrain says, for the panel to show.
+#[allow(clippy::too_many_arguments)]
+fn listen(
+    time: Res<Time>,
+    mut said: ResMut<Said>,
+    mut started: MessageReader<EngineStarted>,
+    mut stopped: MessageReader<EngineStopped>,
+    mut stalled: MessageReader<EngineStalled>,
+    mut changed: MessageReader<GearChanged>,
+    mut grind: MessageReader<GearGrind>,
+    mut backfire: MessageReader<Backfire>,
+) {
+    let now = time.elapsed_secs();
+    let mut heard: Vec<String> = Vec::new();
+    heard.extend(
+        started
+            .read()
+            .map(|said| format!("{} started", said.vehicle)),
+    );
+    heard.extend(
+        stopped
+            .read()
+            .map(|said| format!("{} stopped", said.vehicle)),
+    );
+    heard.extend(
+        stalled
+            .read()
+            .map(|said| format!("{} stalled", said.vehicle)),
+    );
+    heard.extend(changed.read().map(|said| {
+        format!(
+            "{} gear {}, {} range, {}",
+            said.vehicle,
+            said.gear.name(),
+            if said.low_range { "low" } else { "high" },
+            if said.four_wheel_drive { "4WD" } else { "2WD" },
+        )
+    }));
+    heard.extend(
+        grind
+            .read()
+            .map(|said| format!("{} ground at {}", said.vehicle, said.gear.name())),
+    );
+    heard.extend(
+        backfire
+            .read()
+            .map(|said| format!("{} backfired", said.vehicle)),
+    );
+    let old = said
+        .0
+        .iter()
+        .take_while(|(at, _)| now - at > SAID_FOR)
+        .count();
+    if old == 0 && heard.is_empty() {
+        return;
+    }
+    said.0.drain(..old);
+    said.0.extend(heard.into_iter().map(|line| (now, line)));
+    let over = said.0.len().saturating_sub(SAID);
+    said.0.drain(..over);
+}
+
+/// The engine's speed along a bar with its full-throttle torque under it,
+/// and what the driveline is doing.
+fn powertrain(
+    out: &mut String,
+    chassis: &Chassis,
+    drivetrain: &Drivetrain,
+    state: &EngineState,
+    auto: bool,
+) {
+    const COLUMNS: usize = 46;
+    const SHADES: &[u8] = b" .:-=+*#";
+    let motor = &chassis.powertrain.engine;
+    let top = motor.limit_rpm + 0.5 * motor.limit_band_rpm;
+    let at = |column: usize| top * (column as f32 + 0.5) / COLUMNS as f32;
+    let peak = (0..COLUMNS)
+        .map(|column| engine::full_torque(motor, at(column)))
+        .fold(1.0, f32::max);
+    let reached = (state.rpm / top * COLUMNS as f32) as usize;
+    let bar: String = (0..COLUMNS)
+        .map(|column| if column < reached { '#' } else { '.' })
+        .collect();
+    let curve: String = (0..COLUMNS)
+        .map(|column| {
+            let share = engine::full_torque(motor, at(column)) / peak;
+            SHADES[((share * SHADES.len() as f32) as usize).min(SHADES.len() - 1)] as char
+        })
+        .collect();
+    let engine = match (state.running, state.cranking) {
+        (true, _) => "running",
+        (false, true) => "cranking",
+        (false, false) if state.ignition => "stopped, key on",
+        _ => "stopped",
+    };
+    let _ = writeln!(
+        out,
+        "Engine {engine}  {:>5.0} rpm  throttle {:.2}  load {:.2}  {:.0} N m of {:.0}",
+        state.rpm,
+        state.throttle,
+        state.load,
+        drivetrain.torques.engine,
+        engine::full_torque(motor, state.rpm),
+    );
+    let _ = writeln!(out, "rpm    |{bar}| {top:.0}");
+    let _ = writeln!(out, "torque |{curve}| {peak:.0} N m");
+    let _ = writeln!(
+        out,
+        "Gear {} ({} range, {})  clutch {:.2} {}  slip {:>5.0} rpm  automatic clutch {}",
+        state.gear.name(),
+        if state.low_range { "low" } else { "high" },
+        if state.four_wheel_drive { "4WD" } else { "2WD" },
+        state.clutch,
+        if drivetrain.clutch_locked {
+            "home"
+        } else {
+            "slipping"
+        },
+        drivetrain.slip_rpm,
+        if auto { "on" } else { "off" },
+    );
+    let torques = &drivetrain.torques;
+    let _ = writeln!(
+        out,
+        "Torque N m: engine {:.0}  clutch {:.0}  gearbox {:.0}  transfer {:.0}  \
+         front axle {:.0}  rear axle {:.0}",
+        torques.engine,
+        torques.clutch,
+        torques.gearbox,
+        torques.transfer,
+        torques.axles[0],
+        torques.axles[1],
+    );
+    let wheels: Vec<String> = torques
+        .wheels
+        .iter()
+        .map(|torque| format!("{torque:.0}"))
+        .collect();
+    let _ = writeln!(out, "At the wheels N m: {}", wheels.join("  "));
+    let _ = writeln!(
+        out,
+        "Fuel {:.1} + {:.1} l ({} tank, {:.1} l/h)  coolant {:.0} C  oil {:.1} kgf/cm2  \
+         battery {:.0} % {:+.0} A",
+        state.fuel[0],
+        state.fuel[1],
+        if state.tank == 0 { "left" } else { "right" },
+        drivetrain.fuel_lph,
+        state.temperature,
+        state.oil_pressure,
+        state.battery * 100.0,
+        state.amps,
+    );
 }
 
 /// Presses of the held arrows this frame, a held key repeating.
@@ -339,6 +537,7 @@ type Posed<'a> = (
     &'a mut VehiclePose,
     Option<&'a mut VehicleControls>,
     Option<&'a mut RunningGear>,
+    Option<&'a mut EngineSupplies>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -350,7 +549,7 @@ fn steer(
     list: Res<SpawnList>,
     mut defs: ResMut<Definitions>,
     heightmap: Option<Res<Heightmap>>,
-    (mut panel, mut start): (ResMut<Panel>, ResMut<StartCheck>),
+    (mut panel, mut start, mut needles): (ResMut<Panel>, ResMut<StartCheck>, ResMut<DashTest>),
     pieces: Query<Entity, With<CoursePiece>>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     cameras: Query<&GlobalTransform, With<MainCamera>>,
@@ -418,6 +617,13 @@ fn steer(
         }
         Row::Draw if accept || press.x != 0 => panel.draw = !panel.draw,
         Row::Drive if accept || press.x != 0 => panel.drive = !panel.drive,
+        Row::Needles if press.x != 0 => {
+            let now = NEEDLES
+                .iter()
+                .position(|(mode, _)| *mode == *needles)
+                .unwrap_or(0);
+            *needles = NEEDLES[cycle(now, press.x, NEEDLES.len())].0;
+        }
         Row::Course if accept => {
             if pieces.is_empty() {
                 course::spawn(&mut commands, &mut meshes, &mut materials);
@@ -444,11 +650,24 @@ fn steer(
     let Some((entity, _)) = target else {
         return;
     };
-    let Ok((_, vehicle, place, mut lod, mut pose, mut controls, mut gear)) =
+    let Ok((_, vehicle, place, mut lod, mut pose, mut controls, mut gear, supplies)) =
         vehicles.get_mut(entity)
     else {
         return;
     };
+    if row == Row::Supplies
+        && press.x != 0
+        && let Some(mut supplies) = supplies
+    {
+        panel.supplies = cycle(panel.supplies, press.x, SUPPLIES.len());
+        let charge = if panel.supplies == 4 { 0.05 } else { 1.0 };
+        *supplies = EngineSupplies {
+            fuel: panel.supplies != 1,
+            battery: panel.supplies != 2,
+            ignition: panel.supplies != 3,
+            charge,
+        };
+    }
     // The rows that change the definition itself.
     match row {
         Row::Tune(at) if press.x != 0 => {
@@ -581,6 +800,7 @@ type Shown<'a> = (
     Option<&'a RunningGear>,
     Option<&'a VehicleControls>,
     Option<&'a CheckRun>,
+    Option<(&'a Drivetrain, &'a EngineState, &'a AutoClutch)>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -589,6 +809,7 @@ fn show_panel(
     list: Res<SpawnList>,
     defs: Res<Definitions>,
     state: Res<Panel>,
+    (needles, said): (Res<DashTest>, Res<Said>),
     mut cost: ResMut<StepCost>,
     pieces: Query<(), With<CoursePiece>>,
     cameras: Query<&GlobalTransform, With<MainCamera>>,
@@ -646,11 +867,23 @@ fn show_panel(
                     out,
                     "Debug drive     {}",
                     if state.drive {
-                        "on: W S throttle, A D steer, Space brake, H handbrake, G front axle"
+                        "on: W throttle, S or Space brake, A D steer, Left Shift clutch,\n    \
+                         E Q gear up and down, I key and starter, H handbrake, G front axle,\n    \
+                         L range, T fuel tank, U automatic clutch, B lights"
                     } else {
                         "off"
                     }
                 );
+            }
+            (Row::Needles, _) => {
+                let mode = NEEDLES
+                    .iter()
+                    .find(|(mode, _)| *mode == *needles)
+                    .map_or("", |(_, name)| name);
+                let _ = write!(out, "Dashboard       {mode}");
+            }
+            (Row::Supplies, _) => {
+                let _ = write!(out, "Engine supplies {}", SUPPLIES[state.supplies]);
             }
             (Row::Upright, _) => out.push_str("Reset upright"),
             (Row::Course, _) => {
@@ -667,7 +900,7 @@ fn show_panel(
             (Row::Check, _) => {
                 let _ = write!(out, "Run check       {}", Check::ALL[state.check].name());
             }
-            (Row::Fitted, Some(((.., gear, _, _), _))) => {
+            (Row::Fitted, Some(((.., gear, _, _, _), _))) => {
                 let name = def.map_or("", |def| def.wheels.nodes[state.wheel].node.as_str());
                 let fitted = gear.is_none_or(|gear| gear.wheels[state.wheel].fitted);
                 let _ = write!(
@@ -737,7 +970,10 @@ fn show_panel(
         out.push('\n');
     }
     match (target, def) {
-        (Some(((_, vehicle, _, lod, _, asleep, gear, controls, run), distance)), Some(def)) => {
+        (
+            Some(((_, vehicle, _, lod, _, asleep, gear, controls, run, train), distance)),
+            Some(def),
+        ) => {
             let finish = &def.finishes[vehicle.finish].name;
             let shown = lod.shown.map_or("none yet".to_owned(), |level| {
                 format!("{level}, {} triangles", def.triangles[level])
@@ -771,6 +1007,12 @@ fn show_panel(
             );
             if let Some(gear) = gear {
                 telemetry(&mut out, def, gear, controls, &mut cost);
+            }
+            if let (Some((drivetrain, engine, auto)), Some(chassis)) = (train, &def.chassis) {
+                powertrain(&mut out, chassis, drivetrain, engine, auto.0);
+            }
+            for (_, line) in &said.0 {
+                let _ = writeln!(out, "  {line}");
             }
             if let Some(run) = run {
                 let state = if run.done { "done" } else { "running" };

@@ -66,6 +66,21 @@ impl VehiclePose {
         Quat::from_axis_angle(def.parts[part].axis.vector(), self.parts[part].to_radians())
     }
 
+    /// The turn of the node part `part` is on: this part's and that of
+    /// every other part on the same node (a lever that leans two ways is
+    /// two parts), in the order the definition lists them.
+    fn node_turn(&self, def: &VehicleDef, part: usize) -> Quat {
+        let node = def.rig.parts[part];
+        def.rig
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|&(_, &at)| at == node)
+            .fold(Quat::IDENTITY, |turn, (other, _)| {
+                turn * self.part_turn(def, other)
+            })
+    }
+
     fn steer_turn(&self, def: &VehicleDef, wheel: usize) -> Quat {
         let (low, high) = def.wheels.steer_range;
         Quat::from_rotation_y(self.steer[wheel].clamp(low, high).to_radians())
@@ -90,7 +105,7 @@ impl VehiclePose {
     pub fn local(&self, def: &VehicleDef, node: usize, rest: &Transform) -> Transform {
         let rig = &def.rig;
         let turn = if let Some(part) = rig.parts.iter().position(|&at| at == node) {
-            self.part_turn(def, part)
+            self.node_turn(def, part)
         } else if let Some(wheel) = rig.wheels.iter().position(|&(at, _)| at == node) {
             self.spin_turn(def, wheel)
         } else if let Some(wheel) = rig
@@ -142,7 +157,7 @@ fn apply_pose(
             }
         };
         for (part, node) in rig.parts.iter().enumerate() {
-            turn(*node, pose.part_turn(def, part), Quat::IDENTITY);
+            turn(*node, pose.node_turn(def, part), Quat::IDENTITY);
         }
         for (wheel, nodes) in rig.wheels.iter().enumerate() {
             let steered = def.wheels.nodes[wheel].steer.is_some();

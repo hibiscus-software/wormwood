@@ -5,9 +5,11 @@
  */
 
 //! Tests against the vehicles' real data files and models. The checks of
-//! handoff V2, on the test course, are in `course`.
+//! handoff V2, on the test course, are in `course`; those of handoff V3
+//! (engine and gears) in `engine`.
 
 mod course;
+mod engine;
 
 use std::time::Duration;
 
@@ -19,7 +21,7 @@ use super::{
     body::{self, VehicleBody},
     definition::{BodyKind, Definitions, Shape},
     dynamics::{self, RunningGear},
-    vehicle,
+    powertrain, vehicle,
 };
 use crate::physics::{FIXED_HZ, GRAVITY, GameLayer};
 use crate::vehicle::debug::checks;
@@ -88,7 +90,7 @@ fn wheels_are_where_the_data_says() {
     // The centre of mass is 1.10 m behind the front axle, on the centreline.
     let com = def.centre_of_mass();
     assert!((com.z - fl.z - 1.10).abs() < 1e-4);
-    assert_eq!((com.x, com.y), (0.0, 0.62));
+    assert_eq!((com.x, com.y), (0.0, 0.72));
 }
 
 /// A box 1.785 by 2.015 by 4.025 m at 1,650 kg.
@@ -168,6 +170,7 @@ impl Sim {
         .insert_resource(Definitions::load());
         body::build(&mut app);
         dynamics::build(&mut app);
+        powertrain::build(&mut app);
         checks::build(&mut app);
         let tilt = Quat::from_rotation_x(slope.to_radians());
         // The slab's top face passes through the origin.
@@ -237,7 +240,7 @@ fn body_has_the_mass_of_its_definition() {
     let mass = world.get::<ComputedMass>(sim.jeep).unwrap().value();
     assert!((mass - 1650.0).abs() < 1e-2, "mass {mass}");
     let com = world.get::<ComputedCenterOfMass>(sim.jeep).unwrap().0;
-    assert!((com - Vec3::new(0.0, 0.62, -0.09)).length() < 1e-5, "{com}");
+    assert!((com - Vec3::new(0.0, 0.72, -0.09)).length() < 1e-5, "{com}");
     let (principal, _) = world
         .get::<ComputedAngularInertia>(sim.jeep)
         .unwrap()

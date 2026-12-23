@@ -4,7 +4,7 @@
 #  * root directory of this project.
 #  */
 # Written by tools/vehicles/check_films.py; change it there.
-0.2 tripod -10 0.8 -67
-0.2 check bump 2.5
-0.2 end_checked 2.0
-60 end
+0.2 watch 5 6 5
+0.2 check scrub_4wd 2.5
+0.2 end_checked 1.0
+100 end
