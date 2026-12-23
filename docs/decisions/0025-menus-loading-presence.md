@@ -246,3 +246,47 @@ screen lifts by itself, so the runs reach play unattended.
   in its table; it is centred in 750, 633 (420 by 27) at 19 px, read off
   the picture.
 - **The percentage** is hidden, not zero, until the total is fixed.
+
+## Seen on screen (after the merge)
+
+- The loading screen was written without the game being run. Run, it
+  panicked at start: its main system took the list of required files
+  both to write (sealing it) and, through the checks, to read. Sealing is
+  now a system of its own, just before it.
+- `WORMWOOD_CAPTURE_LOADING=<folder>` (`src/debug/loading.rs`) saves a
+  picture every four frames until play begins; a capture run never sees
+  these screens because it waits for play.
+- A start on this machine with the files already in the system's cache
+  (High, 1080p), from `WORMWOOD_PROFILE`:
+
+  | Seconds | What |
+  | ------- | ---- |
+  | 0.0 to 3.5 | start-up systems; the terrain is 2.2 s of it and the clouds' weather map 0.4 s. The window is hidden: nothing is seen |
+  | 3.5 to 4.6 | boot field |
+  | 4.6 to 5.7 | world loading screen, READING WORLD DATA, moving segment |
+  | 5.7 to 6.5 | the world is entered and spawned |
+  | 6.5 to 10.4 | 94 %, then 99 % on PREPARING WORLD while 118 pipelines compile |
+
+- So the number is true but tells little on a warm start: 400 files and
+  2,584 MiB are counted, and most are in before the total can be sealed.
+  What the wait is then made of is work on the main thread and pipeline
+  compilation, neither of which can be counted. On a cold start the
+  reading of 2.5 GB is most of the wait and the bar follows it.
+- Not done, and what would make the bar move through the whole wait:
+  generate the terrain and the cloud map after the first frame is up (the
+  grass set-up in `PostStartup` needs the heightmap, so it moves with
+  them), in steps or on a task, and spawn the stand in steps. That is
+  work on the world's start-up, not on the screen.
+
+## After Cody set up the Discord application
+
+- The application ID is in `assets/data/discord.ron`. It is public (every
+  client sends it), not a secret, so it is committed.
+- Both loading screens show the full logo (`title_2048.png`, 640 x 120 in
+  the 1920 x 1080 drawing) where the guide had the badge alone; Cody asked
+  for it. The badge is still the window's icon.
+- The worker logs once when it connects, once for the first status shown,
+  and once when Discord cannot be reached or drops the pipe. The crate's
+  `connect` already reads the handshake answer; reading a second one waits
+  for ever. Seen against the running client: "connected", then "showing
+  Loading".
