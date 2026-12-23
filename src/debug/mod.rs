@@ -14,6 +14,7 @@ pub mod gear;
 mod hud;
 mod items;
 mod keys;
+mod loading;
 mod overlay;
 mod profile;
 mod shelter;
@@ -53,5 +54,6 @@ impl Plugin for DebugToolsPlugin {
         items::build(app);
         gear::build(app);
         keys::build(app);
+        loading::build(app);
     }
 }

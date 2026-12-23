@@ -65,6 +65,7 @@ impl Plugin for LoadingScreenPlugin {
             .add_systems(
                 Update,
                 (
+                    seal,
                     drive,
                     name_key.run_if(resource_changed::<KeyBindings>),
                     screen::show_badge,
@@ -102,6 +103,22 @@ fn settled<A: Asset>(asset_server: &AssetServer, handle: &Handle<A>) -> bool {
 }
 
 /// Gathers what is ready, asks the loader, and does what it says.
+/// What the world asks for on entering has been taken in by the frame
+/// after: from then the bar's total stands. (A system of its own: `drive`
+/// reads the list through the checks, and cannot also write it.)
+fn seal(loading: Res<Loading>, mut required: ResMut<RequiredAssets>) {
+    if loading.request == Request::Boot || !loading.entered || required.sealed() {
+        return;
+    }
+    required.seal();
+    let (_, bytes) = required.bytes();
+    info!(
+        "loading: {} required files, {:.0} MiB",
+        required.len(),
+        bytes as f64 / (1024.0 * 1024.0)
+    );
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "the one place that reads the load and writes the screen"
@@ -110,7 +127,6 @@ fn drive(
     mut commands: Commands,
     mut loading: ResMut<Loading>,
     world: checks::World,
-    mut required: ResMut<RequiredAssets>,
     (asset_server, ui, art, bindings): (
         Res<AssetServer>,
         Res<UiAssets>,
@@ -138,18 +154,8 @@ fn drive(
             None,
         ),
         _ => {
-            // What the world asks for on entering has been taken in by
-            // the frame after: from then the bar's total stands.
-            if loading.entered && !required.sealed() {
-                required.seal();
-                let (_, bytes) = required.bytes();
-                info!(
-                    "loading: {} required files, {:.0} MiB",
-                    required.len(),
-                    bytes as f64 / (1024.0 * 1024.0)
-                );
-            }
             loading.entered = world.entered();
+            let required = world.required();
             let (done, total) = required.bytes();
             (
                 world.ready(&mut loading.quiet_since),

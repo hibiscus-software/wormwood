@@ -51,6 +51,11 @@ pub(super) struct World<'w, 's> {
 }
 
 impl World<'_, '_> {
+    /// The files the world has asked for.
+    pub fn required(&self) -> &RequiredAssets {
+        &self.required
+    }
+
     /// The world has been generated and entered: the heightmap is there,
     /// the player's body has been measured, and the plants, the player and
     /// the camera have been spawned on entering the game.
