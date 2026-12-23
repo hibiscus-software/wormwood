@@ -1,0 +1,13 @@
+60 give GEAR_PACK_BB102
+62 give MED_DRESS_IPP1
+63 give MED_DRESS_GAUZE
+64 give MED_SPLINT_KRAMER
+65 give MED_SPLINT_IMPROV
+66 give MED_TOURN_ESMARCH
+100 open
+700 at GEAR_PACK_RD54 ground
+705 rclick
+710 key down
+712 key down
+716 key enter
+730 pointer 1560 700 0.1

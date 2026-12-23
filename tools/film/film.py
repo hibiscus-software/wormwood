@@ -9,6 +9,7 @@ person and from a free camera beside the body, and makes an MP4 of each.
     python tools/film/film.py <out folder> [script names ...]
         [--character <id>] [--exe <game>] [--blender <blender>]
         [--quality <tier>] [--size <width>x<height>] [--keep <folder>]
+        [--display <mode>] [--tag <word>] [--view <first_person|free_fly>]
 
 Without names every script is filmed. The game is run once for each film,
 one run at a time, with `WORMWOOD_FILM` (see `src/debug/film.rs`): the
@@ -17,10 +18,17 @@ machine however fast it draws. The frames go to a temporary folder (or
 `--keep`) and are encoded by `encode.py`, which needs Blender: `--blender`,
 the `BLENDER` variable, or `blender` on the path.
 
+`--tag` is added to the films' names, for a script filmed more than once
+(with other items, say). The game's own variables pass through, so
+`WORMWOOD_ITEMS`, `WORMWOOD_GEAR_SCRIPT` and `WORMWOOD_BALLAST` set what is
+on the ground, what is carried and how heavy it is.
+
 The films of stage 11 (`docs/screenshots/11/`):
 
     python tools/film/film.py docs/screenshots/11
     python tools/film/film.py docs/screenshots/11 --character pilot_female
+
+The films of stage 18 are made by `stage18.py`.
 """
 
 import argparse
@@ -38,7 +46,13 @@ RATE = 30
 # the right of, above and behind the player's feet (none: first person).
 VIEWS = (("first_person", None), ("free_fly", "1.6,1.2,2.6"))
 # Films that need the camera further off.
-FAR = {"jump": "2.2,1.4,3.8", "prone": "2.0,1.3,2.8"}
+FAR = {
+    "jump": "2.2,1.4,3.8",
+    "prone": "2.0,1.3,2.8",
+    "pick_up_prone": "2.0,1.3,2.8",
+    # From behind and to the side, to see the pack.
+    "pack": "1.4,1.3,2.2",
+}
 
 
 def game(arguments):
@@ -62,6 +76,9 @@ def main():
     parser.add_argument("--quality", default="High")
     parser.add_argument("--size", default="1280x720")
     parser.add_argument("--keep")
+    parser.add_argument("--display", default="windowed")
+    parser.add_argument("--tag")
+    parser.add_argument("--view", choices=[view for view, _ in VIEWS])
     arguments = parser.parse_args()
 
     names = arguments.scripts or sorted(
@@ -73,7 +90,11 @@ def main():
     work = arguments.keep or tempfile.mkdtemp(prefix="wormwood_film_")
     for name in names:
         for view, camera in VIEWS:
+            if arguments.view and view != arguments.view:
+                continue
             title = f"{name}_{view}"
+            if arguments.tag:
+                title = f"{name}_{arguments.tag}_{view}"
             if arguments.character:
                 title += f"_{arguments.character}"
             frames = os.path.join(work, title)
@@ -87,7 +108,7 @@ def main():
                 WORMWOOD_CAPTURE_TIME="13",
                 WORMWOOD_CAPTURE_WEATHER="scattered",
                 WORMWOOD_CAPTURE_QUALITY=arguments.quality,
-                WORMWOOD_CAPTURE_DISPLAY="windowed",
+                WORMWOOD_CAPTURE_DISPLAY=arguments.display,
                 WORMWOOD_CAPTURE_RESOLUTION=arguments.size,
                 WORMWOOD_CAPTURE_VSYNC="0",
                 WORMWOOD_FILM=frames,

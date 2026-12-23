@@ -95,6 +95,7 @@ pub struct WorldItems {
     places: HashMap<ItemId, Transform>,
 }
 
+#[cfg(test)]
 impl WorldItems {
     pub fn entity(&self, id: ItemId) -> Option<Entity> {
         self.entities.get(&id).copied()

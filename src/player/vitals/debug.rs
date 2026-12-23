@@ -6,7 +6,8 @@
 
 //! The vitals panel (F9): the health of every zone, with rows that hurt
 //! the chosen zone, make it bleed or break it; hydration, energy and
-//! stamina, to set or refill; the load's band and every multiplier in
+//! stamina, to set or refill; an extra load in kilograms that is no item,
+//! for trying the bands; the load's band and every multiplier in
 //! effect; and what is at work in the body, with the time it has left.
 //! It shares the arrow keys with the other debug panels, so only one is
 //! open at a time.
@@ -17,7 +18,7 @@ use bevy::prelude::*;
 
 use super::{
     Limits, VitalsRules,
-    load::Burden,
+    load::{Ballast, Burden},
     needs::{Boosts, Vitals},
     using::{Effects, Using, What},
 };
@@ -34,6 +35,11 @@ const REPEAT_INTERVAL: f32 = 0.08;
 /// What a press of left or right changes a need by, and the damage by.
 const NEED_STEP: f32 = 10.0;
 const DAMAGE_STEP: f32 = 5.0;
+const BALLAST_STEP: f32 = 5.0;
+
+/// `WORMWOOD_BALLAST=<kg>` starts the game with that much extra load, for
+/// films of the load's bands.
+const BALLAST_ENV_VAR: &str = "WORMWOOD_BALLAST";
 
 #[derive(Component)]
 struct VitalsPanel;
@@ -49,9 +55,10 @@ enum Row {
     Hydration,
     Energy,
     Stamina,
+    Ballast,
 }
 
-const ROWS: [Row; 8] = [
+const ROWS: [Row; 9] = [
     Row::Zone,
     Row::Damage,
     Row::LightBleed,
@@ -60,6 +67,7 @@ const ROWS: [Row; 8] = [
     Row::Hydration,
     Row::Energy,
     Row::Stamina,
+    Row::Ballast,
 ];
 
 #[derive(Resource)]
@@ -86,7 +94,12 @@ impl Default for PanelCursor {
 }
 
 pub(super) fn build(app: &mut App) {
-    app.init_resource::<PanelCursor>()
+    let ballast = std::env::var(BALLAST_ENV_VAR)
+        .ok()
+        .and_then(|kilograms| kilograms.parse().ok())
+        .unwrap_or(0.0);
+    app.insert_resource(Ballast(ballast))
+        .init_resource::<PanelCursor>()
         .add_systems(Startup, spawn_panel)
         .add_systems(Update, (toggle_panel, steer, show_panel).chain());
 }
@@ -164,6 +177,7 @@ fn presses(cursor: &mut PanelCursor, axis: IVec2, dt: f32) -> IVec2 {
 
 type Body<'a> = (&'a mut Health, &'a mut Vitals, &'a mut Effects, &'a Boosts);
 
+#[allow(clippy::too_many_arguments)]
 fn steer(
     time: Res<Time<Real>>,
     actions: Res<Actions>,
@@ -171,6 +185,7 @@ fn steer(
     rules: Res<HealthRules>,
     vitals_rules: Res<VitalsRules>,
     mut cursor: ResMut<PanelCursor>,
+    mut ballast: ResMut<Ballast>,
     player: Option<Single<Body, With<Player>>>,
 ) {
     let Some(mut player) = player.filter(|_| *open == OpenPanel::Vitals) else {
@@ -229,6 +244,13 @@ fn steer(
                 vitals.stamina = (vitals.stamina + side * NEED_STEP).clamp(0.0, pool);
             }
         }
+        Row::Ballast => {
+            if accept {
+                ballast.0 = 0.0;
+            } else if side != 0.0 {
+                ballast.0 = (ballast.0 + side * BALLAST_STEP).clamp(0.0, 100.0);
+            }
+        }
     }
     // Whole again, with nothing at work.
     if actions.panel_clear_all {
@@ -278,6 +300,7 @@ fn show_panel(
     vitals_rules: Res<VitalsRules>,
     defs: Res<Definitions>,
     cursor: Res<PanelCursor>,
+    ballast: Res<Ballast>,
     player: Option<Single<Shown, With<Player>>>,
     panel: Single<&Children, With<VitalsPanel>>,
     mut texts: Query<&mut Text>,
@@ -359,6 +382,7 @@ fn show_panel(
                 pool,
                 if vitals.spent { "   spent" } else { "" }
             ),
+            Row::Ballast => writeln!(out, "{mark} Extra load    {:.0} kg", ballast.0),
         };
     }
     let _ = writeln!(

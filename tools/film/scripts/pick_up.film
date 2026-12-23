@@ -3,8 +3,8 @@
 #  * licensed under the terms of the MIT license which can be found in the
 #  * root directory of this project.
 #  */
-# Picks up what lies a metre ahead (run with WORMWOOD_ITEMS=<one item>):
-# standing, at a half crouch and prone.
+# Picks up what lies a metre ahead (run with WORMWOOD_ITEMS=<one item>),
+# standing.
 0 look 0 -60
 1.5 interact
 3.5 end

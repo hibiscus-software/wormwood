@@ -37,7 +37,7 @@ use crate::{
     },
     world::terrain::Heightmap,
 };
-use load::{Burden, LoadRules};
+use load::{Ballast, Burden, LoadRules};
 use needs::{Boosts, Doing, Needs, Vitals};
 use using::{Effects, Using};
 
@@ -260,15 +260,16 @@ pub(super) fn weigh(
     rules: Res<VitalsRules>,
     items: Res<Items>,
     defs: Res<Definitions>,
+    ballast: Res<Ballast>,
     mut player: Single<(&Holder, Ref<Boosts>, &mut Burden), With<Player>>,
 ) {
     let (holder, boosts, burden) = &mut *player;
-    if !items.is_changed() && !boosts.is_changed() {
+    if !items.is_changed() && !boosts.is_changed() && !ballast.is_changed() {
         return;
     }
     let now = Burden::of(
         &rules.load,
-        items.carried_weight(&defs, **holder),
+        items.carried_weight(&defs, **holder) + ballast.0,
         boosts.limits,
     );
     if **burden != now {

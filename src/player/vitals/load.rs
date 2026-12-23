@@ -35,6 +35,11 @@ pub struct LoadRules {
     pub walk_drain: f32,
 }
 
+/// Weight the player carries that is no item: for trying the bands
+/// while nothing in the game is heavy (the vitals panel sets it).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ballast(pub f32);
+
 /// Which stretch of the scale the load is on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Band {

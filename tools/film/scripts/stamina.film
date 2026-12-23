@@ -1,0 +1,14 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Sprints until stamina is gone and on (run with WORMWOOD_BALLAST=<kg> for
+# a load): 25 s with nothing carried, sooner with 30 kg; at 45 kg there
+# is no sprint and the walk itself drains it.
+0 look 180 -8
+0.5 move 0 1
+0.6 sprint 1
+29.0 sprint 0
+29.5 move 0 0
+32.0 end

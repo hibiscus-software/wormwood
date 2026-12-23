@@ -388,6 +388,21 @@ fn wheel(input: Res<GearInput>, mut gear: ResMut<Gear>) {
 }
 
 impl Gear {
+    /// The middle of an item's tile as it was last drawn: in a grid or on
+    /// the mount, not in a contents window or on a Quick Use key. For
+    /// scripts, which cannot know where the ground's items came to lie.
+    pub fn tile_middle(&self, id: ItemId) -> Option<Vec2> {
+        self.geometry
+            .tiles
+            .iter()
+            .find(|tile| {
+                tile.id == id
+                    && tile.window.is_none()
+                    && !matches!(tile.kind, layout::TileKind::Quick(_))
+            })
+            .map(|tile| Vec2::new(tile.at[0] + tile.at[2] / 2.0, tile.at[1] + tile.at[3] / 2.0))
+    }
+
     /// Esc: puts away the topmost thing. A drag is let go of, then the
     /// question, the menu and the selection. Says whether there was
     /// anything; if not, the screen closes.

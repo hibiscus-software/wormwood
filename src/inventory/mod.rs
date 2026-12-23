@@ -8,9 +8,6 @@
 //! and the list of actions. No screen and no player in here; whoever
 //! carries things (the player now, others later) uses it the same way.
 
-// Nothing outside reads most of this until the Gear screen does.
-#![allow(dead_code)]
-
 pub mod actions;
 mod debug;
 pub mod defs;

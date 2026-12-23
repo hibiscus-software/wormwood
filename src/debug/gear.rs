@@ -18,6 +18,10 @@
 //!   or take its key away
 //! - `pointer <x> <y> [seconds]`: move the pointer there on the 1920 by
 //!   1080 canvas, over that long
+//! - `at <ID> <carried|ground> [seconds] [dx dy]`: move the pointer to the
+//!   middle of the tile of the first such item carried or on the ground,
+//!   or that far from it (the ground's items lie where they fell, so a
+//!   script cannot know their cells)
 //! - `down`, `up`: the left button; `click`, `rclick`, `dclick`: a press
 //!   at the pointer
 //! - `ctrl <0|1>`: hold or let go of Ctrl
@@ -193,6 +197,34 @@ fn obey(
                     .and_then(|word| word.parse().ok())
                     .unwrap_or(0.0);
                 hand.gone = 0.0;
+            }
+            Some("at") => {
+                let name = words.next().unwrap_or("");
+                let carried = match words.next() {
+                    Some("carried") => true,
+                    Some("ground") => false,
+                    _ => panic!("gear script: {command:?} wants carried or ground"),
+                };
+                let def = defs
+                    .find(name)
+                    .unwrap_or_else(|| panic!("gear script: there is no item {name}"));
+                let middle = items
+                    .iter()
+                    .filter(|item| item.def == def && items.carried(item.id, *holder) == carried)
+                    .find_map(|item| gear.tile_middle(item.id));
+                let mut rest = words.map(|word| number(Some(word), command));
+                let over = rest.next().unwrap_or(0.0);
+                let offset = Vec2::new(rest.next().unwrap_or(0.0), rest.next().unwrap_or(0.0));
+                match middle {
+                    Some(middle) => {
+                        hand.working = true;
+                        hand.from = hand.at;
+                        hand.to = middle + offset;
+                        hand.over = over;
+                        hand.gone = 0.0;
+                    }
+                    None => warn!("gear script: {command}: no such tile is drawn"),
+                }
             }
             Some("down") => {
                 hand.working = true;
