@@ -226,3 +226,13 @@ These replace the handoff's figures.
   draws none of the pack (it is on the own-head layer: the lights and the
   free-fly camera draw it). The handoff wanted the straps seen in first
   person; that needs them as a separate node.
+
+## Captures (step 14)
+
+Skipped at Cody's word (2026-12-23): he had seen the screen and the packs
+in play and did not want the capture batches run. So `docs/screenshots/18/`
+does not exist, no film was watched in motion for this step, and the cost
+of the Gear screen and of the inventory and vitals systems was not
+measured against the 0.5 ms and 0.05 ms budgets. The scripts that make
+them are kept: `tools/film/stage18.py` (films) and
+`tools/film/gear_shots.py` (each Gear state beside its prototype picture).
