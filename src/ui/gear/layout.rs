@@ -53,19 +53,23 @@ const F: f32 = 976.0;
 /// The widest a carried grid is, and the gap between its compartments.
 const MOUNT_WIDTH: f32 = 292.0;
 const BAND_GAP: f32 = 8.0;
-/// One size of cell everywhere (Cody, stage 18): the Ground's. The
-/// prototype drew a pack's cells at 46 px, the pockets' at 52 and Quick
-/// Use at 65. A pack too wide for its column at this size still gets
-/// smaller cells ([`measure`]).
-pub const CELL: f32 = 66.0;
+/// One size of cell everywhere (Cody, stage 18): 56 px, between the
+/// 46 px the prototype gave a pack's cells and the 66 px it gave the
+/// Ground's, so a large pack does not crowd its column. A pack too wide
+/// for the column at this size still gets smaller cells ([`measure`]).
+pub const CELL: f32 = 56.0;
 const CARRIED_CELL: f32 = CELL;
 const FIXED_CELL: f32 = CELL;
 const GROUND_CELL: f32 = CELL;
 const QUICK_CELL: f32 = CELL;
 /// The type size of the name on a tile too small for the full label.
 const SMALL_NAME: f32 = 11.0;
-/// The Ground's viewport.
-const GROUND_AT: [f32; 4] = [1254.0, 160.0, 528.0, 792.0];
+/// The Ground's viewport: eight cells wide and fourteen high, in the
+/// middle of its column, and its scroll bar beside it.
+const GROUND_AT: [f32; 4] = [1296.0, 160.0, 8.0 * CELL, 14.0 * CELL];
+const GROUND_BAR: f32 = 1296.0 + 8.0 * CELL + 12.0;
+/// From one Quick Use slot to the next.
+const QUICK_PITCH: f32 = CELL + 6.0;
 
 const TABS: [&str; 6] = ["CHARACTER", "GEAR", "HEALTH", "SKILLS", "QUESTS", "MAP"];
 /// The equipment slots, in the prototype's order: name, column, row,
@@ -564,7 +568,7 @@ pub fn draw(p: &mut Painter, scene: &Scene, scroll: &mut Scroll) -> Geometry {
         AreaKey::Ground,
         GROUND_AT,
         f32::from(rows) * GROUND_CELL,
-        1794.0,
+        GROUND_BAR,
         GROUND_CELL,
     );
     let [gx, gy, gw, gh] = GROUND_AT;
@@ -595,7 +599,7 @@ pub fn draw(p: &mut Painter, scene: &Scene, scroll: &mut Scroll) -> Geometry {
     );
     p.text(133.0, D + 47.0, "QUICK USE", 13.0, GREY);
     for slot in 0..QUICK_SLOTS {
-        let (x, y) = (322.0 + f32::from(slot) * 71.0, D + 10.0);
+        let (x, y) = (322.0 + f32::from(slot) * QUICK_PITCH, D + 14.0);
         p.rect(x, y, QUICK_CELL, QUICK_CELL, DARK, 1.0);
         p.outline(x, y, QUICK_CELL, QUICK_CELL, hex(0x404645), 1.0);
         p.rect(x + 1.0, y + 1.0, 17.0, 17.0, hex(0x323735), 1.0);

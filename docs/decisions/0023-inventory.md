@@ -157,10 +157,13 @@ These replace the handoff's figures.
 - Every item in a cell carries its short name (`label`) in capitals at the
   top right, at 11 px on tiles too small for the prototype's 13 px name.
   The prototype names only tiles larger than 82 px.
-- One cell size on the whole screen, 66 px (the Ground's): the worn pack's
-  grid, the pockets, the special slots and Quick Use. The prototype drew
-  them at 46, 52 and 65. A pack too wide for its column at 66 px would
-  still be drawn smaller (`layout::measure`); neither pack is.
+- One cell size on the whole screen, 56 px: the worn pack's grid, the
+  pockets, the special slots, the Ground and Quick Use. The prototype drew
+  them at 46, 52, 66 and 65; 56 sits between the pack's old size and the
+  Ground's, so a large pack will not crowd the Carried column. The Ground
+  is still eight cells wide, now 448 px in the middle of its column, with
+  fourteen rows in view. A pack too wide for its column at 56 px would be
+  drawn smaller (`layout::measure`); neither pack is.
 - Only a really flat thing is turned face-on (its thinnest side under 0.6
   of the next): the Kramer roll and the gauze are seen from the side, as
   they stand.

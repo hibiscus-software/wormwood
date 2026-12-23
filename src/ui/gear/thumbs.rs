@@ -38,8 +38,11 @@ const PIXELS_PER_CELL: f32 = 112.0;
 const FLAT: f32 = 0.6;
 /// The share of the picture the thing fills.
 const FILL: f32 = 0.96;
-/// Frames drawn with everything loaded before the picture is kept.
-const SETTLE_FRAMES: u32 = 4;
+/// Frames drawn with everything loaded before the picture is kept. The
+/// first picture waits longer: the studio's shaders are compiled while
+/// it does, and until they are nothing is drawn.
+const SETTLE_FRAMES: u32 = 8;
+const FIRST_SETTLE_FRAMES: u32 = 120;
 /// Frames after which a picture is kept as it is: a map that never
 /// arrives must not hold up the rest.
 const GIVE_UP_FRAMES: u32 = 1200;
@@ -69,6 +72,8 @@ pub struct Thumbs {
     queue: VecDeque<(String, (u8, u8))>,
     job: Option<Job>,
     lamps: Vec<Entity>,
+    /// Pictures finished so far.
+    finished: u32,
 }
 
 impl Thumbs {
@@ -237,7 +242,12 @@ fn make(
     });
     job.waited += 1;
     job.settled = if any && loaded { job.settled + 1 } else { 0 };
-    if job.settled < SETTLE_FRAMES && job.waited < GIVE_UP_FRAMES {
+    let settle = if thumbs.finished == 0 {
+        FIRST_SETTLE_FRAMES
+    } else {
+        SETTLE_FRAMES
+    };
+    if job.settled < settle && job.waited < GIVE_UP_FRAMES {
         return;
     }
     if job.waited >= GIVE_UP_FRAMES {
@@ -249,6 +259,7 @@ fn make(
         thumb.ready = true;
     }
     thumbs.job = None;
+    thumbs.finished += 1;
     if thumbs.queue.is_empty() {
         for lamp in thumbs.lamps.drain(..) {
             commands.entity(lamp).despawn();
