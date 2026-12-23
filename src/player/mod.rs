@@ -18,6 +18,7 @@ mod movement;
 mod stance;
 #[cfg(test)]
 mod tests;
+pub mod vitals;
 
 use avian3d::prelude::*;
 use bevy::{ecs::schedule::ScheduleConfigs, ecs::system::ScheduleSystem, prelude::*};
@@ -75,6 +76,8 @@ impl Plugin for PlayerPlugin {
         body::build(app);
         app.insert_resource(Movement::load())
             .insert_resource(interact::InteractTuning::load())
+            .insert_resource(vitals::VitalsRules::load())
+            .init_resource::<vitals::Chance>()
             .add_message::<interact::OpenGear>()
             .init_resource::<CameraMode>()
             .init_resource::<PlayerLook>()
@@ -119,6 +122,12 @@ impl Plugin for PlayerPlugin {
                         .chain()
                         .after(crate::inventory::world::WorldItemSystems),
                 )
+                    .run_if(in_state(AppState::InGame)),
+            )
+            .add_systems(
+                Update,
+                (vitals::land_hard, vitals::die, vitals::limit)
+                    .chain()
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
@@ -184,6 +193,7 @@ pub fn player_body(
             Eye::default(),
             Locomotion::default(),
             LocomotionState::default(),
+            vitals::Limits::default(),
         ),
         Transform::from_translation(feet),
         Visibility::default(),
@@ -200,6 +210,7 @@ fn spawn_player(
     movement: Res<Movement>,
     look: Res<PlayerLook>,
     mode: Res<CameraMode>,
+    health: Res<crate::character::health::HealthRules>,
 ) {
     let _span = crate::core::profile::span("player::spawn_player");
     let measurements = &measured.0;
@@ -208,6 +219,7 @@ fn spawn_player(
         .spawn((
             player_body(feet, measurements, &movement),
             interact::holder(),
+            crate::character::health::Health::full(&health),
         ))
         .id();
     commands.spawn((body::player_character(&character.0, *look), ChildOf(player)));

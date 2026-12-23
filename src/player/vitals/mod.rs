@@ -1,0 +1,258 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The player's condition and what it does to movement.
+//!
+//! The body's health is `character::health`'s. Here it meets the
+//! controller: a hard landing hurts the legs, and whatever is wrong
+//! becomes [`Limits`], multipliers on the values of `movement.ron` that
+//! `locomotion::drive` applies. The controller itself knows nothing of
+//! health. A dead player puts down what it carried and starts again,
+//! whole, where the session began.
+//!
+//! The numbers are in `assets/data/vitals.ron`.
+
+use avian3d::prelude::LinearVelocity;
+use bevy::prelude::*;
+use serde::Deserialize;
+
+use super::{Locomotion, Movement, Player};
+use crate::{
+    character::health::{Condition, Health, HealthRules, VITALS_FILE, Zone},
+    core::tiered_textures::on_disk,
+    inventory::{
+        Definitions, Items,
+        actions::{ActionId, commit},
+        instance::{Holder, Location},
+        storage::{Grid, Ground},
+    },
+    world::terrain::Heightmap,
+};
+
+/// What the body's condition allows: multipliers on `movement.ron`.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    /// On every speed: 0 roots the body to the spot.
+    pub speed: f32,
+    /// On the walking and jogging speeds.
+    pub walk: f32,
+    /// On the sprint's speed.
+    pub sprint: f32,
+    /// On the jump's height.
+    pub jump: f32,
+    pub can_sprint: bool,
+    pub can_jump: bool,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            speed: 1.0,
+            walk: 1.0,
+            sprint: 1.0,
+            jump: 1.0,
+            can_sprint: true,
+            can_jump: true,
+        }
+    }
+}
+
+/// What a fall does (`vitals.ron`, `fall`).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fall {
+    pub damage: f32,
+    pub fracture_speed: f32,
+    pub fracture_chance: f32,
+}
+
+/// The numbers of the player's condition (`vitals.ron`), but for health.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct VitalsRules {
+    pub fall: Fall,
+}
+
+impl VitalsRules {
+    pub fn load() -> Self {
+        let path = on_disk(VITALS_FILE);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        Self::parse(&text, &path.display().to_string())
+    }
+
+    fn parse(text: &str, from: &str) -> Self {
+        ron::from_str(text).unwrap_or_else(|error| panic!("{from}: {error}"))
+    }
+
+    /// The data file as it is in the repository, for tests.
+    #[cfg(test)]
+    pub fn from_repository() -> Self {
+        Self::parse(include_str!("../../../assets/data/vitals.ron"), VITALS_FILE)
+    }
+}
+
+/// Chance, for the things that are left to it: a small generator of its
+/// own, so that nothing else's numbers change when a leg breaks.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct Chance(u64);
+
+impl Default for Chance {
+    fn default() -> Self {
+        Self(0x9e37_79b9_7f4a_7c15)
+    }
+}
+
+impl Chance {
+    /// From 0 up to 1.
+    pub fn roll(&mut self) -> f32 {
+        // xorshift64*.
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        let bits = self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 40;
+        bits as f32 / (1u64 << 24) as f32
+    }
+}
+
+/// What a landing at `speed` does to each leg: the health it costs.
+pub fn fall_damage(fall: &Fall, movement: &Movement, speed: f32) -> f32 {
+    (speed - movement.air.heavy_landing).max(0.0) * fall.damage
+}
+
+/// A heavy landing hurts both legs, the more the faster the fall, and
+/// may break them.
+pub(super) fn land_hard(
+    rules: Res<VitalsRules>,
+    health_rules: Res<HealthRules>,
+    movement: Res<Movement>,
+    mut chance: ResMut<Chance>,
+    mut player: Single<(&Locomotion, &mut Health), With<Player>>,
+    mut seen: Local<f32>,
+) {
+    let (locomotion, health) = &mut *player;
+    let Some(landed) = locomotion.landed.filter(|landed| landed.at > *seen) else {
+        return;
+    };
+    *seen = landed.at;
+    let damage = fall_damage(&rules.fall, &movement, landed.speed);
+    if damage <= 0.0 {
+        return;
+    }
+    for leg in [Zone::LeftLeg, Zone::RightLeg] {
+        health.damage(&health_rules, leg, damage);
+        if landed.speed > rules.fall.fracture_speed && chance.roll() < rules.fall.fracture_chance {
+            health.set(leg, Condition::Fracture, true);
+        }
+    }
+}
+
+/// What health allows of movement.
+pub fn health_limits(health: &Health, rules: &HealthRules) -> Limits {
+    let broken = health.leg_broken();
+    Limits {
+        walk: if broken { rules.fracture_walk } else { 1.0 },
+        // Pain stops a sprint, a broken leg's too; numbed, even a broken
+        // leg runs.
+        can_sprint: !health.in_pain(rules),
+        ..default()
+    }
+}
+
+/// Keeps the limits those of the body's condition.
+pub(super) fn limit(
+    rules: Res<HealthRules>,
+    mut player: Single<(&Health, &mut Limits), With<Player>>,
+) {
+    let (health, limits) = &mut *player;
+    let now = health_limits(health, &rules);
+    if **limits != now {
+        **limits = now;
+    }
+}
+
+/// Death: what was carried is put down where the body fell, and the
+/// player starts again, whole, where the session began.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn die(
+    rules: Res<HealthRules>,
+    heightmap: Res<Heightmap>,
+    defs: Res<Definitions>,
+    mut items: ResMut<Items>,
+    mut player: Single<
+        (
+            &Holder,
+            &mut Ground,
+            &mut Health,
+            &mut Transform,
+            &mut LinearVelocity,
+        ),
+        With<Player>,
+    >,
+) {
+    let (holder, ground, health, place, velocity) = &mut *player;
+    if !health.dead() {
+        return;
+    }
+    info!("player: died; starting again");
+    // The pack goes down with what is in it, then what the pockets and
+    // the special slots held.
+    let carried: Vec<_> = items
+        .iter()
+        .filter(|item| match item.loc {
+            Location::Worn(by) => by == **holder,
+            Location::Cell(Grid::Pocket(by, _) | Grid::Special(by, _), ..) => by == **holder,
+            Location::Cell(..) | Location::World => false,
+        })
+        .map(|item| item.id)
+        .collect();
+    for id in carried {
+        if let Err(reject) = commit(&mut items, &defs, ground, **holder, id, ActionId::Drop) {
+            warn!("player: could not put down {id:?}: {}", reject.text());
+        }
+    }
+    **health = Health::full(&rules);
+    place.translation = Vec3::new(0.0, heightmap.height_at(0.0, 0.0) + 0.05, 0.0);
+    velocity.0 = Vec3::ZERO;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fall_costs_the_legs_by_its_speed() {
+        let rules = VitalsRules::from_repository();
+        let movement = Movement::from_repository();
+        let heavy = movement.air.heavy_landing;
+        assert_eq!(fall_damage(&rules.fall, &movement, heavy - 1.0), 0.0);
+        let hard = fall_damage(&rules.fall, &movement, heavy + 2.0);
+        assert!((hard - 2.0 * rules.fall.damage).abs() < 1e-4);
+    }
+
+    #[test]
+    fn pain_stops_the_sprint_and_a_broken_leg_slows_the_walk() {
+        let rules = HealthRules::from_repository();
+        let mut health = Health::full(&rules);
+        assert_eq!(health_limits(&health, &rules), Limits::default());
+        health.set(Zone::LeftLeg, Condition::Fracture, true);
+        let limits = health_limits(&health, &rules);
+        assert!(!limits.can_sprint);
+        assert_eq!(limits.walk, rules.fracture_walk);
+        health.numbed = true;
+        let limits = health_limits(&health, &rules);
+        assert!(limits.can_sprint, "painkillers lift the block");
+        assert_eq!(limits.walk, rules.fracture_walk);
+    }
+
+    #[test]
+    fn chance_rolls_between_nought_and_one() {
+        let mut chance = Chance::default();
+        let rolls: Vec<f32> = (0..1000).map(|_| chance.roll()).collect();
+        assert!(rolls.iter().all(|roll| (0.0..1.0).contains(roll)));
+        let mean = rolls.iter().sum::<f32>() / 1000.0;
+        assert!((mean - 0.5).abs() < 0.05, "{mean}");
+    }
+}

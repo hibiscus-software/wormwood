@@ -1,0 +1,27 @@
+// The body's condition (`src/character/health`, `src/player/vitals`).
+// Health in points, times in real seconds of play, speeds in metres a
+// second, weights in kilograms.
+(
+    health: (
+        // The most each zone holds: 440 in all.
+        zones: (head: 35.0, thorax: 85.0, stomach: 70.0, arm: 60.0, leg: 65.0),
+        // Health a bleeding zone loses each second.
+        light_bleed: 0.15,
+        heavy_bleed: 0.6,
+        // The share of damage to a destroyed limb or stomach that goes to
+        // the other zones, divided among them.
+        spread: 0.7,
+        // A zone under this share of its health hurts.
+        pain_below: 0.2,
+        // The share of walking speed left on a broken leg.
+        fracture_walk: 0.6,
+    ),
+    fall: (
+        // Health each leg loses for each metre a second the body was
+        // falling above a heavy landing (`movement.ron`).
+        damage: 8.0,
+        // Falling faster than this, each leg may break, with this chance.
+        fracture_speed: 9.0,
+        fracture_chance: 0.5,
+    ),
+)

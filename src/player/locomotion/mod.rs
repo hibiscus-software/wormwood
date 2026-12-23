@@ -24,6 +24,7 @@ use super::{
     controller::CharacterState,
     movement::Air,
     stance::{Posture, STANDING, Stance, ease},
+    vitals::Limits,
 };
 use crate::input::Actions;
 
@@ -39,6 +40,10 @@ pub struct Locomotion {
     pub walk: bool,
     /// The hands are busy (picking something up): no faster than a walk.
     pub busy: bool,
+    /// The body is sprinting: the key is held and nothing stops it.
+    pub sprinting: bool,
+    /// How many times it has jumped.
+    pub jumps: u32,
     /// The last time the body came down hard enough to show.
     pub landed: Option<Landed>,
     /// Seconds since the feet were last on the ground.
@@ -97,6 +102,7 @@ type Driven<'a> = (
     &'a mut Stance,
     &'a mut Posture,
     &'a mut Locomotion,
+    &'a Limits,
 );
 
 /// Turns the keys into velocity.
@@ -125,7 +131,7 @@ pub(super) fn drive(
         .map(|at| (virtual_time.elapsed_secs_f64() - at) as f32);
     let (speeds, rates, air) = (&movement.speeds, &movement.acceleration, &movement.air);
 
-    for (mut state, mut velocity, mut stance, mut posture, mut locomotion) in &mut query {
+    for (mut state, mut velocity, mut stance, mut posture, mut locomotion, limits) in &mut query {
         state.jumping = false;
 
         // In the air after a short time off the ground; down again is a
@@ -180,26 +186,37 @@ pub(super) fn drive(
         let on_feet = matches!(*posture, Posture::Upright | Posture::Airborne);
         let walking = locomotion.walk || locomotion.busy;
         let sprinting = actions.sprint
+            && in_control
+            && limits.can_sprint
             && !locomotion.busy
             && on_feet
             && input.y > 0.0
             && input.x.abs() < SPRINT_SIDEWAYS
             && stance.height < SPRINT_STANCE;
-        let mut top = match *posture {
-            Posture::ToProne { .. } | Posture::FromProne { .. } => 0.0,
-            Posture::Prone if walking => speeds.crawl_walk,
-            Posture::Prone => speeds.crawl,
-            Posture::Upright | Posture::Airborne => {
-                let (tall, low) = if sprinting {
-                    (speeds.sprint, speeds.crouch)
-                } else if walking {
-                    (speeds.walk, speeds.crouch_walk)
-                } else {
-                    (speeds.jog, speeds.crouch)
-                };
-                tall + (low - tall) * stance.height.clamp(0.0, 1.0).powf(speeds.stance_curve)
-            }
+        locomotion.sprinting = sprinting;
+        // What the body's condition takes off each pace.
+        let pace = if sprinting {
+            limits.sprint
+        } else {
+            limits.walk
         };
+        let mut top = limits.speed
+            * pace
+            * match *posture {
+                Posture::ToProne { .. } | Posture::FromProne { .. } => 0.0,
+                Posture::Prone if walking => speeds.crawl_walk,
+                Posture::Prone => speeds.crawl,
+                Posture::Upright | Posture::Airborne => {
+                    let (tall, low) = if sprinting {
+                        (speeds.sprint, speeds.crouch)
+                    } else if walking {
+                        (speeds.walk, speeds.crouch_walk)
+                    } else {
+                        (speeds.jog, speeds.crouch)
+                    };
+                    tall + (low - tall) * stance.height.clamp(0.0, 1.0).powf(speeds.stance_curve)
+                }
+            };
         let wish = Quat::from_rotation_y(look.yaw) * Vec3::new(input.x, 0.0, -input.y);
         if let Some(heading) = input.try_normalize() {
             let along = if heading.y >= 0.0 {
@@ -249,8 +266,14 @@ pub(super) fn drive(
         };
 
         let can_jump = state.grounded || now - state.last_grounded_at <= movement.jump.coyote_time;
+        if jump_requested && !limits.can_jump {
+            actions.jump_pressed_at = None;
+            jump_requested = false;
+        }
         if jump_requested && can_jump && now - state.jumped_at > 0.25 {
-            let jump_speed = (2.0 * gravity.0.length() * movement.jump.height).sqrt();
+            let height = movement.jump.height * limits.jump;
+            let jump_speed = (2.0 * gravity.0.length() * height).sqrt();
+            locomotion.jumps += 1;
             velocity.0 = horizontal + Vec3::Y * jump_speed;
             state.jumped_at = now;
             state.jumping = true;

@@ -30,6 +30,7 @@ use bevy::{
 
 use crate::{
     app::{AppState, PauseState},
+    character::health::{Health, HealthRules},
     input::{Actions, KeyBindings, PointerFree},
     inventory::{
         Definitions, Items,
@@ -154,6 +155,12 @@ impl Plugin for GearPlugin {
         canvas::build(app);
         thumbs::build(app);
         inspect::build(app);
+        app.add_systems(
+            Update,
+            figures
+                .before(GearSystems::Paint)
+                .run_if(in_state(AppState::InGame)),
+        );
         app.init_resource::<Gear>()
             .init_resource::<GearInput>()
             .init_resource::<GearPuppet>()
@@ -328,6 +335,21 @@ fn read_input(
         down: keys.just_pressed(KeyCode::ArrowDown),
         accept: keys.just_pressed(KeyCode::Enter),
     };
+}
+
+/// Keeps the screen's figures those of the player's condition.
+fn figures(
+    rules: Res<HealthRules>,
+    player: Single<&Health, With<Player>>,
+    mut figures: ResMut<Figures>,
+) {
+    let now = Figures {
+        health: (player.total(), rules.most_in_all()),
+        ..*figures
+    };
+    if *figures != now {
+        *figures = now;
+    }
 }
 
 /// The wheel scrolls the grid under the pointer.

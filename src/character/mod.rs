@@ -24,6 +24,7 @@
 
 pub mod animation;
 pub mod debug;
+pub mod health;
 pub mod materials;
 pub mod model;
 pub mod morphs;
@@ -41,6 +42,7 @@ impl Plugin for CharacterPlugin {
         animation::build(app);
         morphs::build(app);
         wearables::build(app);
+        health::build(app);
         materials::build(app);
         debug::build(app);
     }
