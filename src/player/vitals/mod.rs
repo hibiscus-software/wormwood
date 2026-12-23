@@ -16,6 +16,7 @@
 //!
 //! The numbers are in `assets/data/vitals.ron`.
 
+mod debug;
 pub mod load;
 pub mod needs;
 pub mod using;
@@ -39,6 +40,11 @@ use crate::{
 use load::{Burden, LoadRules};
 use needs::{Boosts, Doing, Needs, Vitals};
 use using::{Effects, Using};
+
+/// Adds the vitals debug panel (F9).
+pub(super) fn panel(app: &mut App) {
+    debug::build(app);
+}
 
 /// What the body's condition allows: multipliers on `movement.ron`.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]

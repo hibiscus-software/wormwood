@@ -46,7 +46,6 @@ pub enum Band {
 }
 
 impl Band {
-    #[expect(dead_code, reason = "the vitals panel comes next")]
     pub fn label(self) -> &'static str {
         match self {
             Band::Free => "free",

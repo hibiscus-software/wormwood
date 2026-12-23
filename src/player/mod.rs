@@ -73,6 +73,7 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
+        vitals::panel(app);
         body::build(app);
         app.insert_resource(Movement::load())
             .insert_resource(interact::InteractTuning::load())

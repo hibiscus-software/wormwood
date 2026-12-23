@@ -24,6 +24,9 @@
 //! - `jump`, `crouch` (a tap), `prone`, `walk`, `interact`, `inventory`:
 //!   press that key
 //! - `quick <1 to 0>`: press that Quick Use key
+//! - `vitals`: open or close the vitals panel (F9)
+//! - `panel <up|down|left|right|enter|delete|backspace>`: press that key
+//!   of the open debug panel
 //! - `leap <metres>`: a jump that high, for a fall the level ground does
 //!   not offer
 //! - `scroll <notches>`: turn the wheel with the crouch key held
@@ -80,6 +83,8 @@ enum Command {
     Interact,
     Inventory,
     Quick(u8),
+    Vitals,
+    Panel(Press),
     Scroll(f32),
     Look {
         azimuth: f32,
@@ -87,6 +92,15 @@ enum Command {
         seconds: f32,
     },
     End,
+}
+
+/// A key of the debug panels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Press {
+    Axis(IVec2),
+    Accept,
+    Clear,
+    ClearAll,
 }
 
 /// A film being made.
@@ -149,6 +163,17 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
             Some("inventory") => Command::Inventory,
             // Key `1` is slot 0, key `0` slot 9.
             Some("quick") => Command::Quick((number(words.next(), line) as u8 + 9) % 10),
+            Some("vitals") => Command::Vitals,
+            Some("panel") => Command::Panel(match words.next() {
+                Some("up") => Press::Axis(IVec2::Y),
+                Some("down") => Press::Axis(IVec2::NEG_Y),
+                Some("left") => Press::Axis(IVec2::NEG_X),
+                Some("right") => Press::Axis(IVec2::X),
+                Some("enter") => Press::Accept,
+                Some("delete") => Press::Clear,
+                Some("backspace") => Press::ClearAll,
+                _ => panic!("{SCRIPT_ENV_VAR}: no such panel key in {line:?}"),
+            }),
             Some("scroll") => Command::Scroll(number(words.next(), line)),
             Some("look") => Command::Look {
                 azimuth: number(words.next(), line),
@@ -298,6 +323,11 @@ pub(super) fn act(
             Command::Interact => actions.interact = true,
             Command::Inventory => actions.toggle_inventory = true,
             Command::Quick(slot) => actions.quick_use = Some(slot),
+            Command::Vitals => actions.toggle_vitals_panel = true,
+            Command::Panel(Press::Axis(axis)) => actions.panel_axis = axis,
+            Command::Panel(Press::Accept) => actions.panel_accept = true,
+            Command::Panel(Press::Clear) => actions.panel_clear = true,
+            Command::Panel(Press::ClearAll) => actions.panel_clear_all = true,
             Command::Scroll(notches) => actions.crouch_scroll = notches,
             Command::Look {
                 azimuth,

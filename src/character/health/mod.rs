@@ -46,7 +46,6 @@ impl Zone {
         Self::RightLeg,
     ];
 
-    #[expect(dead_code, reason = "the vitals panel comes next")]
     pub fn label(self) -> &'static str {
         match self {
             Self::Head => "Head",

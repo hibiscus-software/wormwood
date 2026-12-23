@@ -8,13 +8,14 @@
 //! own keys are held still during a capture, and nobody moves the mouse.
 //!
 //! `WORMWOOD_GEAR_SCRIPT=<file>`: one command a line, `<frame> <command>`,
-//! frames counted from the first one in game; `#` starts a comment. A
-//! film script gives the same commands as `<seconds> gear <command>`.
+//! frames counted from the first one in game; `#` starts a comment.
 //!
 //! - `open`, `close`: the screen
 //! - `give <ID>[:<finish>]`: the player takes a new item as the interact
 //!   key would (a pack is put on, and the one worn before is
 //!   put down)
+//! - `shortcut <ID>`: give the first such item carried a Quick Use key,
+//!   or take its key away
 //! - `pointer <x> <y> [seconds]`: move the pointer there on the 1920 by
 //!   1080 canvas, over that long
 //! - `down`, `up`: the left button; `click`, `rclick`, `dclick`: a press
@@ -155,6 +156,32 @@ fn obey(
                 };
                 if let Err(reject) = commit(&mut items, &defs, &mut ground, *holder, id, action) {
                     warn!("gear script: {command}: {}", reject.text());
+                }
+            }
+            Some("shortcut") => {
+                let name = words.next().unwrap_or("");
+                let def = defs
+                    .find(name)
+                    .unwrap_or_else(|| panic!("gear script: there is no item {name}"));
+                let carried = items
+                    .iter()
+                    .find(|item| item.def == def && items.carried(item.id, *holder))
+                    .map(|item| item.id);
+                match carried {
+                    Some(id) => {
+                        let done = commit(
+                            &mut items,
+                            &defs,
+                            &mut ground,
+                            *holder,
+                            id,
+                            ActionId::Shortcut,
+                        );
+                        if let Err(reject) = done {
+                            warn!("gear script: {command}: {}", reject.text());
+                        }
+                    }
+                    None => warn!("gear script: {command}: none is carried"),
                 }
             }
             Some("pointer") => {

@@ -168,7 +168,6 @@ pub enum OpenPanel {
     /// `inventory::debug` (F8).
     Spawn,
     /// `player::vitals::debug` (F9).
-    #[expect(dead_code, reason = "the vitals panel comes with the vitals")]
     Vitals,
 }
 

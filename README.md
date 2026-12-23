@@ -71,6 +71,17 @@ energy. A forced value is marked with `*`. A regime blends in over about
 | Up / Down         | Panel: pick an item and finish                           |
 | Enter             | Panel: put one on the ground in front of you             |
 
+### Vitals (temporary debug controls)
+
+| Input             | Action                                                   |
+| ----------------- | -------------------------------------------------------- |
+| F9                | Toggle the vitals panel                                  |
+| Up / Down         | Panel: pick a row                                        |
+| Left / Right      | Panel: change the zone, the damage, or a need by 10      |
+| Enter             | Panel: damage the zone, switch a condition, refill a need |
+| Delete            | Panel: clear the chosen zone's conditions                |
+| Backspace         | Panel: full health and needs, no active effects          |
+
 ### Character (temporary debug controls)
 
 | Input             | Action                                                   |
