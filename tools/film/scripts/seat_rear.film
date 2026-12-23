@@ -5,8 +5,8 @@
 #  */
 # Written by tools/vehicles/seat_films.py; change it there.
 0.5 stand -0.6 2.85
-0.6 aim -0.62 0.80 2.0
-1.2 aim -0.62 0.80 2.0
+0.6 aim -0.55 1.05 1.9
+1.2 aim -0.55 1.05 1.9
 1.6 interact
 3.6 stand -0.95 2.95
 3.7 aim col_body_spare

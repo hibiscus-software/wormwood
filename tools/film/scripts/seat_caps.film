@@ -4,44 +4,60 @@
 #  * root directory of this project.
 #  */
 # Written by tools/vehicles/seat_films.py; change it there.
-0.5 stand -1.4 1.12
-0.6 crouch
-1.4 aim socket_fuel_l
-1.8 interact
-3.7 aim socket_fuel_l
-4.1 interact
-6.0 aim socket_fuel_l
-6.4 interact
+3.5 stand -1.85 1.12
+3.6 crouch
+5.1 aim socket_fuel_l
+5.4 aim socket_fuel_l
+5.7 aim socket_fuel_l
+6.1 interact
+8.0 aim socket_fuel_l
 8.3 aim socket_fuel_l
-8.7 interact
-10.6 crouch
-11.4 stand -2.7 1.12
-11.5 aim socket_fuel_l
-12.3 aim socket_fuel_l
-12.7 interact
-14.6 aim socket_fuel_l
-15.0 interact
-16.9 stand -3.0 1.12
-17.0 aim socket_fuel_l
-18.2 interact
-19.2 stand 1.4 1.12
-19.3 crouch
-20.1 aim socket_fuel_r
-20.5 interact
-22.4 aim socket_fuel_r
-22.8 interact
-24.7 aim socket_fuel_r
-25.1 interact
-27.0 aim socket_fuel_r
-27.4 interact
-29.3 crouch
-30.1 stand 2.7 1.12
-30.2 aim socket_fuel_r
-31.0 aim socket_fuel_r
-31.4 interact
-33.3 aim socket_fuel_r
-33.7 interact
-35.6 stand 3.0 1.12
-35.7 aim socket_fuel_r
-36.9 interact
-38.4 end
+8.6 aim socket_fuel_l
+9.0 interact
+10.9 crouch
+12.1 stand -1.3 1.12
+12.2 aim socket_fuel_l
+12.6 interact
+14.5 aim socket_fuel_l
+14.9 interact
+16.8 stand -3.2 1.12
+16.9 aim socket_fuel_l
+17.5 interact
+19.4 stand -3.4 1.12
+19.5 aim socket_fuel_l
+20.1 interact
+22.0 stand -3.6 1.12
+22.1 aim socket_fuel_l
+22.7 interact
+24.6 stand -3.8 1.12
+24.7 aim socket_fuel_l
+25.3 interact
+27.2 stand 1.85 1.12
+27.3 crouch
+28.8 aim socket_fuel_r
+29.1 aim socket_fuel_r
+29.4 aim socket_fuel_r
+29.8 interact
+31.7 aim socket_fuel_r
+32.0 aim socket_fuel_r
+32.3 aim socket_fuel_r
+32.7 interact
+34.6 crouch
+35.8 stand 1.3 1.12
+35.9 aim socket_fuel_r
+36.3 interact
+38.2 aim socket_fuel_r
+38.6 interact
+40.5 stand 3.2 1.12
+40.6 aim socket_fuel_r
+41.2 interact
+43.1 stand 3.4 1.12
+43.2 aim socket_fuel_r
+43.8 interact
+45.7 stand 3.6 1.12
+45.8 aim socket_fuel_r
+46.4 interact
+48.3 stand 3.8 1.12
+48.4 aim socket_fuel_r
+49.0 interact
+51.4 end

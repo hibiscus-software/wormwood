@@ -346,6 +346,60 @@ fn parks_on_25_degrees() {
     );
 }
 
+/// Someone gets into a jeep standing on 25 degrees on its handbrake: it
+/// should stay. It does not (handoff V4's report): the rear wheels turn
+/// slowly against the handbrake and the jeep creeps down, 2 m in 17 s
+/// with 80 kg in the driver's seat, where the empty jeep moves 0.04 mm.
+/// The handbrake is V3's; this is left for whoever takes it up.
+#[test]
+#[ignore = "fails: a laden jeep creeps on the handbrake (reported in 0029)"]
+fn parks_on_25_degrees_with_someone_aboard() {
+    let mut app = course_app(FIXED_HZ);
+    let check = Check::Park {
+        nose_down: false,
+        with: Parked::Handbrake,
+    };
+    let entity = jeep(&mut app, check.station());
+    app.update();
+    let world = app.world_mut();
+    let def = {
+        let defs = world.resource::<Definitions>();
+        defs.get(defs.find("uaz469").unwrap()).clone()
+    };
+    checks::begin(
+        &mut world.commands(),
+        entity,
+        &def,
+        check,
+        Vec3::ZERO,
+        false,
+    );
+    world.flush();
+    // Four seconds in, standing: the driver gets in.
+    for frame in 0..(300.0 * FIXED_HZ) as usize {
+        if frame == 240 {
+            let world = app.world_mut();
+            let who = world.spawn_empty().id();
+            let seat = def.seat("driver").unwrap();
+            let mut occupants = world.get_mut::<Occupants>(entity).unwrap();
+            assert!(occupants.take(seat, who, 80.0));
+        }
+        app.update();
+        let run = app.world().get::<CheckRun>(entity).unwrap();
+        if run.done {
+            println!("park, driver aboard: {}", run.summary());
+            assert_eq!(value(run, "held"), 1.0);
+            assert!(
+                value(run, "moved_mm") < 1.0,
+                "{} mm",
+                value(run, "moved_mm")
+            );
+            return;
+        }
+    }
+    panic!("the check did not finish");
+}
+
 /// A 0.15 m kerb at walking pace: up without stopping.
 #[test]
 fn climbs_a_kerb() {

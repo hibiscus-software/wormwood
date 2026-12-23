@@ -80,11 +80,15 @@ ABOVE = "cab 0.0 4.6 -3.4 0.0 0.8 0.7"
 # From ahead on the passenger's side, for a wall along the driver's.
 FRONT_RIGHT = "cab 2.2 2.0 -2.8 0.0 1.0 0.3"
 # Inside, at the driver's legs: from the passenger's side down at the
-# levers, from beside the column at the pedals (V3's two), and across the
-# cab at the whole body.
+# levers and from beside the column at the pedals (V3's two), across the
+# cab at the whole body, from the passenger's footwell and from the
+# driver's door at the shins and feet, and from under the floor.
 LEVERS = "cab 0.38 1.30 0.12 -0.04 0.80 -0.16"
 PEDALS = "cab -0.20 1.12 -0.02 -0.42 0.95 -0.48"
 ACROSS = "cab 0.62 1.25 0.15 -0.45 0.85 -0.05"
+FOOTWELL = "cab 0.30 0.78 -0.30 -0.45 0.80 -0.48"
+DOORSIDE = "cab -0.84 0.86 -0.12 -0.35 0.74 -0.50"
+UNDER = "cab -0.40 0.22 -1.50 -0.40 0.55 -0.20"
 
 
 class Script:
@@ -169,7 +173,7 @@ def rear(spots, camera=None):
     script = Script(*([camera] if camera else []))
     gate, spare = spots["tailgate"], spots["spare_carrier"]
     # Its left end: the spare wheel hangs over the rest of it.
-    corner = (gate[0], "-0.62 0.80 2.0" if spots is SPOTS else "-0.62 0.55 2.0")
+    corner = (gate[0], "-0.55 1.05 1.9" if spots is SPOTS else "-0.55 0.80 1.9")
     script.at_spot(corner).press(corner, 2.0)
     script.at_spot(spare).press(spare, 1.8)
     script.at_spot(gate).press(gate, 1.3)
@@ -187,18 +191,25 @@ def wreck():
 
 
 def caps():
-    """Crouched against the body, as near as the eyes get; then standing
-    at the end of the reach, and a step beyond it."""
+    """Crouched beside the body, about as near as the eyes get; standing
+    against it, looking down; then further and further off until the cap
+    is out of reach. The log says how far off each press found it."""
     script = Script()
+    # The jeep is still settling on the meadow for the first seconds.
+    script.wait(3.0)
     for side, cap in ((-1, "socket_fuel_l"), (1, "socket_fuel_r")):
-        script.do(f"stand {side * 1.40} 1.12").do("crouch", 0.8)
-        for _ in range(4):
-            script.do(f"aim {cap}", 0.4).do("interact", 1.9)
-        script.do("crouch", 0.8)
-        script.do(f"stand {side * 2.70} 1.12").do(f"aim {cap}", 0.8)
+        script.do(f"stand {side * 1.85} 1.12").do("crouch", 1.5)
+        for _ in range(2):
+            # The eyes sit ahead of the body's middle, so they move as
+            # the view turns: this close it takes a second and third go.
+            script.do(f"aim {cap}", 0.3).do(f"aim {cap}", 0.3).do(f"aim {cap}", 0.4)
+            script.do("interact", 1.9)
+        script.do("crouch", 1.2)
+        script.do(f"stand {side * 1.30} 1.12")
         for _ in range(2):
             script.do(f"aim {cap}", 0.4).do("interact", 1.9)
-        script.do(f"stand {side * 3.00} 1.12").do(f"aim {cap}", 1.2).do("interact", 1.0)
+        for off in (3.2, 3.4, 3.6, 3.8):
+            script.do(f"stand {side * off} 1.12").do(f"aim {cap}", 0.6).do("interact", 1.9)
     return script.end()
 
 
@@ -286,10 +297,25 @@ def ride():
     return script.end()
 
 
-def third_person(slope):
-    script = Script() if slope else Script(WALL)
-    if slope:
-        script.do("check park 2.5", 0.5)
+def low_round():
+    """On the meadow's own slope (the jeep comes to rest on about 8
+    degrees of it): the camera as low as it goes, all the way round. Up
+    the slope the ground brings it in."""
+    script = Script()
+    script.do("seat driver", 1.5).do("view", 1.5).do("look 0 10 1", 1.5)
+    for azimuth in (60, 120, 180, 240, 300, 360):
+        script.do(f"look {azimuth} 10 1.5", 2.0)
+    script.do("look 360 -30 1.5", 2.0)
+    for notches in (-1, -1, -1, -1, -1, -1, -1):
+        script.do(f"wheel {notches}", 0.3)
+    for azimuth in (90, 180, 270, 360):
+        script.do(f"look {azimuth} 10 1.5", 2.0)
+    script.do("view", 1.0)
+    return script.end()
+
+
+def third_person():
+    script = Script(WALL)
     script.do("seat driver", 1.5).do("view", 1.5)
     # All the way round, down to the ground and up over the roof (the
     # pitch is the camera's: it looks down from above); then the wheel.
@@ -327,7 +353,14 @@ def views():
 
 def legs():
     script = Script("seat driver")
-    for name, camera in (("levers", LEVERS), ("pedals", PEDALS), ("across", ACROSS)):
+    for name, camera in (
+        ("levers", LEVERS),
+        ("pedals", PEDALS),
+        ("across", ACROSS),
+        ("footwell", FOOTWELL),
+        ("doorside", DOORSIDE),
+        ("under", UNDER),
+    ):
         script.do(camera, 1.5).still(f"legs_{name}").wait(1.0)
     # Every gear's place, for the lever against the knee.
     script.do(LEVERS, 0.5).do("set key 0", 0.2)
@@ -368,8 +401,8 @@ FILMS = {
     "seat_blocked_exit_outside": (blocked_exit(FRONT_RIGHT), JEEP),
     "seat_ride": (ride(), JEEP),
     "seat_ride_144": (ride(), JEEP),
-    "seat_third_person": (third_person(False), JEEP),
-    "seat_third_person_slope": (third_person(True), JEEP),
+    "seat_third_person": (third_person(), JEEP),
+    "seat_third_person_slope": (low_round(), JEEP),
     "seat_gear_screen": (gear_screen(), JEEP),
     "seat_views": (views(), JEEP),
     "seat_legs": (legs(), JEEP),

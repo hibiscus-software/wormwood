@@ -15,8 +15,8 @@
 7.2 aim col_body_bonnet
 7.6 interact
 9.7 stand -0.6 2.85
-9.8 aim -0.62 0.55 2.0
-10.4 aim -0.62 0.55 2.0
+9.8 aim -0.55 0.80 1.9
+10.4 aim -0.55 0.80 1.9
 10.8 interact
 12.8 stand -0.95 2.95
 12.9 aim wheel_spare
