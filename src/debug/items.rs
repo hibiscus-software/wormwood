@@ -80,7 +80,7 @@ fn lay_out(
             .find(id)
             .unwrap_or_else(|| panic!("{ENV_VAR}: there is no item {id}"));
         let aside = (at as f32 - (count - 1.0) * 0.5) * SPACING;
-        let place = holder.chest + facing * Vec3::new(aside, 0.0, -rules.drop_ahead);
+        let place = holder.chest + facing * Vec3::new(aside, -rules.drop_below, -rules.drop_ahead);
         spawn_in_world(
             &mut items,
             &mut world,

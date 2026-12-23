@@ -17,6 +17,7 @@ mod hand;
 pub mod layout;
 mod menu;
 pub mod thumbs;
+mod windows;
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -43,7 +44,7 @@ use crate::{
     },
 };
 use canvas::{Canvas, Layer};
-use layout::{Geometry, Scroll, TileLook};
+use layout::{Geometry, Scroll, TileLook, inside};
 use thumbs::Thumbs;
 
 /// Pixels a notch of the wheel is worth where the device reports pixels.
@@ -62,6 +63,10 @@ pub struct Gear {
     menu: Option<menu::Menu>,
     /// The question before a loaded pack is dropped.
     confirm: Option<menu::Confirm>,
+    /// The open contents windows, front last.
+    bags: Vec<windows::Bag>,
+    /// The window held by its title bar, and where on it.
+    moving: Option<(ItemId, Vec2)>,
 }
 
 /// The figures the screen shows that are not the inventory's own: the
@@ -253,6 +258,8 @@ fn toggle(
             gear.hand.reset();
             gear.menu = None;
             gear.confirm = None;
+            gear.bags.clear();
+            gear.moving = None;
         }
     }
     if pointer.0 != open {
@@ -324,6 +331,9 @@ fn wheel(input: Res<GearInput>, mut gear: ResMut<Gear>) {
         return;
     };
     let gear = &mut *gear;
+    if gear.geometry.window_at(pointer).is_some() {
+        return;
+    }
     let over = gear.geometry.areas.iter().find(|area| {
         let [x, y, _, h] = area.at;
         pointer.x >= x - 6.0 && pointer.x < area.bar_x + 9.0 && pointer.y >= y && pointer.y < y + h
@@ -343,6 +353,7 @@ impl Gear {
             || self.confirm.take().is_some()
             || self.menu.take().is_some()
             || self.hand.clear_selection()
+            || self.bags.pop().is_some()
     }
 }
 
@@ -357,7 +368,11 @@ fn perform(gear: &mut Gear, reach: &mut hand::Reach, id: ItemId, action: ActionI
     match action {
         // The inspector, the contents window and using come with their
         // own parts of the screen.
-        ActionId::Inspect | ActionId::Open | ActionId::Use => return,
+        ActionId::Open => {
+            windows::open(&mut gear.bags, id);
+            return;
+        }
+        ActionId::Inspect | ActionId::Use => return,
         ActionId::Drop if def.is_pack() && view.items.inside(id).next().is_some() => {
             gear.confirm = Some(menu::Confirm { id, plan: None });
             return;
@@ -454,6 +469,12 @@ fn act(
 }
 
 fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
+    {
+        // A window goes when its pack is out of reach.
+        let view = reach.view();
+        gear.bags
+            .retain(|bag| view.reach(bag.id) && view.is_pack(bag.id));
+    }
     if let Some(confirm) = gear.confirm.clone() {
         match confirm.act(&reach.view(), input) {
             Some(true) => {
@@ -518,6 +539,43 @@ fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
         return;
     }
 
+    // A window held by its title bar follows the pointer.
+    if let Some((id, grab)) = gear.moving {
+        match (input.left, input.pointer) {
+            (true, Some(pointer)) => {
+                if let Some(bag) = gear.bags.iter_mut().find(|bag| bag.id == id) {
+                    bag.at = pointer - grab;
+                }
+            }
+            (true, None) => {}
+            (false, _) => gear.moving = None,
+        }
+        return;
+    }
+    if input.left_pressed
+        && let Some(pointer) = input.pointer
+        && let Some(id) = gear.geometry.window_at(pointer)
+        && let Some(frame) = gear.geometry.frames.iter().find(|f| f.id == id).cloned()
+    {
+        // A press on a window brings it to the front.
+        windows::open(&mut gear.bags, id);
+        if inside(frame.close, pointer) {
+            gear.bags.retain(|bag| bag.id != id);
+            return;
+        }
+        let button = frame.buttons.iter().find(|(_, at, _)| inside(*at, pointer));
+        if let Some((action, _, blocked)) = button {
+            if !blocked {
+                perform(gear, reach, id, *action, now);
+            }
+            return;
+        }
+        if inside(frame.title, pointer) {
+            gear.moving = Some((id, pointer - Vec2::new(frame.at[0], frame.at[1])));
+            return;
+        }
+    }
+
     match hand::act(
         &mut gear.hand,
         input,
@@ -572,6 +630,7 @@ fn paint(
     };
     let mut panel = canvas.paint(Layer::Panel);
     gear.geometry = layout::draw(&mut panel, &scene, &mut gear.scroll);
+    windows::place(&view, &mut gear.bags, &mut gear.geometry);
     let mut painter = canvas.paint(Layer::Items);
     let hand = &gear.hand;
     let busy = hand.dragging() || gear.menu.is_some() || gear.confirm.is_some();
@@ -581,9 +640,9 @@ fn paint(
         .and_then(|pointer| hand::tile_at(&gear.geometry, pointer))
         .map(|tile| tile.id);
     let menu_on = gear.menu.as_ref().map(|menu| menu.id);
-    for tile in &gear.geometry.tiles {
+    let look = |tile: &layout::Tile| {
         let quick = matches!(tile.kind, layout::TileKind::Quick(_));
-        let look = if hand.lifted(tile.id) && !quick {
+        if hand.lifted(tile.id) && !quick {
             TileLook::Lifted
         } else if hand.selected.contains(&tile.id) && !quick {
             TileLook::Chosen
@@ -591,9 +650,21 @@ fn paint(
             TileLook::Lit
         } else {
             TileLook::Plain
-        };
-        layout::tile(&mut painter, &view, &thumbs, tile, look);
+        }
+    };
+    for tile in gear.geometry.tiles.iter().filter(|t| t.window.is_none()) {
+        layout::tile(&mut painter, &view, &thumbs, tile, look(tile));
     }
+    let mut frames = canvas.paint(Layer::Windows);
+    windows::paint(
+        &mut frames,
+        &view,
+        &thumbs,
+        &assets.icons,
+        &gear.geometry,
+        input.pointer,
+        look,
+    );
     let mut float = canvas.paint(Layer::Float);
     hand::paint(&mut float, hand, &view, &gear.geometry, &thumbs);
     if let (Some(id), Some(pointer)) = (under, input.pointer)

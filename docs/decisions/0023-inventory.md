@@ -170,3 +170,18 @@ These replace the handoff's figures.
 - Pictures are drawn at 112 px a cell, twice what a cell shows, and the
   studio's lamps are set so white cloth is not burnt out (about 3,100 lux
   is white at the camera's default exposure).
+
+## Item menu and contents windows (step 8)
+
+- The action glyphs and the three vitals marks are drawn by
+  `tools/ui/gen_ui_textures.py` (white on clear, tinted when drawn), like
+  the rest of the UI pack.
+- A contents window uses the same 56 px cell as every other grid, so it is
+  as wide as its pack needs (330 px at least) rather than the prototype's
+  418 px with 62 px cells. It offers Inspect, Equip and Drop of its pack.
+- A window hides what is under it from the pointer: tiles, grids and
+  slots. A box begun on the panel leaves out tiles a window covers.
+- A dropped thing is put 0.7 m ahead and 0.6 m below the chest
+  (`inventory.ron`). At 1 m ahead and chest height a pack tumbled to about
+  2.07 m from the chest, just out of the 2 m reach, and vanished from the
+  Ground the moment it was put down.

@@ -19,6 +19,7 @@ use super::{
     thumbs::Thumbs,
 };
 use crate::inventory::{
+    actions::ActionId,
     instance::ItemId,
     storage::{GROUND_SIZE, Grid, POCKET_SIZE, POCKETS, SPECIAL_SLOTS, View, quick::QUICK_SLOTS},
 };
@@ -52,7 +53,7 @@ const F: f32 = 976.0;
 
 /// The widest a carried grid is, and the gap between its compartments.
 const MOUNT_WIDTH: f32 = 292.0;
-const BAND_GAP: f32 = 8.0;
+pub const BAND_GAP: f32 = 8.0;
 /// One size of cell everywhere (Cody, stage 18): 56 px, between the
 /// 46 px the prototype gave a pack's cells and the 66 px it gave the
 /// Ground's, so a large pack does not crowd its column. A pack too wide
@@ -171,6 +172,19 @@ pub struct Tile {
     pub window: Option<ItemId>,
 }
 
+/// A contents window as drawn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    /// The pack it shows.
+    pub id: ItemId,
+    pub at: [f32; 4],
+    /// The part it is moved by.
+    pub title: [f32; 4],
+    pub close: [f32; 4],
+    /// Its buttons, and whether each cannot be done now.
+    pub buttons: Vec<(ActionId, [f32; 4], bool)>,
+}
+
 /// Where everything was drawn.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Geometry {
@@ -185,6 +199,30 @@ pub struct Geometry {
     pub reserved: Vec<[f32; 4]>,
     /// The footer's Close key.
     pub close: [f32; 4],
+    /// The contents windows, front last.
+    pub frames: Vec<Frame>,
+}
+
+impl Geometry {
+    /// The pack of the front window under a point.
+    pub fn window_at(&self, point: Vec2) -> Option<ItemId> {
+        self.frames
+            .iter()
+            .rev()
+            .find(|frame| inside(frame.at, point))
+            .map(|frame| frame.id)
+    }
+
+    /// Whether any window covers part of a rectangle.
+    pub fn covered(&self, at: [f32; 4]) -> bool {
+        self.frames.iter().any(|frame| {
+            let f = frame.at;
+            at[0] < f[0] + f[2]
+                && f[0] < at[0] + at[2]
+                && at[1] < f[1] + f[3]
+                && f[1] < at[1] + at[3]
+        })
+    }
 }
 
 pub fn inside(at: [f32; 4], point: Vec2) -> bool {

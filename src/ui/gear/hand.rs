@@ -119,10 +119,13 @@ fn intersect(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
 
 /// The item drawn topmost under a point.
 pub fn tile_at(geometry: &Geometry, point: Vec2) -> Option<&Tile> {
+    // A window hides what is under it.
+    let window = geometry.window_at(point);
     geometry
         .tiles
         .iter()
         .rev()
+        .filter(|tile| tile.window == window)
         .find(|tile| inside(tile.at, point) && in_clip(tile.clip, point))
 }
 
@@ -138,8 +141,9 @@ fn over(geometry: &Geometry, point: Vec2) -> Option<Over> {
         col: 0,
         row: 0,
     };
+    let window = geometry.window_at(point);
     for bay in &geometry.bays {
-        if !inside(bay.rect(), point) || !in_clip(bay.clip, point) {
+        if bay.window != window || !inside(bay.rect(), point) || !in_clip(bay.clip, point) {
             continue;
         }
         let (mut x, mut target) = (bay.x, Target::Grid(bay.grid));
@@ -164,6 +168,9 @@ fn over(geometry: &Geometry, point: Vec2) -> Option<Over> {
             col: ((point.x - x) / bay.cell).floor() as i32,
             row: ((point.y - bay.y) / bay.cell).floor() as i32,
         });
+    }
+    if window.is_some() {
+        return None;
     }
     if inside(geometry.mount, point) {
         return Some(slot(Target::Worn, geometry.mount));
@@ -292,10 +299,12 @@ pub fn act(
     if input.left_pressed && hand.drag.is_none() {
         hand.notice = None;
         let bar = geometry.areas.iter().find(|area| {
-            area.max > 0.0 && inside([area.bar_x - 5.0, area.at[1], 14.0, area.at[3]], pointer)
+            geometry.window_at(pointer).is_none()
+                && area.max > 0.0
+                && inside([area.bar_x - 5.0, area.at[1], 14.0, area.at[3]], pointer)
         });
         let view = reach.view();
-        if inside(geometry.close, pointer) {
+        if inside(geometry.close, pointer) && geometry.window_at(pointer).is_none() {
             outcome = Outcome::Close;
         } else if let Some(area) = bar {
             // On the thumb it is held where it was taken; elsewhere the
@@ -342,10 +351,15 @@ pub fn act(
             });
         } else if inside(PANEL, pointer) {
             let toggle = input.ctrl || input.shift;
+            // A box begun in a window takes only what is in it; one on
+            // the panel leaves out what a window covers.
+            let window = geometry.window_at(pointer);
             let boxes = geometry
                 .tiles
                 .iter()
                 .filter(|tile| !matches!(tile.kind, TileKind::Quick(_)))
+                .filter(|tile| tile.window == window)
+                .filter(|tile| window.is_some() || !geometry.covered(tile.at))
                 .filter_map(|tile| {
                     let seen = match tile.clip {
                         Some(clip) => intersect(tile.at, clip)?,

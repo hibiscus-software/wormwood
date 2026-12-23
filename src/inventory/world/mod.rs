@@ -39,6 +39,7 @@ const UNKNOWN_SIZE: f32 = 0.1;
 pub struct Rules {
     pub reach: f32,
     pub drop_ahead: f32,
+    pub drop_below: f32,
     pub chest_height: f32,
     pub thinnest_collider: f32,
 }
@@ -157,7 +158,7 @@ fn place_drops(
             continue;
         };
         let facing = Quat::from_rotation_y(pose.yaw);
-        let at = pose.chest + facing * Vec3::NEG_Z * rules.drop_ahead;
+        let at = pose.chest + facing * Vec3::NEG_Z * rules.drop_ahead - Vec3::Y * rules.drop_below;
         world
             .places
             .insert(id, Transform::from_translation(at).with_rotation(facing));
@@ -341,7 +342,9 @@ mod tests {
         act(&mut app, holder, pack, ActionId::Drop);
         app.update();
         let at = body(&app, pack).expect("a dropped pack lies in the world");
-        assert!(at.distance(Vec3::new(0.0, 1.3, -1.0)) < 1e-4, "{at}");
+        let rules = *app.world().resource::<Rules>();
+        let ahead = Vec3::new(0.0, 1.3 - rules.drop_below, -rules.drop_ahead);
+        assert!(at.distance(ahead) < 1e-4, "{at}");
         assert!(body(&app, gauze).is_none(), "what is in a pack has no body");
         let inside = app.world().resource::<Items>().get(gauze).unwrap().loc;
         assert!(matches!(

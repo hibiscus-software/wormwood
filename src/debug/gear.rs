@@ -13,7 +13,8 @@
 //!
 //! - `open`, `close`: the screen
 //! - `give <ID>[:<finish>]`: the player takes a new item as the interact
-//!   key would (a pack is put on if none is worn)
+//!   key would (a pack is put on, and the one worn before is
+//!   put down)
 //! - `pointer <x> <y> [seconds]`: move the pointer there on the 1920 by
 //!   1080 canvas, over that long
 //! - `down`, `up`: the left button; `click`, `rclick`, `dclick`: a press
@@ -146,8 +147,8 @@ fn obey(
                 let finish = finish.parse().unwrap_or(0);
                 let id = items.create(&defs, def, finish, Location::World);
                 ground.admit(&items, &defs, id);
-                let wearing = items.worn(*holder).is_some();
-                let action = if defs.get(def).is_pack() && !wearing {
+                // A pack is put on; the one worn before goes to the ground.
+                let action = if defs.get(def).is_pack() {
                     ActionId::Equip
                 } else {
                     ActionId::Take

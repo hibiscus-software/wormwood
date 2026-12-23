@@ -170,7 +170,7 @@ fn steer(
     };
     let (def, finish) = rows.0[cursor.row];
     let facing = Quat::from_rotation_y(pose.yaw);
-    let at = pose.chest + facing * Vec3::NEG_Z * rules.drop_ahead;
+    let at = pose.chest + facing * Vec3::NEG_Z * rules.drop_ahead - Vec3::Y * rules.drop_below;
     spawn_in_world(
         &mut items,
         &mut world,
