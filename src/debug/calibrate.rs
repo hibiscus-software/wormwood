@@ -53,7 +53,7 @@ use crate::{
         GradingSettings, Settings,
         time::{TimeSystems, WorldClock},
     },
-    input::{Actions, InputActionSystems},
+    input::{Actions, InputActionSystems, Unattended},
     player::{PlayerCamera, PlayerLook},
     render::MainCamera,
     sky::{
@@ -161,30 +161,32 @@ pub(super) fn build(app: &mut App) {
         WeatherPreset::from_name(&name)
             .unwrap_or_else(|| panic!("{WEATHER_ENV_VAR} must name a weather preset, got {name:?}"))
     });
-    app.insert_resource(CalibrationRun {
-        path: path.into(),
-        altitudes,
-        steps,
-        index: 0,
-        frames_in_step: 0,
-        requested: false,
-        readings: Arc::default(),
-        weather,
-    })
-    .add_systems(
-        PreUpdate,
-        hold_input
-            .after(InputActionSystems)
-            .before(TimeSystems::Advance),
-    )
-    .add_systems(Update, (setup_view, meter).after(SkySystems::Apply))
-    .add_systems(
-        Update,
-        disable_fog
-            .after(FogSystems::Drive)
-            .before(FogSystems::Apply),
-    )
-    .add_systems(Last, run_calibration);
+    app.insert_resource(Unattended(true))
+        .insert_resource(CalibrationRun {
+            path: path.into(),
+            altitudes,
+            steps,
+            index: 0,
+            frames_in_step: 0,
+            requested: false,
+            readings: Arc::default(),
+            weather,
+        })
+        .add_systems(
+            PreUpdate,
+            hold_input
+                .after(InputActionSystems)
+                .before(TimeSystems::Advance),
+        )
+        .add_systems(Update, (setup_view, meter).after(SkySystems::Apply))
+        .add_systems(
+            Update,
+            disable_fog
+                .after(FogSystems::Drive)
+                .before(FogSystems::Apply),
+        )
+        // Its frames are frames of play: the loading screen is gone.
+        .add_systems(Last, run_calibration.run_if(crate::app::play_begun));
 }
 
 /// The table is for the open sky; the card must not sit in mist.

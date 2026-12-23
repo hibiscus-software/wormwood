@@ -8,6 +8,7 @@
 //! settings (display mode, resolution, vsync).
 
 use bevy::{
+    diagnostic::FrameCount,
     prelude::*,
     window::{
         Monitor, MonitorSelection, PresentMode, PrimaryMonitor, PrimaryWindow, VideoMode,
@@ -24,6 +25,9 @@ pub fn window_plugin(settings: &Settings) -> WindowPlugin {
         resolution: (video.resolution.x, video.resolution.y).into(),
         present_mode: present_mode(video.vsync),
         position: WindowPosition::Centered(MonitorSelection::Primary),
+        // Shown once there is a frame to show (`show`): the first thing
+        // seen is the boot field, not an empty window.
+        visible: false,
         ..default()
     };
     // The monitor's video modes are not known yet: fullscreen starts in the
@@ -35,12 +39,31 @@ pub fn window_plugin(settings: &Settings) -> WindowPlugin {
     }
 }
 
+/// The frame from which the window is shown: by then the GPU has a
+/// picture for it (as Bevy's `window_settings` example does it).
+const FIRST_SHOWN_FRAME: u32 = 3;
+
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         Update,
-        apply_video
-            .run_if(resource_changed::<Settings>.or_else(any_match_filter::<Added<Monitor>>)),
+        (
+            apply_video
+                .run_if(resource_changed::<Settings>.or_else(any_match_filter::<Added<Monitor>>)),
+            show,
+        ),
     );
+}
+
+/// Shows the window, which starts hidden, once frames are being drawn.
+fn show(
+    frames: Res<FrameCount>,
+    mut window: Single<&mut Window, With<PrimaryWindow>>,
+    mut shown: Local<bool>,
+) {
+    if !*shown && frames.0 >= FIRST_SHOWN_FRAME {
+        *shown = true;
+        window.visible = true;
+    }
 }
 
 fn present_mode(vsync: bool) -> PresentMode {

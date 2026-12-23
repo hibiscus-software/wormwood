@@ -30,6 +30,7 @@ pub use library::{CharacterLibrary, PartKind};
 pub use lod::CharacterLod;
 
 use super::materials::TextureFolders;
+use crate::core::loading::required;
 
 /// A character: `id` is its entry in `characters.ron`.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
@@ -184,7 +185,7 @@ fn load_parts(
             .remove::<Assembled>()
             .insert((Loaded(character.clone()), Visibility::Hidden));
         for (kind, reach, path, textures) in files {
-            let file = asset_server.load(path.clone());
+            let file = required(asset_server.load(path.clone()));
             commands.spawn((
                 Name::new(format!("{kind:?} {reach:?}")),
                 CharacterPart {

@@ -10,12 +10,14 @@
 mod camera;
 mod grading;
 mod layers;
+mod progress;
 pub mod scale;
 pub mod studio;
 
 use bevy::prelude::*;
 
 pub use layers::{OWN_HEAD_LAYER, light_layers};
+pub use progress::RenderProgress;
 
 /// Marks the camera that renders the game view. Render configuration (HDR,
 /// tonemapping, anti-aliasing, bloom, grading, vignette, grain) is attached
@@ -30,5 +32,6 @@ impl Plugin for RenderSetupPlugin {
         camera::build(app);
         grading::build(app);
         scale::build(app);
+        progress::build(app);
     }
 }

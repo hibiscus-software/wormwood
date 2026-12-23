@@ -7,7 +7,9 @@
 //! Unattended capture run for benchmarks and documentation screenshots.
 //!
 //! Set `WORMWOOD_CAPTURE=<path.png>` to let the game warm up, measure frame
-//! times, log a summary, save a screenshot to `<path.png>` and exit. The F3
+//! times, log a summary, save a screenshot to `<path.png>` and exit. The
+//! run's frames (warm-up, measurement, a film's, a script's) are counted
+//! from the frame play begins: the loading screen is not part of them. The F3
 //! overlay is shown so the screenshot carries the numbers. Turn vsync off (settings
 //! menu, or `video: (vsync: false)` in `assets/settings.ron`) to measure
 //! uncapped frame times.
@@ -118,13 +120,13 @@ use bevy_seedling::diagnostics::AudioDiagnosticsPlugin;
 
 use super::{film, overlay::DebugOverlay, profile::FrameReport};
 use crate::{
-    app::PauseState,
+    app::{PauseState, Play},
     core::{
         CloudQuality, DisplayMode, FogQuality, GradingSettings, GraphicsQuality, GrassQuality,
         Settings, ShadowQuality, TextureQuality, WeatherQuality,
         time::{TimeSystems, WorldClock},
     },
-    input::{Actions, InputOverrideSystems},
+    input::{Actions, InputOverrideSystems, Unattended},
     player::{CameraMode, PlayerCamera, PlayerLook},
     render::MainCamera,
     sky::ExposureBias,
@@ -582,6 +584,7 @@ pub(super) fn build(app: &mut App) {
         );
     }
     app.add_plugins(RenderDiagnosticsPlugin)
+        .insert_resource(Unattended(true))
         .insert_resource(CaptureRun {
             path: path.into(),
             time_of_day,
@@ -861,11 +864,12 @@ fn run_capture(
     mut exit: MessageWriter<AppExit>,
     mut overlay: Query<&mut Visibility, With<DebugOverlay>>,
     (mut clock, mut weather): (ResMut<WorldClock>, ResMut<WeatherControl>),
-    diagnostics: Res<DiagnosticsStore>,
+    (diagnostics, play, mut prepared): (Res<DiagnosticsStore>, Play, Local<bool>),
 ) {
-    run.frame += 1;
-    let frame = run.frame;
-    if frame == 1 {
+    // The run is set up on the very first frame; its frames are counted
+    // from the first frame of play, so the warm-up is not spent behind
+    // the loading screen.
+    if !std::mem::replace(&mut *prepared, true) {
         if std::env::var(OVERLAY_ENV_VAR).as_deref() != Ok("0") {
             for mut visibility in &mut overlay {
                 *visibility = Visibility::Inherited;
@@ -889,6 +893,11 @@ fn run_capture(
             weather.overrides.set(Field::Wetness, Some(wetness));
         }
     }
+    if !play.begun() {
+        return;
+    }
+    run.frame += 1;
+    let frame = run.frame;
     let warmup = run.warmup;
     // A walk is measured for as long as it lasts, anything else for a
     // number of frames.

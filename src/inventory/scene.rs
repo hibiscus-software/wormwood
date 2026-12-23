@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use bevy::{prelude::*, world_serialization::WorldAssetRoot};
 
-use crate::character::materials::TextureFolders;
+use crate::{character::materials::TextureFolders, core::loading::required};
 
 use super::defs::load::textures_folder;
 
@@ -54,9 +54,10 @@ fn spawn_scenes(
     for (entity, scene) in &waiting {
         let file = scene.0.split('#').next().unwrap_or(&scene.0);
         if !files.0.contains_key(file) {
-            files
-                .0
-                .insert(file.to_owned(), asset_server.load(file.to_owned()));
+            files.0.insert(
+                file.to_owned(),
+                required(asset_server.load(file.to_owned())),
+            );
         }
         let Some(gltf) = gltfs.get(&files.0[file]) else {
             continue;

@@ -22,6 +22,8 @@ use bevy::{asset::io::file::FileAssetReader, prelude::*};
 use bevy_seedling::prelude::*;
 use serde::Deserialize;
 
+use crate::core::loading::required;
+
 /// A sound by ID and its folder under `assets/audio/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Sound {
@@ -76,7 +78,10 @@ impl SoundBank {
     /// The loop's file, if it is present.
     pub fn looped(&self, assets: &AssetServer, sound: Sound) -> Option<Handle<AudioSample>> {
         let path = sound.loop_path();
-        self.root.join(&path).is_file().then(|| assets.load(path))
+        self.root
+            .join(&path)
+            .is_file()
+            .then(|| required(assets.load(path)))
     }
 
     /// A one-shot's takes, in file-name order (empty if absent).
@@ -99,7 +104,7 @@ impl SoundBank {
                 let moment =
                     |find: fn(&[u8]) -> Option<f32>| bytes.as_deref().and_then(find).unwrap_or(0.0);
                 Take {
-                    sample: assets.load(path),
+                    sample: required(assets.load(path)),
                     peak_seconds: moment(loudest_moment),
                     onset_seconds: moment(onset),
                 }

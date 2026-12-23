@@ -16,7 +16,10 @@
 
 use bevy::{input::InputSystems, prelude::*};
 
-use crate::{app::AppState, ui::menus::MenuKeys};
+use crate::{
+    app::{AppState, play_begun},
+    ui::menus::MenuKeys,
+};
 
 const ENV_VAR: &str = "WORMWOOD_CAPTURE_KEYS";
 
@@ -74,7 +77,9 @@ pub(super) fn build(app: &mut App) {
             press
                 .after(InputSystems)
                 .before(MenuKeys)
-                .run_if(in_state(AppState::InGame)),
+                .run_if(in_state(AppState::InGame))
+                // The script's frames are frames of play.
+                .run_if(play_begun),
         );
 }
 

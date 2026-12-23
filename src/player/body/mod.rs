@@ -40,7 +40,7 @@ use crate::{
         },
         skeleton::{BodyMeasurements, RestPose},
     },
-    core::Settings,
+    core::{Settings, loading::required},
     render::OWN_HEAD_LAYER,
 };
 
@@ -147,7 +147,7 @@ fn preload(
             id: character.0.clone(),
             files: files
                 .into_iter()
-                .map(|(_, _, path, _)| asset_server.load(path))
+                .map(|(_, _, path, _)| required(asset_server.load(path)))
                 .collect(),
         });
         return;

@@ -121,7 +121,8 @@ pub(super) fn build(app: &mut App) {
             (
                 report,
                 check_pack,
-                switch,
+                // Its frames are frames of play.
+                switch.run_if(crate::app::play_begun),
                 remove_all.run_if(|| switched_on(NONE_ENV_VAR)),
                 force_morphs,
                 undress.run_if(|| switched_on(BARE_ENV_VAR)),

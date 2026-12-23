@@ -31,7 +31,7 @@
 use bevy::prelude::*;
 
 use crate::{
-    app::AppState,
+    app::{AppState, play_begun},
     inventory::{
         Definitions, Items,
         actions::{ActionId, commit},
@@ -79,7 +79,9 @@ pub(super) fn build(app: &mut App) {
             (read_script, obey)
                 .chain()
                 .before(GearSystems::Toggle)
-                .run_if(in_state(AppState::InGame)),
+                .run_if(in_state(AppState::InGame))
+                // The script's frames are frames of play.
+                .run_if(play_begun),
         );
     let Ok(path) = std::env::var(ENV_VAR) else {
         return;

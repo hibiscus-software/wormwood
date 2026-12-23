@@ -4,53 +4,21 @@
  * root directory of this project.
  */
 
-//! How many render and compute pipelines have compiled, and when.
+//! When the render and compute pipelines compiled.
 //!
-//! The counts are taken from the render world's `PipelineCache` during
-//! extraction and handed to the main world, which logs every frame in
-//! which more became ready: before play that is the load, after it each
-//! is a pipeline compiled on first sight, with the length of the frame it
-//! landed in.
+//! The counts are those of `render::RenderProgress`, taken from the
+//! render world's `PipelineCache` during extraction. Every frame in which
+//! more became ready is logged: before play that is the load, after it
+//! each is a pipeline compiled on first sight, with the length of the
+//! frame it landed in.
 
-use bevy::{
-    prelude::*,
-    render::{
-        ExtractSchedule, MainWorld, RenderApp,
-        render_resource::{CachedPipelineState, PipelineCache},
-    },
-};
+use bevy::prelude::*;
 
 use super::QUIET_SECONDS;
-use crate::{app::AppState, core::profile};
-
-/// Pipelines by state, as last seen in the render world.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PipelineCounts {
-    pub ready: usize,
-    pub waiting: usize,
-    pub failed: usize,
-}
+use crate::{app::AppState, core::profile, render::RenderProgress};
 
 pub(super) fn build(app: &mut App) {
-    app.init_resource::<PipelineCounts>()
-        .add_systems(Last, report);
-    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-        render_app.add_systems(ExtractSchedule, count);
-    }
-}
-
-fn count(mut main_world: ResMut<MainWorld>, cache: Res<PipelineCache>) {
-    let mut counts = PipelineCounts::default();
-    for pipeline in cache.pipelines() {
-        match pipeline.state {
-            CachedPipelineState::Ok(_) => counts.ready += 1,
-            CachedPipelineState::Queued | CachedPipelineState::Creating(_) => counts.waiting += 1,
-            CachedPipelineState::Err(_) => counts.failed += 1,
-        }
-    }
-    if let Some(mut seen) = main_world.get_resource_mut::<PipelineCounts>() {
-        seen.set_if_neq(counts);
-    }
+    app.add_systems(Last, report);
 }
 
 /// What has been logged so far.
@@ -65,7 +33,7 @@ struct Logged {
 }
 
 fn report(
-    counts: Res<PipelineCounts>,
+    counts: Res<RenderProgress>,
     time: Res<Time<Real>>,
     state: Res<State<AppState>>,
     mut logged: Local<Logged>,

@@ -17,7 +17,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::GraphicsQuality;
+use super::{GraphicsQuality, loading::required};
 
 /// File-name tier for a quality level.
 pub fn tier_name(quality: GraphicsQuality) -> &'static str {
@@ -50,11 +50,14 @@ pub fn load_tier(
         return Err(file.display().to_string());
     }
     info!("texture: {path}");
-    Ok(asset_server
-        .load_builder()
-        .with_settings(move |settings: &mut ImageLoaderSettings| {
-            settings.is_srgb = srgb;
-            settings.sampler = ImageSampler::Descriptor(sampler.clone());
-        })
-        .load(path))
+    // The world is not shown without its maps: the loading screen waits.
+    Ok(required(
+        asset_server
+            .load_builder()
+            .with_settings(move |settings: &mut ImageLoaderSettings| {
+                settings.is_srgb = srgb;
+                settings.sampler = ImageSampler::Descriptor(sampler.clone());
+            })
+            .load(path),
+    ))
 }

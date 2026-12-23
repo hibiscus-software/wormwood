@@ -41,7 +41,7 @@ pub mod crossfade;
 use bevy::prelude::*;
 use bevy_seedling::{firewheel::dsp::distance_attenuation::DistanceAttenuation, prelude::*};
 
-use crate::{core::Settings, render::MainCamera};
+use crate::{app::Play, core::Settings, render::MainCamera};
 
 pub use bank::{Sound, SoundBank, Take, UsedSounds};
 pub use crossfade::ladder_weights;
@@ -258,13 +258,21 @@ fn duck(ducking: Res<Ducking>, mut nodes: Query<&mut VolumeNode, With<Ducked>>) 
 
 /// Follows the volume settings, smoothly (the bus nodes smooth the step).
 /// Writes only on a change, so the nodes are not marked changed each frame.
+///
+/// Until play begins the master bus is shut: the world's sound starts
+/// behind the loading screen and is heard, faded in, as the screen lifts.
 fn follow_volumes(
     settings: Res<Settings>,
+    play: Play,
     mut master: Query<&mut VolumeNode, With<MainBus>>,
     mut buses: Query<(&Bus, &mut VolumeNode), Without<MainBus>>,
 ) {
     let audio = &settings.audio;
-    let master_volume = PERCEPTUAL.perceptual_to_volume(audio.master);
+    let master_volume = if play.begun() {
+        PERCEPTUAL.perceptual_to_volume(audio.master)
+    } else {
+        Volume::SILENT
+    };
     for mut node in &mut master {
         if node.volume != master_volume {
             node.smooth_seconds = BUS_SMOOTH_SECONDS;

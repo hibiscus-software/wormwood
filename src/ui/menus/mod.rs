@@ -16,15 +16,13 @@
 pub mod dialog;
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the screens that use it follow")
+    expect(dead_code, reason = "the pause list that uses the rest follows")
 )]
 pub mod layout;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the loading screen that uses it follows")
-)]
 pub mod loader;
+pub mod loading;
 pub mod pause;
+pub mod place;
 pub mod settings;
 
 use bevy::prelude::*;
@@ -44,13 +42,18 @@ pub struct MenusPlugin;
 impl Plugin for MenusPlugin {
     fn build(&self, app: &mut App) {
         dialog::build(app);
-        app.add_plugins((pause::PauseMenuPlugin, settings::SettingsMenuPlugin))
-            .add_systems(
-                Update,
-                handle_escape
-                    .before(MenuSystems::Input)
-                    .run_if(state_exists::<PauseState>),
-            );
+        app.add_plugins((
+            loading::LoadingScreenPlugin,
+            pause::PauseMenuPlugin,
+            settings::SettingsMenuPlugin,
+        ))
+        .add_systems(Update, place::fit.after(crate::ui::fit_ui_scale))
+        .add_systems(
+            Update,
+            handle_escape
+                .before(MenuSystems::Input)
+                .run_if(state_exists::<PauseState>),
+        );
     }
 }
 
@@ -65,6 +68,10 @@ pub fn handle_escape(
     let pad = |button: GamepadButton| pads.iter().any(|pad| pad.just_pressed(button));
     let start = pad(GamepadButton::Start);
     let back = keys.just_pressed(KeyCode::Escape);
+    // Nothing to pause, or to go back from, behind the loading screen.
+    if *state.get() == PauseState::Entering {
+        return;
+    }
     let paused = *state.get() == PauseState::Paused;
     if !(back || start || (paused && pad(GamepadButton::East))) {
         return;

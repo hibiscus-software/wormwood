@@ -25,6 +25,11 @@ pub mod color {
     pub const BONE: Color = Color::srgb_u8(0xD4, 0xD2, 0xC8);
     pub const HOT: Color = Color::srgb_u8(0xF2, 0xF0, 0xE8);
     pub const AMBER: Color = Color::srgb_u8(0xC9, 0xA2, 0x4A);
+    /// The logo's yellow: the menus' selected row and the loading bar
+    /// (`docs/ui/menus/WORMWOOD_MENUS.md`).
+    pub const GOLD: Color = Color::srgb_u8(0xFB, 0xCA, 0x41);
+    /// The loading bar's empty track.
+    pub const TRACK: Color = Color::srgb_u8(0x58, 0x5C, 0x54);
     #[expect(dead_code, reason = "of the palette; nothing is critical yet")]
     pub const RED: Color = Color::srgb_u8(0xB5, 0x52, 0x3C);
     /// Warning tints that hold up over dark ground: a low count, and an

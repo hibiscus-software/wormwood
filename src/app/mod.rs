@@ -13,7 +13,7 @@ mod states;
 mod window;
 
 pub use asset_root::locate as locate_assets;
-pub use states::{AppState, PauseState, not_paused};
+pub use states::{AppState, PauseState, Play, not_paused, play_begun};
 
 use bevy::prelude::*;
 

@@ -6,6 +6,7 @@
 
 //! Shared resources: user settings, graphics quality tiers and world time.
 
+pub mod loading;
 pub mod profile;
 mod quality;
 mod settings;
@@ -46,5 +47,6 @@ impl Plugin for CorePlugin {
             quality::follow_settings.run_if(resource_changed::<Settings>),
         );
         time::build(app);
+        loading::build(app);
     }
 }

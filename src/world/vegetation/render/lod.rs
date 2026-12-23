@@ -31,7 +31,7 @@ use super::{
     surfaces::{PlantSurfaces, SurfaceAssets},
 };
 use crate::{
-    core::{GrassQuality, TextureQuality, tiered_textures::on_disk},
+    core::{GrassQuality, TextureQuality, loading::required, tiered_textures::on_disk},
     weather::precipitation::occlusion::RainCover,
     world::vegetation::{
         season::Foliage,
@@ -231,8 +231,10 @@ impl PlantSpawner<'_> {
         let near_end = near_end.min(0.5 * mesh_end);
 
         let primitive = |mesh: usize, primitive: usize| -> Handle<Mesh> {
-            self.asset_server
-                .load(GltfAssetLabel::Primitive { mesh, primitive }.from_asset(path.clone()))
+            required(
+                self.asset_server
+                    .load(GltfAssetLabel::Primitive { mesh, primitive }.from_asset(path.clone())),
+            )
         };
         // Near and mid mesh: bark is the first primitive, leaves the second.
         let levels = [

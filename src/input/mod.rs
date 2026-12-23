@@ -15,7 +15,7 @@ use bevy::{input::InputSystems, prelude::*};
 use crate::core::Settings;
 
 pub use actions::{Actions, KeyBindings, OpenPanel, PointerFree};
-pub use cursor::CursorGrab;
+pub use cursor::{CursorGrab, Unattended};
 
 /// Systems that fill [`Actions`]. Readers in `PreUpdate` order after it.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,6 +36,7 @@ impl Plugin for ActionInputPlugin {
             .init_resource::<OpenPanel>()
             .init_resource::<PointerFree>()
             .init_resource::<CursorGrab>()
+            .init_resource::<Unattended>()
             .configure_sets(PreUpdate, InputOverrideSystems.after(InputActionSystems))
             .add_systems(
                 PreUpdate,

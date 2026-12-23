@@ -12,7 +12,7 @@
 use bevy::prelude::*;
 
 use crate::{
-    app::AppState,
+    app::{AppState, play_begun},
     inventory::{
         Definitions, Items,
         world::{HolderPose, Rules, WorldItemSystems, WorldItems, spawn_in_world},
@@ -56,6 +56,7 @@ pub(super) fn build(app: &mut App) {
         lay_out
             .before(WorldItemSystems)
             .run_if(in_state(AppState::InGame))
+            .run_if(play_begun)
             .run_if(resource_exists::<Wanted>),
     );
 }

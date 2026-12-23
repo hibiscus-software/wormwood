@@ -46,6 +46,7 @@ use super::{
     model::Assembled,
     skeleton::{BodyMeasurements, Bone, CharacterSkeleton},
 };
+use crate::core::loading::required;
 
 /// Mask group of the pelvis and legs in the shared graph.
 pub const LOWER_BODY_MASK_GROUP: u32 = 0;
@@ -141,7 +142,7 @@ pub(super) fn build(app: &mut App) {
 }
 
 fn load_clips(mut commands: Commands, set: Res<ClipSet>, asset_server: Res<AssetServer>) {
-    commands.insert_resource(ClipFile(asset_server.load(set.file.clone())));
+    commands.insert_resource(ClipFile(required(asset_server.load(set.file.clone()))));
 }
 
 /// The id a joint is animated under: its names from the pelvis down, which

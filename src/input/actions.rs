@@ -13,7 +13,7 @@ use bevy::{
 
 use super::cursor::CursorGrab;
 use crate::{
-    app::PauseState,
+    app::Play,
     core::{KeySettings, Settings},
 };
 
@@ -327,12 +327,13 @@ pub(super) fn collect_actions(
         Res<PointerFree>,
     ),
     time: Res<Time>,
-    pause: Option<Res<State<PauseState>>>,
+    play: Play,
     mut actions: ResMut<Actions>,
     (mut crouch_scrolled, mut chord): (Local<bool>, Local<bool>),
 ) {
-    // The pause menu owns the keyboard and mouse while it is open.
-    if pause.is_some_and(|state| *state.get() == PauseState::Paused) {
+    // The pause menu owns the keyboard and mouse while it is open, and
+    // nothing is played before the loading screen lifts.
+    if !play.running() {
         *actions = Actions {
             jump_pressed_at: actions.jump_pressed_at,
             ..default()
