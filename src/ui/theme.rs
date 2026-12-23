@@ -4,16 +4,13 @@
  * root directory of this project.
  */
 
-//! Palette, metrics and asset handles. Keep in sync with `docs/ui/UI_STYLE.md`,
-//! `docs/ui/HUD_STYLE.md`, `tools/ui/preview_menus.py` and
-//! `tools/ui/preview_hud.py`.
+//! Palette, metrics and asset handles, as `docs/ui/WORMWOOD_UI_V3.md` sets
+//! them.
 
 use bevy::prelude::*;
 
 /// Logical canvas height every size below is expressed against.
 pub const CANVAS_HEIGHT: f32 = 1080.0;
-/// Textures are authored at 2x, so a tile is drawn at half its pixel size.
-pub const TEXTURE_SCALE: f32 = 0.5;
 
 pub mod color {
     use bevy::prelude::*;
@@ -28,50 +25,49 @@ pub mod color {
     pub const BONE: Color = Color::srgb_u8(0xD4, 0xD2, 0xC8);
     pub const HOT: Color = Color::srgb_u8(0xF2, 0xF0, 0xE8);
     pub const AMBER: Color = Color::srgb_u8(0xC9, 0xA2, 0x4A);
+    #[expect(dead_code, reason = "of the palette; nothing is critical yet")]
     pub const RED: Color = Color::srgb_u8(0xB5, 0x52, 0x3C);
+    /// Warning tints that hold up over dark ground: a low count, and an
+    /// empty one or something about to be destroyed.
+    pub const LOW: Color = Color::srgb_u8(0xE0, 0xB8, 0x60);
+    pub const EMPTY: Color = Color::srgb_u8(0xE4, 0x78, 0x5B);
 }
 
 pub mod metric {
     pub const HAIRLINE: f32 = 1.0;
-    pub const PAD: f32 = 12.0;
-    pub const GAP: f32 = 6.0;
-    pub const TAB_HEIGHT: f32 = 24.0;
-    pub const BUTTON_HEIGHT: f32 = 32.0;
-    pub const ACTION_HEIGHT: f32 = 28.0;
-    pub const ACTION_WIDTH: f32 = 96.0;
-    pub const TAB_BAR_HEIGHT: f32 = 32.0;
-    pub const TAB_WIDTH: f32 = 120.0;
-    pub const FOOTER_HEIGHT: f32 = 44.0;
-    pub const TEXT_TAB: f32 = 13.0;
-    pub const TEXT_BUTTON: f32 = 14.0;
-    pub const TEXT_ACTION: f32 = 13.0;
-    pub const TEXT_HINT: f32 = 11.0;
-    pub const TEXT_KEYCAP: f32 = 10.0;
-    /// Gap between a HUD element and the screen edge.
-    pub const HUD_MARGIN: f32 = 16.0;
-    /// Fill opacity for HUD panels: a tint, not a backing.
-    pub const HUD_FILL_ALPHA: f32 = 0.20;
+    /// Menu type sizes, logical pixels on the 1080-line canvas.
+    pub const TEXT_WORDMARK: f32 = 48.0;
+    pub const TEXT_HEADING: f32 = 19.0;
+    pub const TEXT_ACTION: f32 = 16.0;
+    pub const TEXT_OPTION: f32 = 15.0;
+    pub const TEXT_CAPTION: f32 = 13.0;
+    pub const TEXT_KEYCAP: f32 = 12.0;
+    /// The smallest the canvas is scaled: at it the 13 px secondary text is
+    /// 12 physical pixels and the 15 px controls are 14.
+    pub const MIN_UI_SCALE: f32 = 12.0 / 13.0;
+    /// Gap between the status and weapon groups and the screen's edges.
+    pub const HUD_MARGIN_X: f32 = 26.0;
+    pub const HUD_MARGIN_Y: f32 = 25.0;
+    /// Gap between the minimap and the top and right edges.
+    pub const HUD_DIAL_MARGIN: f32 = 16.0;
+    /// Fill opacity of the HUD's panels.
+    pub const HUD_FILL_ALPHA: f32 = 0.39;
     /// Opacity of HUD hairlines (`STEEL`).
     pub const HUD_LINE_ALPHA: f32 = 0.6;
-    /// Opacity and offset of the drop shadow under HUD text and ticks (`VOID`).
-    pub const HUD_SHADOW_ALPHA: f32 = 0.75;
+    /// Opacity and offset of the shadow under HUD text and marks (`VOID`).
+    pub const HUD_SHADOW_ALPHA: f32 = 0.8;
     pub const HUD_SHADOW_OFFSET: f32 = 1.0;
     /// Opacity of HUD items that are present but inactive or empty.
     pub const HUD_DIM_ALPHA: f32 = 0.45;
-    /// A level at or below these fractions turns amber, then red.
-    pub const HUD_LOW: f32 = 0.25;
-    pub const HUD_CRITICAL: f32 = 0.10;
+    /// A magazine at or below this share of its capacity is low.
+    pub const HUD_LOW: f32 = 0.20;
 }
 
 #[derive(Resource)]
 pub struct UiAssets {
     pub font_semibold: Handle<Font>,
     pub font_regular: Handle<Font>,
-    pub noise_fine: Handle<Image>,
-    pub sheen_v: Handle<Image>,
     pub chevron_right: Handle<Image>,
-    pub vignette: Handle<Image>,
-    pub grain: Handle<Image>,
     pub caret_down: Handle<Image>,
     pub weather_clear: Handle<Image>,
     pub weather_overcast: Handle<Image>,
@@ -91,11 +87,7 @@ impl FromWorld for UiAssets {
         Self {
             font_semibold: assets.load("ui/fonts/RobotoCondensed-SemiBold.ttf"),
             font_regular: assets.load("ui/fonts/RobotoCondensed-Regular.ttf"),
-            noise_fine: assets.load("ui/textures/surfaces/noise_fine.png"),
-            sheen_v: assets.load("ui/textures/surfaces/sheen_v.png"),
             chevron_right: assets.load("ui/textures/decals/chevron_right.png"),
-            vignette: assets.load("ui/textures/overlays/vignette.png"),
-            grain: assets.load("ui/textures/overlays/grain.png"),
             caret_down: assets.load("ui/textures/decals/caret_down.png"),
             weather_clear: assets.load("ui/textures/icons/weather_clear.png"),
             weather_overcast: assets.load("ui/textures/icons/weather_overcast.png"),
@@ -126,32 +118,5 @@ impl UiAssets {
             font_size: FontSize::Px(size),
             ..default()
         }
-    }
-}
-
-/// Drop shadow that keeps HUD text readable over any part of the world.
-pub fn hud_shadow() -> TextShadow {
-    TextShadow {
-        offset: Vec2::splat(metric::HUD_SHADOW_OFFSET),
-        color: color::VOID.with_alpha(metric::HUD_SHADOW_ALPHA),
-    }
-}
-
-/// [`hud_shadow`] faded to match text drawn at `alpha`.
-pub fn hud_shadow_faded(alpha: f32) -> TextShadow {
-    TextShadow {
-        offset: Vec2::splat(metric::HUD_SHADOW_OFFSET),
-        color: color::VOID.with_alpha(metric::HUD_SHADOW_ALPHA * alpha),
-    }
-}
-
-/// HUD warning ramp for a 0..1 level: normal, low (amber), critical (red).
-pub fn level_color(fraction: f32) -> Color {
-    if fraction <= metric::HUD_CRITICAL {
-        color::RED
-    } else if fraction <= metric::HUD_LOW {
-        color::AMBER
-    } else {
-        color::HOT
     }
 }

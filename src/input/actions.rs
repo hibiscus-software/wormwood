@@ -17,12 +17,15 @@ use crate::{
     core::{KeySettings, Settings},
 };
 
+/// The keys that, held, make the free-fly key toggle the free-fly camera.
+pub const FREE_FLY_WITH: [KeyCode; 2] = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
+
 /// How many pixels of a pixel-precise scroll (a touchpad) count as one
 /// notch of a wheel.
 const SCROLL_PIXELS_PER_NOTCH: f32 = 100.0;
 
 /// Which physical keys drive which actions. Movement, sprint, jump, crouch,
-/// prone and walk come from the settings (rebindable in the menu); the rest
+/// prone, walk and the HUD check come from the settings (rebindable in the menu); the rest
 /// are fixed.
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct KeyBindings {
@@ -38,7 +41,12 @@ pub struct KeyBindings {
     pub prone: KeyCode,
     /// Switches the slow walk on and off.
     pub walk: KeyCode,
+    /// Shows the HUD's contextual parts while held (or for a moment after
+    /// a tap).
+    pub check_hud: KeyCode,
     pub descend: KeyCode,
+    /// The free-fly camera, pressed with Shift ([`FREE_FLY_WITH`]): on
+    /// its own the key is the HUD check's.
     pub toggle_free_fly: KeyCode,
     pub toggle_physics_debug: KeyCode,
     pub toggle_overlay: KeyCode,
@@ -88,6 +96,7 @@ impl Default for KeyBindings {
             crouch: KeyCode::KeyC,
             prone: KeyCode::KeyX,
             walk: KeyCode::CapsLock,
+            check_hud: KeyCode::F1,
             descend: KeyCode::ControlLeft,
             toggle_free_fly: KeyCode::F1,
             toggle_physics_debug: KeyCode::F2,
@@ -158,6 +167,10 @@ pub struct Actions {
     pub prone: bool,
     /// The walk key was pressed this frame.
     pub toggle_walk: bool,
+    /// The HUD check key is down (and is not part of the free-fly chord).
+    pub check_hud: bool,
+    /// The map key is down: the player is finding their way.
+    pub map_held: bool,
     /// Free-fly down is held.
     pub descend: bool,
     pub toggle_free_fly: bool,
@@ -231,6 +244,7 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
         crouch,
         prone,
         walk,
+        check_hud,
     } = settings.controls.keys;
     let next = KeyBindings {
         forward,
@@ -242,6 +256,7 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
         crouch,
         prone,
         walk,
+        check_hud,
         ..bindings.clone()
     };
     bindings.set_if_neq(next);
@@ -254,7 +269,7 @@ pub(super) fn collect_actions(
     time: Res<Time>,
     pause: Option<Res<State<PauseState>>>,
     mut actions: ResMut<Actions>,
-    mut crouch_scrolled: Local<bool>,
+    (mut crouch_scrolled, mut chord): (Local<bool>, Local<bool>),
 ) {
     // The pause menu owns the keyboard and mouse while it is open.
     if pause.is_some_and(|state| *state.get() == PauseState::Paused) {
@@ -263,6 +278,7 @@ pub(super) fn collect_actions(
             ..default()
         };
         *crouch_scrolled = true;
+        *chord = false;
         return;
     }
     let axis = |positive: KeyCode, negative: KeyCode| {
@@ -302,11 +318,23 @@ pub(super) fn collect_actions(
     actions.prone = keys.just_pressed(bindings.prone);
     actions.toggle_walk = keys.just_pressed(bindings.walk);
     actions.descend = keys.pressed(bindings.descend);
-    actions.toggle_free_fly = keys.just_pressed(bindings.toggle_free_fly);
+    // Shift and the free-fly key is a chord of its own: it is seen before
+    // the key alone, and the key stays out of the HUD check until it is
+    // let go.
+    let shift = FREE_FLY_WITH.iter().any(|&key| keys.pressed(key));
+    actions.toggle_free_fly = keys.just_pressed(bindings.toggle_free_fly) && shift;
+    if actions.toggle_free_fly {
+        *chord = true;
+    } else if !keys.pressed(bindings.toggle_free_fly) {
+        *chord = false;
+    }
+    actions.check_hud = keys.pressed(bindings.check_hud)
+        && !(*chord && bindings.check_hud == bindings.toggle_free_fly);
     actions.toggle_physics_debug = keys.just_pressed(bindings.toggle_physics_debug);
     actions.toggle_overlay = keys.just_pressed(bindings.toggle_overlay);
     actions.toggle_weather_panel = keys.just_pressed(bindings.toggle_weather_panel);
     actions.toggle_character_panel = keys.just_pressed(bindings.toggle_character_panel);
+    actions.map_held = keys.pressed(bindings.map);
     actions.map_zoom = if keys.pressed(bindings.map) {
         notches
     } else {

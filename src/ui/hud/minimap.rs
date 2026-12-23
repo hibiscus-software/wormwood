@@ -4,22 +4,27 @@
  * root directory of this project.
  */
 
-//! Round minimap, top right, with X and Y underneath. [`super::feed`]
-//! writes [`HudMinimap`]; with no map set it shows a bare grid.
+//! Round minimap, top right, with X and Y underneath: the only round
+//! panel of the HUD. [`super::feed`] writes [`HudMinimap`]; with no map
+//! sheet the dial keeps its heading and grid reference and says so.
 //!
 //! The map face is a [`UiMaterial`] (`assets/shaders/ui/minimap.wesl`)
-//! because UI clipping is rectangular. Everything else is ordinary nodes on
-//! top.
+//! because UI clipping is rectangular. Everything else is ordinary nodes
+//! on top.
 
 use bevy::{
     prelude::*, reflect::TypePath, render::render_resource::AsBindGroup, shader::ShaderRef,
 };
 
-use super::{HUD_Z, HudRoot};
-use crate::ui::theme::{UiAssets, color, hud_shadow, hud_shadow_faded, metric};
+use super::{
+    HUD_Z, HudLayout, HudRoot, HudSystems, rebuild,
+    visibility::{HudGroup, HudShown, Ink, hud_text},
+};
+use crate::ui::theme::{UiAssets, color, metric};
 
+const GROUP: HudGroup = HudGroup::Minimap;
 const SHADER: &str = "shaders/ui/minimap.wesl";
-/// Diameter of the dial, in logical px.
+/// Diameter of the dial at 100%, in logical px.
 const SIZE: f32 = 176.0;
 const RADIUS: f32 = SIZE / 2.0;
 const MAP_ALPHA: f32 = 0.86;
@@ -27,6 +32,7 @@ const BASE_ALPHA_MAP: f32 = 0.38;
 const BASE_ALPHA_EMPTY: f32 = 0.20;
 const GRID_ALPHA: f32 = 0.22;
 const RIM_ALPHA: f32 = 0.75;
+const ARROW: f32 = 16.0;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MinimapMode {
@@ -91,6 +97,9 @@ pub struct MinimapMaterial {
     #[texture(4)]
     #[sampler(5)]
     map: Option<Handle<Image>>,
+    /// x: strength of the whole face, 0 to 1.
+    #[uniform(6)]
+    fade: Vec4,
 }
 
 impl UiMaterial for MinimapMaterial {
@@ -100,7 +109,7 @@ impl UiMaterial for MinimapMaterial {
 }
 
 impl MinimapMaterial {
-    fn new(minimap: &HudMinimap) -> Self {
+    fn new(minimap: &HudMinimap, strength: f32) -> Self {
         let (view, has_map) = match &minimap.sheet {
             Some(sheet) => {
                 let size = sheet.world_size.max(Vec2::splat(f32::EPSILON));
@@ -122,6 +131,7 @@ impl MinimapMaterial {
             base: color::VOID.with_alpha(base_alpha).to_linear().to_vec4(),
             grid: color::STEEL.with_alpha(GRID_ALPHA).to_linear().to_vec4(),
             map: minimap.sheet.as_ref().map(|sheet| sheet.image.clone()),
+            fade: Vec4::new(strength, 0.0, 0.0, 0.0),
         }
     }
 
@@ -131,6 +141,7 @@ impl MinimapMaterial {
             || self.base != other.base
             || self.grid != other.grid
             || self.map != other.map
+            || self.fade != other.fade
     }
 }
 
@@ -142,23 +153,28 @@ fn map_turn(minimap: &HudMinimap) -> f32 {
     }
 }
 
+/// Metres as the grid reference prints them: whole, four figures at least.
+fn grid_figure(metres: f32) -> String {
+    format!("{:04}", metres.round() as i32)
+}
+
 #[derive(Component)]
-pub struct MinimapFace;
+struct MinimapFace;
 /// Rim ticks and the N; turns against the map so north stays north.
 #[derive(Component)]
-pub struct MinimapBezel;
+struct MinimapBezel;
 /// Counter-turned so the letter stays upright.
 #[derive(Component)]
-pub struct MinimapNorth;
+struct MinimapNorth;
 /// Arrow, its shadow and the view cone; they turn only in north-up mode.
 #[derive(Component)]
-pub struct MinimapPointer;
+struct MinimapPointer;
 #[derive(Component)]
-pub struct MinimapRim;
+struct MinimapRim;
 #[derive(Component)]
-pub struct MinimapEmptyLabel;
+struct MinimapEmptyLabel;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MinimapText {
+enum MinimapText {
     X,
     Y,
     Range,
@@ -169,64 +185,68 @@ pub struct MinimapPlugin;
 impl Plugin for MinimapPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(UiMaterialPlugin::<MinimapMaterial>::default())
-            .add_plugins(MinimapCorePlugin);
+            .init_resource::<HudMinimap>()
+            .add_systems(
+                Update,
+                (
+                    spawn_minimap.run_if(rebuild).in_set(HudSystems::Build),
+                    update_minimap.in_set(HudSystems::Fill),
+                ),
+            );
     }
 }
 
-/// Everything but the render-side material plugin, so it can run headless.
-pub struct MinimapCorePlugin;
-
-impl Plugin for MinimapCorePlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<HudMinimap>()
-            .add_systems(Startup, spawn_minimap)
-            .add_systems(Update, update_minimap);
-    }
-}
-
-fn at(left: f32, top: f32, width: f32, height: f32) -> Node {
+fn at(layout: &HudLayout, left: f32, top: f32, width: f32, height: f32) -> Node {
     Node {
         position_type: PositionType::Absolute,
-        left: px(left),
-        top: px(top),
-        width: px(width),
-        height: px(height),
+        left: layout.px(left),
+        top: layout.px(top),
+        width: layout.px(width),
+        height: layout.px(height),
         ..default()
     }
 }
 
-fn ring(left: f32, top: f32, diameter: f32) -> Node {
-    Node {
-        border: UiRect::all(px(metric::HAIRLINE)),
-        border_radius: BorderRadius::MAX,
-        ..at(left, top, diameter, diameter)
-    }
+fn ring(layout: &HudLayout, left: f32, top: f32, diameter: f32, edge: Color) -> impl Bundle {
+    (
+        Node {
+            border: UiRect::all(px(metric::HAIRLINE)),
+            border_radius: BorderRadius::MAX,
+            ..at(layout, left, top, diameter, diameter)
+        },
+        Ink::edge(GROUP, edge),
+    )
 }
 
-fn tick(left: f32, top: f32, width: f32, height: f32) -> impl Bundle {
-    (at(left, top, width, height), BackgroundColor(color::HOT))
+/// A tick of the rim: a hairline `length` long, across or along.
+fn tick(layout: &HudLayout, left: f32, top: f32, length: f32, upright: bool) -> impl Bundle {
+    let (width, height) = if upright {
+        (px(metric::HAIRLINE), layout.px(length))
+    } else {
+        (layout.px(length), px(metric::HAIRLINE))
+    };
+    (
+        Node {
+            width,
+            height,
+            ..at(layout, left, top, 0.0, 0.0)
+        },
+        Ink::new(GROUP, color::HOT),
+    )
 }
 
-fn coordinate(ui: &UiAssets, label: &str, kind: MinimapText) -> impl Bundle {
+fn coordinate(ui: &UiAssets, layout: &HudLayout, label: &str, kind: MinimapText) -> impl Bundle {
     (
         Node {
             align_items: AlignItems::Baseline,
-            column_gap: px(5),
+            column_gap: layout.px(5.0),
             ..default()
         },
         children![
-            (
-                Text::new(label),
-                ui.semibold(10.0),
-                TextColor(color::BONE),
-                hud_shadow(),
-            ),
+            hud_text(GROUP, label, ui.semibold(layout.len(10.0)), color::BONE),
             (
                 kind,
-                Text::new("0000"),
-                ui.semibold(13.0),
-                TextColor(color::HOT),
-                hud_shadow(),
+                hud_text(GROUP, "0000", ui.semibold(layout.len(13.0)), color::HOT),
             ),
         ],
     )
@@ -235,128 +255,134 @@ fn coordinate(ui: &UiAssets, label: &str, kind: MinimapText) -> impl Bundle {
 fn spawn_minimap(
     mut commands: Commands,
     ui: Res<UiAssets>,
+    layout: Res<HudLayout>,
     minimap: Res<HudMinimap>,
     mut materials: ResMut<Assets<MinimapMaterial>>,
 ) {
+    let layout = &*layout;
     let pointer = |left: f32, top: f32, size: f32, image: &Handle<Image>, tint: Color| {
         (
             MinimapPointer,
-            at(left, top, size, size),
+            at(layout, left, top, size, size),
             ImageNode {
                 image: image.clone(),
                 color: tint,
                 ..default()
             },
             UiTransform::IDENTITY,
+            Ink::new(GROUP, tint),
         )
     };
-    let shadow = color::VOID.with_alpha(metric::HUD_SHADOW_ALPHA);
-    let mid = RADIUS - 8.0;
+    let mid = RADIUS - ARROW / 2.0;
+    // One logical pixel, in the dial's own units.
+    let one = 1.0 / layout.scale;
 
     commands.spawn((
-        HudRoot,
+        HudRoot(GROUP),
         GlobalZIndex(HUD_Z),
         Node {
             position_type: PositionType::Absolute,
-            top: px(metric::HUD_MARGIN),
-            right: px(metric::HUD_MARGIN),
-            width: px(SIZE),
+            top: px(metric::HUD_DIAL_MARGIN),
+            right: px(metric::HUD_DIAL_MARGIN),
+            width: layout.px(SIZE),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            row_gap: px(6),
+            row_gap: layout.px(6.0),
             ..default()
         },
         children![
             (
                 Node {
-                    width: px(SIZE),
-                    height: px(SIZE),
+                    width: layout.px(SIZE),
+                    height: layout.px(SIZE),
                     ..default()
                 },
                 children![
-                    (
-                        ring(1.0, 1.0, SIZE),
-                        BorderColor::all(color::VOID.with_alpha(0.6))
-                    ),
+                    ring(layout, one, one, SIZE, color::VOID.with_alpha(0.6)),
                     (
                         MinimapFace,
-                        at(0.0, 0.0, SIZE, SIZE),
-                        MaterialNode(materials.add(MinimapMaterial::new(&minimap))),
+                        at(layout, 0.0, 0.0, SIZE, SIZE),
+                        MaterialNode(materials.add(MinimapMaterial::new(&minimap, 0.0))),
                     ),
                     pointer(0.0, 0.0, SIZE, &ui.view_cone, color::HOT.with_alpha(0.09)),
-                    (
-                        ring(RADIUS / 2.0, RADIUS / 2.0, RADIUS),
-                        BorderColor::all(color::STEEL.with_alpha(0.35)),
+                    ring(
+                        layout,
+                        RADIUS / 2.0,
+                        RADIUS / 2.0,
+                        RADIUS,
+                        color::STEEL.with_alpha(0.35)
                     ),
                     (
                         MinimapRim,
-                        ring(0.0, 0.0, SIZE),
-                        BorderColor::all(color::STEEL.with_alpha(RIM_ALPHA)),
+                        ring(layout, 0.0, 0.0, SIZE, color::STEEL.with_alpha(RIM_ALPHA)),
                     ),
                     (
                         MinimapBezel,
-                        at(0.0, 0.0, SIZE, SIZE),
+                        at(layout, 0.0, 0.0, SIZE, SIZE),
                         UiTransform::IDENTITY,
                         children![
-                            tick(RADIUS, 1.0, 1.0, 3.0),
-                            tick(SIZE - 8.0, RADIUS, 7.0, 1.0),
-                            tick(RADIUS, SIZE - 8.0, 1.0, 7.0),
-                            tick(1.0, RADIUS, 7.0, 1.0),
+                            tick(layout, RADIUS, one, 3.0, true),
+                            tick(layout, SIZE - 7.0 - one, RADIUS, 7.0, false),
+                            tick(layout, RADIUS, SIZE - 7.0 - one, 7.0, true),
+                            tick(layout, one, RADIUS, 7.0, false),
                             (
                                 MinimapNorth,
                                 Node {
                                     align_items: AlignItems::Center,
                                     justify_content: JustifyContent::Center,
-                                    ..at(RADIUS - 10.0, 3.0, 20.0, 16.0)
+                                    ..at(layout, RADIUS - 10.0, 3.0, 20.0, 16.0)
                                 },
                                 UiTransform::IDENTITY,
-                                children![(
-                                    Text::new("N"),
-                                    ui.semibold(12.0),
-                                    TextColor(color::AMBER),
-                                    hud_shadow(),
+                                children![hud_text(
+                                    GROUP,
+                                    "N",
+                                    ui.semibold(layout.len(12.0)),
+                                    color::AMBER
                                 )],
                             ),
                         ],
                     ),
-                    pointer(mid + 1.0, mid + 1.0, 16.0, &ui.player_arrow, shadow),
-                    pointer(mid, mid, 16.0, &ui.player_arrow, color::HOT),
+                    pointer(
+                        mid + one,
+                        mid + one,
+                        ARROW,
+                        &ui.player_arrow,
+                        color::VOID.with_alpha(metric::HUD_SHADOW_ALPHA)
+                    ),
+                    pointer(mid, mid, ARROW, &ui.player_arrow, color::HOT),
                     (
                         MinimapEmptyLabel,
                         Node {
                             justify_content: JustifyContent::Center,
-                            ..at(0.0, RADIUS + 27.0, SIZE, 14.0)
+                            ..at(layout, 0.0, RADIUS + 27.0, SIZE, 14.0)
                         },
-                        children![(
-                            Text::new("NO MAP DATA"),
-                            ui.semibold(9.0),
-                            TextColor(color::BONE.with_alpha(0.6)),
-                            hud_shadow_faded(0.6),
+                        children![hud_text(
+                            GROUP,
+                            "NO MAP DATA",
+                            ui.semibold(layout.len(10.0)),
+                            color::BONE.with_alpha(0.6)
                         )],
                     ),
                     (
                         Node {
                             justify_content: JustifyContent::FlexEnd,
-                            ..at(0.0, SIZE - 13.0, SIZE - 2.0, 14.0)
+                            ..at(layout, 0.0, SIZE - 13.0, SIZE - 2.0, 14.0)
                         },
                         children![(
                             MinimapText::Range,
-                            Text::new(""),
-                            ui.regular(10.0),
-                            TextColor(color::BONE),
-                            hud_shadow(),
+                            hud_text(GROUP, "", ui.regular(layout.len(10.0)), color::BONE),
                         )],
                     ),
                 ],
             ),
             (
                 Node {
-                    column_gap: px(14),
+                    column_gap: layout.px(14.0),
                     ..default()
                 },
                 children![
-                    coordinate(&ui, "X", MinimapText::X),
-                    coordinate(&ui, "Y", MinimapText::Y),
+                    coordinate(&ui, layout, "X", MinimapText::X),
+                    coordinate(&ui, layout, "Y", MinimapText::Y),
                 ],
             ),
         ],
@@ -367,15 +393,15 @@ fn spawn_minimap(
 type Turning = Or<(With<MinimapBezel>, With<MinimapNorth>, With<MinimapPointer>)>;
 
 fn update_minimap(
-    minimap: Res<HudMinimap>,
+    (minimap, shown): (Res<HudMinimap>, Res<HudShown>),
     mut materials: ResMut<Assets<MinimapMaterial>>,
     face: Single<&MaterialNode<MinimapMaterial>, With<MinimapFace>>,
     mut turns: Query<(&mut UiTransform, Has<MinimapBezel>, Has<MinimapNorth>), Turning>,
-    mut rim: Single<&mut BorderColor, With<MinimapRim>>,
+    mut rim: Single<&mut Ink, With<MinimapRim>>,
     mut empty: Single<&mut Node, With<MinimapEmptyLabel>>,
     mut texts: Query<(&MinimapText, &mut Text)>,
 ) {
-    let wanted = MinimapMaterial::new(&minimap);
+    let wanted = MinimapMaterial::new(&minimap, shown.of(GROUP));
     if materials
         .get(&face.0)
         .is_some_and(|current| current.differs(&wanted))
@@ -403,10 +429,9 @@ fn update_minimap(
     }
 
     let has_map = minimap.sheet.is_some();
-    let line =
-        BorderColor::all(if has_map { color::BONE } else { color::STEEL }.with_alpha(RIM_ALPHA));
-    if **rim != line {
-        **rim = line;
+    let line = if has_map { color::BONE } else { color::STEEL }.with_alpha(RIM_ALPHA);
+    if rim.edge != line {
+        rim.edge = line;
     }
     let display = if has_map {
         Display::None
@@ -419,12 +444,47 @@ fn update_minimap(
 
     for (kind, mut text) in &mut texts {
         let value = match kind {
-            MinimapText::X => format!("{:04}", minimap.grid.x.round() as i32),
-            MinimapText::Y => format!("{:04}", minimap.grid.y.round() as i32),
+            MinimapText::X => grid_figure(minimap.grid.x),
+            MinimapText::Y => grid_figure(minimap.grid.y),
             MinimapText::Range => format!("{} M", minimap.range.round() as i32),
         };
         if text.0 != value {
             text.0 = value;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_figures_are_whole_and_padded() {
+        assert_eq!(grid_figure(937.4), "0937");
+        assert_eq!(grid_figure(1481.6), "1482");
+        assert_eq!(grid_figure(12345.0), "12345");
+        assert_eq!(grid_figure(0.0), "0000");
+    }
+
+    #[test]
+    fn heading_up_turns_the_map_and_north_up_does_not() {
+        let mut minimap = HudMinimap {
+            heading: 90.0,
+            ..default()
+        };
+        assert_eq!(map_turn(&minimap), 90.0);
+        minimap.mode = MinimapMode::NorthUp;
+        assert_eq!(map_turn(&minimap), 0.0);
+    }
+
+    #[test]
+    fn the_face_fades_with_its_group() {
+        let minimap = HudMinimap::default();
+        let full = MinimapMaterial::new(&minimap, 1.0);
+        let half = MinimapMaterial::new(&minimap, 0.5);
+        assert!(full.differs(&half));
+        assert!(!full.differs(&MinimapMaterial::new(&minimap, 1.0)));
+        // No sheet: no map is sampled, the fainter base is used.
+        assert_eq!(full.turn.w, 0.0);
     }
 }

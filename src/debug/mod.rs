@@ -10,6 +10,8 @@ mod calibrate;
 mod capture;
 mod character;
 mod film;
+mod hud;
+mod keys;
 mod overlay;
 mod profile;
 mod shelter;
@@ -45,5 +47,7 @@ impl Plugin for DebugToolsPlugin {
         calibrate::build(app);
         shelter::build(app);
         character::build(app);
+        hud::build(app);
+        keys::build(app);
     }
 }

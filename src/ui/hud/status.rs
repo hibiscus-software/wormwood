@@ -4,19 +4,25 @@
  * root directory of this project.
  */
 
-//! Status block, top left: clock and date over weather and season, on a
-//! barely-there panel with shadowed text. [`super::feed`] writes
-//! [`HudStatus`]; the block redraws when it changes.
+//! Weather and clock, top left: the local time and the date over the
+//! weather and the season, on a translucent dark panel with one divider.
+//! [`super::feed`] writes [`HudStatus`].
 
 use bevy::prelude::*;
 
-use super::{HUD_Z, HudRoot};
-use crate::ui::theme::{UiAssets, color, hud_shadow, metric};
+use super::{
+    HUD_Z, HudLayout, HudRoot, HudSystems, rebuild,
+    visibility::{HudGroup, Ink, hud_text},
+};
+use crate::ui::theme::{UiAssets, color, metric};
 
-const WIDTH: f32 = 208.0;
-const CLOCK_ROW: f32 = 34.0;
-const WEATHER_ROW: f32 = 24.0;
-const PAD: f32 = 10.0;
+const GROUP: HudGroup = HudGroup::Status;
+const WIDTH: f32 = 203.0;
+/// The two rows; together the panel's 69.
+const CLOCK_ROW: f32 = 38.0;
+const WEATHER_ROW: f32 = 31.0;
+const PAD: f32 = 12.0;
+const ICON: f32 = 18.0;
 const MONTHS: [&str; 12] = [
     "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
 ];
@@ -77,7 +83,7 @@ impl Season {
     }
 }
 
-/// Everything the status block shows. `month` is 1 to 12.
+/// Everything the group shows. `month` is 1 to 12.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HudStatus {
     pub hour: u8,
@@ -115,115 +121,106 @@ impl HudStatus {
     }
 }
 
+/// Which value a text of the group shows.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum StatusText {
+    Clock,
+    Date,
+    Weather,
+    Season,
+}
+
 #[derive(Component)]
-pub struct StatusClock;
-#[derive(Component)]
-pub struct StatusDate;
-#[derive(Component)]
-pub struct StatusWeatherIcon;
-#[derive(Component)]
-pub struct StatusWeather;
-#[derive(Component)]
-pub struct StatusSeason;
+struct StatusIcon;
 
 pub struct StatusPlugin;
 
 impl Plugin for StatusPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<HudStatus>()
-            .add_systems(Startup, spawn_status)
-            .add_systems(Update, update_status.run_if(resource_changed::<HudStatus>));
+        app.init_resource::<HudStatus>().add_systems(
+            Update,
+            (
+                spawn_status.run_if(rebuild).in_set(HudSystems::Build),
+                update_status.in_set(HudSystems::Fill),
+            ),
+        );
     }
 }
 
-fn row(height: f32) -> Node {
+fn row(layout: &HudLayout, height: f32) -> Node {
     Node {
         width: percent(100),
-        height: px(height),
-        padding: UiRect::horizontal(px(PAD - metric::HAIRLINE)),
+        height: layout.px(height),
+        padding: UiRect::horizontal(layout.px(PAD)),
         align_items: AlignItems::Center,
         justify_content: JustifyContent::SpaceBetween,
         ..default()
     }
 }
 
-fn spawn_status(mut commands: Commands, ui: Res<UiAssets>, status: Res<HudStatus>) {
+fn spawn_status(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) {
+    let text =
+        |kind: StatusText, font: TextFont, tint: Color| (kind, hud_text(GROUP, "", font, tint));
     commands.spawn((
-        HudRoot,
+        HudRoot(GROUP),
         GlobalZIndex(HUD_Z),
         Node {
             position_type: PositionType::Absolute,
-            top: px(metric::HUD_MARGIN),
-            left: px(metric::HUD_MARGIN),
-            width: px(WIDTH),
+            top: px(metric::HUD_MARGIN_Y),
+            left: px(metric::HUD_MARGIN_X),
+            width: layout.px(WIDTH),
             flex_direction: FlexDirection::Column,
             border: UiRect::all(px(metric::HAIRLINE)),
             ..default()
         },
-        BackgroundColor(color::VOID.with_alpha(metric::HUD_FILL_ALPHA)),
-        BorderColor::all(color::STEEL.with_alpha(metric::HUD_LINE_ALPHA)),
+        Ink::panel(GROUP, layout.fill(), layout.line()),
         children![
             (
-                row(CLOCK_ROW - metric::HAIRLINE),
+                row(&layout, CLOCK_ROW),
                 children![
-                    (
-                        StatusClock,
-                        Text::new(status.clock()),
-                        ui.semibold(22.0),
-                        TextColor(color::HOT),
-                        hud_shadow(),
-                    ),
-                    (
-                        StatusDate,
-                        Text::new(status.date()),
-                        ui.regular(12.0),
-                        TextColor(color::HOT),
-                        hud_shadow(),
-                    ),
+                    text(StatusText::Clock, ui.semibold(layout.len(25.0)), color::HOT),
+                    text(StatusText::Date, ui.regular(layout.len(13.0)), color::HOT),
                 ],
             ),
             (
                 Node {
                     border: UiRect::top(px(metric::HAIRLINE)),
-                    ..row(WEATHER_ROW)
+                    ..row(&layout, WEATHER_ROW)
                 },
-                BorderColor::all(color::STEEL.with_alpha(metric::HUD_LINE_ALPHA)),
+                Ink::edge(GROUP, layout.line()),
                 children![
                     (
                         Node {
                             align_items: AlignItems::Center,
-                            column_gap: px(5),
+                            column_gap: layout.px(7.0),
                             ..default()
                         },
                         children![
                             (
-                                StatusWeatherIcon,
+                                StatusIcon,
                                 Node {
-                                    width: px(16),
-                                    height: px(16),
+                                    width: layout.px(ICON),
+                                    height: layout.px(ICON),
                                     ..default()
                                 },
                                 ImageNode {
-                                    image: status.weather.icon(&ui),
+                                    image: ui.weather_clear.clone(),
                                     color: color::HOT,
                                     ..default()
                                 },
+                                Ink::new(GROUP, color::HOT),
                             ),
-                            (
-                                StatusWeather,
-                                Text::new(status.weather.label()),
-                                ui.semibold(11.0),
-                                TextColor(color::HOT),
-                                hud_shadow(),
+                            text(
+                                StatusText::Weather,
+                                ui.semibold(layout.len(13.0)),
+                                color::HOT
                             ),
                         ],
                     ),
-                    (
-                        StatusSeason,
-                        Text::new(status.season.label()),
-                        ui.semibold(11.0),
-                        TextColor(color::BONE),
-                        hud_shadow(),
+                    text(
+                        StatusText::Season,
+                        ui.semibold(layout.len(13.0)),
+                        color::BONE
                     ),
                 ],
             ),
@@ -231,30 +228,47 @@ fn spawn_status(mut commands: Commands, ui: Res<UiAssets>, status: Res<HudStatus
     ));
 }
 
-/// One text of the block, kept disjoint from the others.
-type StatusText<'w, 's, T, A, B, C> =
-    Single<'w, 's, &'static mut Text, (With<T>, Without<A>, Without<B>, Without<C>)>;
-
 fn update_status(
     status: Res<HudStatus>,
     ui: Res<UiAssets>,
-    mut clock: StatusText<StatusClock, StatusDate, StatusWeather, StatusSeason>,
-    mut date: StatusText<StatusDate, StatusClock, StatusWeather, StatusSeason>,
-    mut weather: StatusText<StatusWeather, StatusClock, StatusDate, StatusSeason>,
-    mut season: StatusText<StatusSeason, StatusClock, StatusDate, StatusWeather>,
-    mut icon: Single<&mut ImageNode, With<StatusWeatherIcon>>,
+    mut texts: Query<(&StatusText, &mut Text)>,
+    mut icons: Query<&mut ImageNode, With<StatusIcon>>,
 ) {
-    fn set(text: &mut Text, value: String) {
+    for (kind, mut text) in &mut texts {
+        let value = match kind {
+            StatusText::Clock => status.clock(),
+            StatusText::Date => status.date(),
+            StatusText::Weather => status.weather.label().to_string(),
+            StatusText::Season => status.season.label().to_string(),
+        };
         if text.0 != value {
             text.0 = value;
         }
     }
-    set(&mut clock, status.clock());
-    set(&mut date, status.date());
-    set(&mut weather, status.weather.label().to_string());
-    set(&mut season, status.season.label().to_string());
     let image = status.weather.icon(&ui);
-    if icon.image != image {
-        icon.image = image;
+    for mut icon in &mut icons {
+        if icon.image != image {
+            icon.image = image.clone();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clock_and_date_read_as_printed() {
+        let status = HudStatus {
+            hour: 7,
+            minute: 5,
+            day: 15,
+            month: 10,
+            ..default()
+        };
+        assert_eq!(status.clock(), "07:05");
+        assert_eq!(status.date(), "15 OCT");
+        // The two rows are the panel the guide gives.
+        assert_eq!(CLOCK_ROW + WEATHER_ROW, 69.0);
     }
 }

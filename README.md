@@ -29,7 +29,9 @@ without them, using procedural stand-ins).
 | X                 | Prone, and back to the stance before |
 | Caps Lock         | Slow walk on / off                  |
 | Ctrl              | Free-fly: down                      |
-| F1                | Toggle free-fly camera              |
+| M held + wheel    | Zoom the minimap (40 to 320 m)      |
+| F1                | Check HUD: a tap shows the hidden HUD groups and the bearing for 3 s, a hold while held |
+| Shift + F1        | Toggle free-fly camera              |
 | F2                | Toggle physics debug rendering      |
 | F3                | Toggle debug overlay                |
 | F12               | Screenshot to Pictures/Wormwood     |
@@ -79,13 +81,19 @@ The capsule's radius and the step height are the same for every body
 
 ## Settings
 
-The in-game settings menu (Esc, Settings) covers the video, graphics and
-control options and writes them to `assets/settings.ron`: display mode,
-resolution, vsync, field of view; the quality preset or the tier of each
-feature (textures, shadows, grass, fog and sky, clouds, rain); TAA, bloom,
-film grain,
-vignette, render scale and brightness; key bindings, mouse sensitivity and
-invert Y. The same file also holds development tuning that is not in the
+The in-game settings menu (Esc, Settings) has five tabs and writes them to
+`assets/settings.ron`: Video (display mode, resolution, vsync, field of
+view, head motion), Graphics (the quality preset or the tier of each
+feature; TAA, bloom, film grain, vignette, lightning flashes, render scale
+and brightness), Audio (volumes), Controls (key bindings, mouse sensitivity,
+invert Y) and Interface (when each HUD group shows, HUD scale and opacity,
+exact bearing, interaction prompts, crosshair, high contrast). A new
+display mode is asked about for 15 seconds and taken back if not kept. The
+menus work with the mouse or with the arrows, Enter, Q / E (tabs) and Esc.
+
+The weapon panel and the interaction prompt have nothing to show yet (no
+weapons, nothing to interact with). `WORMWOOD_HUD_EXAMPLE=weapon,prompt,always`
+puts examples on the HUD for a run; see `src/debug/hud.rs` for the rest. The same file also holds development tuning that is not in the
 menu: the world clock (day length, latitude, longitude, start date), sky
 multipliers (moonlight, stars, drawn sun and moon size), the fog (dawn and
 dusk mist, all-day haze, or off), the colour grading and the starting wind.
@@ -143,8 +151,8 @@ films come out the same on any machine. The films of stage 11 are in
 `src/` is organized by category, one Bevy plugin each: `app`, `core`, `input`,
 `physics`, `player`, `world`, `sky`, `weather`, `audio`, `render`, `ui`,
 `debug`. Design notes live
-in `docs/decisions/`, stage handoffs in `docs/handoffs/`, the UI style guide in
-`docs/ui/UI_STYLE.md`.
+in `docs/decisions/`, stage handoffs in `docs/handoffs/`, the UI guide in
+`docs/ui/WORMWOOD_UI_V3.md`.
 
 ## License
 

@@ -39,7 +39,7 @@ stage and take precedence over any tool default.
   buses and everything that plays), `character` (bodies, skeleton,
   materials, morphs, worn garments; never depends on `player`), `render`
   (all camera render config),
-  `ui` (menus and widgets, style in `docs/ui/UI_STYLE.md`), `debug`.
+  `ui` (menus and widgets, style in `docs/ui/WORMWOOD_UI_V3.md`), `debug`.
 
 ## Textures
 
@@ -163,9 +163,10 @@ stage and take precedence over any tool default.
 
 ## Debug keys
 
-- Function keys in use: F1 free-fly camera, F2 physics debug, F3 overlay,
-  F4 weather panel, F5 character panel, F6 summon a storm cell, F7 strike
-  lightning, F12 screenshot. The next free one is F8.
+- Function keys in use: F1 check HUD (a game key, rebindable; Shift+F1 is
+  the free-fly camera), F2 physics debug, F3 overlay, F4 weather panel, F5
+  character panel, F6 summon a storm cell, F7 strike lightning, F12
+  screenshot. The next free one is F8.
 - A new debug view takes the next free key, is bound in
   `src/input/actions.rs` and is recorded here and in `README.md`.
 - The debug panels (F4, F5) share the arrow keys, Delete and Backspace;

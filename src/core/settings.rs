@@ -7,8 +7,8 @@
 //! User settings, loaded at startup from `assets/settings.ron` and written
 //! back when the settings menu applies a change.
 //!
-//! `video`, `graphics`, `audio` and `controls` are what the settings menu
-//! shows; the other sections are development tuning, edited in the file
+//! `video`, `graphics`, `audio`, `controls` and `interface` are what the
+//! settings menu shows; the other sections are development tuning, edited in the file
 //! only.
 
 use std::{fs, path::PathBuf};
@@ -31,6 +31,7 @@ pub struct Settings {
     pub graphics: GraphicsSettings,
     pub audio: AudioSettings,
     pub controls: ControlSettings,
+    pub interface: InterfaceSettings,
     pub time: TimeSettings,
     pub sky: SkySettings,
     pub fog: FogSettings,
@@ -47,6 +48,7 @@ impl Default for Settings {
             graphics: default(),
             audio: default(),
             controls: default(),
+            interface: default(),
             time: default(),
             sky: default(),
             fog: default(),
@@ -170,6 +172,9 @@ pub struct KeySettings {
     pub prone: KeyCode,
     /// Switches the slow walk on and off.
     pub walk: KeyCode,
+    /// Held or tapped, shows the parts of the HUD that are not always
+    /// there, and the exact bearing.
+    pub check_hud: KeyCode,
 }
 
 impl Default for KeySettings {
@@ -184,6 +189,7 @@ impl Default for KeySettings {
             crouch: KeyCode::KeyC,
             prone: KeyCode::KeyX,
             walk: KeyCode::CapsLock,
+            check_hud: KeyCode::F1,
         }
     }
 }
@@ -204,6 +210,69 @@ impl Default for ControlSettings {
             keys: KeySettings::default(),
             mouse_sensitivity: 1.0,
             invert_y: false,
+        }
+    }
+}
+
+/// When a part of the HUD is on the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HudVisibility {
+    #[default]
+    Always,
+    /// Only while something calls for it: an event, a timer, a HUD check.
+    Contextual,
+    Off,
+}
+
+impl HudVisibility {
+    pub const ALL: [Self; 3] = [Self::Always, Self::Contextual, Self::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Always => "Always",
+            Self::Contextual => "Contextual",
+            Self::Off => "Off",
+        }
+    }
+}
+
+/// The HUD (the menu's Interface tab; `docs/ui/WORMWOOD_UI_V3.md`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InterfaceSettings {
+    /// Off hides the whole HUD and keeps the choices below as they are.
+    pub show_hud: bool,
+    /// Weather and clock, top left.
+    pub status: HudVisibility,
+    pub compass: HudVisibility,
+    pub minimap: HudVisibility,
+    pub weapon: HudVisibility,
+    /// Size of the HUD, 0.8 to 1.3.
+    pub hud_scale: f32,
+    /// Opacity of the HUD, 0.5 to 1.
+    pub hud_opacity: f32,
+    /// The bearing in figures under the compass, always.
+    pub exact_bearing: bool,
+    pub interaction_prompts: bool,
+    pub crosshair: bool,
+    /// Icons at full brightness on a dark backing.
+    pub high_contrast_icons: bool,
+}
+
+impl Default for InterfaceSettings {
+    fn default() -> Self {
+        Self {
+            show_hud: true,
+            status: HudVisibility::Always,
+            compass: HudVisibility::Always,
+            minimap: HudVisibility::Always,
+            weapon: HudVisibility::Contextual,
+            hud_scale: 1.0,
+            hud_opacity: 1.0,
+            exact_bearing: false,
+            interaction_prompts: true,
+            crosshair: false,
+            high_contrast_icons: false,
         }
     }
 }
@@ -435,21 +504,26 @@ impl Settings {
         }
     }
 
-    /// Writes the settings file, every field included. A failure is logged;
-    /// the game keeps running with the settings in memory.
-    pub fn save(&self) {
-        let path = Self::path();
-        let text = match ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default()) {
-            Ok(text) => text,
-            Err(err) => {
+    /// Writes the settings file, every field included. A failure is logged
+    /// and returned as a sentence the menu can show; the game keeps
+    /// running with the settings in memory.
+    pub fn save(&self) -> Result<(), String> {
+        self.save_to(&Self::path())
+    }
+
+    /// [`Self::save`] to a given file.
+    pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
+        let text =
+            ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default()).map_err(|err| {
                 warn!("could not write settings: {err}");
-                return;
-            }
-        };
-        match fs::write(&path, text) {
-            Ok(()) => info!("settings saved to {}", path.display()),
-            Err(err) => warn!("could not write {}: {err}", path.display()),
-        }
+                format!("Settings could not be saved: {err}.")
+            })?;
+        fs::write(path, text).map_err(|err| {
+            warn!("could not write {}: {err}", path.display());
+            format!("Settings could not be saved: {err}.")
+        })?;
+        info!("settings saved to {}", path.display());
+        Ok(())
     }
 }
 

@@ -4,19 +4,33 @@
  * root directory of this project.
  */
 
-//! Weapon block, bottom right: rounds in the magazine, fire selector, reserve,
-//! grenades and calibre. The game writes [`HudWeapon`]; nothing does yet
-//! (there are no weapons), so the block shows its placeholder rifle.
+//! Weapon, bottom right: name and rounds in the magazine, fire selector
+//! and reserve, throwables and cartridge, on a translucent dark panel
+//! with two dividers. The game writes [`HudWeapon`]; with nothing in hand
+//! there is no panel. Nothing writes it yet (there are no weapons), so
+//! the panel is seen only with the example the debug module can set.
 
 use bevy::prelude::*;
 
-use super::{HUD_Z, HudRoot};
-use crate::ui::theme::{UiAssets, color, hud_shadow, hud_shadow_faded, level_color, metric};
+use super::{
+    HUD_Z, HudLayout, HudRoot, HudSystems, rebuild,
+    visibility::{HudGroup, Ink, hud_text},
+};
+use crate::ui::theme::{UiAssets, color, metric};
 
-const WIDTH: f32 = 208.0;
-const AMMO_ROW: f32 = 34.0;
-const ROW: f32 = 24.0;
-const PAD: f32 = 10.0;
+const GROUP: HudGroup = HudGroup::Weapon;
+const WIDTH: f32 = 232.0;
+/// The three rows; together the panel's 100.
+const AMMO_ROW: f32 = 39.0;
+const MODE_ROW: f32 = 31.0;
+const ITEM_ROW: f32 = 30.0;
+const PAD: f32 = 12.0;
+/// Boxes of a fixed width, so figures keep their place as they change.
+const ROUNDS_WIDTH: f32 = 50.0;
+const CAPACITY_WIDTH: f32 = 36.0;
+const RESERVE_WIDTH: f32 = 28.0;
+const THROWABLE_WIDTH: f32 = 46.0;
+const ICON: f32 = 18.0;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FireMode {
@@ -38,15 +52,15 @@ impl FireMode {
     }
 }
 
-/// Everything the weapon block shows for the weapon in hand.
-#[derive(Resource, Debug, Clone, PartialEq, Eq)]
-pub struct HudWeapon {
+/// Everything the panel shows for the weapon in hand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Weapon {
     pub name: String,
     pub calibre: String,
     /// Rounds in the magazine, and what the magazine holds.
     pub rounds: u32,
     pub capacity: u32,
-    /// Rounds carried outside the weapon.
+    /// Compatible rounds carried outside the weapon, counted once.
     pub reserve: u32,
     pub fire_mode: FireMode,
     /// The selector positions this weapon has, in display order.
@@ -55,36 +69,42 @@ pub struct HudWeapon {
     pub smoke: u32,
 }
 
-impl Default for HudWeapon {
-    /// Placeholder rifle so the block has something to show before the game sets it.
-    fn default() -> Self {
+impl Weapon {
+    /// The rifle of the guide's reference frames, for looking at the panel.
+    pub fn example() -> Self {
         Self {
             name: "AK-74".into(),
             calibre: "5.45\u{d7}39".into(),
-            rounds: 30,
+            rounds: 24,
             capacity: 30,
             reserve: 90,
-            fire_mode: FireMode::Semi,
+            fire_mode: FireMode::Auto,
             fire_modes: vec![FireMode::Safe, FireMode::Semi, FireMode::Auto],
-            frag: 0,
-            smoke: 0,
+            frag: 2,
+            smoke: 1,
         }
     }
-}
 
-impl HudWeapon {
-    fn magazine_fraction(&self) -> f32 {
-        if self.capacity > 0 {
-            self.rounds as f32 / self.capacity as f32
+    /// The colour of the count in the magazine: warm white, amber at or
+    /// below a fifth of the magazine, red when empty.
+    fn rounds_color(&self) -> Color {
+        if self.rounds == 0 {
+            color::EMPTY
+        } else if self.rounds as f32 <= self.capacity as f32 * metric::HUD_LOW {
+            color::LOW
         } else {
-            0.0
+            color::HOT
         }
     }
 }
 
-/// Which value a text node in the block shows.
+/// The weapon in hand, if any.
+#[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
+pub struct HudWeapon(pub Option<Weapon>);
+
+/// Which value a text of the panel shows.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WeaponText {
+enum WeaponText {
     Name,
     Rounds,
     Capacity,
@@ -96,7 +116,7 @@ pub enum WeaponText {
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GrenadeIcon {
+enum ThrowableIcon {
     Frag,
     Smoke,
 }
@@ -105,60 +125,86 @@ pub struct WeaponPlugin;
 
 impl Plugin for WeaponPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<HudWeapon>()
-            .add_systems(Startup, spawn_weapon)
-            .add_systems(Update, update_weapon.run_if(resource_changed::<HudWeapon>));
+        app.init_resource::<HudWeapon>().add_systems(
+            Update,
+            (
+                spawn_weapon.run_if(rebuild).in_set(HudSystems::Build),
+                update_weapon.in_set(HudSystems::Fill),
+            ),
+        );
     }
 }
 
-fn line() -> Color {
-    color::STEEL.with_alpha(metric::HUD_LINE_ALPHA)
+fn row(layout: &HudLayout, height: f32, divider: bool) -> impl Bundle {
+    (
+        Node {
+            width: percent(100),
+            height: layout.px(height),
+            border: UiRect::top(px(if divider { metric::HAIRLINE } else { 0.0 })),
+            padding: UiRect::horizontal(layout.px(PAD)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceBetween,
+            ..default()
+        },
+        Ink::edge(GROUP, layout.line()),
+    )
 }
 
-fn row(height: f32, divider: bool) -> Node {
-    Node {
-        width: percent(100),
-        height: px(height),
-        border: UiRect::top(px(if divider { metric::HAIRLINE } else { 0.0 })),
-        padding: UiRect::horizontal(px(PAD - metric::HAIRLINE)),
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::SpaceBetween,
-        ..default()
-    }
-}
-
-fn group(gap: f32, align: AlignItems) -> Node {
+fn group(layout: &HudLayout, gap: f32, align: AlignItems) -> Node {
     Node {
         align_items: align,
-        column_gap: px(gap),
+        column_gap: layout.px(gap),
         ..default()
     }
 }
 
-/// A text node; its content, colour and visibility are set by `update_weapon`.
+/// A text of the panel; `update_weapon` sets what it says and its colour.
 fn text(kind: WeaponText, font: TextFont, tint: Color) -> impl Bundle {
-    (kind, Text::new(""), font, TextColor(tint), hud_shadow())
+    (kind, hud_text(GROUP, "", font, tint))
 }
 
-fn grenade(ui: &UiAssets, icon: GrenadeIcon, count: WeaponText) -> impl Bundle {
+/// A text set against the right edge of a box `width` wide.
+fn figure(
+    layout: &HudLayout,
+    width: f32,
+    kind: WeaponText,
+    font: TextFont,
+    tint: Color,
+) -> impl Bundle {
+    (
+        Node {
+            width: layout.px(width),
+            justify_content: JustifyContent::FlexEnd,
+            ..default()
+        },
+        children![text(kind, font, tint)],
+    )
+}
+
+fn throwable(
+    ui: &UiAssets,
+    layout: &HudLayout,
+    icon: ThrowableIcon,
+    count: WeaponText,
+) -> impl Bundle {
     let image = match icon {
-        GrenadeIcon::Frag => &ui.grenade_frag,
-        GrenadeIcon::Smoke => &ui.grenade_smoke,
+        ThrowableIcon::Frag => &ui.grenade_frag,
+        ThrowableIcon::Smoke => &ui.grenade_smoke,
     }
     .clone();
     (
         Node {
-            width: px(40),
+            width: layout.px(THROWABLE_WIDTH),
             align_items: AlignItems::Center,
-            column_gap: px(2),
+            column_gap: layout.px(4.0),
             ..default()
         },
         children![
             (
                 icon,
                 Node {
-                    width: px(16),
-                    height: px(16),
+                    width: layout.px(ICON),
+                    height: layout.px(ICON),
                     ..default()
                 },
                 ImageNode {
@@ -166,99 +212,98 @@ fn grenade(ui: &UiAssets, icon: GrenadeIcon, count: WeaponText) -> impl Bundle {
                     color: color::HOT,
                     ..default()
                 },
+                Ink::new(GROUP, color::HOT),
             ),
-            text(count, ui.semibold(11.0), color::HOT),
+            text(count, ui.semibold(layout.len(13.0)), color::HOT),
         ],
     )
 }
 
-fn spawn_weapon(mut commands: Commands, ui: Res<UiAssets>) {
+fn spawn_weapon(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) {
+    let layout = &*layout;
+    let small = ui.semibold(layout.len(12.0));
+    let mode = |mode: FireMode| text(WeaponText::Mode(mode), small.clone(), color::BONE);
     commands.spawn((
-        HudRoot,
+        HudRoot(GROUP),
         GlobalZIndex(HUD_Z),
         Node {
             position_type: PositionType::Absolute,
-            right: px(metric::HUD_MARGIN),
-            bottom: px(metric::HUD_MARGIN),
-            width: px(WIDTH),
+            right: px(metric::HUD_MARGIN_X),
+            bottom: px(metric::HUD_MARGIN_Y),
+            width: layout.px(WIDTH),
             flex_direction: FlexDirection::Column,
             border: UiRect::all(px(metric::HAIRLINE)),
             ..default()
         },
-        BackgroundColor(color::VOID.with_alpha(metric::HUD_FILL_ALPHA)),
-        BorderColor::all(line()),
+        Ink::panel(GROUP, layout.fill(), layout.line()),
         children![
             (
-                row(AMMO_ROW - metric::HAIRLINE, false),
+                row(layout, AMMO_ROW, false),
                 children![
-                    text(WeaponText::Name, ui.semibold(12.0), color::HOT),
+                    text(WeaponText::Name, ui.semibold(layout.len(15.0)), color::HOT),
                     (
-                        group(5.0, AlignItems::Baseline),
+                        group(layout, 0.0, AlignItems::Baseline),
                         children![
-                            text(WeaponText::Rounds, ui.semibold(22.0), color::HOT),
-                            text(WeaponText::Capacity, ui.regular(12.0), color::BONE),
+                            figure(
+                                layout,
+                                ROUNDS_WIDTH,
+                                WeaponText::Rounds,
+                                ui.semibold(layout.len(29.0)),
+                                color::HOT
+                            ),
+                            figure(
+                                layout,
+                                CAPACITY_WIDTH,
+                                WeaponText::Capacity,
+                                ui.regular(layout.len(15.0)),
+                                color::BONE
+                            ),
                         ],
                     ),
                 ],
             ),
             (
-                row(ROW, true),
-                BorderColor::all(line()),
+                row(layout, MODE_ROW, true),
                 children![
                     (
-                        group(9.0, AlignItems::Center),
+                        group(layout, 9.0, AlignItems::Center),
                         children![
-                            text(
-                                WeaponText::Mode(FireMode::Safe),
-                                ui.semibold(10.0),
-                                color::BONE
-                            ),
-                            text(
-                                WeaponText::Mode(FireMode::Semi),
-                                ui.semibold(10.0),
-                                color::BONE
-                            ),
-                            text(
-                                WeaponText::Mode(FireMode::Burst),
-                                ui.semibold(10.0),
-                                color::BONE
-                            ),
-                            text(
-                                WeaponText::Mode(FireMode::Auto),
-                                ui.semibold(10.0),
-                                color::BONE
-                            ),
+                            mode(FireMode::Safe),
+                            mode(FireMode::Semi),
+                            mode(FireMode::Burst),
+                            mode(FireMode::Auto),
                         ],
                     ),
                     (
-                        group(5.0, AlignItems::Center),
+                        group(layout, 0.0, AlignItems::Baseline),
                         children![
-                            (
-                                Text::new("RESERVE"),
-                                ui.semibold(10.0),
-                                TextColor(color::BONE),
-                                hud_shadow(),
+                            hud_text(GROUP, "RESERVE", small.clone(), color::BONE),
+                            figure(
+                                layout,
+                                RESERVE_WIDTH,
+                                WeaponText::Reserve,
+                                ui.semibold(layout.len(15.0)),
+                                color::HOT
                             ),
-                            text(WeaponText::Reserve, ui.semibold(11.0), color::HOT),
                         ],
                     ),
                 ],
             ),
             (
-                row(ROW - metric::HAIRLINE, true),
-                BorderColor::all(line()),
+                row(layout, ITEM_ROW, true),
                 children![
                     (
-                        Node {
-                            margin: UiRect::left(px(-2)),
-                            ..group(0.0, AlignItems::Center)
-                        },
+                        group(layout, 0.0, AlignItems::Center),
                         children![
-                            grenade(&ui, GrenadeIcon::Frag, WeaponText::Frag),
-                            grenade(&ui, GrenadeIcon::Smoke, WeaponText::Smoke),
+                            throwable(&ui, layout, ThrowableIcon::Frag, WeaponText::Frag),
+                            throwable(&ui, layout, ThrowableIcon::Smoke, WeaponText::Smoke),
                         ],
                     ),
-                    text(WeaponText::Calibre, ui.regular(10.0), color::BONE),
+                    text(
+                        WeaponText::Calibre,
+                        ui.regular(layout.len(12.0)),
+                        color::BONE
+                    ),
                 ],
             ),
         ],
@@ -267,60 +312,44 @@ fn spawn_weapon(mut commands: Commands, ui: Res<UiAssets>) {
 
 fn update_weapon(
     weapon: Res<HudWeapon>,
-    mut texts: Query<(
-        &WeaponText,
-        &mut Text,
-        &mut TextColor,
-        &mut TextShadow,
-        &mut Node,
-    )>,
-    mut icons: Query<(&GrenadeIcon, &mut ImageNode)>,
+    layout: Res<HudLayout>,
+    mut texts: Query<(&WeaponText, &mut Text, &mut Ink, &mut Node), Without<ThrowableIcon>>,
+    mut icons: Query<(&ThrowableIcon, &mut Ink)>,
 ) {
-    let dim = metric::HUD_DIM_ALPHA;
-    let count_alpha = |count: u32| if count == 0 { dim } else { 1.0 };
+    // Nothing in hand: the panel is not shown, and keeps what it said.
+    let Some(weapon) = &weapon.0 else {
+        return;
+    };
+    let dim = layout.dim();
+    let counted = |count: u32| color::HOT.with_alpha(if count == 0 { dim } else { 1.0 });
 
-    for (kind, mut text, mut tint, mut shadow, mut node) in &mut texts {
-        // (content, colour, alpha, shown)
-        let (value, colour, alpha, shown) = match *kind {
-            WeaponText::Name => (weapon.name.to_uppercase(), color::HOT, 1.0, true),
-            WeaponText::Rounds => (
-                weapon.rounds.to_string(),
-                level_color(weapon.magazine_fraction()),
-                1.0,
-                true,
-            ),
-            WeaponText::Capacity => (format!("/ {}", weapon.capacity), color::BONE, 1.0, true),
-            WeaponText::Reserve => (weapon.reserve.to_string(), color::HOT, 1.0, true),
-            WeaponText::Calibre => (weapon.calibre.clone(), color::BONE, 1.0, true),
+    for (kind, mut text, mut ink, mut node) in &mut texts {
+        let (value, tint, shown) = match *kind {
+            WeaponText::Name => (weapon.name.to_uppercase(), color::HOT, true),
+            WeaponText::Rounds => (weapon.rounds.to_string(), weapon.rounds_color(), true),
+            WeaponText::Capacity => (format!("/ {}", weapon.capacity), color::BONE, true),
+            WeaponText::Reserve => (weapon.reserve.to_string(), color::HOT, true),
+            WeaponText::Calibre => (weapon.calibre.clone(), color::BONE, true),
             WeaponText::Mode(mode) => {
                 let active = mode == weapon.fire_mode;
                 (
                     mode.label().to_string(),
-                    if active { color::HOT } else { color::BONE },
-                    if active { 1.0 } else { dim },
+                    if active {
+                        color::HOT
+                    } else {
+                        color::BONE.with_alpha(dim)
+                    },
                     weapon.fire_modes.contains(&mode) || active,
                 )
             }
-            WeaponText::Frag => (
-                weapon.frag.to_string(),
-                color::HOT,
-                count_alpha(weapon.frag),
-                true,
-            ),
-            WeaponText::Smoke => (
-                weapon.smoke.to_string(),
-                color::HOT,
-                count_alpha(weapon.smoke),
-                true,
-            ),
+            WeaponText::Frag => (weapon.frag.to_string(), counted(weapon.frag), true),
+            WeaponText::Smoke => (weapon.smoke.to_string(), counted(weapon.smoke), true),
         };
         if text.0 != value {
             text.0 = value;
         }
-        tint.set_if_neq(TextColor(colour.with_alpha(alpha)));
-        let faded = hud_shadow_faded(alpha);
-        if shadow.color != faded.color {
-            shadow.color = faded.color;
+        if ink.color != tint {
+            ink.color = tint;
         }
         let display = if shown { Display::Flex } else { Display::None };
         if node.display != display {
@@ -328,14 +357,38 @@ fn update_weapon(
         }
     }
 
-    for (icon, mut image) in &mut icons {
-        let count = match icon {
-            GrenadeIcon::Frag => weapon.frag,
-            GrenadeIcon::Smoke => weapon.smoke,
-        };
-        let tint = color::HOT.with_alpha(count_alpha(count));
-        if image.color != tint {
-            image.color = tint;
+    for (icon, mut ink) in &mut icons {
+        let tint = counted(match icon {
+            ThrowableIcon::Frag => weapon.frag,
+            ThrowableIcon::Smoke => weapon.smoke,
+        });
+        if ink.color != tint {
+            ink.color = tint;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_count_warns_at_a_fifth_and_at_nothing() {
+        let mut weapon = Weapon::example();
+        assert_eq!(weapon.rounds_color(), color::HOT);
+        weapon.rounds = 7;
+        assert_eq!(weapon.rounds_color(), color::HOT);
+        weapon.rounds = 6;
+        assert_eq!(weapon.rounds_color(), color::LOW);
+        weapon.rounds = 0;
+        assert_eq!(weapon.rounds_color(), color::EMPTY);
+        // An empty magazine does not move the selector.
+        assert_eq!(weapon.fire_mode, FireMode::Auto);
+        assert_eq!(AMMO_ROW + MODE_ROW + ITEM_ROW, 100.0);
+    }
+
+    #[test]
+    fn unarmed_is_the_default() {
+        assert_eq!(HudWeapon::default(), HudWeapon(None));
     }
 }

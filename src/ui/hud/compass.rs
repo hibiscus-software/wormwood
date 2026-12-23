@@ -4,26 +4,36 @@
  * root directory of this project.
  */
 
-//! Open compass tape, top centre: ticks, labels and a bearing float over the
-//! world with a drop shadow and no backing. [`super::feed`] sets
-//! [`CompassHeading`] from the main camera every frame.
+//! Open compass tape, top centre: ticks every 5 degrees, figures every
+//! 30, directions every 45 (a direction takes the place of a figure),
+//! under a fixed amber caret, with a shadow and no backing. The bearing
+//! in figures shows only on a HUD check or with Exact bearing on.
+//! [`super::feed`] sets [`CompassHeading`] from the main camera.
 
 use bevy::prelude::*;
 
-use super::{HUD_Z, HudRoot};
-use crate::ui::theme::{UiAssets, color, hud_shadow, metric};
+use super::{
+    HUD_Z, HudLayout, HudRoot, HudSystems, rebuild,
+    visibility::{HudGroup, HudShown, Ink, faded, hud_text, shadow},
+};
+use crate::ui::theme::{UiAssets, color, metric};
 
-const WIDTH: f32 = 440.0;
-const HEIGHT: f32 = 30.0;
-/// Logical pixels per degree; 440 px shows 110 degrees.
+const GROUP: HudGroup = HudGroup::Compass;
+const WIDTH: f32 = 380.0;
+/// Logical pixels per degree at 100%: 380 px shows 95 degrees.
 const PX_PER_DEG: f32 = 4.0;
-/// Marks fade out over the last `FADE` degrees before the strip ends.
 const HALF_SPAN: f32 = WIDTH / PX_PER_DEG / 2.0;
-const FADE: f32 = 25.0;
-/// The tape covers more than a full turn so it never needs to wrap mid-view.
-const TAPE_START: i32 = -90;
-const TAPE_END: i32 = 450;
+/// Marks fade out over the last 53 px of each end.
+const FADE: f32 = 53.0 / PX_PER_DEG;
+/// The tape covers more than a full turn so it never wraps in view.
+const TAPE_START: i32 = -60;
+const TAPE_END: i32 = 420;
+const TICK_MINOR: f32 = 4.0;
+const TICK_LABELLED: f32 = 8.0;
+const TICK_CARDINAL: f32 = 10.0;
+const LABEL_TOP: f32 = 13.0;
 const LABEL_WIDTH: f32 = 40.0;
+const LABEL_HEIGHT: f32 = 18.0;
 
 /// Where the player is looking, in degrees: 0 = north, 90 = east.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
@@ -34,15 +44,46 @@ pub fn heading_from_forward(forward: Vec3) -> f32 {
     forward.x.atan2(-forward.z).to_degrees().rem_euclid(360.0)
 }
 
-#[derive(Component)]
-pub struct CompassTape;
+/// What stands at a bearing of the tape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Minor,
+    Number(i32),
+    Direction(&'static str),
+    Cardinal(&'static str),
+}
+
+fn mark_at(bearing: i32) -> Mark {
+    let bearing = bearing.rem_euclid(360);
+    if bearing % 90 == 0 {
+        Mark::Cardinal(["N", "E", "S", "W"][(bearing / 90) as usize])
+    } else if bearing % 45 == 0 {
+        Mark::Direction(["NE", "SE", "SW", "NW"][(bearing / 90) as usize])
+    } else if bearing % 30 == 0 {
+        Mark::Number(bearing)
+    } else {
+        Mark::Minor
+    }
+}
+
+/// The bearing in three figures; 359.6 reads 000.
+fn readout(heading: f32) -> String {
+    format!("{:03}", heading.rem_euclid(360.0).round() as u32 % 360)
+}
 
 #[derive(Component)]
-pub struct CompassReadout;
-
-/// A tick or label on the tape, at `deg` on the tape's own scale.
+struct CompassTape;
 #[derive(Component)]
-pub struct CompassMark {
+struct CompassReadout;
+/// A tick of the tape, at `deg` on the tape's own scale.
+#[derive(Component)]
+struct CompassTick {
+    deg: f32,
+    color: Color,
+}
+/// A label of the tape.
+#[derive(Component)]
+struct CompassLabel {
     deg: f32,
     color: Color,
 }
@@ -51,20 +92,24 @@ pub struct CompassPlugin;
 
 impl Plugin for CompassPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CompassHeading>()
-            .add_systems(Startup, spawn_compass)
-            .add_systems(Update, update_compass);
+        app.init_resource::<CompassHeading>().add_systems(
+            Update,
+            (
+                spawn_compass.run_if(rebuild).in_set(HudSystems::Build),
+                update_compass.in_set(HudSystems::Fill),
+            ),
+        );
     }
 }
 
-fn spawn_compass(mut commands: Commands, ui: Res<UiAssets>) {
+fn spawn_compass(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) {
     let root = commands
         .spawn((
-            HudRoot,
+            HudRoot(GROUP),
             GlobalZIndex(HUD_Z),
             Node {
                 position_type: PositionType::Absolute,
-                top: px(metric::HUD_MARGIN - 2.0),
+                top: px(metric::HUD_MARGIN_Y),
                 left: px(0),
                 width: percent(100),
                 flex_direction: FlexDirection::Column,
@@ -77,9 +122,9 @@ fn spawn_compass(mut commands: Commands, ui: Res<UiAssets>) {
     commands.spawn((
         ChildOf(root),
         Node {
-            width: px(10),
-            height: px(6),
-            margin: UiRect::bottom(px(2)),
+            width: layout.px(10.0),
+            height: layout.px(6.0),
+            margin: UiRect::bottom(layout.px(2.0)),
             ..default()
         },
         ImageNode {
@@ -87,14 +132,15 @@ fn spawn_compass(mut commands: Commands, ui: Res<UiAssets>) {
             color: color::AMBER,
             ..default()
         },
+        Ink::new(GROUP, color::AMBER),
     ));
 
     let strip = commands
         .spawn((
             ChildOf(root),
             Node {
-                width: px(WIDTH),
-                height: px(HEIGHT),
+                width: layout.px(WIDTH),
+                height: layout.px(LABEL_TOP + LABEL_HEIGHT),
                 overflow: Overflow::clip(),
                 ..default()
             },
@@ -109,7 +155,7 @@ fn spawn_compass(mut commands: Commands, ui: Res<UiAssets>) {
                 position_type: PositionType::Absolute,
                 top: px(0),
                 left: px(0),
-                width: px((TAPE_END - TAPE_START) as f32 * PX_PER_DEG),
+                width: layout.px((TAPE_END - TAPE_START) as f32 * PX_PER_DEG),
                 height: percent(100),
                 ..default()
             },
@@ -118,75 +164,60 @@ fn spawn_compass(mut commands: Commands, ui: Res<UiAssets>) {
 
     for deg in (TAPE_START..=TAPE_END).step_by(5) {
         let x = (deg - TAPE_START) as f32 * PX_PER_DEG;
-        let bearing = deg.rem_euclid(360);
-        let (height, tint) = if bearing % 90 == 0 {
-            (10.0, color::HOT)
-        } else if bearing % 15 == 0 {
-            (7.0, color::HOT)
-        } else {
-            (4.0, color::BONE.with_alpha(0.7))
+        let mark = mark_at(deg);
+        let (height, tint) = match mark {
+            Mark::Cardinal(_) => (TICK_CARDINAL, color::HOT),
+            Mark::Direction(_) | Mark::Number(_) => (TICK_LABELLED, color::HOT),
+            Mark::Minor => (TICK_MINOR, color::BONE.with_alpha(0.7)),
         };
-        // A tick is a 2px node with no fill: the left border is the tick,
-        // the right border is its shadow.
+        // A tick is a 2 px node with no fill: its left border is the
+        // tick, its right border the shadow.
         commands.spawn((
             ChildOf(tape),
-            CompassTick,
-            CompassMark {
+            CompassTick {
                 deg: deg as f32,
                 color: tint,
             },
             Node {
                 position_type: PositionType::Absolute,
-                left: px(x),
+                left: layout.px(x),
                 top: px(0),
                 width: px(2.0 * metric::HAIRLINE),
-                height: px(height),
+                height: layout.px(height),
                 border: UiRect::horizontal(px(metric::HAIRLINE)),
                 ..default()
             },
             BorderColor::all(Color::NONE),
         ));
 
-        if bearing % 15 != 0 {
-            continue;
-        }
-        let (text, font, tint) = if bearing % 90 == 0 {
-            (
-                ["N", "E", "S", "W"][(bearing / 90) as usize].to_string(),
-                ui.semibold(13.0),
-                color::HOT,
-            )
-        } else if bearing % 45 == 0 {
-            (
-                ["NE", "SE", "SW", "NW"][(bearing / 90) as usize].to_string(),
-                ui.semibold(11.0),
+        let (text, font, tint) = match mark {
+            Mark::Minor => continue,
+            Mark::Cardinal(name) => (name.to_string(), ui.semibold(layout.len(15.0)), color::HOT),
+            Mark::Direction(name) => (name.to_string(), ui.semibold(layout.len(12.0)), color::HOT),
+            Mark::Number(bearing) => (
+                bearing.to_string(),
+                ui.regular(layout.len(12.0)),
                 color::BONE,
-            )
-        } else {
-            (bearing.to_string(), ui.regular(10.0), color::BONE)
+            ),
         };
         commands.spawn((
             ChildOf(tape),
-            CompassMark {
-                deg: deg as f32,
-                color: tint,
-            },
             Node {
                 position_type: PositionType::Absolute,
-                left: px(x - LABEL_WIDTH / 2.0 + 0.5),
-                top: px(11),
-                width: px(LABEL_WIDTH),
-                height: px(18),
+                left: layout.px(x - LABEL_WIDTH / 2.0 + 0.5),
+                top: layout.px(LABEL_TOP),
+                width: layout.px(LABEL_WIDTH),
+                height: layout.px(LABEL_HEIGHT),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
             children![(
-                CompassLabel,
-                Text::new(text),
-                font,
-                TextColor(tint),
-                hud_shadow()
+                CompassLabel {
+                    deg: deg as f32,
+                    color: tint,
+                },
+                hud_text(GROUP, text, font, tint),
             )],
         ));
     }
@@ -195,43 +226,39 @@ fn spawn_compass(mut commands: Commands, ui: Res<UiAssets>) {
         ChildOf(root),
         CompassReadout,
         Node {
-            margin: UiRect::top(px(2)),
+            margin: UiRect::top(layout.px(1.0)),
+            display: Display::None,
             ..default()
         },
-        Text::new("000\u{b0}"),
-        ui.semibold(13.0),
-        TextColor(color::HOT),
-        hud_shadow(),
+        hud_text(GROUP, "000", ui.semibold(layout.len(13.0)), color::HOT),
     ));
 }
 
-#[derive(Component)]
-struct CompassTick;
-
-#[derive(Component)]
-struct CompassLabel;
-
 fn update_compass(
     heading: Res<CompassHeading>,
-    mut tape: Single<&mut Node, With<CompassTape>>,
-    mut ticks: Query<(&CompassMark, &mut BorderColor), With<CompassTick>>,
-    labelled: Query<(&CompassMark, &Children), Without<CompassTick>>,
-    mut labels: Query<(&mut TextColor, &mut TextShadow), With<CompassLabel>>,
-    mut readout: Single<&mut Text, With<CompassReadout>>,
+    shown: Res<HudShown>,
+    layout: Res<HudLayout>,
+    mut tape: Single<&mut Node, (With<CompassTape>, Without<CompassReadout>)>,
+    mut ticks: Query<(&CompassTick, &mut BorderColor)>,
+    mut labels: Query<(&CompassLabel, &mut Ink)>,
+    readout_line: Single<(&mut Text, &mut Node), With<CompassReadout>>,
 ) {
+    let strength = shown.of(GROUP);
+    if strength <= 0.0 {
+        return;
+    }
     let h = heading.0.rem_euclid(360.0);
     let fade = |deg: f32| ((HALF_SPAN - (deg - h).abs()) / FADE).clamp(0.0, 1.0);
-    let shadow = |fade: f32| color::VOID.with_alpha(metric::HUD_SHADOW_ALPHA * fade);
 
-    let left = px(WIDTH / 2.0 - (h - TAPE_START as f32) * PX_PER_DEG);
+    let left = layout.px(WIDTH / 2.0 - (h - TAPE_START as f32) * PX_PER_DEG);
     if tape.left != left {
         tape.left = left;
     }
 
-    for (mark, mut border) in &mut ticks {
-        let fade = fade(mark.deg);
+    for (tick, mut border) in &mut ticks {
+        let fade = fade(tick.deg) * strength;
         let lines = BorderColor {
-            left: mark.color.with_alpha(mark.color.alpha() * fade),
+            left: faded(tick.color, fade),
             right: shadow(fade),
             top: Color::NONE,
             bottom: Color::NONE,
@@ -241,21 +268,67 @@ fn update_compass(
         }
     }
 
-    for (mark, children) in &labelled {
-        let fade = fade(mark.deg);
-        for child in children.iter() {
-            if let Ok((mut text, mut text_shadow)) = labels.get_mut(child) {
-                text.set_if_neq(TextColor(mark.color.with_alpha(fade)));
-                let color = shadow(fade);
-                if text_shadow.color != color {
-                    text_shadow.color = color;
-                }
-            }
+    for (label, mut ink) in &mut labels {
+        let tint = faded(label.color, fade(label.deg));
+        if ink.color != tint {
+            ink.color = tint;
         }
     }
 
-    let value = format!("{:03}\u{b0}", h.round() as u32 % 360);
-    if readout.0 != value {
-        readout.0 = value;
+    let (mut text, mut node) = readout_line.into_inner();
+    let display = if shown.exact_bearing {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if node.display != display {
+        node.display = display;
+    }
+    let value = readout(h);
+    if shown.exact_bearing && text.0 != value {
+        text.0 = value;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headings_from_the_view() {
+        assert_eq!(heading_from_forward(Vec3::NEG_Z), 0.0);
+        assert_eq!(heading_from_forward(Vec3::X), 90.0);
+        assert_eq!(heading_from_forward(Vec3::Z), 180.0);
+        assert_eq!(heading_from_forward(Vec3::NEG_X), 270.0);
+    }
+
+    #[test]
+    fn directions_take_the_place_of_figures() {
+        assert_eq!(mark_at(0), Mark::Cardinal("N"));
+        assert_eq!(mark_at(360), Mark::Cardinal("N"));
+        assert_eq!(mark_at(-90), Mark::Cardinal("W"));
+        assert_eq!(mark_at(90), Mark::Cardinal("E"));
+        assert_eq!(mark_at(45), Mark::Direction("NE"));
+        assert_eq!(mark_at(315), Mark::Direction("NW"));
+        assert_eq!(mark_at(30), Mark::Number(30));
+        assert_eq!(mark_at(330), Mark::Number(330));
+        // 15 and 75 are ticks only.
+        assert_eq!(mark_at(15), Mark::Minor);
+        assert_eq!(mark_at(75), Mark::Minor);
+    }
+
+    #[test]
+    fn the_bearing_turns_over_at_north() {
+        assert_eq!(readout(0.0), "000");
+        assert_eq!(readout(7.4), "007");
+        assert_eq!(readout(359.4), "359");
+        assert_eq!(readout(359.6), "000");
+        assert_eq!(readout(-0.2), "000");
+    }
+
+    #[test]
+    fn the_tape_reaches_past_the_view_at_every_heading() {
+        assert!(TAPE_START as f32 <= 0.0 - HALF_SPAN);
+        assert!(TAPE_END as f32 >= 360.0 + HALF_SPAN);
     }
 }

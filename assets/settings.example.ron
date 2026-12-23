@@ -1,7 +1,8 @@
 // The settings menu writes `assets/settings.ron`; copy this file there to
 // start from it instead. Every field is optional; missing fields keep their
-// default value. `video`, `graphics` and `controls` are the menu's tabs; the
-// sections after them are development tuning, set here only.
+// default value. `video`, `graphics`, `audio`, `controls` and `interface`
+// are the menu's tabs; the sections after them are development tuning, set
+// here only.
 (
     // The character the player is: an id in `assets/data/characters.ron`
     // (pilot_male, pilot_female).
@@ -15,6 +16,8 @@
         vsync: true,
         // Vertical field of view in degrees.
         fov_degrees: 75.0,
+        // How much the view moves with the head (0.0 to 1.0).
+        head_motion: 0.35,
     ),
     graphics: (
         // Low, Medium, High or Ultra for each feature; all six equal is a
@@ -52,10 +55,36 @@
             right: KeyD,
             sprint: ShiftLeft,
             jump: Space,
+            crouch: KeyC,
+            prone: KeyX,
+            walk: CapsLock,
+            // Shows the hidden HUD groups. With Shift, F1 is the free-fly
+            // camera, whatever is bound here.
+            check_hud: F1,
         ),
         // Mouse look speed, 1.0 is the default rate.
         mouse_sensitivity: 1.0,
         invert_y: false,
+    ),
+    interface: (
+        // Off hides the whole HUD and keeps the choices below.
+        show_hud: true,
+        // Always, Contextual (shown when it matters, and on a HUD check)
+        // or Off, for each group.
+        status: Always,
+        compass: Always,
+        minimap: Always,
+        weapon: Contextual,
+        // 0.8 to 1.3.
+        hud_scale: 1.0,
+        // 0.5 to 1.0.
+        hud_opacity: 1.0,
+        // The compass bearing in figures, all the time.
+        exact_bearing: false,
+        interaction_prompts: true,
+        crosshair: false,
+        // Stronger panels and marks.
+        high_contrast_icons: false,
     ),
     time: (
         // Real hours per game day.

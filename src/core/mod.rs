@@ -20,7 +20,8 @@ pub use quality::{
 };
 pub use settings::{
     AudioSettings, ControlSettings, DisplayMode, FlashLevel, FogSettings, GradingSettings,
-    GraphicsSettings, KeySettings, Settings, VideoSettings, WindSettings,
+    GraphicsSettings, HudVisibility, InterfaceSettings, KeySettings, Settings, VideoSettings,
+    WindSettings,
 };
 
 /// Inserts [`Settings`] and the quality tier of each feature it selects;

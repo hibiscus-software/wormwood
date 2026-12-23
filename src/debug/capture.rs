@@ -20,8 +20,10 @@
 //! ghosting in the screenshot).
 //!
 //! `WORMWOOD_CAPTURE_MENU=pause` (or `settings`, `settings/graphics`,
-//! `settings/audio`, `settings/controls`) opens that menu (and tab) once the
-//! game is running, for UI screenshots.
+//! `settings/audio`, `settings/controls`, `settings/interface`) opens that
+//! menu (and tab) once the game is running, for UI screenshots.
+//! `WORMWOOD_CAPTURE_OVERLAY=0` leaves the F3 overlay off, so the HUD under
+//! it can be seen.
 //!
 //! `WORMWOOD_CAPTURE_POS=<x>,<z>,<height>` detaches the camera into free-fly
 //! at world X, Z (metres) and that height above the terrain, for fly-camera
@@ -147,6 +149,7 @@ const ENV_VAR: &str = "WORMWOOD_CAPTURE";
 const TIME_ENV_VAR: &str = "WORMWOOD_CAPTURE_TIME";
 const VIEW_ENV_VAR: &str = "WORMWOOD_CAPTURE_VIEW";
 const MENU_ENV_VAR: &str = "WORMWOOD_CAPTURE_MENU";
+const OVERLAY_ENV_VAR: &str = "WORMWOOD_CAPTURE_OVERLAY";
 const POS_ENV_VAR: &str = "WORMWOOD_CAPTURE_POS";
 const SIZE_ENV_VAR: &str = "WORMWOOD_CAPTURE_SIZE";
 const WEATHER_ENV_VAR: &str = "WORMWOOD_CAPTURE_WEATHER";
@@ -519,8 +522,9 @@ pub(super) fn build(app: &mut App) {
             "settings/graphics" => CaptureMenu::Settings(SettingsTab::Graphics),
             "settings/audio" => CaptureMenu::Settings(SettingsTab::Audio),
             "settings/controls" => CaptureMenu::Settings(SettingsTab::Controls),
+            "settings/interface" => CaptureMenu::Settings(SettingsTab::Interface),
             _ => panic!(
-                "{MENU_ENV_VAR} must be pause, settings or settings/<video|graphics|audio|controls>, \
+                "{MENU_ENV_VAR} must be pause, settings or settings/<video|graphics|audio|controls|interface>, \
                  got {menu:?}"
             ),
         });
@@ -862,8 +866,10 @@ fn run_capture(
     run.frame += 1;
     let frame = run.frame;
     if frame == 1 {
-        for mut visibility in &mut overlay {
-            *visibility = Visibility::Inherited;
+        if std::env::var(OVERLAY_ENV_VAR).as_deref() != Ok("0") {
+            for mut visibility in &mut overlay {
+                *visibility = Visibility::Inherited;
+            }
         }
         if let Some(hours) = run.time_of_day {
             clock.set_time_of_day(hours);

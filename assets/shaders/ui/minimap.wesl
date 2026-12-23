@@ -21,6 +21,8 @@ import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 @group(1) @binding(3) var<uniform> grid: vec4<f32>;
 @group(1) @binding(4) var map_texture: texture_2d<f32>;
 @group(1) @binding(5) var map_sampler: sampler;
+// x: strength of the whole face, 0 to 1 (the HUD's fades and opacity).
+@group(1) @binding(6) var<uniform> fade: vec4<f32>;
 
 // `top` over `under`, both straight alpha.
 fn over(top: vec4<f32>, under: vec4<f32>) -> vec4<f32> {
@@ -60,5 +62,5 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let line = (1.0 - smoothstep(0.5 * px, 1.5 * px, d)) * (1.0 - has_map);
     color = over(vec4<f32>(grid.rgb, grid.a * line), color);
 
-    return vec4<f32>(color.rgb, color.a * inside);
+    return vec4<f32>(color.rgb, color.a * inside * fade.x);
 }

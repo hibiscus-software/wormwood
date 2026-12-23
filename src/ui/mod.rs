@@ -4,8 +4,8 @@
  * root directory of this project.
  */
 
-//! Game UI: menus and the in-game HUD. Style rules live in
-//! `docs/ui/UI_STYLE.md` (menus) and `docs/ui/HUD_STYLE.md` (HUD).
+//! Game UI: menus and the in-game HUD, as `docs/ui/WORMWOOD_UI_V3.md`
+//! sets them out.
 
 pub mod hud;
 pub mod menus;
@@ -26,9 +26,11 @@ impl Plugin for GameUiPlugin {
     }
 }
 
-/// All UI is laid out on a 1080-line logical canvas and scaled as a whole.
+/// All UI is laid out on a 1080-line logical canvas and scaled as a whole,
+/// but never so small that its secondary text falls under 12 pixels: a
+/// window shorter than that floor allows keeps the type and loses margin.
 fn fit_ui_scale(window: Single<&Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale>) {
-    let target = (window.height() / theme::CANVAS_HEIGHT).max(0.5);
+    let target = (window.height() / theme::CANVAS_HEIGHT).max(theme::metric::MIN_UI_SCALE);
     if (scale.0 - target).abs() > f32::EPSILON {
         scale.0 = target;
     }
