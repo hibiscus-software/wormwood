@@ -21,7 +21,9 @@
 //!
 //! - `move <right> <forward>`: hold the movement keys (-1 to 1 each)
 //! - `sprint <0|1>`: hold or let go of sprint
-//! - `jump`, `crouch` (a tap), `prone`, `walk`: press that key
+//! - `jump`, `crouch` (a tap), `prone`, `walk`, `interact`, `inventory`:
+//!   press that key
+//! - `quick <1 to 0>`: press that Quick Use key
 //! - `leap <metres>`: a jump that high, for a fall the level ground does
 //!   not offer
 //! - `scroll <notches>`: turn the wheel with the crouch key held
@@ -75,6 +77,9 @@ enum Command {
     Crouch,
     Prone,
     Walk,
+    Interact,
+    Inventory,
+    Quick(u8),
     Scroll(f32),
     Look {
         azimuth: f32,
@@ -140,6 +145,10 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
             Some("crouch") => Command::Crouch,
             Some("prone") => Command::Prone,
             Some("walk") => Command::Walk,
+            Some("interact") => Command::Interact,
+            Some("inventory") => Command::Inventory,
+            // Key `1` is slot 0, key `0` slot 9.
+            Some("quick") => Command::Quick((number(words.next(), line) as u8 + 9) % 10),
             Some("scroll") => Command::Scroll(number(words.next(), line)),
             Some("look") => Command::Look {
                 azimuth: number(words.next(), line),
@@ -286,6 +295,9 @@ pub(super) fn act(
             Command::Crouch => actions.crouch_tap = true,
             Command::Prone => actions.prone = true,
             Command::Walk => actions.toggle_walk = true,
+            Command::Interact => actions.interact = true,
+            Command::Inventory => actions.toggle_inventory = true,
+            Command::Quick(slot) => actions.quick_use = Some(slot),
             Command::Scroll(notches) => actions.crouch_scroll = notches,
             Command::Look {
                 azimuth,

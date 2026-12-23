@@ -44,6 +44,12 @@ impl GameLayer {
         CollisionLayers::new(Self::Item, [Self::Terrain, Self::Dynamic, Self::Item])
     }
 
+    /// What a look for something to pick up can hit: items, and whatever
+    /// would hide one.
+    pub fn interact_query_mask() -> LayerMask {
+        [Self::Terrain, Self::Dynamic, Self::Item].into()
+    }
+
     /// What the player's movement queries collide with.
     pub fn player_query_mask() -> LayerMask {
         [Self::Terrain, Self::Dynamic].into()

@@ -12,7 +12,7 @@
 mod body;
 mod camera;
 mod controller;
-mod interact;
+pub mod interact;
 mod locomotion;
 mod movement;
 mod stance;
@@ -74,6 +74,8 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         body::build(app);
         app.insert_resource(Movement::load())
+            .insert_resource(interact::InteractTuning::load())
+            .add_message::<interact::OpenGear>()
             .init_resource::<CameraMode>()
             .init_resource::<PlayerLook>()
             .init_resource::<Puppet>()
@@ -108,6 +110,9 @@ impl Plugin for PlayerPlugin {
                 (
                     locomotion::state::publish,
                     interact::pose.before(crate::inventory::world::WorldItemSystems),
+                    (interact::look_for, interact::press, interact::pick_up)
+                        .chain()
+                        .after(crate::inventory::world::WorldItemSystems),
                 )
                     .run_if(in_state(AppState::InGame)),
             )

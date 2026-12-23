@@ -34,8 +34,12 @@ const DOT: f32 = 2.0;
 pub struct Prompt {
     /// The key the action is bound to now.
     pub key: KeyCode,
-    /// What it does, short and in sentence case: "Take gauze", "Open".
+    /// What it does, short and in sentence case: "Pick up", "Open".
     pub verb: String,
+    /// What it is done to, after the verb and quieter. May be empty.
+    pub name: String,
+    /// The verb is a refusal ("No space"), and is drawn as one.
+    pub refused: bool,
 }
 
 /// The prompt to show, if a valid target is in reach.
@@ -46,6 +50,7 @@ pub struct HudPrompt(pub Option<Prompt>);
 enum PromptText {
     Key,
     Verb,
+    Name,
 }
 
 pub struct AimPlugin;
@@ -109,6 +114,15 @@ fn spawn_aim(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) 
                     color::HOT
                 ),
             ),
+            (
+                PromptText::Name,
+                hud_text(
+                    group,
+                    "",
+                    ui.regular(layout.len(metric::TEXT_ACTION)),
+                    color::BONE
+                ),
+            ),
         ],
     ));
 
@@ -132,18 +146,29 @@ fn spawn_aim(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) 
     ));
 }
 
-fn update_prompt(prompt: Res<HudPrompt>, mut texts: Query<(&PromptText, &mut Text)>) {
+fn update_prompt(prompt: Res<HudPrompt>, mut texts: Query<(&PromptText, &mut Text, &mut Ink)>) {
     // With no target the prompt is not shown, and keeps what it said.
     let Some(prompt) = &prompt.0 else {
         return;
     };
-    for (kind, mut text) in &mut texts {
+    for (kind, mut text, mut ink) in &mut texts {
         let value = match kind {
             PromptText::Key => key_name(prompt.key),
             PromptText::Verb => prompt.verb.clone(),
+            PromptText::Name => prompt.name.clone(),
         };
         if text.0 != value {
             text.0 = value;
+        }
+        if *kind == PromptText::Verb {
+            let colour = if prompt.refused {
+                color::EMPTY
+            } else {
+                color::HOT
+            };
+            if ink.color != colour {
+                ink.color = colour;
+            }
         }
     }
 }

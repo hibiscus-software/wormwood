@@ -71,7 +71,9 @@ pub(super) fn build(app: &mut App) {
             ("prompt", "") => {
                 app.insert_resource(HudPrompt(Some(Prompt {
                     key: KeyCode::KeyF,
-                    verb: "Take gauze".into(),
+                    verb: "Pick up".into(),
+                    name: "Gauze bandage roll".into(),
+                    refused: false,
                 })));
             }
             ("always", "") => forced.always = true,

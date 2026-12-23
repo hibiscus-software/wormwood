@@ -1,0 +1,16 @@
+// The interact key (`src/player/interact`). Lengths in metres, times in
+// seconds. How far the player reaches is in `inventory.ron`.
+(
+    // The look may miss a small thing by this much and still find it.
+    aim_slack: 0.15,
+    // How long a refusal ("No space") stays in the prompt.
+    refusal_seconds: 1.5,
+    pick_up: (
+        // How long picking something up takes. A second press is ignored
+        // until it is over.
+        seconds: 0.7,
+        // The share of that time at which the hand is on the item and it
+        // enters the inventory.
+        contact: 0.5,
+    ),
+)

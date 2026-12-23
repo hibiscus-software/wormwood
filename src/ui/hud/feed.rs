@@ -8,11 +8,13 @@
 //! minimap from the main camera, the status block from the world clock and
 //! the weather. The season comes from the climate, i.e. from the date. The
 //! minimap's sheet is drawn once from the world (`map_sheet`), and its
-//! range follows the scroll wheel while the map key is held.
+//! range follows the scroll wheel while the map key is held. The prompt
+//! at the aim point says what the interact key would do.
 
 use bevy::{prelude::*, transform::TransformSystems};
 
 use super::{
+    aim::{HudPrompt, Prompt},
     compass::{CompassHeading, heading_from_forward},
     map_sheet,
     minimap::HudMinimap,
@@ -21,7 +23,9 @@ use super::{
 use crate::{
     app::AppState,
     core::time::WorldClock,
-    input::Actions,
+    input::{Actions, KeyBindings},
+    inventory::{Definitions, Items},
+    player::interact::Interact,
     render::MainCamera,
     weather::{
         WeatherState,
@@ -50,9 +54,46 @@ const MAP_ZOOM_STEP: f32 = 1.2;
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        (heading, status, minimap).after(TransformSystems::Propagate),
+        (heading, status, minimap, prompt).after(TransformSystems::Propagate),
     )
     .add_systems(Update, draw_sheet.run_if(in_state(AppState::InGame)));
+}
+
+/// The prompt beside the aim point: what the interact key would pick up,
+/// or why the last press did nothing. Written only when what it says
+/// changes, so that nothing else's prompt is overwritten with none.
+fn prompt(
+    bindings: Res<KeyBindings>,
+    items: Res<Items>,
+    defs: Res<Definitions>,
+    player: Option<Single<&Interact>>,
+    mut said: Local<Option<Prompt>>,
+    mut hud: ResMut<HudPrompt>,
+) {
+    let interact = player.as_deref();
+    let refusal = interact.and_then(|interact| interact.refused);
+    let target = interact
+        .filter(|interact| interact.pick_up.is_none())
+        .and_then(|interact| items.get(interact.target?));
+    let now = match (refusal, target) {
+        (Some(refusal), _) => Some(Prompt {
+            key: bindings.interact,
+            verb: refusal.text.to_owned(),
+            name: String::new(),
+            refused: true,
+        }),
+        (None, Some(item)) => Some(Prompt {
+            key: bindings.interact,
+            verb: "Pick up".to_owned(),
+            name: defs.get(item.def).name.clone(),
+            refused: false,
+        }),
+        (None, None) => None,
+    };
+    if *said != now {
+        hud.0 = now.clone();
+        *said = now;
+    }
 }
 
 /// Draws the map of the world, once it and its trees are there.
