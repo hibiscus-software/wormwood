@@ -10,6 +10,7 @@
 pub mod ground;
 mod heightmap;
 mod mesh;
+pub mod surface;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -17,6 +18,7 @@ use bevy::prelude::*;
 use crate::physics::GameLayer;
 
 pub use heightmap::{Heightmap, HillParams};
+pub use surface::{Surface, SurfaceTag};
 
 /// Edge length of the terrain in metres.
 pub const TERRAIN_SIZE: f32 = 512.0;

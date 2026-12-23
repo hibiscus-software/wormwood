@@ -7,8 +7,12 @@
 //! The vehicle panel (F10). It spawns vehicles and wrecks, removes them,
 //! and works on the vehicle nearest the camera: holds a detail level,
 //! shoves a corner, poses every moving part and plays the clips, to prove
-//! the pivots before anything opens a door in play. Up and down choose a
-//! row, left and right change it, Enter does it; Delete puts the row's
+//! the pivots before anything opens a door in play. From handoff V2 it
+//! also switches the debug drive on, stands a vehicle back upright, runs
+//! the checks on the test course, takes wheels off, tunes every number of
+//! the chassis (a group at a time) and writes them back to the data file;
+//! and it shows what each wheel and the body are doing. Up and down choose
+//! a row, left and right change it, Enter does it; Delete puts the row's
 //! part back at rest and Backspace the whole pose. It shares the arrow
 //! keys with the other debug panels, so only one is open at a time.
 
@@ -23,9 +27,20 @@ use crate::{
     world::terrain::Heightmap,
 };
 
-use super::super::{
-    DefId, Definitions, LevelRig, Vehicle, VehicleDef, VehicleLod, VehiclePose,
-    definition::BodyKind, spawn_vehicle,
+use super::{
+    super::{
+        DefId, Definitions, LevelRig, RunningGear, Vehicle, VehicleControls, VehicleDef,
+        VehicleLod, VehiclePose,
+        definition::{
+            BodyKind,
+            chassis::{Tunable, groups, tunables},
+            save,
+        },
+        dynamics::StepCost,
+        spawn_vehicle,
+    },
+    checks::{Check, CheckRun, StartCheck},
+    course::{self, CoursePiece},
 };
 
 /// Held arrows repeat after this delay, at this interval (seconds).
@@ -40,7 +55,7 @@ const SHOVE_SPEED: f32 = 1.0;
 /// the road wheels.
 const PART_STEP: f32 = 2.0;
 const STEERING_WHEEL_STEP: f32 = 15.0;
-const STEER_STEP: f32 = 1.0;
+const STEER_STEP: f32 = 1.0 / 28.0;
 const SPIN_STEP: f32 = 5.0;
 
 const CORNERS: [(&str, f32, f32); 4] = [
@@ -66,6 +81,22 @@ enum Row {
     Steer,
     Spin,
     Clip,
+    /// The debug drive on or off.
+    Drive,
+    /// Stands the vehicle back on its wheels where it is.
+    Upright,
+    /// The test course, there or not.
+    Course,
+    /// Runs a check on the course.
+    Check,
+    /// A wheel on or off its hub.
+    Fitted,
+    /// Which group of the chassis's numbers the rows below tune.
+    Group,
+    /// One of that group's numbers, by its index in `tunables`.
+    Tune(usize),
+    /// Writes the chassis back to the data file.
+    Save,
 }
 
 /// The panel's own state.
@@ -78,6 +109,13 @@ pub struct Panel {
     pub draw: bool,
     corner: usize,
     clip: usize,
+    /// Whether the debug drive has the movement keys.
+    pub drive: bool,
+    check: usize,
+    wheel: usize,
+    group: usize,
+    /// What the last save said.
+    saved: String,
     held: IVec2,
     held_for: f32,
     repeat: f32,
@@ -150,7 +188,7 @@ fn toggle_panel(
 }
 
 /// The rows for the nearest vehicle's definition.
-fn rows(def: Option<&VehicleDef>) -> Vec<Row> {
+fn rows(def: Option<&VehicleDef>, group: usize) -> Vec<Row> {
     let mut rows = vec![Row::Spawn, Row::RemoveNearest, Row::RemoveAll, Row::Draw];
     let Some(def) = def else {
         return rows;
@@ -166,7 +204,92 @@ fn rows(def: Option<&VehicleDef>) -> Vec<Row> {
     if !def.clips.is_empty() {
         rows.push(Row::Clip);
     }
+    if def.chassis.is_some() {
+        rows.extend([
+            Row::Drive,
+            Row::Upright,
+            Row::Course,
+            Row::Check,
+            Row::Fitted,
+            Row::Group,
+        ]);
+        let list = tunables();
+        let groups = groups(&list);
+        let chosen = groups[group % groups.len()];
+        rows.extend(
+            list.iter()
+                .enumerate()
+                .filter(|(_, tunable)| tunable.group == chosen)
+                .map(|(at, _)| Row::Tune(at)),
+        );
+        rows.push(Row::Save);
+    }
     rows
+}
+
+/// What the body and each wheel are doing.
+fn telemetry(
+    out: &mut String,
+    def: &VehicleDef,
+    gear: &RunningGear,
+    controls: Option<&VehicleControls>,
+    cost: &mut StepCost,
+) {
+    let _ = writeln!(
+        out,
+        "Speed {:>6.1} km/h   g: ahead {:>5.2} side {:>5.2}   roll {:>5.1}  pitch {:>5.1} deg",
+        gear.speed * 3.6,
+        -gear.accel_g.z,
+        gear.accel_g.x,
+        gear.roll.to_degrees(),
+        gear.pitch.to_degrees(),
+    );
+    if let Some(controls) = controls {
+        let _ = writeln!(
+            out,
+            "Throttle {:>5.2}  steer {:>5.2}  brake {:>4.2}  handbrake {}  front axle {}",
+            controls.throttle,
+            gear.steer,
+            controls.brake,
+            if controls.handbrake { "on" } else { "off" },
+            if controls.front_drive {
+                "driven"
+            } else {
+                "free"
+            },
+        );
+    }
+    out.push_str("wheel     on  travel   load  slip   angle  rpm   ground  wet\n");
+    for (wheel, state) in def.wheels.nodes.iter().zip(&gear.wheels) {
+        let ground = state.surface.map_or("hard", |surface| surface.name());
+        let _ = writeln!(
+            out,
+            "{:<9} {}  {:>5.0} mm {:>5.0} N {:>5.2} {:>6.1} {:>5.0}  {:<7} {:>3.1}{}{}",
+            wheel.node,
+            if state.grounded { "yes" } else { " no" },
+            state.travel * 1000.0,
+            state.load,
+            state.slip_ratio,
+            state.slip_angle.to_degrees(),
+            state.spin * 60.0 / std::f32::consts::TAU,
+            if state.grounded { ground } else { "-" },
+            state.wetness,
+            if state.locked { " locked" } else { "" },
+            if state.fitted { "" } else { " off" },
+        );
+    }
+    // What the step cost, averaged since the panel last showed it.
+    if cost.steps > 0 {
+        let _ = writeln!(
+            out,
+            "Vehicle step: {:.1} us a step for {} awake",
+            cost.time.as_secs_f64() * 1e6 / f64::from(cost.steps),
+            cost.vehicles / cost.steps,
+        );
+        if cost.steps >= 60 {
+            *cost = StepCost::default();
+        }
+    }
 }
 
 /// Presses of the held arrows this frame, a held key repeating.
@@ -214,6 +337,8 @@ type Posed<'a> = (
     &'a GlobalTransform,
     &'a mut VehicleLod,
     &'a mut VehiclePose,
+    Option<&'a mut VehicleControls>,
+    Option<&'a mut RunningGear>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -223,9 +348,11 @@ fn steer(
     actions: Res<Actions>,
     open: Res<OpenPanel>,
     list: Res<SpawnList>,
-    defs: Res<Definitions>,
+    mut defs: ResMut<Definitions>,
     heightmap: Option<Res<Heightmap>>,
-    mut panel: ResMut<Panel>,
+    (mut panel, mut start): (ResMut<Panel>, ResMut<StartCheck>),
+    pieces: Query<Entity, With<CoursePiece>>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     cameras: Query<&GlobalTransform, With<MainCamera>>,
     mut vehicles: Query<Posed>,
     mut bodies: Query<Forces>,
@@ -248,7 +375,7 @@ fn steer(
     let def = target
         .and_then(|(entity, _)| vehicles.get(entity).ok())
         .map(|(_, vehicle, ..)| defs.get(vehicle.def));
-    let rows = rows(def);
+    let rows = rows(def, panel.group);
     let press = presses(&mut panel, actions.panel_axis, time.delta_secs());
     if press.y != 0 {
         panel.row = (panel.row as i32 - press.y).rem_euclid(rows.len() as i32) as usize;
@@ -290,6 +417,26 @@ fn steer(
             }
         }
         Row::Draw if accept || press.x != 0 => panel.draw = !panel.draw,
+        Row::Drive if accept || press.x != 0 => panel.drive = !panel.drive,
+        Row::Course if accept => {
+            if pieces.is_empty() {
+                course::spawn(&mut commands, &mut meshes, &mut materials);
+            } else {
+                for piece in &pieces {
+                    commands.entity(piece).despawn();
+                }
+            }
+        }
+        Row::Check => {
+            panel.check = cycle(panel.check, press.x, Check::ALL.len());
+            if accept {
+                start.check = Some(Check::ALL[panel.check]);
+            }
+        }
+        Row::Group if press.x != 0 => {
+            let count = groups(&tunables()).len();
+            panel.group = cycle(panel.group, press.x, count);
+        }
         _ => {}
     }
 
@@ -297,14 +444,65 @@ fn steer(
     let Some((entity, _)) = target else {
         return;
     };
-    let Ok((_, vehicle, place, mut lod, mut pose)) = vehicles.get_mut(entity) else {
+    let Ok((_, vehicle, place, mut lod, mut pose, mut controls, mut gear)) =
+        vehicles.get_mut(entity)
+    else {
         return;
     };
+    // The rows that change the definition itself.
+    match row {
+        Row::Tune(at) if press.x != 0 => {
+            let tunable: &Tunable = &tunables()[at];
+            if let Some(chassis) = defs.get_mut(vehicle.def).chassis.as_mut() {
+                let field = (tunable.field)(chassis);
+                // Whole steps, so that a value comes back to where it was.
+                let steps = (*field / tunable.step).round() + turn;
+                *field = (steps * tunable.step).max(0.0);
+            }
+            // A sleeping vehicle should feel its new springs.
+            if let Some(controls) = controls.as_mut() {
+                controls.set_changed();
+            }
+            commands.queue_handled(WakeBody(entity), bevy::ecs::error::ignore);
+        }
+        Row::Save if accept => {
+            let def = defs.get(vehicle.def);
+            panel.saved = match save::save(def) {
+                Ok(()) => format!("written to {}", def.source.display()),
+                Err(reason) => format!("not written: {reason}"),
+            };
+            info!("vehicle: chassis of {} {}", def.id, panel.saved);
+        }
+        _ => {}
+    }
     let def = defs.get(vehicle.def);
     if actions.panel_clear_all && *pose != VehiclePose::rest(def) {
         *pose = VehiclePose::rest(def);
     }
     match row {
+        Row::Upright if accept => {
+            // Where it is, facing where it faces, level, a little above
+            // the ground it will settle onto.
+            let (_, turn, at) = place.to_scale_rotation_translation();
+            let ahead = (turn * Vec3::NEG_Z).with_y(0.0).normalize_or(Vec3::NEG_Z);
+            let yaw = (-ahead.x).atan2(-ahead.z);
+            commands.entity(entity).insert((
+                Transform::from_translation(at + Vec3::Y * 0.3)
+                    .with_rotation(Quat::from_rotation_y(yaw)),
+                LinearVelocity::ZERO,
+                AngularVelocity::ZERO,
+            ));
+            commands.queue_handled(WakeBody(entity), bevy::ecs::error::ignore);
+        }
+        Row::Fitted => {
+            let count = def.wheels.nodes.len();
+            panel.wheel = cycle(panel.wheel, press.x, count);
+            if accept && let Some(gear) = gear.as_mut() {
+                let wheel = &mut gear.wheels[panel.wheel];
+                wheel.fitted = !wheel.fitted;
+                commands.queue_handled(WakeBody(entity), bevy::ecs::error::ignore);
+            }
+        }
         Row::Level if press.x != 0 => {
             // Automatic, then each level.
             let now = lod.forced.map_or(0, |level| level + 1);
@@ -336,22 +534,26 @@ fn steer(
             }
         }
         Row::Steer => {
-            if press.x != 0 {
-                let to = pose.steer + turn * STEER_STEP;
-                pose.set_steer(def, to);
-            }
-            if actions.panel_clear {
-                pose.set_steer(def, 0.0);
+            if let Some(controls) = controls.as_mut() {
+                if press.x != 0 {
+                    // Left is positive; the right arrow steers right.
+                    controls.steer = (controls.steer - turn * STEER_STEP).clamp(-1.0, 1.0);
+                }
+                if actions.panel_clear {
+                    controls.steer = 0.0;
+                }
             }
         }
         Row::Spin => {
-            if press.x != 0 {
-                for spin in &mut pose.spin {
-                    *spin += turn * SPIN_STEP.to_radians();
+            if let Some(gear) = gear.as_mut() {
+                for wheel in &mut gear.wheels {
+                    if press.x != 0 {
+                        wheel.angle += turn * SPIN_STEP.to_radians();
+                    }
+                    if actions.panel_clear {
+                        wheel.angle = 0.0;
+                    }
                 }
-            }
-            if actions.panel_clear {
-                pose.spin.fill(0.0);
             }
         }
         Row::Clip => {
@@ -376,6 +578,9 @@ type Shown<'a> = (
     &'a VehicleLod,
     &'a VehiclePose,
     Has<Sleeping>,
+    Option<&'a RunningGear>,
+    Option<&'a VehicleControls>,
+    Option<&'a CheckRun>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -384,6 +589,8 @@ fn show_panel(
     list: Res<SpawnList>,
     defs: Res<Definitions>,
     state: Res<Panel>,
+    mut cost: ResMut<StepCost>,
+    pieces: Query<(), With<CoursePiece>>,
     cameras: Query<&GlobalTransform, With<MainCamera>>,
     vehicles: Query<Shown>,
     rigs: Query<&LevelRig>,
@@ -413,7 +620,8 @@ fn show_panel(
         "Vehicles (F10)   Up/Down row   Left/Right change   Enter do\n\
          Delete: part to rest   Backspace: whole pose to rest\n",
     );
-    for (at, row) in rows(def).into_iter().enumerate() {
+    let tuned = tunables();
+    for (at, row) in rows(def, state.group).into_iter().enumerate() {
         let mark = if at == state.row { '>' } else { ' ' };
         let _ = write!(out, "{mark} ");
         match (row, target) {
@@ -433,6 +641,59 @@ fn show_panel(
                     if state.draw { "on" } else { "off" }
                 );
             }
+            (Row::Drive, _) => {
+                let _ = write!(
+                    out,
+                    "Debug drive     {}",
+                    if state.drive {
+                        "on: W S throttle, A D steer, Space brake, H handbrake, G front axle"
+                    } else {
+                        "off"
+                    }
+                );
+            }
+            (Row::Upright, _) => out.push_str("Reset upright"),
+            (Row::Course, _) => {
+                let _ = write!(
+                    out,
+                    "Test course     {}",
+                    if pieces.is_empty() {
+                        "not there"
+                    } else {
+                        "there"
+                    }
+                );
+            }
+            (Row::Check, _) => {
+                let _ = write!(out, "Run check       {}", Check::ALL[state.check].name());
+            }
+            (Row::Fitted, Some(((.., gear, _, _), _))) => {
+                let name = def.map_or("", |def| def.wheels.nodes[state.wheel].node.as_str());
+                let fitted = gear.is_none_or(|gear| gear.wheels[state.wheel].fitted);
+                let _ = write!(
+                    out,
+                    "Wheel           {name} {}",
+                    if fitted { "fitted" } else { "off" }
+                );
+            }
+            (Row::Group, _) => {
+                let groups = groups(&tuned);
+                let _ = write!(
+                    out,
+                    "Tune            {}",
+                    groups[state.group % groups.len()]
+                );
+            }
+            (Row::Tune(tunable), _) => {
+                let tunable = &tuned[tunable];
+                let value = def
+                    .and_then(|def| def.chassis.as_ref())
+                    .map_or(0.0, |chassis| (tunable.read)(chassis));
+                let _ = write!(out, "  {:<22} {value:>9.4}", tunable.label);
+            }
+            (Row::Save, _) => {
+                let _ = write!(out, "Write to file   {}", state.saved);
+            }
             (Row::Level, Some(((_, _, _, lod, ..), _))) => {
                 let held = lod
                     .forced
@@ -442,7 +703,7 @@ fn show_panel(
             (Row::Shove, _) => {
                 let _ = write!(out, "Shove           {}", CORNERS[state.corner].0);
             }
-            (Row::Part(part), Some(((.., pose, _), _))) => {
+            (Row::Part(part), Some(((_, _, _, _, pose, ..), _))) => {
                 let (low, high) = def.map_or((0.0, 0.0), |def| def.parts[part].range);
                 let name = def.map_or("", |def| def.parts[part].node.as_str());
                 let _ = write!(
@@ -451,10 +712,17 @@ fn show_panel(
                     pose.parts[part]
                 );
             }
-            (Row::Steer, Some(((.., pose, _), _))) => {
-                let _ = write!(out, "Steer           {:>6.1}", pose.steer);
+            (Row::Steer, Some(((_, _, _, _, pose, ..), _))) => {
+                let inner = pose.steer.iter().fold(0.0f32, |most, &angle| {
+                    if angle.abs() > most.abs() {
+                        angle
+                    } else {
+                        most
+                    }
+                });
+                let _ = write!(out, "Steer           {inner:>6.1}");
             }
-            (Row::Spin, Some(((.., pose, _), _))) => {
+            (Row::Spin, Some(((_, _, _, _, pose, ..), _))) => {
                 let turned = pose.spin.first().copied().unwrap_or_default();
                 let _ = write!(out, "Wheel spin      {:>6.1}", turned.to_degrees());
             }
@@ -469,7 +737,7 @@ fn show_panel(
         out.push('\n');
     }
     match (target, def) {
-        (Some(((_, vehicle, _, lod, _, asleep), distance)), Some(def)) => {
+        (Some(((_, vehicle, _, lod, _, asleep, gear, controls, run), distance)), Some(def)) => {
             let finish = &def.finishes[vehicle.finish].name;
             let shown = lod.shown.map_or("none yet".to_owned(), |level| {
                 format!("{level}, {} triangles", def.triangles[level])
@@ -501,6 +769,16 @@ fn show_panel(
                 def.name,
                 def.nodes.len() + def.sockets.len() + def.lights.len(),
             );
+            if let Some(gear) = gear {
+                telemetry(&mut out, def, gear, controls, &mut cost);
+            }
+            if let Some(run) = run {
+                let state = if run.done { "done" } else { "running" };
+                let _ = writeln!(out, "Check {} {state}, {:.1} s", run.check.name(), run.time);
+                for (name, value) in &run.values {
+                    let _ = writeln!(out, "  {name:<22} {value:>10.3}");
+                }
+            }
         }
         _ => out.push_str("No vehicle\n"),
     }

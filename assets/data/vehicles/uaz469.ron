@@ -67,7 +67,7 @@
     // The coarsest level casts no shadow; the one before it casts where
     // far plants do (decision 0018).
     shadows: [Always, Always, Far, Never],
-    // Kerb weight. The centre of mass is 0.62 m above the ground, on the
+    // Kerb weight (2,450 kg loaded, for later). The centre of mass is 0.62 m above the ground, on the
     // centreline, 1.10 m behind the front axle (which is at z = -1.19).
     mass_kg: 1650.0,
     centre_of_mass: (0.0, 0.62, -0.09),
@@ -150,16 +150,159 @@
         "fuelcap_l_open", "fuelcap_l_close",
         "fuelcap_r_open", "fuelcap_r_close",
     ],
-    // PLACEHOLDER, replaced by handoff V2 (suspension and tyres): one ray
-    // down from each wheel centre, a spring and damper along it and a hold
-    // against sliding. `frequency_hz` and `damping_ratio` are of the body
-    // bouncing on the four; `reach` is how far below the tyre a ray still
-    // finds ground; `hold` is the share of the load the hold can resist
-    // sideways (the tangent of the steepest slope it parks on).
-    contact: Some((
-        frequency_hz: 5.0,
-        damping_ratio: 1.0,
-        reach: 0.10,
-        hold: 0.45,
+    // The running gear (handoff V2, `src/vehicle/dynamics`). One rigid body
+    // on four cast wheels; every number below can be changed from the F10
+    // panel and written back here. See
+    // `docs/decisions/0027-suspension-tyres.md` for where each came from.
+    chassis: Some((
+        suspension: (
+            // From where a wheel rests, metres.
+            travel_up: 0.1,
+            travel_down: 0.1,
+            // Ratios of the body's bounce on a wheel's spring.
+            damping_bump: 0.3,
+            damping_rebound: 0.45,
+            // Over the last of the upward travel; the rate when fully
+            // squeezed is this many times the spring's.
+            bump_stop_length: 0.02,
+            bump_stop_rate: 10.0,
+            // The share of its force the rubber gives back as it opens.
+            bump_stop_return: 0.15,
+            // The leaves rub on each other: this share of the weight on a
+            // spring works against any movement of it.
+            leaf_friction: 0.05,
+        ),
+        // Two rigid axles, front first. `left` and `right` are indices
+        // into `wheels.nodes`. The spring rate comes from `frequency_hz`;
+        // `anti_roll` is newtons moved across for each metre one wheel
+        // stands above the other; the leaf springs sit `spring_track`
+        // apart; side force reaches the body at `roll_centre` above the
+        // ground.
+        axles: [
+            (
+                node: "axle_front",
+                left: 0,
+                right: 1,
+                frequency_hz: 1.5,
+                anti_roll: 4000.0,
+                spring_track: 1.0,
+                roll_centre: 0.4,
+                steered: true,
+                driven: Selectable,
+                handbrake: false,
+            ),
+            (
+                node: "axle_rear",
+                left: 2,
+                right: 3,
+                frequency_hz: 1.7,
+                anti_roll: 0.0,
+                spring_track: 1.0,
+                roll_centre: 0.4,
+                steered: false,
+                driven: Always,
+                // It acts on the transmission, so on the rear axle here.
+                handbrake: true,
+            ),
+        ],
+        steering: (
+            // Lock of the inner wheel, degrees; the outer follows
+            // Ackermann.
+            max_angle: 28.0,
+            // Lock to lock at a standstill, seconds; half as fast at
+            // `slow_speed` m/s.
+            lock_time: 0.9,
+            slow_speed: 10.0,
+            wheel_turns: 3.0,
+            wheel_part: "steering_wheel",
+        ),
+        brakes: (
+            // What all four drums hold at full pedal, in g, and the front
+            // axle's share of it.
+            peak_g: 0.8,
+            front_bias: 0.8,
+            handbrake_g: 0.5,
+        ),
+        aero: (
+            drag_coefficient: 0.6,
+            frontal_area: 2.9,
+        ),
+        tyres: (
+            // One wheel with its drum and half shaft, kg m2.
+            wheel_inertia: 2.5,
+            // Grip lost for each resting load carried beyond the first.
+            load_sensitivity: 0.12,
+            // Grip is down to sliding at this many times the peak's slip.
+            falloff: 4.0,
+            // Below about this speed, m/s, the tyre holds instead of
+            // slipping.
+            low_speed: 1.0,
+            // A corner without its wheel stands on the brake drum.
+            drum_radius: 0.151,
+            drum_grip: 0.4,
+            // Rolling resistance added at a full `sink`.
+            sink_resistance: 0.05,
+            // For each kind of ground, dry: `long` against slip ratio and
+            // `lat` against slip angle (radians), each rising at
+            // `stiffness` to `peak` and falling to `sliding`; `rolling`
+            // resistance as a share of the load; `wet_grip` the share of
+            // the grip left when soaked; `wet_rolling` the resistance
+            // added then; `sink` how far a resting wheel settles in.
+            tarmac: (
+                long: (stiffness: 9.0, peak: 0.9, sliding: 0.7),
+                lat: (stiffness: 7.0, peak: 0.9, sliding: 0.7),
+                rolling: 0.015,
+                wet_grip: 0.75,
+                wet_rolling: 0.0,
+                sink: 0.0,
+            ),
+            gravel: (
+                long: (stiffness: 4.0, peak: 0.65, sliding: 0.55),
+                lat: (stiffness: 3.5, peak: 0.65, sliding: 0.55),
+                rolling: 0.03,
+                wet_grip: 0.85,
+                wet_rolling: 0.005,
+                sink: 0.0,
+            ),
+            grass: (
+                long: (stiffness: 3.5, peak: 0.5, sliding: 0.4),
+                lat: (stiffness: 3.0, peak: 0.5, sliding: 0.4),
+                rolling: 0.06,
+                wet_grip: 0.85,
+                wet_rolling: 0.01,
+                sink: 0.0,
+            ),
+            mud: (
+                long: (stiffness: 2.5, peak: 0.35, sliding: 0.3),
+                lat: (stiffness: 2.0, peak: 0.35, sliding: 0.3),
+                rolling: 0.12,
+                wet_grip: 0.85,
+                wet_rolling: 0.06,
+                sink: 0.05,
+            ),
+            sand: (
+                long: (stiffness: 2.5, peak: 0.45, sliding: 0.4),
+                lat: (stiffness: 2.0, peak: 0.45, sliding: 0.4),
+                rolling: 0.15,
+                wet_grip: 0.85,
+                wet_rolling: 0.0,
+                sink: 0.05,
+            ),
+            snow: (
+                long: (stiffness: 2.0, peak: 0.3, sliding: 0.25),
+                lat: (stiffness: 1.75, peak: 0.3, sliding: 0.25),
+                rolling: 0.05,
+                wet_grip: 0.85,
+                wet_rolling: 0.0,
+                sink: 0.0,
+            ),
+        ),
+        // DEBUG DRIVE, replaced by handoff V3 (engine and gearbox): a push
+        // at the driven wheels of `force_g` of the vehicle's weight, cut
+        // back to `power_kw` at speed.
+        drive: (
+            force_g: 0.7,
+            power_kw: 55.0,
+        ),
     )),
 )

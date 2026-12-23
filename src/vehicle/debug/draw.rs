@@ -5,7 +5,8 @@
  */
 
 //! Drawing what a vehicle's physics sees: its collision shapes where the
-//! pose puts them, its centre of mass and the placeholder wheel rays.
+//! pose puts them, its centre of mass, and each wheel's travel, contact
+//! and forces.
 
 use std::collections::HashMap;
 
@@ -13,12 +14,14 @@ use bevy::prelude::*;
 
 use super::{
     super::{
-        Vehicle, VehiclePose,
-        body::contact::WheelContacts,
+        RunningGear, Vehicle, VehiclePose,
         definition::{DefId, Definitions, Shape},
     },
     panel::Panel,
 };
+
+/// Metres of arrow for a newton of force.
+const FORCE_SCALE: f32 = 1.0 / 5000.0;
 
 /// Lines drawn over the vehicle they belong to.
 #[derive(Default, Reflect, GizmoConfigGroup)]
@@ -106,7 +109,7 @@ fn draw(
         &Vehicle,
         &VehiclePose,
         &GlobalTransform,
-        Option<&WheelContacts>,
+        Option<&RunningGear>,
     )>,
     mut edges: Local<EdgeCache>,
 ) {
@@ -115,7 +118,8 @@ fn draw(
     let floor = Color::srgb(0.2, 0.9, 1.0);
     let centre = Color::srgb(1.0, 0.2, 0.9);
     let (touching, hanging) = (Color::srgb(0.3, 1.0, 0.3), Color::srgb(1.0, 0.25, 0.2));
-    for (vehicle, pose, place, contacts) in &vehicles {
+    let (load, grip) = (Color::srgb(0.3, 0.6, 1.0), Color::srgb(1.0, 1.0, 1.0));
+    for (vehicle, pose, place, gear) in &vehicles {
         let def = defs.get(vehicle.def);
         for (at, &node) in def.rig.collision.iter().enumerate() {
             let Some(shape) = &def.model.nodes[node].shape else {
@@ -146,11 +150,23 @@ fn draw(
             let arm = place.affine().transform_vector3(axis) * 0.25;
             gizmos.line(com - arm, com + arm, centre);
         }
-        for wheel in contacts.iter().flat_map(|contacts| &contacts.0) {
+        for wheel in gear.iter().flat_map(|gear| &gear.wheels) {
             let colour = if wheel.grounded { touching } else { hanging };
-            gizmos.line(wheel.centre, wheel.end, colour);
+            gizmos.line(wheel.centre, wheel.point, colour);
             let across = place.affine().transform_vector3(Vec3::X) * 0.12;
-            gizmos.line(wheel.end - across, wheel.end + across, colour);
+            gizmos.line(wheel.point - across, wheel.point + across, colour);
+            if !wheel.grounded {
+                continue;
+            }
+            // The forces as arrows, a metre for each 5 kN: the load along
+            // the ground's normal and the tyre's grip in its plane.
+            let along = wheel.normal * wheel.force.dot(wheel.normal);
+            gizmos.arrow(wheel.point, wheel.point + along * FORCE_SCALE, load);
+            gizmos.arrow(
+                wheel.point,
+                wheel.point + (wheel.force - along) * FORCE_SCALE,
+                grip,
+            );
         }
     }
 }

@@ -17,23 +17,42 @@ use super::{
     lod::{LevelRig, VehicleLevel},
 };
 
+/// Where a rigid axle is: risen from rest with its wheels and tilted
+/// between them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AxlePose {
+    /// Metres up from rest.
+    pub lift: f32,
+    /// Radians about the vehicle's length; positive lifts the right wheel.
+    pub roll: f32,
+}
+
 /// The pose of a vehicle's moving parts.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct VehiclePose {
     /// Degrees from rest, one for each of the definition's `parts`.
     pub parts: Vec<f32>,
-    /// Degrees about Y at the steered hubs; positive turns left.
-    pub steer: f32,
+    /// Degrees about Y at each wheel's hub, one for each of the
+    /// definition's wheels; positive turns left. Wheels that do not steer
+    /// stay at zero.
+    pub steer: Vec<f32>,
     /// Radians rolled forward, one for each of the definition's wheels.
     pub spin: Vec<f32>,
+    /// One for each of the chassis's axles.
+    pub axles: Vec<AxlePose>,
+    /// Metres each wheel has risen from rest: what the axles say, for the
+    /// detail levels that have wheels and no axles.
+    pub lift: Vec<f32>,
 }
 
 impl VehiclePose {
     pub fn rest(def: &VehicleDef) -> Self {
         Self {
             parts: vec![0.0; def.parts.len()],
-            steer: 0.0,
+            steer: vec![0.0; def.wheels.nodes.len()],
             spin: vec![0.0; def.wheels.nodes.len()],
+            axles: vec![AxlePose::default(); def.rig.axles.len()],
+            lift: vec![0.0; def.wheels.nodes.len()],
         }
     }
 
@@ -43,18 +62,23 @@ impl VehiclePose {
         self.parts[part] = degrees.clamp(low, high);
     }
 
-    /// Sets the steering angle, kept inside the lock.
-    pub fn set_steer(&mut self, def: &VehicleDef, degrees: f32) {
-        let (low, high) = def.wheels.steer_range;
-        self.steer = degrees.clamp(low, high);
-    }
-
     fn part_turn(&self, def: &VehicleDef, part: usize) -> Quat {
         Quat::from_axis_angle(def.parts[part].axis.vector(), self.parts[part].to_radians())
     }
 
-    fn steer_turn(&self) -> Quat {
-        Quat::from_rotation_y(self.steer.to_radians())
+    fn steer_turn(&self, def: &VehicleDef, wheel: usize) -> Quat {
+        let (low, high) = def.wheels.steer_range;
+        Quat::from_rotation_y(self.steer[wheel].clamp(low, high).to_radians())
+    }
+
+    /// An axle node under the pose, given its rest transform.
+    fn axle_place(&self, axle: usize, rest: &Transform) -> Transform {
+        let pose = self.axles[axle];
+        Transform {
+            translation: rest.translation + Vec3::Y * pose.lift,
+            rotation: rest.rotation * Quat::from_rotation_z(pose.roll),
+            scale: rest.scale,
+        }
     }
 
     fn spin_turn(&self, def: &VehicleDef, wheel: usize) -> Quat {
@@ -69,8 +93,14 @@ impl VehiclePose {
             self.part_turn(def, part)
         } else if let Some(wheel) = rig.wheels.iter().position(|&(at, _)| at == node) {
             self.spin_turn(def, wheel)
-        } else if rig.wheels.iter().any(|&(_, steer)| steer == Some(node)) {
-            self.steer_turn()
+        } else if let Some(wheel) = rig
+            .wheels
+            .iter()
+            .position(|&(_, steer)| steer == Some(node))
+        {
+            self.steer_turn(def, wheel)
+        } else if let Some(axle) = rig.axles.iter().position(|&at| at == node) {
+            return self.axle_place(axle, rest);
         } else {
             return *rest;
         };
@@ -119,12 +149,29 @@ fn apply_pose(
             // The coarsest level has no hubs: its steered wheels turn
             // about the vehicle's Y themselves.
             let before = if steered && nodes.steer.is_none() {
-                pose.steer_turn()
+                pose.steer_turn(def, wheel)
             } else {
                 Quat::IDENTITY
             };
-            turn(nodes.steer, pose.steer_turn(), Quat::IDENTITY);
+            turn(nodes.steer, pose.steer_turn(def, wheel), Quat::IDENTITY);
             turn(nodes.wheel, pose.spin_turn(def, wheel), before);
+        }
+        for (axle, node) in rig.axles.iter().enumerate() {
+            if let Some((entity, rest)) = node
+                && let Ok(mut transform) = transforms.get_mut(*entity)
+            {
+                *transform = pose.axle_place(axle, rest);
+            }
+        }
+        // A level without axles lifts each wheel by itself.
+        if rig.axles.iter().all(Option::is_none) {
+            for (wheel, nodes) in rig.wheels.iter().enumerate() {
+                if let Some((entity, _)) = nodes.wheel
+                    && let Ok(mut transform) = transforms.get_mut(entity)
+                {
+                    transform.translation = nodes.rest_at + Vec3::Y * pose.lift[wheel];
+                }
+            }
         }
     }
 }

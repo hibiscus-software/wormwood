@@ -8,12 +8,15 @@
 //! what is read out of its full-detail model (`model`). Nothing about a
 //! particular vehicle is in code.
 
+pub mod chassis;
 mod load;
 pub mod model;
+pub mod save;
 
 use bevy::prelude::*;
 use serde::Deserialize;
 
+pub use chassis::Chassis;
 pub use model::{Model, Shape};
 
 /// Index of a definition in [`Definitions`].
@@ -27,6 +30,11 @@ pub struct Definitions(Vec<VehicleDef>);
 impl Definitions {
     pub fn get(&self, id: DefId) -> &VehicleDef {
         &self.0[id.0]
+    }
+
+    /// For the panel's tuning.
+    pub fn get_mut(&mut self, id: DefId) -> &mut VehicleDef {
+        &mut self.0[id.0]
     }
 
     /// The definition with this `id` in its file.
@@ -66,6 +74,12 @@ pub struct ModelRig {
     pub wheels: Vec<(usize, Option<usize>)>,
     /// One for each of `collision`.
     pub collision: Vec<usize>,
+    /// The axle nodes, one for each of the chassis's axles.
+    pub axles: Vec<usize>,
+    /// Where each wheel's centre rests, in the vehicle's frame.
+    pub wheel_centres: Vec<Vec3>,
+    /// The part that is the steering wheel.
+    pub steering_wheel: Option<usize>,
 }
 
 /// An axis of a node's own frame.
@@ -112,8 +126,6 @@ pub struct Wheel {
 #[derive(Deserialize, Clone, Debug, Default)]
 pub struct Wheels {
     pub radius: f32,
-    // The tyre model's (V2); the placeholder contact is a ray.
-    #[allow(dead_code)]
     pub width: f32,
     /// Steering lock, degrees (right, left).
     pub steer_range: (f32, f32),
@@ -127,18 +139,6 @@ pub struct Part {
     pub axis: Axis,
     /// Travel from the rest pose, degrees.
     pub range: (f32, f32),
-}
-
-/// The placeholder ground contact of handoff V1. **Replaced by V2.**
-#[derive(Deserialize, Clone, Copy, Debug)]
-pub struct Contact {
-    /// Of the body bouncing on its wheels.
-    pub frequency_hz: f32,
-    pub damping_ratio: f32,
-    /// How far below the tyre a ray still finds ground, metres.
-    pub reach: f32,
-    /// The share of a wheel's load the hold resists sideways.
-    pub hold: f32,
 }
 
 /// A vehicle, as its data file has it.
@@ -173,8 +173,13 @@ pub struct VehicleDef {
     pub collision: Vec<String>,
     #[serde(default)]
     pub clips: Vec<String>,
+    /// The running gear: what a dynamic body on wheels stands and drives
+    /// on.
     #[serde(default)]
-    pub contact: Option<Contact>,
+    pub chassis: Option<Chassis>,
+    /// The file this was read from, for writing tuned numbers back.
+    #[serde(skip)]
+    pub source: std::path::PathBuf,
     /// The full-detail model's nodes, read when the definitions load.
     #[serde(skip)]
     pub model: Model,
@@ -228,6 +233,27 @@ impl VehicleDef {
                 .map(|wheel| (at(&wheel.node), wheel.steer.as_ref().map(at)))
                 .collect(),
             collision: self.collision.iter().map(at).collect(),
+            axles: self
+                .chassis
+                .iter()
+                .flat_map(|chassis| &chassis.axles)
+                .map(|axle| at(&axle.node))
+                .collect(),
+            wheel_centres: self
+                .wheels
+                .nodes
+                .iter()
+                .map(|wheel| {
+                    self.model
+                        .to_root(at(&wheel.node), |_, rest| *rest)
+                        .translation
+                })
+                .collect(),
+            steering_wheel: self.chassis.as_ref().and_then(|chassis| {
+                self.parts
+                    .iter()
+                    .position(|part| part.node == chassis.steering.wheel_part)
+            }),
         };
     }
 
@@ -249,7 +275,13 @@ impl VehicleDef {
             std::iter::once((wheel.node.as_str(), "wheel"))
                 .chain(wheel.steer.as_deref().map(|steer| (steer, "steered hub")))
         });
+        let axles = self
+            .chassis
+            .iter()
+            .flat_map(|chassis| &chassis.axles)
+            .map(|axle| (axle.node.as_str(), "axle"));
         wheels
+            .chain(axles)
             .chain(self.parts.iter().map(|part| (part.node.as_str(), "part")))
             .chain(list(&self.nodes, "node"))
             .chain(list(&self.sockets, "socket"))

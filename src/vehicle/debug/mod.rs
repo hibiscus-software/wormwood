@@ -5,9 +5,14 @@
  */
 
 //! Vehicle debug tools: the panel (F10, `panel`), the drawing it switches
-//! on (`draw`) and scripted placement for captures (`place`).
+//! on (`draw`), scripted placement for captures (`place`), and from
+//! handoff V2 the debug drive (`drive`), the test course (`course`) and
+//! the checks run on it (`checks`).
 
+pub mod checks;
+pub mod course;
 mod draw;
+mod drive;
 mod panel;
 mod place;
 
@@ -17,4 +22,7 @@ pub(super) fn build(app: &mut App) {
     panel::build(app);
     draw::build(app);
     place::build(app);
+    drive::build(app);
+    checks::build(app);
+    app.add_systems(Update, checks::start_asked);
 }

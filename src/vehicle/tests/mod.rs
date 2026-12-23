@@ -4,7 +4,10 @@
  * root directory of this project.
  */
 
-//! Tests against the vehicles' real data files and models.
+//! Tests against the vehicles' real data files and models. The checks of
+//! handoff V2, on the test course, are in `course`.
+
+mod course;
 
 use std::time::Duration;
 
@@ -13,11 +16,13 @@ use bevy::{mesh::MeshPlugin, prelude::*, time::TimeUpdateStrategy};
 
 use super::{
     Vehicle, VehiclePose,
-    body::{self, VehicleBody, contact::WheelContacts},
+    body::{self, VehicleBody},
     definition::{BodyKind, Definitions, Shape},
+    dynamics::{self, RunningGear},
     vehicle,
 };
 use crate::physics::{FIXED_HZ, GRAVITY, GameLayer};
+use crate::vehicle::debug::checks;
 
 fn uaz(defs: &Definitions) -> &super::VehicleDef {
     defs.get(defs.find("uaz469").expect("uaz469 is defined"))
@@ -162,6 +167,8 @@ impl Sim {
         )))
         .insert_resource(Definitions::load());
         body::build(&mut app);
+        dynamics::build(&mut app);
+        checks::build(&mut app);
         let tilt = Quat::from_rotation_x(slope.to_radians());
         // The slab's top face passes through the origin.
         app.world_mut().spawn((
@@ -179,6 +186,13 @@ impl Sim {
         app.cleanup();
         // The first update only initialises time.
         app.update();
+        // A vehicle on a slope is put there parked.
+        if slope != 0.0 {
+            app.world_mut()
+                .get_mut::<dynamics::VehicleControls>(jeep)
+                .unwrap()
+                .handbrake = true;
+        }
         Self { app, jeep }
     }
 
@@ -190,12 +204,9 @@ impl Sim {
         self.app.world().get::<Sleeping>(self.jeep).is_some()
     }
 
-    fn speed(&self) -> (f32, f32) {
+    fn speed(&self) -> f32 {
         let world = self.app.world();
-        (
-            world.get::<LinearVelocity>(self.jeep).unwrap().length(),
-            world.get::<AngularVelocity>(self.jeep).unwrap().length(),
-        )
+        world.get::<LinearVelocity>(self.jeep).unwrap().length()
     }
 
     /// Steps until the body sleeps; the seconds it took, if it did within
@@ -282,7 +293,7 @@ fn collision_hulls_are_convex() {
 fn rests_and_sleeps_on_the_flat() {
     let mut sim = Sim::new(0.0, 0.0);
     let mut fastest = 0.0f32;
-    let slept = sim.run_to_sleep(3.0, |sim| fastest = fastest.max(sim.speed().0));
+    let slept = sim.run_to_sleep(3.0, |sim| fastest = fastest.max(sim.speed()));
     let at = sim.at();
     println!(
         "flat: asleep after {slept:?} s, origin {:.4} m above the ground, fastest {fastest:.4} m/s",
@@ -297,78 +308,13 @@ fn rests_and_sleeps_on_the_flat() {
     assert!(at.rotation.angle_between(Quat::IDENTITY).to_degrees() < 0.2);
     assert!(at.translation.xz().length() < 0.005);
     assert!(fastest < 0.05, "it moved at {fastest} m/s while settling");
-    let contacts = sim.app.world().get::<WheelContacts>(sim.jeep).unwrap();
-    assert!(contacts.0.iter().all(|wheel| wheel.grounded));
-    let load: f32 = contacts.0.iter().map(|wheel| wheel.load).sum();
+    let gear = sim.app.world().get::<RunningGear>(sim.jeep).unwrap();
+    assert!(gear.wheels.iter().all(|wheel| wheel.grounded));
+    let load: f32 = gear.wheels.iter().map(|wheel| wheel.load).sum();
     assert!(
         (load - 1650.0 * GRAVITY).abs() < 200.0,
         "the wheels carry {load} N"
     );
-}
-
-/// On 15 degrees the hold keeps it where it was put.
-#[test]
-fn holds_on_a_15_degree_slope() {
-    let mut sim = Sim::new(15.0, 0.0);
-    let start = sim.at().translation;
-    let slept = sim.run_to_sleep(3.0, |_| {});
-    let moved = sim.at().translation.distance(start);
-    println!("15 degrees: asleep after {slept:?} s, moved {moved:.4} m");
-    assert!(slept.is_some(), "still awake after 3 s");
-    assert!(moved < 0.03, "it slid {moved} m");
-}
-
-/// On 30 degrees the placeholder is allowed to slide; it must not blow
-/// up or fall through. What it does is printed for the report.
-#[test]
-fn stays_sane_on_a_30_degree_slope() {
-    let mut sim = Sim::new(30.0, 0.0);
-    let start = sim.at().translation;
-    let tilt = Quat::from_rotation_x(30f32.to_radians());
-    let mut lowest = f32::MAX;
-    let slept = sim.run_to_sleep(5.0, |sim| {
-        // Height above the slab's face.
-        lowest = lowest.min((tilt.inverse() * sim.at().translation).y);
-    });
-    let (linear, angular) = sim.speed();
-    let moved = sim.at().translation.distance(start);
-    println!(
-        "30 degrees: asleep after {slept:?} s, moved {moved:.3} m in 5 s, \
-         now {linear:.3} m/s and {angular:.3} rad/s, lowest {lowest:.3} m"
-    );
-    assert!(sim.at().translation.is_finite());
-    assert!(lowest > -0.05, "it sank {lowest} m into the slope");
-    assert!(angular < 1.0, "it is tumbling");
-}
-
-/// Dropped from a metre it lands, settles and sleeps: it neither bounces
-/// higher than it fell from nor goes through the ground.
-#[test]
-fn settles_after_a_drop() {
-    let mut sim = Sim::new(0.0, 1.0);
-    let (mut lowest, mut highest) = (f32::MAX, f32::MIN);
-    let slept = sim.run_to_sleep(6.0, |sim| {
-        let y = sim.at().translation.y;
-        lowest = lowest.min(y);
-        highest = highest.max(y);
-    });
-    let at = sim.at();
-    println!(
-        "drop from 1 m: asleep after {slept:?} s, lowest {lowest:.3} m, highest {highest:.3} m, \
-         rests at {:.4} m",
-        at.translation.y
-    );
-    assert!(slept.is_some(), "still awake after 6 s");
-    assert!(highest <= 1.0 + 1e-3, "it rose to {highest} m");
-    // The hull's lowest point is 0.510 m above the wheels' ground: the
-    // body may sink onto its springs, never to the frame.
-    assert!(lowest > -0.3, "it sank to {lowest} m");
-    assert!(
-        at.translation.y.abs() < 0.005,
-        "rests at {}",
-        at.translation.y
-    );
-    assert!(at.rotation.angle_between(Quat::IDENTITY).to_degrees() < 0.3);
 }
 
 /// A shove wakes it; a wreck is static and stays put.

@@ -66,6 +66,12 @@ pub struct KeyBindings {
     pub toggle_spawn_panel: KeyCode,
     pub toggle_vitals_panel: KeyCode,
     pub toggle_vehicle_panel: KeyCode,
+    /// The vehicle panel's debug drive (handoff V2, until V3 to V5 bring
+    /// the real controls): the handbrake and the front axle's drive, each
+    /// switched by a press. Throttle, steering and brake are the movement
+    /// keys and jump.
+    pub drive_handbrake: KeyCode,
+    pub drive_front_axle: KeyCode,
     /// The map key. Held, the scroll wheel zooms the minimap; on its own
     /// it will open the full map once there is one.
     pub map: KeyCode,
@@ -127,6 +133,8 @@ impl Default for KeyBindings {
             toggle_spawn_panel: KeyCode::F8,
             toggle_vitals_panel: KeyCode::F9,
             toggle_vehicle_panel: KeyCode::F10,
+            drive_handbrake: KeyCode::KeyH,
+            drive_front_axle: KeyCode::KeyG,
             map: KeyCode::KeyM,
             screenshot: KeyCode::F12,
             summon_storm: KeyCode::F6,
@@ -174,6 +182,12 @@ pub enum OpenPanel {
     /// `vehicle::debug` (F10).
     Vehicle,
 }
+
+/// Set by the vehicle panel while its debug drive has the keys: the
+/// movement keys and jump then drive the vehicle and do not move the
+/// player.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DebugDrive(pub bool);
 
 /// Set while a screen that is not the pause menu needs the pointer (the
 /// Gear screen): the cursor is free, the view does not turn and the
@@ -227,6 +241,14 @@ pub struct Actions {
     pub toggle_spawn_panel: bool,
     pub toggle_vitals_panel: bool,
     pub toggle_vehicle_panel: bool,
+    /// The debug drive, while it has the keys ([`DebugDrive`]): `x` is
+    /// right, `y` is forward, as `movement`, which is then zero.
+    pub drive: Vec2,
+    /// Its brake is held (the jump key).
+    pub drive_brake: bool,
+    /// Its handbrake or front axle key was pressed this frame.
+    pub drive_handbrake: bool,
+    pub drive_front_axle: bool,
     /// Scroll wheel notches turned while the map key is held: up is
     /// positive. Zero while the key is up.
     pub map_zoom: f32,
@@ -268,6 +290,8 @@ impl KeyBindings {
             self.toggle_spawn_panel,
             self.toggle_vitals_panel,
             self.toggle_vehicle_panel,
+            self.drive_handbrake,
+            self.drive_front_axle,
             self.map,
             self.screenshot,
             self.summon_storm,
@@ -323,15 +347,19 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
     bindings.set_if_neq(next);
 }
 
+/// What decides where the keys go this frame.
+type Routing<'w> = (
+    Res<'w, KeyBindings>,
+    Res<'w, CursorGrab>,
+    Res<'w, OpenPanel>,
+    Res<'w, PointerFree>,
+    Res<'w, DebugDrive>,
+);
+
 pub(super) fn collect_actions(
     keys: Res<ButtonInput<KeyCode>>,
     (mouse_motion, mouse_scroll): (Res<AccumulatedMouseMotion>, Res<AccumulatedMouseScroll>),
-    (bindings, grab, panel, pointer): (
-        Res<KeyBindings>,
-        Res<CursorGrab>,
-        Res<OpenPanel>,
-        Res<PointerFree>,
-    ),
+    (bindings, grab, panel, pointer, driving): Routing,
     time: Res<Time>,
     play: Play,
     mut actions: ResMut<Actions>,
@@ -363,9 +391,18 @@ pub(super) fn collect_actions(
     };
     actions.sprint = keys.pressed(bindings.sprint);
     actions.jump_held = keys.pressed(bindings.jump);
-    if keys.just_pressed(bindings.jump) {
+    if keys.just_pressed(bindings.jump) && !driving.0 {
         actions.jump_pressed_at = Some(time.elapsed_secs_f64());
     }
+    // The debug drive takes the movement keys and jump from the player.
+    actions.drive = Vec2::ZERO;
+    actions.drive_brake = false;
+    if driving.0 {
+        actions.drive = std::mem::take(&mut actions.movement);
+        actions.drive_brake = std::mem::take(&mut actions.jump_held);
+    }
+    actions.drive_handbrake = driving.0 && keys.just_pressed(bindings.drive_handbrake);
+    actions.drive_front_axle = driving.0 && keys.just_pressed(bindings.drive_front_axle);
     // The wheel belongs to whichever key is held with it; turned on its
     // own it does nothing here (it is the stage 13 camera's).
     let notches = match mouse_scroll.unit {

@@ -22,8 +22,9 @@ use crate::{
     character::animation::Footfall,
     player::{CharacterState, Player, Posture, Stance, body::PlayerBody},
     world::terrain::{
-        Heightmap,
+        Heightmap, Surface,
         ground::{GroundCell, GroundMap},
+        surface,
     },
 };
 
@@ -47,6 +48,9 @@ pub struct LocomotionState {
     /// anything that is not the terrain (a floor, a crate): nothing says
     /// what those are made of yet.
     pub ground: Option<GroundCell>,
+    /// What kind of ground that is: the lookup tyres use too
+    /// (`world::terrain::surface`).
+    pub surface: Option<Surface>,
     /// The last foot that came down.
     pub last_step: Option<Footstep>,
 }
@@ -65,6 +69,8 @@ pub struct Footstep {
     pub stance: f32,
     /// What it came down on, as [`LocomotionState::ground`].
     pub ground: Option<GroundCell>,
+    /// The kind of ground, as [`LocomotionState::surface`].
+    pub surface: Option<Surface>,
 }
 
 /// The terrain under a point at foot height, if that is what is there.
@@ -102,6 +108,7 @@ pub(in crate::player) fn publish(
         .grounded
         .then(|| ground_under(transform.translation, heightmap.as_deref(), map.as_deref()))
         .flatten();
+    state.surface = state.ground.map(surface::of_cell);
 }
 
 /// Passes on the footfalls of the player's body, with where they fell.
@@ -122,6 +129,7 @@ pub(in crate::player) fn footsteps(
             speed: state.speed,
             stance: state.stance,
             ground: state.ground,
+            surface: state.surface,
         };
         state.last_step = Some(step);
         steps.write(step);

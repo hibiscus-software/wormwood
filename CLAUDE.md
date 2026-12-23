@@ -194,6 +194,8 @@ stage and take precedence over any tool default.
   `src/input/actions.rs` and is recorded here and in `README.md`.
 - The debug panels (F4, F5, F8, F9, F10) share the arrow keys, Delete, Backspace
   and Enter; only one is open at a time (`input::OpenPanel`).
+- While the F10 panel's debug drive is on, W/A/S/D, Space, H (handbrake)
+  and G (front axle) drive the nearest vehicle and the player stands still.
 - The number keys are Quick Use in play. They are the weather presets
   only while the F4 panel is open.
 - The bare scroll wheel is reserved for the stage 13 orbit camera.

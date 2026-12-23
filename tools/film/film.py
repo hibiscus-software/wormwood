@@ -9,7 +9,8 @@ person and from a free camera beside the body, and makes an MP4 of each.
     python tools/film/film.py <out folder> [script names ...]
         [--character <id>] [--exe <game>] [--blender <blender>]
         [--quality <tier>] [--size <width>x<height>] [--keep <folder>]
-        [--display <mode>] [--tag <word>] [--view <first_person|free_fly>]
+        [--display <mode>] [--tag <word>]
+        [--view <first_person|free_fly|scripted>]
 
 Without names every script is filmed. The game is run once for each film,
 one run at a time, with `WORMWOOD_FILM` (see `src/debug/film.rs`): the
@@ -22,6 +23,9 @@ the `BLENDER` variable, or `blender` on the path.
 (with other items, say). The game's own variables pass through, so
 `WORMWOOD_ITEMS`, `WORMWOOD_GEAR_SCRIPT` and `WORMWOOD_BALLAST` set what is
 on the ground, what is carried and how heavy it is.
+
+`--view scripted` is for a script that places the camera itself (`watch`,
+`tripod`): one film, named after the script alone.
 
 The films of stage 11 (`docs/screenshots/11/`):
 
@@ -81,7 +85,7 @@ def main():
     parser.add_argument("--keep")
     parser.add_argument("--display", default="windowed")
     parser.add_argument("--tag")
-    parser.add_argument("--view", choices=[view for view, _ in VIEWS])
+    parser.add_argument("--view", choices=[view for view, _ in VIEWS] + ["scripted"])
     arguments = parser.parse_args()
 
     names = arguments.scripts or sorted(
@@ -92,12 +96,13 @@ def main():
     exe = game(arguments)
     work = arguments.keep or tempfile.mkdtemp(prefix="wormwood_film_")
     for name in names:
-        for view, camera in VIEWS:
+        scripted = arguments.view == "scripted"
+        for view, camera in (("scripted", None),) if scripted else VIEWS:
             if arguments.view and view != arguments.view:
                 continue
-            title = f"{name}_{view}"
+            title = name if scripted else f"{name}_{view}"
             if arguments.tag:
-                title = f"{name}_{arguments.tag}_{view}"
+                title = f"{name}_{arguments.tag}" if scripted else f"{name}_{arguments.tag}_{view}"
             if arguments.character:
                 title += f"_{arguments.character}"
             frames = os.path.join(work, title)

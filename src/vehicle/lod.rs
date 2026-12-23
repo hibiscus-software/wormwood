@@ -101,6 +101,8 @@ pub(super) struct LevelFiles(pub HashMap<String, Handle<Gltf>>);
 pub struct WheelRig {
     pub wheel: Option<(Entity, Quat)>,
     pub steer: Option<(Entity, Quat)>,
+    /// Where the wheel node rests, relative to its parent.
+    pub rest_at: Vec3,
 }
 
 /// The nodes of one spawned level that code reaches for, resolved by name
@@ -109,6 +111,9 @@ pub struct WheelRig {
 pub struct LevelRig {
     pub parts: Vec<Option<(Entity, Quat)>>,
     pub wheels: Vec<WheelRig>,
+    /// The axle nodes with their rest transforms, where the level has
+    /// them.
+    pub axles: Vec<Option<(Entity, Transform)>>,
     /// The definition's other nodes, sockets and lights that this level
     /// has, by name.
     pub nodes: HashMap<String, Entity>,
@@ -235,6 +240,7 @@ fn level_ready(
     };
     let def = defs.get(vehicle.def);
     let mut named: HashMap<&str, (Entity, Quat)> = HashMap::new();
+    let mut placed: HashMap<&str, Transform> = HashMap::new();
     let mut player = None;
     let casts = match def.shadows.get(holder.level) {
         Some(LevelShadows::Never) => false,
@@ -247,6 +253,7 @@ fn level_ready(
             named
                 .entry(name.as_str())
                 .or_insert((entity, transform.rotation));
+            placed.entry(name.as_str()).or_insert(*transform);
         }
         if !casts && meshes.contains(entity) {
             commands.entity(entity).insert(NotShadowCaster);
@@ -284,6 +291,18 @@ fn level_ready(
                     .steer
                     .as_deref()
                     .and_then(|steer| find(steer, "steered hub")),
+                rest_at: placed
+                    .get(wheel.node.as_str())
+                    .map_or(Vec3::ZERO, |rest| rest.translation),
+            })
+            .collect(),
+        axles: def
+            .chassis
+            .iter()
+            .flat_map(|chassis| &chassis.axles)
+            .map(|axle| {
+                let (entity, _) = find(&axle.node, "axle")?;
+                Some((entity, *placed.get(axle.node.as_str())?))
             })
             .collect(),
         nodes: def

@@ -1,0 +1,275 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! How a vehicle stands and moves (handoff V2): one rigid body, no wheel
+//! bodies and no joints. Each wheel is a short cylinder cast down the
+//! body's own vertical from the top of its travel; where it lands gives
+//! the suspension's travel, and spring, damper and tyre forces are put on
+//! the body at the contact (`step`).
+//!
+//! - `suspension`: springs, dampers, bump stops and the rigid axle.
+//! - `tyre`: grip against slip, the friction circle and wheel spin.
+//! - `steering`: Ackermann angles and the steering's rate.
+//! - `step`: the physics step, in Avian's `PhysicsSchedule`.
+//!
+//! What drives it is [`VehicleControls`]; what it does is in
+//! [`RunningGear`]. Nothing here reads a key: the debug drive
+//! (`super::debug::drive`) writes the controls until handoff V3's engine
+//! and V5's player do.
+
+pub mod steering;
+mod step;
+pub mod suspension;
+pub mod tyre;
+
+use std::time::Duration;
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+
+use crate::world::terrain::Surface;
+
+use super::{
+    Vehicle,
+    definition::{Definitions, VehicleDef},
+    pose::{AxlePose, VehiclePose},
+};
+
+/// What the driver asks of a vehicle.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct VehicleControls {
+    /// -1 (full reverse) to 1.
+    pub throttle: f32,
+    /// -1 (full right lock) to 1 (full left).
+    pub steer: f32,
+    /// 0 to 1 of the pedal.
+    pub brake: f32,
+    pub handbrake: bool,
+    /// The front axle is driven too.
+    pub front_drive: bool,
+}
+
+/// One wheel, as of the last physics step.
+#[derive(Clone, Copy, Debug)]
+pub struct WheelState {
+    /// Whether the wheel is on its hub. Without it the corner stands on
+    /// the brake drum (handoffs V6 and V7 take wheels off).
+    pub fitted: bool,
+    /// rad/s, positive rolling forward.
+    pub spin: f32,
+    /// Radians rolled forward.
+    pub angle: f32,
+    /// Radians about the body's vertical, positive to the left.
+    pub steer: f32,
+    /// Metres risen from rest; negative is drooped.
+    pub travel: f32,
+    /// Metres settled into soft ground.
+    pub sink: f32,
+    pub grounded: bool,
+    /// Newtons on the ground.
+    pub load: f32,
+    pub slip_ratio: f32,
+    /// Radians.
+    pub slip_angle: f32,
+    /// Held still by the brakes.
+    pub locked: bool,
+    /// The wheel's centre, the contact and the ground's normal there, in
+    /// the world.
+    pub centre: Vec3,
+    pub point: Vec3,
+    pub normal: Vec3,
+    /// The force the ground puts on the vehicle there, newtons.
+    pub force: Vec3,
+    /// What it stands on; `None` on something that does not say.
+    pub surface: Option<Surface>,
+    /// 0 (dry) to 1 (soaked).
+    pub wetness: f32,
+    /// Where the tyre is holding the ground, while it holds.
+    anchor: Option<Vec3>,
+    /// The travel a step ago, if the wheel was on the ground then.
+    last_travel: Option<f32>,
+    /// The sideways force a step ago, along the body's right.
+    side_force: f32,
+}
+
+impl Default for WheelState {
+    fn default() -> Self {
+        Self {
+            fitted: true,
+            spin: 0.0,
+            angle: 0.0,
+            steer: 0.0,
+            travel: 0.0,
+            sink: 0.0,
+            grounded: false,
+            load: 0.0,
+            slip_ratio: 0.0,
+            slip_angle: 0.0,
+            locked: false,
+            centre: Vec3::ZERO,
+            point: Vec3::ZERO,
+            normal: Vec3::Y,
+            force: Vec3::ZERO,
+            surface: None,
+            wetness: 0.0,
+            anchor: None,
+            last_travel: None,
+            side_force: 0.0,
+        }
+    }
+}
+
+/// A vehicle's wheels and what the body is doing, as of the last step.
+#[derive(Component, Clone, Debug)]
+pub struct RunningGear {
+    /// The steering, -1 (right lock) to 1 (left): it follows the
+    /// controls at the steering's rate.
+    pub steer: f32,
+    /// One for each of the definition's wheels.
+    pub wheels: Vec<WheelState>,
+    /// Forward speed, m/s.
+    pub speed: f32,
+    /// Acceleration in g: x to the right, y up, z back.
+    pub accel_g: Vec3,
+    /// Radians: roll positive with the right side down, pitch positive
+    /// nose up.
+    pub roll: f32,
+    pub pitch: f32,
+    /// The cast shapes: the tyre and the bare drum.
+    tyre: Collider,
+    drum: Collider,
+    last_velocity: Vec3,
+    /// The controls the body last moved under: a change wakes it.
+    woke_with: VehicleControls,
+}
+
+impl RunningGear {
+    pub fn new(def: &VehicleDef) -> Self {
+        let drum = def
+            .chassis
+            .as_ref()
+            .map_or(def.wheels.radius, |chassis| chassis.tyres.drum_radius);
+        Self {
+            steer: 0.0,
+            wheels: vec![WheelState::default(); def.wheels.nodes.len()],
+            speed: 0.0,
+            accel_g: Vec3::ZERO,
+            roll: 0.0,
+            pitch: 0.0,
+            tyre: Collider::cylinder(def.wheels.radius, def.wheels.width),
+            drum: Collider::cylinder(drum, def.wheels.width),
+            last_velocity: Vec3::ZERO,
+            woke_with: VehicleControls::default(),
+        }
+    }
+}
+
+/// What the vehicle step cost, summed since it was last cleared.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct StepCost {
+    pub time: Duration,
+    /// Vehicles stepped.
+    pub vehicles: u32,
+    /// Runs of the system.
+    pub steps: u32,
+}
+
+/// The mass each wheel carries at rest on level ground, kilograms: the
+/// split nearest to equal that balances the centre of mass.
+pub fn wheel_shares(def: &VehicleDef) -> Vec<f32> {
+    let centres = &def.rig.wheel_centres;
+    let com = def.centre_of_mass();
+    let count = centres.len() as f32;
+    // Loads a + b x + c z with the three balances (sum, moment about Z,
+    // moment about X) as equations for a, b, c.
+    let (mut sx, mut sz, mut sxx, mut sxz, mut szz) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for centre in centres {
+        sx += centre.x;
+        sz += centre.z;
+        sxx += centre.x * centre.x;
+        sxz += centre.x * centre.z;
+        szz += centre.z * centre.z;
+    }
+    let balance = Mat3::from_cols(
+        Vec3::new(count, sx, sz),
+        Vec3::new(sx, sxx, sxz),
+        Vec3::new(sz, sxz, szz),
+    );
+    if balance.determinant().abs() < 1e-6 {
+        return vec![def.mass_kg / count; centres.len()];
+    }
+    let abc = balance.inverse() * (def.mass_kg * Vec3::new(1.0, com.x, com.z));
+    centres
+        .iter()
+        .map(|centre| (abc.x + abc.y * centre.x + abc.z * centre.z).max(0.0))
+        .collect()
+}
+
+pub(super) fn build(app: &mut App) {
+    app.init_resource::<StepCost>()
+        .add_systems(FixedUpdate, wake_on_controls)
+        // Inside the physics step, before anything of Avian's: the forces
+        // are those of the positions the step starts from.
+        .add_systems(
+            PhysicsSchedule,
+            step::step.before(PhysicsStepSystems::First),
+        )
+        .add_systems(Update, pose_running_gear.before(super::lod::LevelSystems));
+}
+
+/// A sleeping vehicle wakes when its controls change or ask it to move.
+fn wake_on_controls(
+    mut commands: Commands,
+    mut vehicles: Query<(Entity, &VehicleControls, &mut RunningGear), With<Sleeping>>,
+) {
+    for (entity, controls, mut gear) in &mut vehicles {
+        if *controls != gear.woke_with || controls.throttle != 0.0 {
+            gear.woke_with = *controls;
+            commands.queue(WakeBody(entity));
+        }
+    }
+}
+
+/// Shows the running gear: steered hubs, spun wheels, axles risen and
+/// tilted with their wheels, and the steering wheel turned.
+fn pose_running_gear(
+    defs: Res<Definitions>,
+    fixed: Res<Time<Fixed>>,
+    mut vehicles: Query<(&Vehicle, &RunningGear, &mut VehiclePose, Has<Sleeping>)>,
+) {
+    for (vehicle, gear, mut pose, asleep) in &mut vehicles {
+        let def = defs.get(vehicle.def);
+        let Some(chassis) = &def.chassis else {
+            continue;
+        };
+        let mut next = pose.clone();
+        // The wheels turn on between physics steps.
+        let ahead = if asleep {
+            0.0
+        } else {
+            fixed.overstep().as_secs_f32()
+        };
+        for (at, wheel) in gear.wheels.iter().enumerate() {
+            next.steer[at] = wheel.steer.to_degrees();
+            next.spin[at] = (wheel.angle + wheel.spin * ahead).rem_euclid(std::f32::consts::TAU);
+            next.lift[at] = wheel.travel;
+        }
+        for (at, axle) in chassis.axles.iter().enumerate() {
+            let (left, right) = (&gear.wheels[axle.left], &gear.wheels[axle.right]);
+            let track = def.rig.wheel_centres[axle.right].x - def.rig.wheel_centres[axle.left].x;
+            next.axles[at] = AxlePose {
+                lift: 0.5 * (left.travel + right.travel),
+                roll: ((right.travel - left.travel) / track).atan(),
+            };
+        }
+        if let Some(part) = def.rig.steering_wheel {
+            next.set_part(def, part, gear.steer * 180.0 * chassis.steering.wheel_turns);
+        }
+        if *pose != next {
+            *pose = next;
+        }
+    }
+}

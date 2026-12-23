@@ -31,6 +31,7 @@ impl Definitions {
             let text =
                 std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{from}: {error}"));
             let mut def = parse(&text, &from);
+            def.source = path.clone();
             assert!(
                 defs.iter().all(|other| other.id != def.id),
                 "{from}: {} is defined twice",
@@ -142,16 +143,27 @@ pub(super) fn check(def: &VehicleDef) -> Result<(), String> {
             return Err(format!("{id}: the model has no clip {clip}"));
         }
     }
-    match (def.body, &def.contact) {
+    match (def.body, &def.chassis) {
         (BodyKind::Dynamic, None) if !def.wheels.nodes.is_empty() => {
-            return Err(format!("{id}: a dynamic body on wheels needs `contact`"));
+            return Err(format!("{id}: a dynamic body on wheels needs `chassis`"));
         }
-        (_, Some(contact))
-            if contact.frequency_hz <= 0.0 || contact.reach < 0.0 || def.wheels.radius <= 0.0 =>
-        {
-            return Err(format!(
-                "{id}: `contact` needs a frequency and a wheel radius"
-            ));
+        (_, Some(chassis)) => {
+            if def.wheels.radius <= 0.0 || def.wheels.width <= 0.0 {
+                return Err(format!("{id}: `chassis` needs a wheel radius and width"));
+            }
+            chassis
+                .check(def.wheels.nodes.len())
+                .map_err(|reason| format!("{id}: chassis: {reason}"))?;
+            if !def
+                .parts
+                .iter()
+                .any(|part| part.node == chassis.steering.wheel_part)
+            {
+                return Err(format!(
+                    "{id}: no part {} for the steering wheel",
+                    chassis.steering.wheel_part
+                ));
+            }
         }
         _ => {}
     }

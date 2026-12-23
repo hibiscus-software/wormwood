@@ -15,10 +15,8 @@
 //! shape follows its door, the spare's its carrier. They all belong to the
 //! one body, and none of them adds to its mass.
 //!
-//! Wheels have no colliders. Until handoff V2 the body stands on the
-//! placeholder of [`contact`].
-
-pub mod contact;
+//! Wheels have no colliders: the body stands on the cast wheels of
+//! `super::dynamics`.
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -28,8 +26,14 @@ use crate::physics::GameLayer;
 use super::{
     Vehicle,
     definition::{BodyKind, Definitions, Shape, VehicleDef},
+    dynamics::{RunningGear, VehicleControls},
     pose::VehiclePose,
 };
+
+/// A vehicle may sleep once it is slower than this (m/s and rad/s): well
+/// under Avian's own threshold, so that one creeping down a slope is
+/// never frozen where it is.
+const SLEEP_BELOW: f32 = 0.03;
 
 /// A vehicle's colliders, one for each of its definition's `collision`.
 #[derive(Component, Debug, Default)]
@@ -47,7 +51,6 @@ pub struct VehicleCollider(
 pub(super) fn build(app: &mut App) {
     app.add_observer(add_body)
         .add_systems(Update, pose_colliders);
-    contact::build(app);
 }
 
 /// The collider of a stored shape.
@@ -114,8 +117,15 @@ fn add_body(
                 NoAutoCenterOfMass,
                 NoAutoAngularInertia,
             ));
-            if def.contact.is_some() {
-                body.insert(contact::WheelContacts::new(def.wheels.nodes.len()));
+            if def.chassis.is_some() {
+                body.insert((
+                    RunningGear::new(def),
+                    VehicleControls::default(),
+                    SleepThreshold {
+                        linear: SLEEP_BELOW,
+                        angular: SLEEP_BELOW,
+                    },
+                ));
             }
         }
     }

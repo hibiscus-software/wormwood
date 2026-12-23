@@ -88,13 +88,21 @@ energy. A forced value is marked with `*`. A regime blends in over about
 | ----------------- | -------------------------------------------------------- |
 | F10               | Toggle the vehicle panel                                 |
 | Up / Down         | Panel: pick a row                                        |
-| Left / Right      | Panel: change the vehicle and finish to spawn, the detail level, the corner to shove, a part's angle, the clip |
-| Enter             | Panel: spawn 5 m ahead, remove, shove, play the clip     |
+| Left / Right      | Panel: change the vehicle and finish to spawn, the detail level, the corner to shove, a part's angle, the clip, the check, the wheel, a tuning value |
+| Enter             | Panel: spawn 5 m ahead, remove, shove, play the clip, turn the debug drive on or off, set the vehicle upright, put up the test course, run the check, fit or take off the wheel, write the tuning to the data file |
+| W / S, A / D      | Debug drive on: push the driven wheels, steer            |
+| Space             | Debug drive on: brake                                    |
+| H                 | Debug drive on: handbrake on or off                      |
+| G                 | Debug drive on: front axle engaged or free               |
 | Delete            | Panel: put the chosen part back at rest                  |
 | Backspace         | Panel: put the whole pose back at rest                   |
 
 The panel works on the vehicle nearest the camera. `WORMWOOD_VEHICLES`
 (see `src/vehicle/debug/place.rs`) parks vehicles at the start of play.
+The debug drive stands in for the engine and the driver until they exist:
+it works while its row is on and the camera is not free-fly, and the
+player stands still meanwhile. The checks of the suspension and tyres run
+on the test course (`docs/decisions/0027-suspension-tyres.md`).
 
 ### Character (temporary debug controls)
 

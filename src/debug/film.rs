@@ -33,6 +33,20 @@
 //! - `scroll <notches>`: turn the wheel with the crouch key held
 //! - `look <azimuth> <pitch> [seconds]`: turn the view there (degrees,
 //!   azimuth clockwise from north), over that long
+//! - `check <name> [seconds]`: start that vehicle check on the debug
+//!   course (`vehicle::debug::checks`), with the first vehicle on wheels
+//!   there is, after holding it at the check's start for that long
+//! - `drive <right> <forward> [brake]`: hold the first vehicle's steering
+//!   and throttle there (-1 to 1 each) and its brake (0 to 1), as the
+//!   debug drive's keys would
+//! - `watch <right> <up> <back>`: film the checked vehicle from a camera
+//!   that keeps that offset from it (metres, along the course's axes:
+//!   right is +X, back is +Z) and follows its height loosely; it films a
+//!   vehicle that `drive` holds the same way
+//! - `tripod <x> <y> <z>`: film the checked vehicle from a camera standing
+//!   at that place on the course, turning to keep it in view
+//! - `end_checked <seconds>`: the film is over that long after the check
+//!   is
 //! - `end`: the film is over
 //!
 //! `WORMWOOD_FILM_CAMERA=<right>,<up>,<back>` films from a free camera
@@ -44,6 +58,7 @@
 use std::{path::PathBuf, time::Duration};
 
 use bevy::{
+    ecs::system::SystemParam,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
     time::TimeUpdateStrategy,
@@ -54,6 +69,13 @@ use super::{overlay::DebugOverlay, profile::FrameReport};
 use crate::{
     input::Actions,
     player::{CameraMode, Movement, Player, PlayerCamera, PlayerLook, Puppet},
+    vehicle::{
+        RunningGear, VehicleControls,
+        debug::{
+            checks::{Check, CheckRun, Staged, StartCheck},
+            course::COURSE_ORIGIN,
+        },
+    },
 };
 
 const FILM_ENV_VAR: &str = "WORMWOOD_FILM";
@@ -64,6 +86,8 @@ const OVERLAY_ENV_VAR: &str = "WORMWOOD_FILM_OVERLAY";
 
 /// How high above the feet the free camera looks, metres.
 const LOOK_AT_HEIGHT: f32 = 0.9;
+/// Seconds the vehicle camera takes to follow a change of height.
+const WATCH_HEIGHT_S: f32 = 0.8;
 /// Real seconds between the player appearing and the film starting: the
 /// body's textures are still arriving when it first shows.
 const SETTLE_S: f32 = 12.0;
@@ -88,6 +112,11 @@ enum Command {
     Vehicles,
     Panel(Press),
     Scroll(f32),
+    Check(Check, f32),
+    Drive(Vec2, f32),
+    Watch(Vec3),
+    Tripod(Vec3),
+    EndChecked(f32),
     Look {
         azimuth: f32,
         pitch: f32,
@@ -105,6 +134,15 @@ enum Press {
     ClearAll,
 }
 
+/// Where the camera that films a checked vehicle is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Watch {
+    /// Right, up, back from the vehicle.
+    Beside(Vec3),
+    /// A place on the course.
+    Tripod(Vec3),
+}
+
 /// A film being made.
 #[derive(Resource, Debug)]
 pub(super) struct Film {
@@ -114,6 +152,16 @@ pub(super) struct Film {
     script: Vec<(f32, Command)>,
     /// Right, up, back from the player's feet.
     camera: Option<Vec3>,
+    /// What the script holds a vehicle's controls at.
+    drive: Option<VehicleControls>,
+    /// How the checked vehicle is filmed, once a script says.
+    watch: Option<Watch>,
+    /// The height the vehicle camera has followed to.
+    watch_height: Option<f32>,
+    /// Seconds after the check that the film ends, and when the check was
+    /// seen to be over.
+    end_checked: Option<f32>,
+    checked_at: Option<f32>,
     overlay: bool,
     /// The next command to run.
     next: usize,
@@ -178,6 +226,28 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                 _ => panic!("{SCRIPT_ENV_VAR}: no such panel key in {line:?}"),
             }),
             Some("scroll") => Command::Scroll(number(words.next(), line)),
+            Some("check") => Command::Check(
+                words
+                    .next()
+                    .and_then(Check::parse)
+                    .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: no such check in {line:?}")),
+                words.next().map_or(0.0, |held| number(Some(held), line)),
+            ),
+            Some("drive") => Command::Drive(
+                Vec2::new(number(words.next(), line), number(words.next(), line)),
+                words.next().map_or(0.0, |brake| number(Some(brake), line)),
+            ),
+            Some("watch") => Command::Watch(Vec3::new(
+                number(words.next(), line),
+                number(words.next(), line),
+                number(words.next(), line),
+            )),
+            Some("tripod") => Command::Tripod(Vec3::new(
+                number(words.next(), line),
+                number(words.next(), line),
+                number(words.next(), line),
+            )),
+            Some("end_checked") => Command::EndChecked(number(words.next(), line)),
             Some("look") => Command::Look {
                 azimuth: number(words.next(), line),
                 pitch: number(words.next(), line),
@@ -231,6 +301,11 @@ pub(super) fn from_env() -> Option<Film> {
         step: 1.0 / fps,
         script: parse(&text),
         camera,
+        drive: None,
+        watch: None,
+        watch_height: None,
+        end_checked: None,
+        checked_at: None,
         overlay: std::env::var_os(OVERLAY_ENV_VAR).is_some(),
         next: 0,
         at: None,
@@ -286,6 +361,14 @@ fn start(
     );
 }
 
+/// The vehicles a script checks and drives.
+#[derive(SystemParam)]
+pub(super) struct Vehicles<'w, 's> {
+    check: ResMut<'w, StartCheck>,
+    runs: Query<'w, 's, &'static CheckRun>,
+    driven: Query<'w, 's, &'static mut VehicleControls, (Without<CheckRun>, Without<Staged>)>,
+}
+
 /// Presses the keys the script says are down this frame. Runs after the
 /// capture has cleared the frame's input.
 pub(super) fn act(
@@ -294,6 +377,7 @@ pub(super) fn act(
     mut actions: ResMut<Actions>,
     mut look: ResMut<PlayerLook>,
     mut movement: ResMut<Movement>,
+    mut vehicles: Vehicles,
 ) {
     let Some(mut film) = film else {
         return;
@@ -333,6 +417,26 @@ pub(super) fn act(
             Command::Panel(Press::Clear) => actions.panel_clear = true,
             Command::Panel(Press::ClearAll) => actions.panel_clear_all = true,
             Command::Scroll(notches) => actions.crouch_scroll = notches,
+            Command::Check(asked, hold) => {
+                vehicles.check.check = Some(asked);
+                vehicles.check.hold = hold;
+            }
+            Command::Drive(held, brake) => {
+                let held = held.clamp(Vec2::NEG_ONE, Vec2::ONE);
+                film.drive = Some(VehicleControls {
+                    // Left is positive.
+                    steer: -held.x,
+                    throttle: held.y,
+                    brake: brake.clamp(0.0, 1.0),
+                    ..default()
+                });
+            }
+            Command::Watch(offset) => {
+                film.watch = Some(Watch::Beside(offset));
+                film.watch_height = None;
+            }
+            Command::Tripod(place) => film.watch = Some(Watch::Tripod(place)),
+            Command::EndChecked(seconds) => film.end_checked = Some(seconds),
             Command::Look {
                 azimuth,
                 pitch,
@@ -348,6 +452,20 @@ pub(super) fn act(
                 film.turn = Some((from, to, at, seconds));
             }
             Command::End => film.ended = true,
+        }
+    }
+    if let Some(held) = film.drive
+        && let Some(mut controls) = vehicles.driven.iter_mut().next()
+        && *controls != held
+    {
+        *controls = held;
+    }
+    if let Some(seconds) = film.end_checked
+        && vehicles.runs.iter().any(|run| run.done)
+    {
+        let checked = *film.checked_at.get_or_insert(at);
+        if at - checked >= seconds {
+            film.ended = true;
         }
     }
     actions.movement = film.held;
@@ -367,26 +485,61 @@ pub(super) fn act(
     }
 }
 
+/// A vehicle the film may watch: where it is, and whether a check has it.
+type Filmed<'a> = (&'a Transform, Has<CheckRun>, Has<Staged>);
+
 /// Keeps the free camera where the film wants it.
 fn follow(
     mut commands: Commands,
-    film: Res<Film>,
+    mut film: ResMut<Film>,
     mut mode: ResMut<CameraMode>,
     player: Single<&Transform, (With<Player>, Without<PlayerCamera>)>,
+    vehicles: Query<Filmed, (With<RunningGear>, Without<PlayerCamera>)>,
     camera: Single<(Entity, &mut Transform), With<PlayerCamera>>,
 ) {
-    let (Some(offset), Some(_)) = (film.camera, film.at) else {
+    if film.at.is_none() {
         return;
-    };
+    }
+    // The vehicle being checked, or the one the script drives.
+    let driven = film.drive.is_some();
+    let vehicle = vehicles
+        .iter()
+        .filter(|&(_, checked, staged)| checked || staged || driven)
+        .max_by_key(|&(_, checked, staged)| checked || staged)
+        .map(|(place, ..)| place);
+    let watched = film.watch.zip(vehicle);
+    if watched.is_none() && film.camera.is_none() {
+        return;
+    }
     let (entity, mut transform) = camera.into_inner();
     if *mode != CameraMode::FreeFly {
         commands.entity(entity).remove::<ChildOf>();
         *mode = CameraMode::FreeFly;
     }
-    let frame = Quat::from_rotation_y(film.start_yaw);
-    let feet = player.translation;
-    transform.translation = feet + frame * Vec3::new(offset.x, offset.y, offset.z);
-    transform.look_at(feet + Vec3::Y * LOOK_AT_HEIGHT, Vec3::Y);
+    match (watched, film.camera) {
+        (Some((Watch::Beside(offset), vehicle)), _) => {
+            // The body's bounce is the picture: the camera keeps its own
+            // height and follows the vehicle's loosely.
+            let at = vehicle.translation;
+            let height = film.watch_height.unwrap_or(at.y);
+            let height = height + (at.y - height) * (film.step / WATCH_HEIGHT_S).min(1.0);
+            film.watch_height = Some(height);
+            let level = at.with_y(height);
+            transform.translation = level + offset;
+            transform.look_at(level + Vec3::Y * LOOK_AT_HEIGHT, Vec3::Y);
+        }
+        (Some((Watch::Tripod(place), vehicle)), _) => {
+            transform.translation = COURSE_ORIGIN + place;
+            transform.look_at(vehicle.translation + Vec3::Y * LOOK_AT_HEIGHT, Vec3::Y);
+        }
+        (None, Some(offset)) => {
+            let frame = Quat::from_rotation_y(film.start_yaw);
+            let feet = player.translation;
+            transform.translation = feet + frame * Vec3::new(offset.x, offset.y, offset.z);
+            transform.look_at(feet + Vec3::Y * LOOK_AT_HEIGHT, Vec3::Y);
+        }
+        (None, None) => {}
+    }
 }
 
 /// Saves the frame and steps the film on; ends the run once the script is
@@ -459,5 +612,23 @@ mod tests {
             }
         );
         assert_eq!(script[4].1, Command::End);
+    }
+
+    #[test]
+    fn vehicle_checks_are_read() {
+        let script = parse(
+            "0 tripod 1 2 -3\n0 check brake_gravel 2.5\n0 end_checked 2\n1 watch 4 2 6\n\
+             2 check rest\n9 end\n",
+        );
+        assert_eq!(script[0].1, Command::Tripod(Vec3::new(1.0, 2.0, -3.0)));
+        assert!(
+            matches!(script[1].1, Command::Check(check, 2.5) if check.name() == "brake_gravel")
+        );
+        assert_eq!(script[2].1, Command::EndChecked(2.0));
+        assert_eq!(script[3].1, Command::Watch(Vec3::new(4.0, 2.0, 6.0)));
+        assert!(matches!(script[4].1, Command::Check(check, 0.0) if check.name() == "rest"));
+        let script = parse("0 drive -0.5 1\n1 drive 0 0 1\n2 end\n");
+        assert_eq!(script[0].1, Command::Drive(Vec2::new(-0.5, 1.0), 0.0));
+        assert_eq!(script[1].1, Command::Drive(Vec2::ZERO, 1.0));
     }
 }
