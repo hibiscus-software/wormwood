@@ -126,7 +126,7 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 Update,
-                (vitals::land_hard, vitals::die, vitals::limit)
+                (vitals::land_hard, vitals::need, vitals::die, vitals::limit)
                     .chain()
                     .run_if(in_state(AppState::InGame)),
             )
@@ -211,6 +211,7 @@ fn spawn_player(
     look: Res<PlayerLook>,
     mode: Res<CameraMode>,
     health: Res<crate::character::health::HealthRules>,
+    vitals: Res<vitals::VitalsRules>,
 ) {
     let _span = crate::core::profile::span("player::spawn_player");
     let measurements = &measured.0;
@@ -220,6 +221,8 @@ fn spawn_player(
             player_body(feet, measurements, &movement),
             interact::holder(),
             crate::character::health::Health::full(&health),
+            vitals::needs::Vitals::full(vitals.needs()),
+            vitals::needs::Boosts::default(),
         ))
         .id();
     commands.spawn((body::player_character(&character.0, *look), ChildOf(player)));

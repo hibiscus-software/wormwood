@@ -15,11 +15,13 @@
 //!
 //! The numbers are in `assets/data/vitals.ron`.
 
+pub mod needs;
+
 use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use super::{Locomotion, Movement, Player};
+use super::{Locomotion, Movement, Player, Posture, Stance};
 use crate::{
     character::health::{Condition, Health, HealthRules, VITALS_FILE, Zone},
     core::tiered_textures::on_disk,
@@ -31,6 +33,7 @@ use crate::{
     },
     world::terrain::Heightmap,
 };
+use needs::{Boosts, Doing, Needs, Vitals};
 
 /// What the body's condition allows: multipliers on `movement.ron`.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -73,6 +76,9 @@ pub struct Fall {
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct VitalsRules {
     pub fall: Fall,
+    pub hydration: needs::Hydration,
+    pub energy: needs::Energy,
+    pub stamina: needs::Stamina,
 }
 
 impl VitalsRules {
@@ -84,7 +90,28 @@ impl VitalsRules {
     }
 
     fn parse(text: &str, from: &str) -> Self {
-        ron::from_str(text).unwrap_or_else(|error| panic!("{from}: {error}"))
+        let rules: Self = ron::from_str(text).unwrap_or_else(|error| panic!("{from}: {error}"));
+        let times = [
+            rules.hydration.empties_in,
+            rules.energy.empties_in,
+            rules.stamina.sprint_empties_in,
+            rules.stamina.refill_still,
+            rules.stamina.refill_walking,
+            rules.stamina.refill_low,
+        ];
+        assert!(
+            times.iter().all(|time| *time > 0.0),
+            "{VITALS_FILE}: every time must be above zero"
+        );
+        rules
+    }
+
+    pub fn needs(&self) -> Needs<'_> {
+        Needs {
+            hydration: &self.hydration,
+            energy: &self.energy,
+            stamina: &self.stamina,
+        }
     }
 
     /// The data file as it is in the repository, for tests.
@@ -161,17 +188,76 @@ pub fn health_limits(health: &Health, rules: &HealthRules) -> Limits {
     }
 }
 
+/// The stance above which the body counts as crouched.
+const CROUCHED: f32 = 0.5;
+/// The speed above which it counts as moving, m/s.
+const MOVING: f32 = 0.2;
+
+/// What the player is doing, for its needs.
+type Body<'a> = (
+    &'a Locomotion,
+    &'a Stance,
+    &'a Posture,
+    &'a LinearVelocity,
+    &'a Boosts,
+    &'a mut Vitals,
+    &'a mut Health,
+);
+
+/// Runs hydration, energy and stamina.
+pub(super) fn need(
+    time: Res<Time>,
+    rules: Res<VitalsRules>,
+    health_rules: Res<HealthRules>,
+    mut player: Single<Body, With<Player>>,
+    mut jumps: Local<u32>,
+) {
+    let (locomotion, stance, posture, velocity, boosts, vitals, health) = &mut *player;
+    let doing = Doing {
+        sprinting: locomotion.sprinting,
+        moving: Vec2::new(velocity.x, velocity.z).length() > MOVING,
+        low: posture.low() || stance.height >= CROUCHED,
+        jumps: locomotion.jumps.saturating_sub(*jumps),
+        ..Doing::resting()
+    };
+    *jumps = locomotion.jumps;
+    let mut now = **vitals;
+    now.step(
+        rules.needs(),
+        &health_rules,
+        health.bypass_change_detection(),
+        boosts,
+        doing,
+        time.delta_secs(),
+    );
+    if **vitals != now {
+        **vitals = now;
+    }
+}
+
 /// Keeps the limits those of the body's condition.
 pub(super) fn limit(
     rules: Res<HealthRules>,
-    mut player: Single<(&Health, &mut Limits), With<Player>>,
+    mut player: Single<(&Health, &Vitals, &mut Limits), With<Player>>,
 ) {
-    let (health, limits) = &mut *player;
-    let now = health_limits(health, &rules);
+    let (health, vitals, limits) = &mut *player;
+    let mut now = health_limits(health, &rules);
+    now.can_sprint &= !vitals.spent;
+    now.can_jump &= !vitals.spent;
     if **limits != now {
         **limits = now;
     }
 }
+
+/// What of the player a death changes.
+type Mortal<'a> = (
+    &'a Holder,
+    &'a mut Ground,
+    &'a mut Health,
+    &'a mut Vitals,
+    &'a mut Transform,
+    &'a mut LinearVelocity,
+);
 
 /// Death: what was carried is put down where the body fell, and the
 /// player starts again, whole, where the session began.
@@ -180,19 +266,11 @@ pub(super) fn die(
     rules: Res<HealthRules>,
     heightmap: Res<Heightmap>,
     defs: Res<Definitions>,
+    vitals_rules: Res<VitalsRules>,
     mut items: ResMut<Items>,
-    mut player: Single<
-        (
-            &Holder,
-            &mut Ground,
-            &mut Health,
-            &mut Transform,
-            &mut LinearVelocity,
-        ),
-        With<Player>,
-    >,
+    mut player: Single<Mortal, With<Player>>,
 ) {
-    let (holder, ground, health, place, velocity) = &mut *player;
+    let (holder, ground, health, vitals, place, velocity) = &mut *player;
     if !health.dead() {
         return;
     }
@@ -214,6 +292,7 @@ pub(super) fn die(
         }
     }
     **health = Health::full(&rules);
+    **vitals = Vitals::full(vitals_rules.needs());
     place.translation = Vec3::new(0.0, heightmap.height_at(0.0, 0.0) + 0.05, 0.0);
     velocity.0 = Vec3::ZERO;
 }

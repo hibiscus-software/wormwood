@@ -24,4 +24,43 @@
         fracture_speed: 9.0,
         fracture_chance: 0.5,
     ),
+    hydration: (
+        most: 100.0,
+        // Seconds from full to empty at rest (150 minutes), and how many
+        // times faster it goes while sprinting.
+        empties_in: 9000.0,
+        sprinting: 2.0,
+        // Under this, stamina comes back at this share of its speed.
+        low: 20.0,
+        low_recovery: 0.5,
+        // Empty, the thorax loses this much health a second.
+        empty_drain: 0.2,
+    ),
+    energy: (
+        most: 100.0,
+        // Seconds from full to empty at rest (240 minutes), and how many
+        // times faster it goes while sprinting or carrying more than
+        // `heavy` kilograms.
+        empties_in: 14400.0,
+        working: 1.5,
+        heavy: 20.0,
+        // Under this, the stamina pool is this share of itself.
+        low: 20.0,
+        low_pool: 0.75,
+        // Empty, the stomach loses this much health a second.
+        empty_drain: 0.2,
+    ),
+    stamina: (
+        most: 100.0,
+        // Seconds of sprinting from full to empty, and what a jump costs.
+        sprint_empties_in: 25.0,
+        jump: 12.0,
+        // Seconds from empty to full: standing still, walking, and
+        // crouched or prone.
+        refill_still: 20.0,
+        refill_walking: 30.0,
+        refill_low: 15.0,
+        // Spent, there is no sprint or jump until it is back above this.
+        back_above: 20.0,
+    ),
 )

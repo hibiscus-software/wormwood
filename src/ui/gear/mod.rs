@@ -39,7 +39,11 @@ use crate::{
         placement::apply_plan,
         storage::{Ground, View, quick},
     },
-    player::{Player, interact::OpenGear},
+    player::{
+        Player,
+        interact::OpenGear,
+        vitals::{VitalsRules, needs::Vitals},
+    },
     ui::{
         hud::{HudHidden, status::HudStatus},
         menus::settings::key_name,
@@ -340,11 +344,15 @@ fn read_input(
 /// Keeps the screen's figures those of the player's condition.
 fn figures(
     rules: Res<HealthRules>,
-    player: Single<&Health, With<Player>>,
+    needs: Res<VitalsRules>,
+    player: Single<(&Health, &Vitals), With<Player>>,
     mut figures: ResMut<Figures>,
 ) {
+    let (health, vitals) = *player;
     let now = Figures {
-        health: (player.total(), rules.most_in_all()),
+        health: (health.total(), rules.most_in_all()),
+        hydration: (vitals.hydration, needs.hydration.most),
+        energy: (vitals.energy, needs.energy.most),
         ..*figures
     };
     if *figures != now {
