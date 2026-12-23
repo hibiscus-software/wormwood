@@ -5,6 +5,19 @@
     aim_slack: 0.15,
     // How long a refusal ("No space") stays in the prompt.
     refusal_seconds: 1.5,
+    // What the key offers for a thing lying in reach, one line each: an
+    // action of the Gear screen's menu and the verb the prompt gives it.
+    // With more than one line the selector shows them and the wheel
+    // chooses. A pack on the ground, while one is worn, opens the Gear
+    // screen in place of `Equip`.
+    item_actions: [(action: Take, verb: "Pick up")],
+    pack_actions: [(action: Equip, verb: "Pick up")],
+    // Seated in a vehicle, a tap of the key works on what is looked at
+    // and holding it this long gets out.
+    get_out_hold: 0.4,
+    // What a body weighs, kg: added to a vehicle at the seat with all
+    // that the body carries.
+    body_kg: 80.0,
     pick_up: (
         // How long picking something up takes. A second press is ignored
         // until it is over.

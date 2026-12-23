@@ -7,9 +7,9 @@
 //! From a character's [`AnimationDrive`] to the weight and time of every
 //! clip, each frame.
 //!
-//! The pose is a mix of four groups that fade into each other: upright
+//! The pose is a mix of five groups that fade into each other: upright
 //! (standing and crouched strides mixed by stance), prone, the clip of a
-//! change between the two, and the air. Within upright, a turn on the
+//! change between the two, the air, and sitting in a seat. Within upright, a turn on the
 //! spot takes over from standing still, and a landing's knee bend is
 //! added on top of everything (an additive clip, so the strides under it
 //! carry on).
@@ -78,6 +78,8 @@ pub enum DrivePosture {
         to_crouch: bool,
     },
     Airborne,
+    /// Sitting in a seat (a vehicle's), whoever put the body there.
+    Seated,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,8 +102,8 @@ pub struct Landing {
 pub struct AnimationReport {
     /// Every clip with a weight, heaviest first.
     pub weights: Vec<(String, f32)>,
-    /// Upright, prone, changing between them, in the air.
-    pub groups: [f32; 4],
+    /// Upright, prone, changing between them, in the air, seated.
+    pub groups: [f32; 5],
     /// Where the stride is, 0 to 1; the left foot comes down at 0.
     pub stride: f32,
 }
@@ -110,12 +112,16 @@ const UPRIGHT: usize = 0;
 const PRONE: usize = 1;
 const CHANGING: usize = 2;
 const AIR: usize = 3;
+const SEATED: usize = 4;
+/// How long sitting down and standing up take to show, seconds: slower
+/// than the other groups, as the body is carried to the seat meanwhile.
+const SEAT_FADE_S: f32 = 0.3;
 
 /// What the driver carries from frame to frame.
 #[derive(Component, Clone, Debug)]
 pub(super) struct DriverState {
     fresh: bool,
-    groups: [f32; 4],
+    groups: [f32; 5],
     velocity: Vec2,
     /// Phase of the upright stride.
     stride: f32,
@@ -135,7 +141,7 @@ impl Default for DriverState {
     fn default() -> Self {
         Self {
             fresh: true,
-            groups: [1.0, 0.0, 0.0, 0.0],
+            groups: [1.0, 0.0, 0.0, 0.0, 0.0],
             velocity: Vec2::ZERO,
             stride: 0.0,
             crawl: 0.0,
@@ -247,12 +253,17 @@ pub(super) fn drive(
             DrivePosture::Prone => PRONE,
             DrivePosture::ToProne { .. } | DrivePosture::FromProne { .. } => CHANGING,
             DrivePosture::Airborne => AIR,
+            DrivePosture::Seated => SEATED,
         };
         let fresh = state.fresh;
         let follow = |fade: f32| {
             if fresh { 1.0 } else { 1.0 - (-dt / fade).exp() }
         };
-        let step = follow(GROUP_FADE_S);
+        let step = follow(if wanted == SEATED || state.groups[SEATED] > 0.01 {
+            SEAT_FADE_S
+        } else {
+            GROUP_FADE_S
+        });
         for (group, weight) in state.groups.iter_mut().enumerate() {
             let target = if group == wanted { 1.0 } else { 0.0 };
             *weight += (target - *weight) * step;
@@ -394,6 +405,9 @@ pub(super) fn drive(
             state.jump = (at + dt < length).then_some(at + dt);
         }
         pose.add(set.air, falling, state.clock);
+
+        // In a seat.
+        pose.add(set.sit_idle, state.groups[SEATED], state.clock);
 
         for (clip, &node) in graph.nodes.iter().enumerate() {
             let Some(playing) = player.animation_mut(node) else {

@@ -23,7 +23,7 @@
 //! own transforms, so the camera is never a frame behind the body. See
 //! `docs/decisions/0011-update-order.md`.
 
-use bevy::prelude::*;
+use bevy::{ecs::query::QueryFilter, prelude::*};
 
 use super::{CameraMode, HEAD_PITCH_SHARE, PlayerCamera, PlayerLook};
 use crate::{
@@ -84,26 +84,38 @@ fn nodded(steady: Vec3, measurements: &BodyMeasurements, pitch: f32) -> Vec3 {
     steady - from_pivot + nod * from_pivot
 }
 
+/// Where a joint of the posed body is, from the point under the player's
+/// feet: down the joints from it to the body.
+pub(in crate::player) fn posed_point<F: QueryFilter>(
+    skeleton: &CharacterSkeleton,
+    bone: Bone,
+    body: Entity,
+    parents: &Query<&ChildOf>,
+    transforms: &Query<&Transform, F>,
+) -> Option<Vec3> {
+    let mut at = skeleton.get(bone)?;
+    let mut point = Vec3::ZERO;
+    loop {
+        point = transforms.get(at).ok()?.transform_point(point);
+        if at == body {
+            break;
+        }
+        at = parents.get(at).ok()?.parent();
+    }
+    Some(point)
+}
+
 /// The point between the eyes of the posed body, from the point under the
-/// player's feet: down the joints from each eye to the body.
-fn posed_eye(
+/// player's feet.
+pub(in crate::player) fn posed_eyes<F: QueryFilter>(
     skeleton: &CharacterSkeleton,
     body: Entity,
     parents: &Query<&ChildOf>,
-    transforms: &Query<&Transform, Without<PlayerCamera>>,
+    transforms: &Query<&Transform, F>,
 ) -> Option<Vec3> {
     let mut eyes = Vec3::ZERO;
     for side in [Side::Left, Side::Right] {
-        let mut at = skeleton.get(Bone::Eye(side))?;
-        let mut point = Vec3::ZERO;
-        loop {
-            point = transforms.get(at).ok()?.transform_point(point);
-            if at == body {
-                break;
-            }
-            at = parents.get(at).ok()?.parent();
-        }
-        eyes += point;
+        eyes += posed_point(skeleton, Bone::Eye(side), body, parents, transforms)?;
     }
     Some(eyes * 0.5)
 }
@@ -145,7 +157,7 @@ pub(in crate::player) fn place_eye(
     // where the steady eye has them (both with the head level).
     let share = settings.video.head_motion.clamp(0.0, 1.0);
     if share > 0.0
-        && let Some(posed) = posed_eye(skeleton, body, &parents, &transforms)
+        && let Some(posed) = posed_eyes(skeleton, body, &parents, &transforms)
     {
         point += (posed - turned * steady) * share;
     }

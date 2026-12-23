@@ -114,6 +114,9 @@ pub struct ClipSet {
     /// The knee bend of a heavy landing, an additive clip: laid over the
     /// pose at a weight, not blended into it.
     pub land_bend: ClipId,
+    /// Sitting, hands in the lap: the placeholder for every seat of a
+    /// vehicle until the seated clips of handoff V12.
+    pub sit_idle: ClipId,
 }
 
 impl ClipSet {
@@ -168,6 +171,7 @@ impl ClipSet {
             jump_start: find("jump_start")?,
             air: find("air")?,
             land_bend: find("land_bend")?,
+            sit_idle: find("sit_idle")?,
             clips,
         })
     }
@@ -201,7 +205,7 @@ mod tests {
     #[test]
     fn data_file_has_the_set() {
         let set = ClipSet::from_repository();
-        assert_eq!(set.clips.len(), 41);
+        assert_eq!(set.clips.len(), 42);
         for (_, info) in &set.clips {
             assert!(info.duration > 0.0);
         }

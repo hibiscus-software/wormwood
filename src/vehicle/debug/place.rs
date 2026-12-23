@@ -9,14 +9,15 @@
 //! `WORMWOOD_VEHICLES=<vehicle>:<finish>:<x>,<z>,<yaw>[:<level>][;...]`
 //! puts vehicles on the terrain when play begins: world X and Z in metres,
 //! yaw in degrees (0 faces north, -Z; positive turns left), and optionally
-//! a detail level to hold. A broken entry stops the game with the reason:
+//! a detail level to hold. A vehicle that drives is parked with its
+//! handbrake on. A broken entry stops the game with the reason:
 //! a capture of the wrong scene is worse than none.
 
 use bevy::prelude::*;
 
 use crate::world::terrain::Heightmap;
 
-use super::super::{Definitions, VehicleLod, vehicle};
+use super::super::{Definitions, VehicleControls, VehicleLod, vehicle};
 
 const VARIABLE: &str = "WORMWOOD_VEHICLES";
 
@@ -102,6 +103,15 @@ pub(super) fn build(app: &mut App) {
                     lod.forced = Some(level.min(definition.levels() - 1));
                     spawned.insert(lod);
                 }
+                // Parked: one that drives stands with its handbrake on,
+                // so that it is where the script put it when the film
+                // begins.
+                let placed = spawned.id();
+                commands.queue(move |world: &mut World| {
+                    if let Some(mut controls) = world.get_mut::<VehicleControls>(placed) {
+                        controls.handbrake = true;
+                    }
+                });
             }
         })
         .run_if(resource_exists::<Heightmap>),

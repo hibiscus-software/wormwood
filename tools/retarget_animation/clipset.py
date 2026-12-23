@@ -40,6 +40,9 @@ CLIPS = {
     "jump_start": ("ual1", "Jump_Start", False),
     "air": ("ual1", "Jump_Loop", True),
     "land": ("ual1", "Jump_Land", False),
+    # Seated in a vehicle (handoff V4): a placeholder until the vehicle
+    # animation handoff makes its own.
+    "sit_idle": ("ual1", "Sitting_Idle_Loop", True),
 }
 for _ours, _one, _two in zip(_DIRECTIONS, _UAL1, _UAL2):
     CLIPS[f"walk_{_ours}"] = ("ual2", f"Walk_{_two}_Loop", True)

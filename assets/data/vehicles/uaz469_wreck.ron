@@ -60,4 +60,53 @@
         "col_body_bonnet", "col_body_cabin", "col_body_door",
         "col_body_screen", "col_body_rear", "col_body_gate",
     ],
+    // What still opens (handoff V4), as on the live jeep. The wreck's
+    // collision shapes are fixed to its shell, so nothing is swept ahead
+    // of a panel and the spare is found by a sphere about the wheel.
+    panels: [
+        (
+            id: "hood",
+            motion: Parts([(part: "hood", closed: 0.0, open: 36.0)]),
+            seconds: 1.0,
+        ),
+        (
+            id: "tailgate",
+            motion: Parts([(part: "tailgate", closed: 0.0, open: 90.0)]),
+            seconds: 0.7,
+            needs: [
+                (panel: "spare_carrier", open: true, on: Some(Open), refusal: "Spare wheel in the way"),
+            ],
+        ),
+        (
+            id: "spare_carrier",
+            motion: Parts([(part: "spare_carrier", closed: 0.0, open: 90.0)]),
+            seconds: 1.2,
+            needs: [
+                (panel: "tailgate", open: false, on: Some(Close), refusal: "Tailgate is down"),
+            ],
+        ),
+    ],
+    interactions: [
+        (
+            id: "hood",
+            kind: "hood",
+            name: "Hood",
+            target: Shape("col_body_bonnet"),
+            actions: [Toggle(panel: "hood", open: "Open", close: "Close")],
+        ),
+        (
+            id: "spare_carrier",
+            kind: "carrier",
+            name: "Spare wheel",
+            target: Sphere(node: "wheel_spare", radius: 0.30),
+            actions: [Toggle(panel: "spare_carrier", open: "Swing out", close: "Swing in")],
+        ),
+        (
+            id: "tailgate",
+            kind: "tailgate",
+            name: "Tailgate",
+            target: Shape("col_body_gate"),
+            actions: [Toggle(panel: "tailgate", open: "Open", close: "Close")],
+        ),
+    ],
 )

@@ -40,4 +40,5 @@ down. Speeds measured from the planted feet.
 | `crouch_to_prone` | UAL1 `Crawl_Enter`, `Crouch_Idle_Loop` | Made in the tool: `Crawl_Enter` from where the pelvis passes crouch height, eased out of the crouched pose |
 | `prone_to_crouch` | as `crouch_to_prone` | Made in the tool: `crouch_to_prone` played backwards |
 | `jump_start`, `air` | UAL1 `Jump_Start`, `Jump_Loop` | |
+| `sit_idle` | UAL1 `Sitting_Idle_Loop` | The placeholder for every seat of a vehicle (handoff V4) |
 | `land_bend` | UAL1 `Jump_Land`, `Crouch_Idle_Loop` | Made in the tool: `Jump_Land` slowed to 1.6 times its length and sunk towards the crouched pose (a heavy landing), then stored as an additive clip: each joint's turn, and the pelvis's distance, from the standing pose the landing ends in. The game lays it over the pose, as much of it as the fall was hard |

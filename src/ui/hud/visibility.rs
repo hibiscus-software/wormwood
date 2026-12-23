@@ -23,6 +23,7 @@ use bevy::prelude::*;
 use super::{
     aim::HudPrompt,
     body::HudBody,
+    selector::HudSelector,
     status::HudStatus,
     weapon::{HudWeapon, Weapon},
 };
@@ -291,10 +292,10 @@ pub(super) struct Memory {
 /// Feeds the rules and publishes the result.
 pub(super) fn decide(
     time: Res<Time<Real>>,
-    settings: Res<Settings>,
-    actions: Res<Actions>,
+    (settings, actions): (Res<Settings>, Res<Actions>),
     (app, pause): GameStates,
-    (status, weapon, prompt, body): (Res<HudStatus>, Res<HudWeapon>, Res<HudPrompt>, Res<HudBody>),
+    (status, weapon, body): (Res<HudStatus>, Res<HudWeapon>, Res<HudBody>),
+    aim: (Res<HudPrompt>, Res<HudSelector>),
     mut shown: ResMut<HudShown>,
     mut memory: Local<Memory>,
 ) {
@@ -322,7 +323,7 @@ pub(super) fn decide(
             .0
             .as_ref()
             .map(|weapon| (weapon_event, weapon.rounds == 0)),
-        prompt: prompt.0.is_some(),
+        prompt: aim.0.0.is_some() || aim.1.0.is_some(),
         using: body.busy(),
         tired: body.stamina.is_some_and(|stamina| stamina.share < 1.0),
     };

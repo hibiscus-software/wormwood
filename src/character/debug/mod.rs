@@ -442,10 +442,10 @@ fn show_panel(
         }
     }
     if let Some(report) = report {
-        let [upright, prone, changing, air] = report.groups;
+        let [upright, prone, changing, air, seated] = report.groups;
         let _ = writeln!(
             out,
-            "\nanimation          upright {upright:.2}, prone {prone:.2}, changing {changing:.2}, air {air:.2}"
+            "\nanimation          upright {upright:.2}, prone {prone:.2}, changing {changing:.2}, air {air:.2}, seated {seated:.2}"
         );
         let _ = writeln!(out, "stride             {:.2}", report.stride);
         for (clip, weight) in report.weights.iter().take(CLIPS_SHOWN) {

@@ -5,12 +5,28 @@
  */
 
 //! The player and the things around it: what it can reach, what it is
-//! looking at, and the interact key, which picks that up.
+//! looking at, and the interact key.
 //!
-//! The key does nothing by itself: it asks the inventory for the same
-//! action the Gear screen's menu would (`Take`, or `Equip` for a pack), and
-//! the inventory checks reach and space again when the hand is on the
-//! item. With no room, the prompt says so and the item stays.
+//! Everything the key can work on is found the same way. Each kind of
+//! thing has a source, a system that looks along the line of sight and
+//! puts what it finds among the [`Candidates`]: a [`Target`] with one
+//! [`Offer`] for each thing the key could do to it. The nearest candidate
+//! is the target. With one offer the prompt names it; with more the
+//! selector lists them and the wheel moves the highlight; the key does
+//! the highlighted one by running its [`Act`]. So a new kind of target (a
+//! socket a part is fitted to) is a new source, and a new action on an
+//! existing one is a line of data and an `Act`: nothing in the HUD or in
+//! the key changes.
+//!
+//! Things lying about are the first source (here); the parts of vehicles
+//! the second (`vehicles`). For an item the key asks the inventory for
+//! the same action the Gear screen's menu would (`Take`, or `Equip` for a
+//! pack), and the inventory checks reach and space again when the hand is
+//! on the item. With no room, the prompt says so and the item stays.
+
+pub mod vehicles;
+
+use std::{collections::HashMap, fmt, sync::Arc};
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -31,7 +47,10 @@ use crate::{
     physics::GameLayer,
 };
 
-use super::{Eye, Locomotion, Player, PlayerLook, Posture, Stance, body::PlayerBody, stance::ease};
+use super::{
+    Eye, Locomotion, Player, PlayerLook, Posture, Stance, body::PlayerBody, seat, seat::Seated,
+    stance::ease,
+};
 
 /// The data file, under `assets/`.
 const TUNING_FILE: &str = "data/interact.ron";
@@ -40,12 +59,24 @@ const TUNING_FILE: &str = "data/interact.ron";
 pub const PLAYER_HOLDER: Holder = Holder(0);
 
 /// The numbers of the interact key (`assets/data/interact.ron`).
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Resource, Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InteractTuning {
     pub aim_slack: f32,
     pub refusal_seconds: f32,
+    pub item_actions: Vec<ItemAction>,
+    pub pack_actions: Vec<ItemAction>,
+    pub get_out_hold: f32,
+    pub body_kg: f32,
     pub pick_up: PickUpTuning,
+}
+
+/// One thing the key offers for an item on the ground.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemAction {
+    pub action: ActionId,
+    pub verb: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -76,6 +107,14 @@ impl InteractTuning {
             "{TUNING_FILE}: picking up takes time, contact is a share of it, and \
              stoop_below is a height"
         );
+        assert!(
+            !tuning.item_actions.is_empty()
+                && !tuning.pack_actions.is_empty()
+                && tuning.get_out_hold > 0.0
+                && tuning.body_kg > 0.0,
+            "{TUNING_FILE}: items and packs each need an action, getting out a hold \
+             and a body a weight"
+        );
         tuning
     }
 }
@@ -92,9 +131,9 @@ impl InteractTuning {
 }
 
 /// Why the last press did nothing, shown in the prompt for a moment.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Refusal {
-    pub text: &'static str,
+    pub text: String,
     /// When it stops being shown, on the game's clock.
     pub until: f32,
 }
@@ -152,13 +191,118 @@ pub fn pick_up_hand_target(
     }
 }
 
+/// What doing an offer does. It is run with the whole world, once, when
+/// the key is pressed on its line; an error is why it could not be done
+/// after all, and is shown as a refusal.
+pub trait Act: Send + Sync + 'static {
+    fn run(&self, world: &mut World, who: Entity) -> Result<(), String>;
+}
+
+/// One thing the interact key can do to the target: a line of the
+/// selector.
+#[derive(Clone)]
+pub struct Offer {
+    /// Which of the target's actions it is, the same whatever its verb
+    /// says at the moment ("toggle", "sit", "Take"): the selector
+    /// remembers the last one chosen for each kind of target by it.
+    pub id: String,
+    /// Short and in sentence case: "Open", "Get in", "Pick up".
+    pub verb: String,
+    /// Why it cannot be done now. It is offered all the same, and
+    /// pressing it says this.
+    pub blocked: Option<String>,
+    pub act: Arc<dyn Act>,
+}
+
+impl PartialEq for Offer {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.verb == other.verb && self.blocked == other.blocked
+    }
+}
+
+impl fmt::Debug for Offer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Offer")
+            .field("id", &self.id)
+            .field("verb", &self.verb)
+            .field("blocked", &self.blocked)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a target is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Subject {
+    /// Something lying in the world.
+    Item(ItemId),
+    /// One of a vehicle's `interactions`.
+    Part { vehicle: Entity, interaction: usize },
+}
+
+/// Something the look rests on that the key can work on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    pub subject: Subject,
+    /// What sort of thing it is ("item", "door", "seat").
+    pub kind: String,
+    /// What the prompt calls it.
+    pub name: String,
+    /// At least one.
+    pub offers: Vec<Offer>,
+    /// How far along the look it is, metres.
+    pub distance: f32,
+}
+
+/// What the sources found this frame. The nearest becomes the target.
+#[derive(Component, Clone, Debug, Default)]
+pub struct Candidates(pub Vec<Target>);
+
 /// What the player is looking at within reach and what the interact key
 /// is doing about it.
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct Interact {
-    pub target: Option<ItemId>,
+    pub target: Option<Target>,
+    /// The offer the key would do, an index into the target's.
+    pub highlight: usize,
     pub refused: Option<Refusal>,
     pub pick_up: Option<PickUp>,
+    /// The offer last chosen for each kind of target, by its id. Not
+    /// saved: it starts empty every session.
+    chosen: HashMap<String, String>,
+    /// When the key went down, while seated: a tap acts, a hold gets out.
+    held_since: Option<f32>,
+}
+
+impl Interact {
+    /// True while the selector is on screen, and the bare wheel is its.
+    pub fn selecting(&self) -> bool {
+        self.pick_up.is_none()
+            && self
+                .target
+                .as_ref()
+                .is_some_and(|target| target.offers.len() > 1)
+    }
+
+    /// Says why something could not be done.
+    pub fn refuse(&mut self, text: impl Into<String>, now: f32, tuning: &InteractTuning) {
+        let text = text.into();
+        if !text.is_empty() {
+            self.refused = Some(Refusal {
+                text,
+                until: now + tuning.refusal_seconds,
+            });
+        }
+    }
+}
+
+/// Says why something the player asked for could not be done, from
+/// anywhere that has the world.
+pub fn refuse(world: &mut World, who: Entity, text: impl Into<String>) {
+    let now = world.resource::<Time>().elapsed_secs();
+    let tuning = world.resource::<InteractTuning>().clone();
+    if let Some(mut interact) = world.get_mut::<Interact>(who) {
+        interact.refuse(text, now, &tuning);
+    }
 }
 
 /// The interact key was pressed on a pack while one is worn: the Gear
@@ -173,6 +317,7 @@ pub fn holder() -> impl Bundle {
         Ground::default(),
         HolderPose::default(),
         Interact::default(),
+        Candidates::default(),
     )
 }
 
@@ -200,82 +345,137 @@ fn nearest_to_ray(
     limit: f32,
     slack: f32,
     lying: impl Iterator<Item = (ItemId, Vec3)>,
-) -> Option<ItemId> {
+) -> Option<(ItemId, f32)> {
     lying
         .filter_map(|(id, at)| {
             let along = (at - origin).dot(direction);
             let off = (at - origin - direction * along).length();
-            (along > 0.0 && along <= limit && off <= slack).then_some((off, id))
+            (along > 0.0 && along <= limit && off <= slack).then_some((off, id, along))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, id)| id)
+        .map(|(_, id, along)| (id, along))
 }
 
-/// Finds what the player is looking at: the item the line of sight hits,
-/// or failing that the one it passes closest to, among those in reach and
-/// not behind anything.
+/// Starts picking an item up: the hand sets off, and the inventory is
+/// asked when it is there.
+struct PickUpAct {
+    item: ItemId,
+    action: ActionId,
+    at: Vec3,
+}
+
+impl Act for PickUpAct {
+    fn run(&self, world: &mut World, who: Entity) -> Result<(), String> {
+        let now = world.resource::<Time>().elapsed_secs();
+        let seconds = world.resource::<InteractTuning>().pick_up.seconds;
+        let mut interact = world.get_mut::<Interact>(who).ok_or(String::new())?;
+        interact.pick_up = Some(PickUp {
+            item: self.item,
+            action: self.action,
+            at: self.at,
+            started: now,
+            seconds,
+            taken: false,
+        });
+        interact.refused = None;
+        Ok(())
+    }
+}
+
+/// A pack on the ground while one is worn: the Gear screen opens, where
+/// the two can be swapped.
+struct OpenGearAct;
+
+impl Act for OpenGearAct {
+    fn run(&self, world: &mut World, _: Entity) -> Result<(), String> {
+        world.write_message(OpenGear);
+        Ok(())
+    }
+}
+
+/// What the key offers for an item on the ground, from the data's lines.
+fn item_offers(view: &View, tuning: &InteractTuning, id: ItemId, at: Vec3) -> Vec<Offer> {
+    let pack = view.is_pack(id);
+    let lines = if pack {
+        &tuning.pack_actions
+    } else {
+        &tuning.item_actions
+    };
+    let menu = actions(view, id);
+    lines
+        .iter()
+        .map(|line| {
+            let swap = pack && line.action == ActionId::Equip && view.worn().is_some();
+            let blocked = if swap {
+                None
+            } else {
+                match menu.iter().find(|offered| offered.id == line.action) {
+                    Some(offered) => offered.blocked.map(str::to_owned),
+                    None => Some(Reject::OutOfReach.text().to_owned()),
+                }
+            };
+            Offer {
+                id: format!("{:?}", line.action),
+                verb: line.verb.clone(),
+                blocked,
+                act: if swap {
+                    Arc::new(OpenGearAct)
+                } else {
+                    Arc::new(PickUpAct {
+                        item: id,
+                        action: line.action,
+                        at,
+                    })
+                },
+            }
+        })
+        .collect()
+}
+
+/// The first source: the item the line of sight hits, or failing that
+/// the one it passes closest to, among those in reach and not behind
+/// anything.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn look_for(
     spatial: SpatialQuery,
     rules: Res<Rules>,
     tuning: Res<InteractTuning>,
     look: Res<PlayerLook>,
     pointer: Res<PointerFree>,
+    (items, defs): (Res<Items>, Res<Definitions>),
     lying: Query<(&WorldItem, &Transform)>,
-    player: Single<(Entity, &HolderPose, &Ground, &mut Interact), With<Player>>,
+    player: Single<(Entity, &Holder, &HolderPose, &Ground, &mut Candidates), With<Player>>,
 ) {
-    let (entity, pose, ground, mut interact) = player.into_inner();
-    let direction = look.rotation() * Vec3::NEG_Z;
-    let mut target = None;
-    if !pointer.0 && ground.len() > 0 {
-        let filter = SpatialQueryFilter::from_mask(GameLayer::interact_query_mask())
-            .with_excluded_entities([entity]);
-        // Reach is measured from the chest; the look sets out from the
-        // eyes, that much farther from what lies on the ground.
-        let reach = rules.reach + pose.eye.distance(pose.chest);
-        let hit = Dir3::new(direction)
-            .ok()
-            .and_then(|dir| spatial.cast_ray(pose.eye, dir, reach, true, &filter));
-        target = hit
-            .and_then(|hit| lying.get(hit.entity).ok())
-            .map(|(item, _)| item.0)
-            .or_else(|| {
-                let limit = hit.map_or(reach, |hit| hit.distance + tuning.aim_slack);
-                nearest_to_ray(
-                    pose.eye,
-                    direction,
-                    limit,
-                    tuning.aim_slack,
-                    lying.iter().map(|(item, at)| (item.0, at.translation)),
-                )
-            })
-            .filter(|id| ground.contains(*id));
-    }
-    if interact.target != target {
-        interact.target = target;
-    }
-}
-
-/// The interact key: starts picking up what is looked at, or says why not.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn press(
-    actions_now: Res<Actions>,
-    time: Res<Time>,
-    tuning: Res<InteractTuning>,
-    items: Res<Items>,
-    defs: Res<Definitions>,
-    lying: Query<(&WorldItem, &Transform)>,
-    mut open: MessageWriter<OpenGear>,
-    player: Single<(&Holder, &Ground, &mut Interact), With<Player>>,
-) {
-    let (holder, ground, mut interact) = player.into_inner();
-    let now = time.elapsed_secs();
-    if interact.refused.is_some_and(|refusal| now >= refusal.until) {
-        interact.refused = None;
-    }
-    if !actions_now.interact || interact.pick_up.is_some() {
+    let (entity, holder, pose, ground, mut candidates) = player.into_inner();
+    if pointer.0 || ground.len() == 0 {
         return;
     }
-    let Some(id) = interact.target else {
+    let direction = look.rotation() * Vec3::NEG_Z;
+    let filter = SpatialQueryFilter::from_mask(GameLayer::interact_query_mask())
+        .with_excluded_entities([entity]);
+    // Reach is measured from the chest; the look sets out from the
+    // eyes, that much farther from what lies on the ground.
+    let reach = rules.reach + pose.eye.distance(pose.chest);
+    let hit = Dir3::new(direction)
+        .ok()
+        .and_then(|dir| spatial.cast_ray(pose.eye, dir, reach, true, &filter));
+    let found = hit
+        .and_then(|hit| Some((lying.get(hit.entity).ok()?.0.0, hit.distance)))
+        .or_else(|| {
+            let limit = hit.map_or(reach, |hit| hit.distance + tuning.aim_slack);
+            nearest_to_ray(
+                pose.eye,
+                direction,
+                limit,
+                tuning.aim_slack,
+                lying.iter().map(|(item, at)| (item.0, at.translation)),
+            )
+        })
+        .filter(|(id, _)| ground.contains(*id));
+    let Some((id, distance)) = found else {
+        return;
+    };
+    let Some(item) = items.get(id) else {
         return;
     };
     let view = View {
@@ -284,39 +484,148 @@ pub(super) fn press(
         ground,
         holder: *holder,
     };
-    let action = if view.is_pack(id) {
-        if view.worn().is_some() {
-            open.write(OpenGear);
-            return;
-        }
-        ActionId::Equip
-    } else {
-        ActionId::Take
+    let at = lying
+        .iter()
+        .find(|(item, _)| item.0 == id)
+        .map_or(Vec3::ZERO, |(_, at)| at.translation);
+    candidates.0.push(Target {
+        subject: Subject::Item(id),
+        kind: "item".to_owned(),
+        name: defs.get(item.def).full_name(item.finish),
+        offers: item_offers(&view, &tuning, id, at),
+        distance,
+    });
+}
+
+/// The highlight for a target: the offer it was on while the target stays
+/// the same, the one last chosen for its kind when it is new, the first
+/// otherwise.
+fn highlight_for(
+    before: Option<(&Target, usize)>,
+    chosen: &HashMap<String, String>,
+    target: &Target,
+) -> usize {
+    let same = before.filter(|(old, _)| old.subject == target.subject);
+    let wanted = match same {
+        Some((old, at)) => old.offers.get(at).map(|offer| &offer.id),
+        None => chosen.get(&target.kind),
     };
-    let offered = actions(&view, id).into_iter().find(|a| a.id == action);
-    match offered {
-        Some(offered) if offered.blocked.is_none() => {
-            let at = lying
-                .iter()
-                .find(|(item, _)| item.0 == id)
-                .map_or(Vec3::ZERO, |(_, at)| at.translation);
-            interact.pick_up = Some(PickUp {
-                item: id,
-                action,
-                at,
-                started: now,
-                seconds: tuning.pick_up.seconds,
-                taken: false,
-            });
-            interact.refused = None;
+    wanted
+        .and_then(|id| target.offers.iter().position(|offer| &offer.id == id))
+        .or(same.map(|(_, at)| at.min(target.offers.len().saturating_sub(1))))
+        .unwrap_or(0)
+}
+
+/// The highlight after the wheel has turned `notches` (up is positive
+/// and moves it up the list): one line a notch, stopping at the ends.
+fn scrolled(highlight: usize, notches: f32, lines: usize) -> usize {
+    let moved = highlight as i64 - notches.round() as i64;
+    moved.clamp(0, lines.saturating_sub(1) as i64) as usize
+}
+
+/// Makes the nearest candidate the target and keeps the highlight on the
+/// same offer.
+pub(super) fn choose(player: Single<(&mut Candidates, &mut Interact), With<Player>>) {
+    let (mut candidates, mut interact) = player.into_inner();
+    let target = candidates
+        .0
+        .drain(..)
+        .filter(|target| !target.offers.is_empty())
+        .min_by(|a, b| a.distance.total_cmp(&b.distance));
+    let highlight = target.as_ref().map_or(0, |target| {
+        let before = interact
+            .target
+            .as_ref()
+            .map(|old| (old, interact.highlight));
+        highlight_for(before, &interact.chosen, target)
+    });
+    if interact.target != target {
+        interact.target = target;
+    }
+    if interact.highlight != highlight {
+        interact.highlight = highlight;
+    }
+}
+
+/// The interact key and the wheel: moves the highlight, and does the
+/// highlighted offer or says why not. In a seat a tap does that and a
+/// hold gets out.
+pub(super) fn press(
+    mut commands: Commands,
+    actions_now: Res<Actions>,
+    time: Res<Time>,
+    tuning: Res<InteractTuning>,
+    player: Single<(Entity, &mut Interact, Option<&Seated>), With<Player>>,
+) {
+    let (who, mut interact, seated) = player.into_inner();
+    let now = time.elapsed_secs();
+    if interact
+        .refused
+        .as_ref()
+        .is_some_and(|refusal| now >= refusal.until)
+    {
+        interact.refused = None;
+    }
+    if interact.selecting() && actions_now.scroll != 0.0 {
+        let lines = interact.target.as_ref().map_or(0, |t| t.offers.len());
+        let highlight = scrolled(interact.highlight, actions_now.scroll, lines);
+        if interact.highlight != highlight {
+            interact.highlight = highlight;
         }
-        offered => {
-            let text = offered
-                .and_then(|offered| offered.blocked)
-                .unwrap_or(Reject::OutOfReach.text());
-            interact.refused = Some(Refusal {
-                text,
-                until: now + tuning.refusal_seconds,
+    }
+    let pressed = match seated {
+        None => {
+            interact.held_since = None;
+            actions_now.interact
+        }
+        // Being carried to or from the seat, the key waits.
+        Some(seated) if !seated.riding() => {
+            interact.held_since = None;
+            false
+        }
+        Some(_) => {
+            if actions_now.interact {
+                interact.held_since = Some(now);
+            }
+            match interact.held_since {
+                // Let go before the hold was up: a tap.
+                Some(_) if !actions_now.interact_held => {
+                    interact.held_since = None;
+                    true
+                }
+                Some(since) if now - since >= tuning.get_out_hold => {
+                    interact.held_since = None;
+                    commands.queue(move |world: &mut World| {
+                        if let Err(why) = seat::get_out(world, who) {
+                            refuse(world, who, why);
+                        }
+                    });
+                    false
+                }
+                _ => false,
+            }
+        }
+    };
+    if !pressed || interact.pick_up.is_some() {
+        return;
+    }
+    let Some((kind, offer)) = interact.target.as_ref().and_then(|target| {
+        Some((
+            target.kind.clone(),
+            target.offers.get(interact.highlight)?.clone(),
+        ))
+    }) else {
+        return;
+    };
+    interact.chosen.insert(kind, offer.id.clone());
+    match offer.blocked {
+        Some(why) => interact.refuse(why, now, &tuning),
+        None => {
+            interact.refused = None;
+            commands.queue(move |world: &mut World| {
+                if let Err(why) = offer.act.run(world, who) {
+                    refuse(world, who, why);
+                }
             });
         }
     }
@@ -348,10 +657,7 @@ pub(super) fn pick_up(
             pick_up.action,
         );
         if let Err(reject) = done {
-            interact.refused = Some(Refusal {
-                text: reject.text(),
-                until: now + tuning.refusal_seconds,
-            });
+            interact.refuse(reject.text(), now, &tuning);
         }
     }
     interact.pick_up = (since < pick_up.seconds).then_some(pick_up);
@@ -375,9 +681,9 @@ pub(super) fn show_pick_up(
     mut body: Single<&mut Reach, With<PlayerBody>>,
 ) {
     let (transform, interact, posture, mut stance, mut locomotion) = player.into_inner();
-    let hand = interact.pick_up.map(|pick_up| {
+    let hand = interact.pick_up.as_ref().map(|pick_up| {
         pick_up_hand_target(
-            &pick_up,
+            pick_up,
             &tuning.pick_up,
             transform.translation,
             time.elapsed_secs(),
@@ -432,9 +738,70 @@ mod tests {
         ];
         let find =
             |limit, slack| nearest_to_ray(origin, direction, limit, slack, lying.into_iter());
-        assert_eq!(find(2.0, 0.1), Some(ItemId(2)));
+        assert_eq!(find(2.0, 0.1).map(|(id, _)| id), Some(ItemId(2)));
+        assert!((find(2.0, 0.1).unwrap().1 - 1.5).abs() < 1e-4);
         assert_eq!(find(1.0, 0.1), None, "nothing behind what stops the look");
         assert_eq!(find(2.0, 0.01), None);
+    }
+
+    struct Nothing;
+
+    impl Act for Nothing {
+        fn run(&self, _: &mut World, _: Entity) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn door(subject: u32, verbs: &[(&str, &str)]) -> Target {
+        Target {
+            subject: Subject::Item(ItemId(subject)),
+            kind: "door".to_owned(),
+            name: "Door".to_owned(),
+            offers: verbs
+                .iter()
+                .map(|(id, verb)| Offer {
+                    id: (*id).to_owned(),
+                    verb: (*verb).to_owned(),
+                    blocked: None,
+                    act: Arc::new(Nothing),
+                })
+                .collect(),
+            distance: 1.0,
+        }
+    }
+
+    /// The wheel moves the highlight a line a notch and stops at the
+    /// ends.
+    #[test]
+    fn the_wheel_moves_the_highlight_and_stops() {
+        assert_eq!(scrolled(0, -1.0, 2), 1, "down a notch, down a line");
+        assert_eq!(scrolled(1, -1.0, 2), 1, "no wrapping at the bottom");
+        assert_eq!(scrolled(1, 1.0, 2), 0);
+        assert_eq!(scrolled(0, 1.0, 2), 0, "nor at the top");
+        assert_eq!(scrolled(0, -3.0, 6), 3);
+        assert_eq!(scrolled(4, -9.0, 6), 5);
+        assert_eq!(scrolled(0, -1.0, 1), 0);
+    }
+
+    /// The highlight stays on its offer while the target is looked at,
+    /// and a new target of a kind starts on what was last chosen for it.
+    #[test]
+    fn the_highlight_is_remembered_by_kind() {
+        let closed = door(1, &[("toggle", "Open"), ("sit", "Get in")]);
+        let mut chosen = HashMap::new();
+        assert_eq!(highlight_for(None, &chosen, &closed), 0);
+        // The door opens under the highlight: the line keeps its place.
+        let open = door(1, &[("toggle", "Close"), ("sit", "Get in")]);
+        assert_eq!(highlight_for(Some((&closed, 1)), &chosen, &open), 1);
+        // Somebody takes the seat: the line is gone, the highlight falls
+        // back onto what is left.
+        let taken = door(1, &[("toggle", "Close")]);
+        assert_eq!(highlight_for(Some((&open, 1)), &chosen, &taken), 0);
+        // Another door, after "Get in" was last chosen on a door.
+        chosen.insert("door".to_owned(), "sit".to_owned());
+        let other = door(2, &[("toggle", "Open"), ("sit", "Get in")]);
+        assert_eq!(highlight_for(Some((&open, 0)), &chosen, &other), 1);
+        assert_eq!(highlight_for(None, &chosen, &taken), 0);
     }
 
     /// The hand goes out to the item by the contact and is back at the

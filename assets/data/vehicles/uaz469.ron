@@ -99,6 +99,9 @@
         (node: "door_rl", axis: Y, range: (-70.0, 0.0)),
         (node: "door_rr", axis: Y, range: (0.0, 70.0)),
         (node: "hood", axis: X, range: (0.0, 70.0)),
+        // The stay that holds the hood up: it folds out of the hood about
+        // an axis of its own as the hood rises.
+        (node: "hood_prop", axis: Free(0.0, 0.5085, 0.8611), range: (0.0, 90.0)),
         // Needs the spare carrier swung clear first.
         (node: "tailgate", axis: X, range: (0.0, 90.0)),
         (node: "spare_carrier", axis: Y, range: (0.0, 90.0)),
@@ -163,6 +166,337 @@
         "fuelcap_l_open", "fuelcap_l_close",
         "fuelcap_r_open", "fuelcap_r_close",
     ],
+    // What opens and closes (handoff V4, `src/vehicle/access`). Each
+    // moves its parts from `closed` to `open` (degrees of the part) in
+    // `seconds`, eased; `sweep` is the collision shape tried ahead of it,
+    // so that it stops and goes back before it meets the player or the
+    // ground; `needs` is what must hold of another panel first, with what
+    // the prompt says when it does not. The fuel caps play the model's
+    // clips, which only the full-detail level has.
+    panels: [
+        (
+            id: "door_fl",
+            motion: Parts([(part: "door_fl", closed: 0.0, open: -70.0)]),
+            seconds: 0.6,
+            sweep: Some("col_door_fl"),
+        ),
+        (
+            id: "door_fr",
+            motion: Parts([(part: "door_fr", closed: 0.0, open: 70.0)]),
+            seconds: 0.6,
+            sweep: Some("col_door_fr"),
+        ),
+        (
+            id: "door_rl",
+            motion: Parts([(part: "door_rl", closed: 0.0, open: -70.0)]),
+            seconds: 0.6,
+            sweep: Some("col_door_rl"),
+        ),
+        (
+            id: "door_rr",
+            motion: Parts([(part: "door_rr", closed: 0.0, open: 70.0)]),
+            seconds: 0.6,
+            sweep: Some("col_door_rr"),
+        ),
+        (
+            id: "hood",
+            motion: Parts([
+                (part: "hood", closed: 0.0, open: 70.0),
+                (part: "hood_prop", closed: 0.0, open: 90.0),
+            ]),
+            seconds: 1.0,
+            sweep: Some("col_hood"),
+            needs: [
+                (panel: "windshield", open: false, on: Some(Open), refusal: "Windshield is down"),
+            ],
+        ),
+        (
+            id: "tailgate",
+            motion: Parts([(part: "tailgate", closed: 0.0, open: 90.0)]),
+            seconds: 0.7,
+            sweep: Some("col_tailgate"),
+            needs: [
+                (panel: "spare_carrier", open: true, on: Some(Open), refusal: "Spare wheel in the way"),
+            ],
+        ),
+        (
+            id: "spare_carrier",
+            motion: Parts([(part: "spare_carrier", closed: 0.0, open: 90.0)]),
+            seconds: 1.2,
+            sweep: Some("col_body_spare"),
+            needs: [
+                (panel: "tailgate", open: false, on: Some(Close), refusal: "Tailgate is down"),
+            ],
+        ),
+        (
+            id: "windshield",
+            motion: Parts([(part: "windshield", closed: 0.0, open: -114.0)]),
+            seconds: 1.5,
+            sweep: Some("col_body_screen"),
+            needs: [
+                (panel: "hood", open: false, on: Some(Open), refusal: "Hood is open"),
+            ],
+        ),
+        (
+            id: "fuelcap_l",
+            motion: Clips(open: "fuelcap_l_open", close: "fuelcap_l_close"),
+            // The clips' length.
+            seconds: 1.23,
+        ),
+        (
+            id: "fuelcap_r",
+            motion: Clips(open: "fuelcap_r_open", close: "fuelcap_r_close"),
+            seconds: 1.23,
+        ),
+    ],
+    // The seats. `socket` is where the hips rest; `facing` turns the
+    // occupant from facing ahead, degrees, positive to the left; `doors`
+    // are the ways in and out in the order getting out tries them, each
+    // with where one stands outside it (x to the right, z back, on the
+    // ground).
+    seats: [
+        (
+            id: "driver",
+            name: "Driver's seat",
+            socket: "socket_driver",
+            doors: [
+                (panel: "door_fl", stand: (-1.45, 0.30)),
+                (panel: "door_fr", stand: (1.45, 0.30)),
+            ],
+        ),
+        (
+            id: "passenger",
+            name: "Passenger seat",
+            socket: "socket_passenger",
+            doors: [
+                (panel: "door_fr", stand: (1.45, 0.30)),
+                (panel: "door_fl", stand: (-1.45, 0.30)),
+            ],
+        ),
+        (
+            id: "rear_left",
+            name: "Rear seat",
+            socket: "socket_rear_1",
+            doors: [
+                (panel: "door_rl", stand: (-1.45, 1.05)),
+                (panel: "door_rr", stand: (1.45, 1.05)),
+            ],
+        ),
+        (
+            id: "rear_middle",
+            name: "Rear seat",
+            socket: "socket_rear_2",
+            doors: [
+                (panel: "door_rl", stand: (-1.45, 1.05)),
+                (panel: "door_rr", stand: (1.45, 1.05)),
+            ],
+        ),
+        (
+            id: "rear_right",
+            name: "Rear seat",
+            socket: "socket_rear_3",
+            doors: [
+                (panel: "door_rr", stand: (1.45, 1.05)),
+                (panel: "door_rl", stand: (-1.45, 1.05)),
+            ],
+        ),
+        // The folding seats in the cargo bed face each other.
+        (
+            id: "fold_left",
+            name: "Folding seat",
+            socket: "socket_rear_4",
+            facing: -90.0,
+            doors: [(panel: "tailgate", stand: (-0.10, 2.85))],
+        ),
+        (
+            id: "fold_right",
+            name: "Folding seat",
+            socket: "socket_rear_5",
+            facing: 90.0,
+            doors: [(panel: "tailgate", stand: (-0.10, 2.85))],
+        ),
+    ],
+    // What the look can rest on and what the interact key then offers.
+    // `target` is a collision shape (the look's first hit) or a sphere
+    // about a node (which the look may miss by the aim slack); `kind` is
+    // what the selector remembers the last chosen line by. A seat's
+    // sphere is offered from outside only through one of its doors
+    // standing open.
+    interactions: [
+        (
+            id: "door_fl",
+            kind: "door",
+            name: "Driver's door",
+            target: Shape("col_door_fl"),
+            actions: [
+                Toggle(panel: "door_fl", open: "Open", close: "Close"),
+                Sit(seat: "driver"),
+            ],
+        ),
+        (
+            id: "door_fr",
+            kind: "door",
+            name: "Passenger door",
+            target: Shape("col_door_fr"),
+            actions: [
+                Toggle(panel: "door_fr", open: "Open", close: "Close"),
+                Sit(seat: "passenger"),
+            ],
+        ),
+        (
+            id: "door_rl",
+            kind: "door",
+            name: "Rear door",
+            target: Shape("col_door_rl"),
+            actions: [
+                Toggle(panel: "door_rl", open: "Open", close: "Close"),
+                Sit(seat: "rear_left"),
+            ],
+        ),
+        (
+            id: "door_rr",
+            kind: "door",
+            name: "Rear door",
+            target: Shape("col_door_rr"),
+            actions: [
+                Toggle(panel: "door_rr", open: "Open", close: "Close"),
+                Sit(seat: "rear_right"),
+            ],
+        ),
+        (
+            id: "hood",
+            kind: "hood",
+            name: "Hood",
+            target: Shape("col_hood"),
+            actions: [Toggle(panel: "hood", open: "Open", close: "Close")],
+        ),
+        (
+            id: "spare_carrier",
+            kind: "carrier",
+            name: "Spare wheel",
+            target: Shape("col_body_spare"),
+            actions: [Toggle(panel: "spare_carrier", open: "Swing out", close: "Swing in")],
+        ),
+        (
+            id: "tailgate",
+            kind: "tailgate",
+            name: "Tailgate",
+            target: Shape("col_tailgate"),
+            actions: [Toggle(panel: "tailgate", open: "Open", close: "Close")],
+        ),
+        (
+            id: "fuelcap_l",
+            kind: "fuel cap",
+            name: "Fuel cap",
+            target: Sphere(node: "socket_fuel_l", radius: 0.10),
+            actions: [Toggle(panel: "fuelcap_l", open: "Open", close: "Close")],
+        ),
+        (
+            id: "fuelcap_r",
+            kind: "fuel cap",
+            name: "Fuel cap",
+            target: Sphere(node: "socket_fuel_r", radius: 0.10),
+            actions: [Toggle(panel: "fuelcap_r", open: "Open", close: "Close")],
+        ),
+        (
+            id: "seat_driver",
+            kind: "seat",
+            name: "Driver's seat",
+            target: Sphere(node: "socket_driver", radius: 0.30),
+            actions: [Sit(seat: "driver")],
+        ),
+        (
+            id: "seat_passenger",
+            kind: "seat",
+            name: "Passenger seat",
+            target: Sphere(node: "socket_passenger", radius: 0.30),
+            actions: [Sit(seat: "passenger")],
+        ),
+        (
+            id: "seat_rear_left",
+            kind: "seat",
+            name: "Rear seat",
+            target: Sphere(node: "socket_rear_1", radius: 0.30),
+            actions: [Sit(seat: "rear_left")],
+        ),
+        (
+            id: "seat_rear_middle",
+            kind: "seat",
+            name: "Rear seat",
+            target: Sphere(node: "socket_rear_2", radius: 0.30),
+            actions: [Sit(seat: "rear_middle")],
+        ),
+        (
+            id: "seat_rear_right",
+            kind: "seat",
+            name: "Rear seat",
+            target: Sphere(node: "socket_rear_3", radius: 0.30),
+            actions: [Sit(seat: "rear_right")],
+        ),
+        (
+            id: "seat_fold_left",
+            kind: "seat",
+            name: "Folding seat",
+            target: Sphere(node: "socket_rear_4", radius: 0.30),
+            actions: [Sit(seat: "fold_left")],
+        ),
+        (
+            id: "seat_fold_right",
+            kind: "seat",
+            name: "Folding seat",
+            target: Sphere(node: "socket_rear_5", radius: 0.30),
+            actions: [Sit(seat: "fold_right")],
+        ),
+        // Folds forward onto the hood. The model wants the top, bows and
+        // door tops off first; nothing takes those off yet.
+        (
+            id: "windshield",
+            kind: "windshield",
+            name: "Windshield",
+            target: Shape("col_body_screen"),
+            actions: [Toggle(panel: "windshield", open: "Fold down", close: "Raise")],
+            when: [Outside],
+        ),
+    ],
+    // Getting in, riding and getting out (`src/player/seat`). Times in
+    // seconds, angles in degrees.
+    seating: Some((
+        // From standing to the seat, from the seat to standing, and from
+        // one seat to another.
+        enter_seconds: 0.9,
+        exit_seconds: 0.7,
+        move_seconds: 0.8,
+        // Nobody gets out above this.
+        exit_below_kmh: 15.0,
+        // Where the hips rest from a seat's socket, in the seat's own
+        // frame (x to its left, z the way it faces).
+        hip_offset: (0.0, 0.0, 0.0),
+        // Out of the seated body's eyes: how far the view turns either
+        // way from the way the seat faces, and down and up; the field of
+        // view as a share of the player's setting.
+        first_person: (
+            yaw: 150.0,
+            pitch: (-60.0, 70.0),
+            fov_scale: 1.0,
+        ),
+        // Round the vehicle: about a point this far above its origin, at
+        // `distance` (nearest, farthest; `start` at first, `step` a notch
+        // of the wheel), kept out of the ground and walls by a sphere of
+        // `clearance` cast from the pivot. Once the mouse has been still
+        // for `follow_after` the camera turns after the vehicle, taking
+        // `follow_seconds` over most of a turn.
+        third_person: (
+            pivot_height: 1.2,
+            distance: (3.0, 9.0),
+            start: 5.5,
+            step: 0.5,
+            pitch: (-10.0, 75.0),
+            clearance: 0.25,
+            follow_after: 2.0,
+            follow_seconds: 0.6,
+            fov_scale: 1.0,
+        ),
+    )),
     // The running gear (handoff V2, `src/vehicle/dynamics`) and what turns
     // it (handoff V3, `src/vehicle/powertrain`). One rigid body on four
     // cast wheels; every number below but the torque curve can be changed
@@ -219,7 +553,7 @@
                 spring_track: 1.0,
                 roll_centre: 0.4,
                 bump_cut: 0.01,
-                roll_limit: 0.04,
+                roll_limit: 0.08,
                 steered: false,
                 driven: Always,
             ),

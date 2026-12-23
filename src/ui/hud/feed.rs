@@ -19,13 +19,13 @@ use super::{
     compass::{CompassHeading, heading_from_forward},
     map_sheet,
     minimap::HudMinimap,
+    selector::{HudSelector, Selector},
     status::{HudStatus, Season, Weather},
 };
 use crate::{
     app::AppState,
     core::time::WorldClock,
     input::{Actions, KeyBindings},
-    inventory::{Definitions, Items},
     player::{
         interact::Interact,
         vitals::{
@@ -67,33 +67,53 @@ pub(super) fn build(app: &mut App) {
     .add_systems(Update, draw_sheet.run_if(in_state(AppState::InGame)));
 }
 
-/// The prompt beside the aim point: what the interact key would pick up,
-/// or why the last press did nothing. Written only when what it says
+/// The prompt beside the aim point: what the interact key would do, or
+/// why the last press did nothing; and the selector, when it could do
+/// more than one thing. Written only when what it says
 /// changes, so that nothing else's prompt is overwritten with none.
 fn prompt(
     bindings: Res<KeyBindings>,
-    items: Res<Items>,
-    defs: Res<Definitions>,
     player: Option<Single<&Interact>>,
     mut said: Local<Option<Prompt>>,
     mut hud: ResMut<HudPrompt>,
+    mut list: ResMut<HudSelector>,
 ) {
     let interact = player.as_deref();
-    let refusal = interact.and_then(|interact| interact.refused);
-    let target = interact
+    let refusal = interact.and_then(|interact| interact.refused.as_ref());
+    let offer = interact
         .filter(|interact| interact.pick_up.is_none())
-        .and_then(|interact| items.get(interact.target?));
-    let now = match (refusal, target) {
+        .and_then(|interact| {
+            let target = interact.target.as_ref()?;
+            Some((target, target.offers.get(interact.highlight)?))
+        });
+    // More than one thing to do: the selector lists them, and gives way
+    // to a refusal for as long as that is said.
+    let choices = offer
+        .filter(|(target, _)| refusal.is_none() && target.offers.len() > 1)
+        .map(|(target, _)| Selector {
+            key: bindings.interact,
+            lines: target
+                .offers
+                .iter()
+                .map(|offer| offer.verb.clone())
+                .collect(),
+            highlight: interact.map_or(0, |interact| interact.highlight),
+        });
+    if list.0 != choices {
+        list.0 = choices.clone();
+    }
+    let offer = offer.filter(|_| choices.is_none());
+    let now = match (refusal, offer) {
         (Some(refusal), _) => Some(Prompt {
             key: bindings.interact,
-            verb: refusal.text.to_owned(),
+            verb: refusal.text.clone(),
             name: String::new(),
             refused: true,
         }),
-        (None, Some(item)) => Some(Prompt {
+        (None, Some((target, offer))) => Some(Prompt {
             key: bindings.interact,
-            verb: "Pick up".to_owned(),
-            name: defs.get(item.def).full_name(item.finish),
+            verb: offer.verb.clone(),
+            name: target.name.clone(),
             refused: false,
         }),
         (None, None) => None,

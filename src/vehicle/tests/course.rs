@@ -18,7 +18,7 @@ use bevy::{mesh::MeshPlugin, prelude::*, time::TimeUpdateStrategy};
 use crate::{
     physics::{FIXED_HZ, GRAVITY},
     vehicle::{
-        AutoClutch, Definitions, Drivetrain, RunningGear, VehicleControls, body,
+        AutoClutch, Definitions, Drivetrain, Occupants, RunningGear, VehicleControls, body,
         debug::{
             checks::{self, Check, CheckRun, Parked},
             course,
@@ -50,6 +50,7 @@ pub(super) fn course_app(frames_a_second: f64) -> App {
     body::build(&mut app);
     dynamics::build(&mut app);
     powertrain::build(&mut app);
+    crate::vehicle::access::build(&mut app);
     checks::build(&mut app);
     for piece in course::pieces() {
         app.world_mut().spawn(course::body(&piece, Vec3::ZERO));
@@ -79,12 +80,51 @@ pub(super) const SOAKED: SurfaceWater = SurfaceWater {
 
 /// Runs a check to its end at `frames_a_second` and hands back the run.
 pub(super) fn run_at(check: Check, frames_a_second: f64, water: Option<SurfaceWater>) -> CheckRun {
+    run_laden(check, frames_a_second, water, &[])
+}
+
+/// Runs a check with someone of `kg` in each of the named seats.
+pub(super) fn run_laden(
+    check: Check,
+    frames_a_second: f64,
+    water: Option<SurfaceWater>,
+    aboard: &[(&str, f32)],
+) -> CheckRun {
     let mut app = course_app(frames_a_second);
     if let Some(water) = water {
         app.insert_resource(water);
     }
     let entity = jeep(&mut app, check.station());
     app.update();
+    if !aboard.is_empty() {
+        let world = app.world_mut();
+        let seats: Vec<(usize, f32, Entity)> = {
+            let defs = world.resource::<Definitions>();
+            let def = defs.get(defs.find("uaz469").unwrap());
+            aboard
+                .iter()
+                .map(|(seat, kg)| (def.seat(seat).unwrap(), *kg))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|(seat, kg)| (seat, kg, world.spawn_empty().id()))
+                .collect()
+        };
+        let mut occupants = world.get_mut::<Occupants>(entity).unwrap();
+        for (seat, kg, who) in seats {
+            assert!(occupants.take(seat, who, kg));
+        }
+        app.update();
+        let def_mass = {
+            let defs = app.world().resource::<Definitions>();
+            defs.get(defs.find("uaz469").unwrap()).mass_kg
+        };
+        let laden = app.world().get::<Mass>(entity).unwrap().0;
+        let added: f32 = aboard.iter().map(|(_, kg)| kg).sum();
+        assert!(
+            (laden - def_mass - added).abs() < 1e-3,
+            "the body weighs {laden}"
+        );
+    }
     let world = app.world_mut();
     let def = {
         let defs = world.resource::<Definitions>();
@@ -234,6 +274,29 @@ fn slaloms() {
     assert_eq!(value(&fast, "spun"), 0.0);
     assert!(value(&fast, "most_roll_deg") > value(&slow, "most_roll_deg"));
     assert!(value(&fast, "roll_after_deg") < 1.0, "it did not recover");
+}
+
+/// The slalom at 40 km/h with five aboard (400 kg at the seats' sockets,
+/// above the centre of mass): it leans more than empty and stays on its
+/// wheels (handoff V4).
+#[test]
+fn slaloms_with_five_aboard() {
+    let empty = run(Check::Slalom(40.0));
+    let five = [
+        ("driver", 80.0),
+        ("passenger", 80.0),
+        ("rear_left", 80.0),
+        ("rear_middle", 80.0),
+        ("rear_right", 80.0),
+    ];
+    let laden = run_laden(Check::Slalom(40.0), FIXED_HZ, None, &five);
+    assert_eq!(value(&laden, "flipped"), 0.0, "it went over");
+    assert_eq!(value(&laden, "spun"), 0.0);
+    assert!(value(&laden, "roll_after_deg") < 1.0, "it did not recover");
+    assert!(
+        value(&laden, "most_roll_deg") > value(&empty, "most_roll_deg"),
+        "five people did not make it lean more"
+    );
 }
 
 /// One wheel over 0.15 m at 20 km/h: the axle tilts, the body follows by

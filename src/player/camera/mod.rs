@@ -4,8 +4,9 @@
  * root directory of this project.
  */
 
-//! Camera rig: first-person view parented to the player, and a detached
-//! free-fly camera toggled with F1.
+//! Camera rig: first-person view parented to the player, a detached
+//! free-fly camera toggled with Shift+F1, and, from a vehicle's seat, a
+//! detached camera round the vehicle (`seat::orbit`).
 //!
 //! In first person the camera sits at the body's eye point (`eye`): the
 //! point between the eye joints, carried by the head, at the height of the
@@ -29,7 +30,7 @@ use crate::{
     render::{MainCamera, OWN_HEAD_LAYER},
 };
 pub use eye::Eye;
-pub(super) use eye::place_eye;
+pub(super) use eye::{place_eye, posed_eyes, posed_point};
 
 /// The near plane, metres: near enough that the body's own hands and
 /// chest are not cut open when they come close to the eyes (it was 0.05
@@ -46,7 +47,7 @@ const FLY_SPEED: f32 = 12.0;
 const FLY_SPRINT_MULTIPLIER: f32 = 6.0;
 const PITCH_LIMIT: f32 = FRAC_PI_2 - 0.01;
 /// Radians of view rotation per pixel of mouse motion at sensitivity 1.
-const LOOK_RATE: f32 = 0.0025;
+pub(super) const LOOK_RATE: f32 = 0.0025;
 
 /// Marks the camera driven by this rig.
 #[derive(Component, Debug)]
@@ -58,6 +59,8 @@ pub enum CameraMode {
     #[default]
     FirstPerson,
     FreeFly,
+    /// Round the vehicle the player sits in.
+    ThirdPerson,
 }
 
 /// View orientation shared by both camera modes, so toggling keeps the view.
@@ -80,7 +83,9 @@ impl PlayerLook {
 pub(super) fn layers(mode: CameraMode) -> RenderLayers {
     match mode {
         CameraMode::FirstPerson => RenderLayers::layer(0),
-        CameraMode::FreeFly => RenderLayers::layer(0).with(OWN_HEAD_LAYER),
+        CameraMode::FreeFly | CameraMode::ThirdPerson => {
+            RenderLayers::layer(0).with(OWN_HEAD_LAYER)
+        }
     }
 }
 
@@ -98,7 +103,7 @@ pub(super) fn see_own_head(
 ) {
     let (player, eye) = *player;
     let (transform, mut drawn) = camera.into_inner();
-    let eye = player.translation + eye.point;
+    let eye = player.transform_point(eye.point);
     let inside = transform.translation.distance(eye) < OWN_HEAD_CLEARANCE;
     let wanted = match *mode {
         // The character panel asks for the head whatever the camera.
@@ -129,6 +134,8 @@ pub(super) fn toggle_free_fly(
             commands.entity(entity).remove::<ChildOf>();
             CameraMode::FreeFly
         }
+        // Already free of the body: it flies on from where it is.
+        CameraMode::ThirdPerson => CameraMode::FreeFly,
         CameraMode::FreeFly => {
             // `place_eye` puts it at the eye point this frame.
             commands.entity(entity).insert(ChildOf(*player));

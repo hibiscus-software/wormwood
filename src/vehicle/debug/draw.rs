@@ -15,7 +15,8 @@ use bevy::prelude::*;
 use super::{
     super::{
         RunningGear, Vehicle, VehiclePose,
-        definition::{DefId, Definitions, Shape},
+        access::seat_frame,
+        definition::{DefId, Definitions, Shape, access::TargetRig},
     },
     panel::Panel,
 };
@@ -113,6 +114,7 @@ fn draw(
     )>,
     mut edges: Local<EdgeCache>,
 ) {
+    let (target, seat) = (Color::srgb(0.4, 1.0, 0.5), Color::srgb(0.6, 0.7, 1.0));
     let body = Color::srgb(1.0, 0.85, 0.2);
     let panel = Color::srgb(1.0, 0.5, 0.15);
     let floor = Color::srgb(0.2, 0.9, 1.0);
@@ -144,6 +146,23 @@ fn draw(
                     colour,
                 );
             }
+        }
+        // What the look can rest on: the shapes that are targets are
+        // drawn above; here the spheres, and each seat with the way it
+        // faces.
+        for (reached, _) in &def.access.interactions {
+            if let TargetRig::Sphere(node, radius) = *reached {
+                let at = place.transform_point(pose.to_root(def, node).translation);
+                gizmos.sphere(Isometry3d::from_translation(at), radius, target);
+            }
+        }
+        for at in 0..def.seats.len() {
+            let frame = seat_frame(def, at);
+            let hips = place.transform_point(frame.translation);
+            let ahead = place
+                .affine()
+                .transform_vector3(frame.rotation * Vec3::NEG_Z);
+            gizmos.arrow(hips, hips + ahead * 0.35, seat);
         }
         let com = place.transform_point(def.centre_of_mass());
         for axis in [Vec3::X, Vec3::Y, Vec3::Z] {

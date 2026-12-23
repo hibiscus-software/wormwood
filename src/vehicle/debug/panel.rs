@@ -16,7 +16,10 @@
 //! curve, the gear, the clutch, the torque at each stage of the driveline
 //! and at each wheel, fuel, temperature and battery, and what the
 //! powertrain last said), holds the dashboard's needles at the ends of
-//! their dials, and takes the engine's supplies away. Up and down choose
+//! their dials, and takes the engine's supplies away. From handoff V4 it
+//! lists what opens and closes with its state and how far open it is,
+//! opens and closes each, puts the player in any seat and out again, and
+//! shows what the player's look rests on and is offered. Up and down choose
 //! a row, left and right change it, Enter does it; Delete puts the row's
 //! part back at rest and Backspace the whole pose. It shares the arrow
 //! keys with the other debug panels, so only one is open at a time.
@@ -28,6 +31,7 @@ use bevy::prelude::*;
 
 use crate::{
     input::{Actions, OpenPanel},
+    player::{Player, interact::Interact, seat},
     render::MainCamera,
     world::terrain::Heightmap,
 };
@@ -35,7 +39,8 @@ use crate::{
 use super::{
     super::{
         AutoClutch, DefId, Definitions, Drivetrain, EngineState, EngineSupplies, LevelRig,
-        RunningGear, Vehicle, VehicleControls, VehicleDef, VehicleLod, VehiclePose,
+        Occupants, Panels, RunningGear, Vehicle, VehicleControls, VehicleDef, VehicleLod,
+        VehiclePose,
         dash::DashTest,
         definition::{
             BodyKind,
@@ -90,6 +95,13 @@ enum Row {
     Steer,
     Spin,
     Clip,
+    /// One of the definition's panels: opens and closes it, whatever it
+    /// needs.
+    Access(usize),
+    /// Puts the player in a seat, without the door.
+    Seat,
+    /// Puts the player out of the seat they are in.
+    Eject,
     /// The debug drive on or off.
     Drive,
     /// The dashboard: live, its needles held along their dials, or left
@@ -123,6 +135,8 @@ pub struct Panel {
     pub draw: bool,
     corner: usize,
     clip: usize,
+    /// Which seat the player would be put in.
+    seat: usize,
     /// Whether the debug drive has the movement keys.
     pub drive: bool,
     check: usize,
@@ -247,6 +261,10 @@ fn rows(def: Option<&VehicleDef>, group: usize) -> Vec<Row> {
     }
     if !def.clips.is_empty() {
         rows.push(Row::Clip);
+    }
+    rows.extend((0..def.panels.len()).map(Row::Access));
+    if !def.seats.is_empty() {
+        rows.extend([Row::Seat, Row::Eject]);
     }
     if def.chassis.is_some() {
         rows.extend([
@@ -587,6 +605,38 @@ fn steer(
         (at as i32 + by).rem_euclid(count.max(1) as i32) as usize
     };
 
+    // What opens, and who sits where.
+    if let (Some((entity, _)), Some(def)) = (target, def) {
+        match row {
+            Row::Access(at) if accept => commands.queue(move |world: &mut World| {
+                if let Some(mut panels) = world.get_mut::<Panels>(entity) {
+                    panels.0[at].toggle();
+                }
+            }),
+            Row::Seat => {
+                panel.seat = cycle(panel.seat, press.x, def.seats.len());
+                let seat = panel.seat;
+                if accept {
+                    commands.queue(move |world: &mut World| {
+                        let mut players = world.query_filtered::<Entity, With<Player>>();
+                        if let Ok(who) = players.single(world)
+                            && let Err(why) = seat::put_in(world, who, entity, seat)
+                        {
+                            warn!("vehicle: seat: {why}");
+                        }
+                    });
+                }
+            }
+            Row::Eject if accept => commands.queue(|world: &mut World| {
+                let mut players = world.query_filtered::<Entity, With<Player>>();
+                if let Ok(who) = players.single(world) {
+                    seat::eject(world, who);
+                }
+            }),
+            _ => {}
+        }
+    }
+
     // Rows that need no vehicle.
     match row {
         Row::Spawn => {
@@ -803,6 +853,11 @@ type Shown<'a> = (
     Option<(&'a Drivetrain, &'a EngineState, &'a AutoClutch)>,
 );
 
+/// The player's look.
+type Looking<'a> = (Entity, &'a Interact);
+/// What is open and who is in.
+type Aboard<'a> = (&'a Panels, &'a Occupants);
+
 #[allow(clippy::too_many_arguments)]
 fn show_panel(
     open: Res<OpenPanel>,
@@ -814,6 +869,7 @@ fn show_panel(
     pieces: Query<(), With<CoursePiece>>,
     cameras: Query<&GlobalTransform, With<MainCamera>>,
     vehicles: Query<Shown>,
+    (access, looking): (Query<Aboard>, Query<Looking, With<Player>>),
     rigs: Query<&LevelRig>,
     panel: Single<&Children, With<PanelText>>,
     mut texts: Query<&mut Text>,
@@ -965,13 +1021,40 @@ fn show_panel(
                     .map_or("", String::as_str);
                 let _ = write!(out, "Play clip       {name}");
             }
+            (Row::Access(at), Some(((entity, ..), _))) => {
+                let name = def.map_or("", |def| def.panels[at].id.as_str());
+                if let Ok((panels, _)) = access.get(entity) {
+                    let panel = &panels.0[at];
+                    let state = match (panel.moving(), panel.open) {
+                        (false, true) => "open",
+                        (false, false) => "closed",
+                        (true, true) => "opening",
+                        (true, false) => "closing",
+                    };
+                    let _ = write!(out, "{name:<15} {state:<8} {:>4.2}", panel.fraction());
+                }
+            }
+            (Row::Seat, Some(((entity, ..), _))) => {
+                let name = def
+                    .and_then(|def| def.seats.get(state.seat))
+                    .map_or("", |seat| seat.id.as_str());
+                let taken = access
+                    .get(entity)
+                    .is_ok_and(|(_, occupants)| !occupants.is_free(state.seat));
+                let _ = write!(
+                    out,
+                    "Sit player in   {name}{}",
+                    if taken { " (taken)" } else { "" }
+                );
+            }
+            (Row::Eject, _) => out.push_str("Put player out"),
             _ => {}
         }
         out.push('\n');
     }
     match (target, def) {
         (
-            Some(((_, vehicle, _, lod, _, asleep, gear, controls, run, train), distance)),
+            Some(((entity, vehicle, _, lod, _, asleep, gear, controls, run, train), distance)),
             Some(def),
         ) => {
             let finish = &def.finishes[vehicle.finish].name;
@@ -1014,6 +1097,28 @@ fn show_panel(
             for (_, line) in &said.0 {
                 let _ = writeln!(out, "  {line}");
             }
+            if let Ok((_, occupants)) = access.get(entity)
+                && !def.seats.is_empty()
+            {
+                let seated = def
+                    .seats
+                    .iter()
+                    .zip(&occupants.0)
+                    .filter_map(|(seat, occupant)| {
+                        Some(format!("{} {:.0} kg", seat.id, occupant.as_ref()?.mass_kg))
+                    })
+                    .collect::<Vec<_>>();
+                let _ = writeln!(
+                    out,
+                    "Aboard: {}   {:.0} kg in all",
+                    if seated.is_empty() {
+                        "nobody".to_owned()
+                    } else {
+                        seated.join(", ")
+                    },
+                    def.mass_kg + occupants.mass(),
+                );
+            }
             if let Some(run) = run {
                 let state = if run.done { "done" } else { "running" };
                 let _ = writeln!(out, "Check {} {state}, {:.1} s", run.check.name(), run.time);
@@ -1023,6 +1128,36 @@ fn show_panel(
             }
         }
         _ => out.push_str("No vehicle\n"),
+    }
+    // What the player's look rests on and what the key would do there.
+    if let Ok((_, interact)) = looking.single() {
+        match &interact.target {
+            Some(target) => {
+                let offers = target
+                    .offers
+                    .iter()
+                    .enumerate()
+                    .map(|(at, offer)| {
+                        format!(
+                            "{}{}{}",
+                            if at == interact.highlight { ">" } else { "" },
+                            offer.verb,
+                            offer
+                                .blocked
+                                .as_ref()
+                                .map_or(String::new(), |why| format!(" ({why})")),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = writeln!(
+                    out,
+                    "Look: {} ({}) at {:.2} m: {offers}",
+                    target.name, target.kind, target.distance
+                );
+            }
+            None => out.push_str("Look: nothing in reach\n"),
+        }
     }
     let _ = write!(out, "{} vehicles", vehicles.iter().count());
     if text.0 != out {

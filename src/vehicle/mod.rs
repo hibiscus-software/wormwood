@@ -11,6 +11,7 @@
 //! shows it (`dash`). See `docs/decisions/0026-vehicle-import.md`,
 //! `0027-suspension-tyres.md` and `0028-engine-gears.md`.
 
+pub mod access;
 pub mod body;
 pub mod clips;
 pub mod dash;
@@ -23,10 +24,11 @@ pub mod powertrain;
 mod spawn;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use bevy::prelude::*;
 
+pub use access::{Occupants, Panels};
 pub use definition::{DefId, Definitions, VehicleDef};
 pub use dynamics::{RunningGear, VehicleControls};
 pub use lod::{LevelRig, VehicleLod};
@@ -43,6 +45,7 @@ impl Plugin for VehiclePlugin {
         lod::build(app);
         pose::build(app);
         body::build(app);
+        access::build(app);
         dynamics::build(app);
         powertrain::build(app);
         dash::build(app);

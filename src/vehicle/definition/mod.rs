@@ -8,6 +8,7 @@
 //! what is read out of its full-detail model (`model`). Nothing about a
 //! particular vehicle is in code.
 
+pub mod access;
 pub mod chassis;
 mod load;
 pub mod model;
@@ -17,6 +18,7 @@ pub mod save;
 use bevy::prelude::*;
 use serde::Deserialize;
 
+pub use access::{AccessRig, InteractionDef, PanelDef, SeatDef, Seating};
 pub use chassis::Chassis;
 
 use super::dash::DashRig;
@@ -88,11 +90,13 @@ pub struct ModelRig {
 }
 
 /// An axis of a node's own frame.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 pub enum Axis {
     X,
     Y,
     Z,
+    /// Any other direction (a prop that folds askew).
+    Free(f32, f32, f32),
 }
 
 impl Axis {
@@ -101,6 +105,7 @@ impl Axis {
             Axis::X => Vec3::X,
             Axis::Y => Vec3::Y,
             Axis::Z => Vec3::Z,
+            Axis::Free(x, y, z) => Vec3::new(x, y, z).normalize_or(Vec3::Y),
         }
     }
 }
@@ -178,6 +183,16 @@ pub struct VehicleDef {
     pub collision: Vec<String>,
     #[serde(default)]
     pub clips: Vec<String>,
+    /// What opens and closes, the seats, what the look can rest on and
+    /// how one rides (handoff V4, `access`).
+    #[serde(default)]
+    pub panels: Vec<PanelDef>,
+    #[serde(default)]
+    pub seats: Vec<SeatDef>,
+    #[serde(default)]
+    pub interactions: Vec<InteractionDef>,
+    #[serde(default)]
+    pub seating: Option<Seating>,
     /// The running gear: what a dynamic body on wheels stands and drives
     /// on.
     #[serde(default)]
@@ -191,6 +206,9 @@ pub struct VehicleDef {
     /// Where the named nodes are in `model`.
     #[serde(skip)]
     pub rig: ModelRig,
+    /// Where what the access data names is.
+    #[serde(skip)]
+    pub access: AccessRig,
     /// Triangles drawn at each level.
     #[serde(skip)]
     pub triangles: Vec<u32>,
@@ -264,6 +282,7 @@ impl VehicleDef {
                 .as_ref()
                 .and_then(|chassis| DashRig::find(self, &chassis.dash).ok()),
         };
+        self.access = self.access_rig().unwrap_or_default();
     }
 
     pub fn finish(&self, id: &str) -> Option<usize> {

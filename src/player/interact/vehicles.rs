@@ -1,0 +1,181 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The second source of targets: the parts of vehicles. What the look
+//! rests on and what is offered there is the vehicle's own business
+//! (`vehicle::access::target`); here the look is cast, handed over in
+//! the vehicle's frame, and what comes back is made into offers.
+
+use std::sync::Arc;
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+
+use super::{Act, Candidates, InteractTuning, Offer, Subject, Target};
+use crate::{
+    input::PointerFree,
+    inventory::world::{HolderPose, Rules},
+    physics::GameLayer,
+    player::{CameraMode, Player, PlayerLook, seat, seat::Seated},
+    vehicle::{
+        Definitions, Occupants, Panels, Vehicle, VehiclePose,
+        access::{Deed, Look, offered, resolve},
+        body::{VehicleBody, VehicleCollider},
+        definition::access::TargetRig,
+    },
+};
+
+/// Vehicles farther off than this are not asked, metres from the eye to
+/// the vehicle's origin.
+const NEAR: f32 = 8.0;
+
+/// Opens or closes a panel, or gets into a seat.
+struct PartAct {
+    vehicle: Entity,
+    deed: Deed,
+}
+
+impl Act for PartAct {
+    fn run(&self, world: &mut World, who: Entity) -> Result<(), String> {
+        match self.deed {
+            Deed::Toggle(panel) => {
+                let def = world.get::<Vehicle>(self.vehicle).ok_or(String::new())?.def;
+                world.resource_scope(|world, defs: Mut<Definitions>| {
+                    let mut panels = world.get_mut::<Panels>(self.vehicle).ok_or(String::new())?;
+                    panels.toggle(defs.get(def), panel).map_err(str::to_owned)
+                })
+            }
+            Deed::Sit(to) => seat::board(world, who, self.vehicle, to),
+        }
+    }
+}
+
+type Looked<'a> = (
+    Entity,
+    &'a Vehicle,
+    &'a Transform,
+    &'a VehiclePose,
+    &'a Panels,
+    &'a Occupants,
+    &'a VehicleBody,
+);
+
+/// Looks at the vehicles near by. On foot the look's first hit names the
+/// shape; from a seat the shapes that are targets are each tried alone,
+/// as the hulls of the body wrap the cab and would hide them all.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::player) fn look_at(
+    spatial: SpatialQuery,
+    (rules, tuning): (Res<Rules>, Res<InteractTuning>),
+    (look, mode, pointer): (Res<PlayerLook>, Res<CameraMode>, Res<PointerFree>),
+    defs: Res<Definitions>,
+    vehicles: Query<Looked>,
+    hulls: Query<(&VehicleCollider, &ChildOf)>,
+    shapes: Query<(&Collider, &Transform), With<VehicleCollider>>,
+    player: Single<(Entity, &HolderPose, &mut Candidates, Option<&Seated>), With<Player>>,
+) {
+    let (who, pose, mut candidates, seated) = player.into_inner();
+    // From a seat the look is the body's own eyes or nothing.
+    if pointer.0 || (seated.is_some() && *mode != CameraMode::FirstPerson) {
+        return;
+    }
+    let direction = look.rotation() * Vec3::NEG_Z;
+    let Ok(dir) = Dir3::new(direction) else {
+        return;
+    };
+    let reach = rules.reach + pose.eye.distance(pose.chest);
+    let hit = if seated.is_some() {
+        None
+    } else {
+        let filter = SpatialQueryFilter::from_mask(GameLayer::interact_query_mask())
+            .with_excluded_entities([who]);
+        spatial.cast_ray(pose.eye, dir, reach, true, &filter)
+    };
+    let struck = hit.and_then(|hit| {
+        let (hull, parent) = hulls.get(hit.entity).ok()?;
+        Some((parent.parent(), hull.0, hit.distance))
+    });
+    for (entity, vehicle, place, parts, panels, occupants, body) in &vehicles {
+        let seat = seated
+            .filter(|seated| seated.vehicle == entity)
+            .map(|seated| seated.seat);
+        if seated.is_some() != seat.is_some()
+            || place.translation.distance_squared(pose.eye) > NEAR * NEAR
+        {
+            continue;
+        }
+        let def = defs.get(vehicle.def);
+        if def.interactions.is_empty() {
+            continue;
+        }
+        let shape = match seat {
+            None => struck
+                .filter(|(parent, ..)| *parent == entity)
+                .map(|(_, shape, distance)| (shape, distance)),
+            Some(_) => def
+                .access
+                .interactions
+                .iter()
+                .filter_map(|(target, _)| match *target {
+                    TargetRig::Shape(shape) => {
+                        let (collider, local) = shapes.get(body.colliders[shape]).ok()?;
+                        let at = *place * *local;
+                        collider
+                            .cast_ray(
+                                at.translation,
+                                at.rotation,
+                                pose.eye,
+                                direction,
+                                reach,
+                                true,
+                            )
+                            .map(|(distance, _)| (shape, distance))
+                    }
+                    TargetRig::Sphere(..) => None,
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1)),
+        };
+        let into = place.compute_affine().inverse();
+        let look = Look {
+            origin: into.transform_point3(pose.eye),
+            direction: into.transform_vector3(direction).normalize_or_zero(),
+            reach,
+            slack: tuning.aim_slack,
+            shape,
+            blocked_at: hit.map_or(f32::INFINITY, |hit| hit.distance),
+            seat,
+        };
+        let Some((interaction, distance)) = resolve(def, parts, panels, occupants, &look) else {
+            continue;
+        };
+        let data = &def.interactions[interaction];
+        candidates.0.push(Target {
+            subject: Subject::Part {
+                vehicle: entity,
+                interaction,
+            },
+            kind: data.kind.clone(),
+            name: data.name.clone(),
+            offers: offered(def, panels, occupants, interaction, seat)
+                .into_iter()
+                .map(|offer| Offer {
+                    id: match offer.deed {
+                        Deed::Toggle(_) => "toggle",
+                        Deed::Sit(_) => "sit",
+                    }
+                    .to_owned(),
+                    verb: offer.verb,
+                    blocked: offer.blocked,
+                    act: Arc::new(PartAct {
+                        vehicle: entity,
+                        deed: offer.deed,
+                    }),
+                })
+                .collect(),
+            distance,
+        });
+    }
+}

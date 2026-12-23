@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use super::PlayerBody;
 use crate::{
     character::animation::{AnimationDrive, ClipSet, DrivePosture, Landing, Turning},
-    player::{CharacterState, Facing, Locomotion, Movement, Player, Posture, Stance},
+    player::{CharacterState, Facing, Locomotion, Movement, Player, Posture, Stance, seat::Seated},
 };
 
 /// Below this speed, m/s, a standing body that turns shuffles its feet
@@ -42,6 +42,7 @@ type Moving<'a> = (
     &'a Posture,
     &'a Facing,
     &'a Locomotion,
+    Option<&'a Seated>,
 );
 
 pub(super) fn animate(
@@ -52,7 +53,20 @@ pub(super) fn animate(
     mut drive: Single<&mut AnimationDrive, With<PlayerBody>>,
     mut seen: Local<Seen>,
 ) {
-    let (velocity, state, stance, posture, facing, locomotion) = *player;
+    let (velocity, state, stance, posture, facing, locomotion, seated) = *player;
+    if seated.is_some_and(Seated::sitting) {
+        // Carried by a vehicle: the body sits, whatever it was doing.
+        drive.velocity = Vec2::ZERO;
+        drive.grounded = true;
+        drive.posture = DrivePosture::Seated;
+        drive.turning = None;
+        *seen = Seen {
+            jumped_at: seen.jumped_at,
+            landed_at: seen.landed_at,
+            ..default()
+        };
+        return;
+    }
     // Into the body's own space: it faces +Z with its left along +X.
     let own = facing.rotation().inverse() * velocity.0;
     drive.velocity = Vec2::new(own.x, own.z);

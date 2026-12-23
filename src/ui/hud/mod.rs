@@ -21,6 +21,7 @@ pub mod compass;
 mod feed;
 mod map_sheet;
 pub mod minimap;
+pub mod selector;
 pub mod status;
 pub mod visibility;
 pub mod weapon;
@@ -149,6 +150,7 @@ impl Plugin for HudPlugin {
                 minimap::MinimapPlugin,
                 weapon::WeaponPlugin,
                 aim::AimPlugin,
+                selector::SelectorPlugin,
                 body::BodyPlugin,
             ));
         visibility::build(app);

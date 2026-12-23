@@ -16,6 +16,7 @@ use bevy::prelude::*;
 
 use super::{
     HUD_Z, HudLayout, HudRoot, HudSystems, rebuild,
+    selector::HudSelector,
     visibility::{HudGroup, Ink, hud_text},
 };
 use crate::ui::{
@@ -44,6 +45,10 @@ pub struct Prompt {
 /// The prompt to show, if a valid target is in reach.
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
 pub struct HudPrompt(pub Option<Prompt>);
+
+/// The prompt's row. It gives way to the selector while that shows.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+struct PromptRow;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 enum PromptText {
@@ -82,6 +87,7 @@ fn spawn_aim(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) 
     let group = HudGroup::Prompt;
     commands.spawn((
         HudRoot(group),
+        PromptRow,
         GlobalZIndex(HUD_Z),
         Node {
             column_gap: layout.px(8.0),
@@ -145,7 +151,22 @@ fn spawn_aim(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) 
     ));
 }
 
-fn update_prompt(prompt: Res<HudPrompt>, mut texts: Query<(&PromptText, &mut Text, &mut Ink)>) {
+fn update_prompt(
+    prompt: Res<HudPrompt>,
+    selector: Res<HudSelector>,
+    mut row: Query<&mut Node, With<PromptRow>>,
+    mut texts: Query<(&PromptText, &mut Text, &mut Ink)>,
+) {
+    let display = if selector.0.is_some() {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    for mut node in &mut row {
+        if node.display != display {
+            node.display = display;
+        }
+    }
     // With no target the prompt is not shown, and keeps what it said.
     let Some(prompt) = &prompt.0 else {
         return;

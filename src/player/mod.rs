@@ -15,6 +15,7 @@ mod controller;
 pub mod interact;
 mod locomotion;
 mod movement;
+pub mod seat;
 mod stance;
 #[cfg(test)]
 mod tests;
@@ -91,14 +92,17 @@ impl Plugin for PlayerPlugin {
                 PreUpdate,
                 (stance::intent, locomotion::intent)
                     .after(InputOverrideSystems)
-                    .run_if(in_state(AppState::InGame)),
+                    .run_if(in_state(AppState::InGame))
+                    .run_if(seat::on_foot),
             )
             .add_systems(
                 Update,
                 (
                     camera::toggle_free_fly,
-                    camera::mouse_look,
-                    stance::turn,
+                    // In a seat the mouse is the seat's, unless the
+                    // camera flies free.
+                    camera::mouse_look.run_if(mouse_is_the_views),
+                    stance::turn.run_if(seat::on_foot),
                     camera::free_fly,
                     camera::see_own_head,
                 )
@@ -107,8 +111,24 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 PostUpdate,
-                camera::place_eye
+                (
+                    camera::place_eye.run_if(seat::on_foot),
+                    (seat::follow, seat::view, seat::orbit::orbit).chain(),
+                )
                     .in_set(AnimationStages::Camera)
+                    .run_if(in_state(AppState::InGame)),
+            )
+            .add_systems(
+                Update,
+                (
+                    seat::advance,
+                    seat::follow,
+                    seat::orbit::toggle,
+                    seat::look,
+                    seat::fov,
+                )
+                    .chain()
+                    .before(interact::pose)
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
@@ -117,7 +137,8 @@ impl Plugin for PlayerPlugin {
                     locomotion::state::publish,
                     interact::pose.before(crate::inventory::world::WorldItemSystems),
                     (
-                        interact::look_for,
+                        (interact::look_for, interact::vehicles::look_at),
+                        interact::choose,
                         interact::press,
                         interact::pick_up,
                         interact::show_pick_up,
@@ -153,9 +174,20 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 FixedUpdate,
-                fixed_systems().run_if(in_state(AppState::InGame)),
+                fixed_systems()
+                    .run_if(in_state(AppState::InGame))
+                    .run_if(seat::on_foot),
             );
     }
+}
+
+/// True when the mouse turns the player's own view: on foot, or with the
+/// camera flying free.
+fn mouse_is_the_views(
+    mode: Res<CameraMode>,
+    seated: Query<(), (With<Player>, With<seat::Seated>)>,
+) -> bool {
+    *mode == CameraMode::FreeFly || seated.is_empty()
 }
 
 /// The player's fixed step, in order: feel for the ground, take the shape

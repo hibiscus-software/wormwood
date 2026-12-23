@@ -31,6 +31,26 @@ impl ClipRig {
             player.play(node);
         }
     }
+
+    /// Plays `start` from `seconds` in, in place of `stop`, and leaves
+    /// every other clip as it is (one fuel cap does not reset the other).
+    /// It holds its last frame.
+    pub fn swap(
+        &self,
+        stop: usize,
+        start: usize,
+        seconds: f32,
+        players: &mut Query<&mut AnimationPlayer>,
+    ) {
+        if let (Ok(mut player), Some(&stop), Some(&start)) = (
+            players.get_mut(self.player),
+            self.nodes.get(stop),
+            self.nodes.get(start),
+        ) {
+            player.stop(stop);
+            player.start(start).set_seek_time(seconds);
+        }
+    }
 }
 
 #[derive(Resource, Default)]

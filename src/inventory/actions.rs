@@ -15,7 +15,7 @@ use super::{
     storage::{Grid, Ground, View, overlap},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize)]
 pub enum ActionId {
     Inspect,
     Open,

@@ -31,8 +31,21 @@
 //! - `leap <metres>`: a jump that high, for a fall the level ground does
 //!   not offer
 //! - `scroll <notches>`: turn the wheel with the crouch key held
+//! - `wheel <notches>`: turn the bare wheel (the selector's highlight; in
+//!   the view round a vehicle, the camera's distance)
+//! - `hold_interact <seconds>`: hold the interact key that long (in a
+//!   seat a hold gets out, where `interact` is a tap)
+//! - `view`: press the view key (in a seat: out of it and back)
+//! - `seat <name|out>`: put the player in that seat of the nearest
+//!   vehicle without the door, or out of the seat they are in
+//! - `stand <x> <z>`: stand the player on the ground at that place in
+//!   the nearest vehicle's own frame (metres: +X its right, +Z behind it)
+//! - `aim <x> <y> <z>`: turn the view to that point of the nearest
+//!   vehicle, in its own frame, from on foot or from a seat
 //! - `look <azimuth> <pitch> [seconds]`: turn the view there (degrees,
-//!   azimuth clockwise from north), over that long
+//!   azimuth clockwise from north), over that long. In a seat the
+//!   azimuth is from the way the seat faces; in the view round a vehicle
+//!   it is from the vehicle's heading and the pitch is the camera's
 //! - `check <name> [seconds]`: start that vehicle check on the debug
 //!   course (`vehicle::debug::checks`), with the first vehicle on wheels
 //!   there is, after holding it at the check's start for that long
@@ -55,6 +68,8 @@
 //!   the vehicle at that place in its own frame (metres: +X its right, +Y
 //!   up, -Z ahead), looking at that point of it: the dashboard, the
 //!   levers, the pedals
+//! - `cab <seat>`: film from a camera fixed to the vehicle where the eyes
+//!   of someone in that seat are, looking the way the seat faces
 //! - `end_checked <seconds>`: the film is over that long after the check
 //!   is
 //! - `end`: the film is over
@@ -78,9 +93,10 @@ use bevy::{
 use super::{overlay::DebugOverlay, profile::FrameReport};
 use crate::{
     input::Actions,
-    player::{CameraMode, Movement, Player, PlayerCamera, PlayerLook, Puppet},
+    player::{CameraMode, Movement, Player, PlayerCamera, PlayerLook, Puppet, seat::Seated},
     vehicle::{
-        AutoClutch, EngineState, RunningGear, VehicleControls,
+        AutoClutch, Definitions, EngineState, RunningGear, Vehicle, VehicleControls,
+        access::seat_frame,
         dash::DashTest,
         debug::{
             checks::{Check, CheckRun, Staged, StartCheck},
@@ -88,6 +104,7 @@ use crate::{
         },
         definition::powertrain::Gear,
     },
+    world::terrain::Heightmap,
 };
 
 const FILM_ENV_VAR: &str = "WORMWOOD_FILM";
@@ -137,6 +154,14 @@ enum Command {
     Vehicles,
     Panel(Press),
     Scroll(f32),
+    Wheel(f32),
+    HoldInteract(f32),
+    View,
+    /// A seat by name, or out.
+    Seat(Option<&'static str>),
+    Stand(Vec2),
+    Aim(Vec3),
+    CabSeat(&'static str),
     Check(Check, f32),
     Drive(Vec2, f32, Gear),
     Set(Switch, bool),
@@ -172,6 +197,8 @@ enum Watch {
     /// Fixed to the vehicle: where, and the point looked at, both in its
     /// own frame.
     Cab(Vec3, Vec3),
+    /// Fixed to the vehicle at the eyes of a seat.
+    Seat(&'static str),
 }
 
 /// A film being made.
@@ -207,6 +234,8 @@ pub(super) struct Film {
     start_yaw: f32,
     held: Vec2,
     sprint: bool,
+    /// The interact key is held until then.
+    interact_until: Option<f32>,
     /// A turn of the view under way: from, to (yaw, pitch), started, how
     /// long.
     turn: Option<(Vec2, Vec2, f32, f32)>,
@@ -259,6 +288,23 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                 _ => panic!("{SCRIPT_ENV_VAR}: no such panel key in {line:?}"),
             }),
             Some("scroll") => Command::Scroll(number(words.next(), line)),
+            Some("wheel") => Command::Wheel(number(words.next(), line)),
+            Some("hold_interact") => Command::HoldInteract(number(words.next(), line)),
+            Some("view") => Command::View,
+            Some("stand") => Command::Stand(Vec2::new(
+                number(words.next(), line),
+                number(words.next(), line),
+            )),
+            Some("aim") => Command::Aim(Vec3::new(
+                number(words.next(), line),
+                number(words.next(), line),
+                number(words.next(), line),
+            )),
+            Some("seat") => Command::Seat(match words.next() {
+                Some("out") => None,
+                Some(name) => Some(name.to_owned().leak()),
+                None => panic!("{SCRIPT_ENV_VAR}: which seat in {line:?}"),
+            }),
             Some("check") => Command::Check(
                 words
                     .next()
@@ -308,18 +354,25 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                 number(words.next(), line),
                 number(words.next(), line),
             )),
-            Some("cab") => Command::Cab(
-                Vec3::new(
-                    number(words.next(), line),
-                    number(words.next(), line),
-                    number(words.next(), line),
-                ),
-                Vec3::new(
-                    number(words.next(), line),
-                    number(words.next(), line),
-                    number(words.next(), line),
-                ),
-            ),
+            Some("cab") => {
+                let rest: Vec<&str> = words.by_ref().collect();
+                match rest[..] {
+                    [seat] if seat.parse::<f32>().is_err() => {
+                        Command::CabSeat(seat.to_owned().leak())
+                    }
+                    _ => {
+                        let mut numbers = rest.into_iter();
+                        let mut three = || {
+                            Vec3::new(
+                                number(numbers.next(), line),
+                                number(numbers.next(), line),
+                                number(numbers.next(), line),
+                            )
+                        };
+                        Command::Cab(three(), three())
+                    }
+                }
+            }
             Some("end_checked") => Command::EndChecked(number(words.next(), line)),
             Some("look") => Command::Look {
                 azimuth: number(words.next(), line),
@@ -387,6 +440,7 @@ pub(super) fn from_env() -> Option<Film> {
         start_yaw: 0.0,
         held: Vec2::ZERO,
         sprint: false,
+        interact_until: None,
         turn: None,
         ended: false,
         asked: 0,
@@ -442,6 +496,10 @@ pub(super) struct Vehicles<'w, 's> {
     runs: Query<'w, 's, &'static CheckRun>,
     driven: Query<'w, 's, Driven, (Without<CheckRun>, Without<Staged>)>,
     dash: ResMut<'w, DashTest>,
+    commands: Commands<'w, 's>,
+    places: Query<'w, 's, &'static Transform, With<Vehicle>>,
+    seated: Query<'w, 's, &'static mut Seated, With<Player>>,
+    mode: Res<'w, CameraMode>,
 }
 
 /// What a script drives a vehicle through.
@@ -499,6 +557,27 @@ pub(super) fn act(
             Command::Panel(Press::Clear) => actions.panel_clear = true,
             Command::Panel(Press::ClearAll) => actions.panel_clear_all = true,
             Command::Scroll(notches) => actions.crouch_scroll = notches,
+            Command::Wheel(notches) => actions.scroll = notches,
+            Command::HoldInteract(seconds) => {
+                actions.interact = true;
+                film.interact_until = Some(at + seconds);
+            }
+            Command::View => actions.view = true,
+            Command::Seat(name) => vehicles.commands.queue(move |world: &mut World| {
+                if let Err(why) = seat(world, name) {
+                    warn!("film: seat {}: {why}", name.unwrap_or("out"));
+                }
+            }),
+            Command::Stand(at) => vehicles
+                .commands
+                .queue(move |world: &mut World| stand(world, at)),
+            Command::Aim(at) => {
+                film.turn = None;
+                vehicles
+                    .commands
+                    .queue(move |world: &mut World| aim(world, at));
+            }
+            Command::CabSeat(name) => film.watch = Some(Watch::Seat(name)),
             Command::Check(asked, hold) => {
                 vehicles.check.check = Some(asked);
                 vehicles.check.hold = hold;
@@ -553,7 +632,22 @@ pub(super) fn act(
                 pitch,
                 seconds,
             } => {
-                let from = Vec2::new(look.yaw, look.pitch);
+                // In a seat the turn is to an angle from the seat's
+                // ahead (or the vehicle's heading), from where the view
+                // is now.
+                let from = match vehicles.seated.single() {
+                    Ok(seated) if *vehicles.mode == CameraMode::ThirdPerson => {
+                        let heading = vehicles.places.get(seated.vehicle).map_or(0.0, |place| {
+                            let ahead = place.rotation * Vec3::NEG_Z;
+                            (-ahead.x).atan2(-ahead.z)
+                        });
+                        seated.orbit.map_or(Vec2::ZERO, |orbit| {
+                            Vec2::new(orbit.yaw - heading, -orbit.elevation)
+                        })
+                    }
+                    Ok(seated) => seated.look,
+                    Err(_) => Vec2::new(look.yaw, look.pitch),
+                };
                 // Yaw turns -Z (north) towards -X (west); azimuth turns it
                 // east. The short way round.
                 let yaw = (-azimuth).to_radians();
@@ -593,6 +687,13 @@ pub(super) fn act(
     }
     actions.movement = film.held;
     actions.sprint = film.sprint;
+    if let Some(until) = film.interact_until {
+        actions.interact_held = at < until;
+        if at >= until {
+            actions.interact_released = true;
+            film.interact_until = None;
+        }
+    }
     if let Some((from, to, started, seconds)) = film.turn {
         let share = if seconds > 0.0 {
             ((at - started) / seconds).clamp(0.0, 1.0)
@@ -600,22 +701,136 @@ pub(super) fn act(
             1.0
         };
         let now = from.lerp(to, share * share * (3.0 - 2.0 * share));
-        look.yaw = now.x.rem_euclid(std::f32::consts::TAU);
-        look.pitch = now.y;
+        match vehicles.seated.single_mut() {
+            // In a seat the view is the seat's: the turn is from the way
+            // it faces, or round the vehicle from its heading.
+            Ok(mut seated) => {
+                let turn = (now.x + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI;
+                if *vehicles.mode == CameraMode::ThirdPerson {
+                    let heading = vehicles.places.get(seated.vehicle).map_or(0.0, |place| {
+                        let ahead = place.rotation * Vec3::NEG_Z;
+                        (-ahead.x).atan2(-ahead.z)
+                    });
+                    if let Some(orbit) = &mut seated.orbit {
+                        orbit.turn_to(heading + turn, -now.y);
+                    }
+                } else {
+                    seated.look = Vec2::new(turn, now.y);
+                }
+            }
+            Err(_) => {
+                look.yaw = now.x.rem_euclid(std::f32::consts::TAU);
+                look.pitch = now.y;
+            }
+        }
         if share >= 1.0 {
             film.turn = None;
         }
     }
 }
 
-/// A vehicle the film may watch: where it is, and whether a check has it.
-type Filmed<'a> = (&'a Transform, Has<CheckRun>, Has<Staged>);
+/// The player and the vehicle nearest it.
+fn nearest_vehicle(world: &mut World) -> Option<(Entity, Transform, Entity, Transform)> {
+    let mut players = world.query_filtered::<(Entity, &Transform), With<Player>>();
+    let (who, at) = players.single(world).map(|(who, at)| (who, *at)).ok()?;
+    let mut vehicles = world.query_filtered::<(Entity, &Transform), With<Vehicle>>();
+    let (vehicle, place) = vehicles.iter(world).min_by(|a, b| {
+        let distance = |place: &Transform| place.translation.distance_squared(at.translation);
+        distance(a.1).total_cmp(&distance(b.1))
+    })?;
+    Some((who, at, vehicle, *place))
+}
+
+/// Stands the player on the ground at a place in the nearest vehicle's
+/// frame.
+fn stand(world: &mut World, at: Vec2) {
+    let Some((who, _, _, place)) = nearest_vehicle(world) else {
+        return;
+    };
+    let over = place.transform_point(Vec3::new(at.x, 0.0, at.y));
+    let ground = world
+        .get_resource::<Heightmap>()
+        .map_or(over.y, |heightmap| heightmap.height_at(over.x, over.z));
+    let feet = over.with_y(ground + 0.02);
+    if let Some(mut transform) = world.get_mut::<Transform>(who) {
+        transform.translation = feet;
+    }
+    if let Some(mut position) = world.get_mut::<avian3d::prelude::Position>(who) {
+        position.0 = feet;
+    }
+}
+
+/// Turns the view to a point of the nearest vehicle, in its frame.
+fn aim(world: &mut World, at: Vec3) {
+    let Some((who, root, _, place)) = nearest_vehicle(world) else {
+        return;
+    };
+    let eye = world
+        .get::<crate::player::Eye>(who)
+        .map_or(root.translation, |eye| root.transform_point(eye.point));
+    let Some(towards) = (place.transform_point(at) - eye).try_normalize() else {
+        return;
+    };
+    let angles = |towards: Vec3| {
+        Vec2::new(
+            crate::player::seat::yaw_of(towards),
+            towards.y.clamp(-1.0, 1.0).asin(),
+        )
+    };
+    let def = world.get::<Vehicle>(world.get::<Seated>(who).map_or(who, |s| s.vehicle));
+    let frame = def.zip(world.get::<Seated>(who)).map(|(vehicle, seated)| {
+        let def = world.resource::<Definitions>().get(vehicle.def);
+        place.rotation * seat_frame(def, seated.seat).rotation
+    });
+    match (frame, world.get_mut::<Seated>(who)) {
+        (Some(frame), Some(mut seated)) => seated.look = angles(frame.inverse() * towards),
+        _ => {
+            let mut look = world.resource_mut::<PlayerLook>();
+            let turned = angles(towards);
+            look.yaw = turned.x.rem_euclid(std::f32::consts::TAU);
+            look.pitch = turned.y;
+        }
+    }
+}
+
+/// Puts the player in a seat of the nearest vehicle that has it, or out.
+fn seat(world: &mut World, name: Option<&str>) -> Result<(), String> {
+    let mut players = world.query_filtered::<(Entity, &Transform), With<Player>>();
+    let (who, at) = players
+        .single(world)
+        .map(|(who, at)| (who, at.translation))
+        .map_err(|_| "no player".to_owned())?;
+    let Some(name) = name else {
+        crate::player::seat::eject(world, who);
+        return Ok(());
+    };
+    let mut vehicles = world.query::<(Entity, &Vehicle, &Transform)>();
+    let defs = world.resource::<Definitions>();
+    let (vehicle, seat, _) = vehicles
+        .iter(world)
+        .filter_map(|(entity, vehicle, place)| {
+            let seat = defs.get(vehicle.def).seat(name)?;
+            Some((entity, seat, place.translation.distance_squared(at)))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .ok_or("no vehicle has it")?;
+    crate::player::seat::put_in(world, who, vehicle, seat)
+}
+
+/// A vehicle the film may watch: where it is, what it is, and whether a
+/// check has it.
+type Filmed<'a> = (&'a Transform, &'a Vehicle, Has<CheckRun>, Has<Staged>);
+
+/// How far above the hips the eyes of someone seated are, metres.
+const SEATED_EYES: f32 = 0.66;
 
 /// Keeps the free camera where the film wants it.
 fn follow(
     mut commands: Commands,
     mut film: ResMut<Film>,
     mut mode: ResMut<CameraMode>,
+    defs: Res<Definitions>,
     player: Single<&Transform, (With<Player>, Without<PlayerCamera>)>,
     vehicles: Query<Filmed, (With<RunningGear>, Without<PlayerCamera>)>,
     camera: Single<(Entity, &mut Transform), With<PlayerCamera>>,
@@ -624,12 +839,15 @@ fn follow(
         return;
     }
     // The vehicle being checked, or the one the script drives.
-    let driven = film.drive.is_some();
+    // A seat camera wants one whoever drives.
+    let driven = film.drive.is_some() || matches!(film.watch, Some(Watch::Seat(_)));
     let vehicle = vehicles
         .iter()
-        .filter(|&(_, checked, staged)| checked || staged || driven)
-        .max_by_key(|&(_, checked, staged)| checked || staged)
-        .map(|(place, ..)| place);
+        .filter(|&(.., checked, staged)| checked || staged || driven)
+        .max_by_key(|&(.., checked, staged)| checked || staged)
+        .map(|(place, vehicle, ..)| (place, vehicle));
+    let def = vehicle.map(|(_, vehicle)| defs.get(vehicle.def));
+    let vehicle = vehicle.map(|(place, _)| place);
     let watched = film.watch.zip(vehicle);
     if watched.is_none() && film.camera.is_none() {
         return;
@@ -658,6 +876,15 @@ fn follow(
         (Some((Watch::Cab(from, to), vehicle)), _) => {
             transform.translation = vehicle.transform_point(from);
             transform.look_at(vehicle.transform_point(to), vehicle.up());
+        }
+        (Some((Watch::Seat(name), vehicle)), _) => {
+            let Some(frame) = def.and_then(|def| Some(seat_frame(def, def.seat(name)?))) else {
+                return;
+            };
+            let eyes = frame.translation + Vec3::Y * SEATED_EYES;
+            transform.translation = vehicle.transform_point(eyes);
+            let ahead = eyes + frame.rotation * Vec3::new(0.0, -0.1, -1.0);
+            transform.look_at(vehicle.transform_point(ahead), vehicle.up());
         }
         (None, Some(offset)) => {
             let frame = Quat::from_rotation_y(film.start_yaw);

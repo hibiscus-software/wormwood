@@ -1,0 +1,533 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! What a look at a vehicle rests on, and what the interact key then
+//! offers. Both are worked out from the definition's `interactions` and
+//! the vehicle's state alone, in the vehicle's own frame; who is looking
+//! is only "someone in this seat" or "someone outside".
+
+use bevy::prelude::*;
+
+use super::{
+    super::{
+        definition::{
+            VehicleDef,
+            access::{ActionDef, ActionRig, Condition, TargetRig, Way},
+        },
+        pose::VehiclePose,
+    },
+    panels::Panels,
+    seats::Occupants,
+};
+
+/// A seat is reached from outside through a door at least this far open.
+const WAY_IN: f32 = 0.5;
+
+/// A look, in the vehicle's frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Look {
+    pub origin: Vec3,
+    /// Unit length.
+    pub direction: Vec3,
+    /// How far the looker reaches, metres.
+    pub reach: f32,
+    /// How far the look may miss a sphere and still find it.
+    pub slack: f32,
+    /// The collision shape of this vehicle the look meets first, and how
+    /// far off; none when it meets something else first, or nothing.
+    pub shape: Option<(usize, f32)>,
+    /// How far off the look meets anything at all.
+    pub blocked_at: f32,
+    /// The seat the looker is in.
+    pub seat: Option<usize>,
+}
+
+/// Where a ray enters a sphere, if it does ahead of its origin. Zero from
+/// inside.
+fn enters(origin: Vec3, direction: Vec3, centre: Vec3, radius: f32) -> Option<f32> {
+    let to = centre - origin;
+    let along = to.dot(direction);
+    let off_squared = to.length_squared() - along * along;
+    let inside = radius * radius - off_squared;
+    if inside < 0.0 {
+        return None;
+    }
+    let entry = along - inside.sqrt();
+    if entry >= 0.0 {
+        Some(entry)
+    } else {
+        (along + inside.sqrt() >= 0.0).then_some(0.0)
+    }
+}
+
+/// Whether a seat can be reached at all by someone outside: one of its
+/// doors stands open.
+fn way_in(def: &VehicleDef, panels: &Panels, seat: usize) -> bool {
+    def.access.seats[seat]
+        .doors
+        .iter()
+        .any(|&(panel, _)| panels.fraction(panel) >= WAY_IN)
+}
+
+/// The interaction a look rests on and how far off it is: the nearest of
+/// those in reach and in sight that offer anything.
+///
+/// A shape is found when it is the first thing the look meets. A sphere
+/// may be missed by the slack, and is in sight when nothing is met more
+/// than the slack in front of it: so a small thing on a surface (a fuel
+/// cap) is found before the surface, and a thing behind a closed panel
+/// is not found at all.
+pub fn resolve(
+    def: &VehicleDef,
+    pose: &VehiclePose,
+    panels: &Panels,
+    occupants: &Occupants,
+    look: &Look,
+) -> Option<(usize, f32)> {
+    let mut found: Option<(usize, f32)> = None;
+    for (at, (target, actions)) in def.access.interactions.iter().enumerate() {
+        let distance = match *target {
+            TargetRig::Shape(shape) => match look.shape {
+                Some((hit, distance)) if hit == shape => distance,
+                _ => continue,
+            },
+            TargetRig::Sphere(node, radius) => {
+                let centre = pose.to_root(def, node).translation;
+                let Some(distance) =
+                    enters(look.origin, look.direction, centre, radius + look.slack)
+                else {
+                    continue;
+                };
+                // From a seat everything inside is in sight; the body's
+                // hulls wrap the cab and would hide it all.
+                if look.seat.is_none() && distance > look.blocked_at + look.slack {
+                    continue;
+                }
+                // A seat is not reached through a shut door.
+                let seats = actions.iter().filter_map(|action| match action {
+                    ActionRig::Sit(seat) => Some(*seat),
+                    ActionRig::Toggle(_) => None,
+                });
+                if look.seat.is_none()
+                    && seats.clone().next().is_some()
+                    && !seats.clone().any(|seat| way_in(def, panels, seat))
+                {
+                    continue;
+                }
+                distance
+            }
+        };
+        if distance > look.reach
+            || found.is_some_and(|(_, nearest)| nearest <= distance)
+            || offered(def, panels, occupants, at, look.seat).is_empty()
+        {
+            continue;
+        }
+        found = Some((at, distance));
+    }
+    found
+}
+
+/// What the interact key can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    /// Open or close this panel.
+    Toggle(usize),
+    /// Get into this seat, or move to it.
+    Sit(usize),
+}
+
+/// One line the selector shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offered {
+    pub deed: Deed,
+    pub verb: String,
+    /// Why it cannot be done now; it is shown and refused.
+    pub blocked: Option<String>,
+}
+
+/// What an interaction offers someone in `seat` (or outside), in the
+/// order of its data.
+pub fn offered(
+    def: &VehicleDef,
+    panels: &Panels,
+    occupants: &Occupants,
+    interaction: usize,
+    seat: Option<usize>,
+) -> Vec<Offered> {
+    let data = &def.interactions[interaction];
+    let met = data.when.iter().all(|condition| match condition {
+        Condition::Outside => seat.is_none(),
+        Condition::Inside => seat.is_some(),
+    });
+    if !met {
+        return Vec::new();
+    }
+    data.actions
+        .iter()
+        .zip(&def.access.interactions[interaction].1)
+        .filter_map(|(action, rig)| match (action, *rig) {
+            (ActionDef::Toggle { open, close, .. }, ActionRig::Toggle(panel)) => {
+                let (verb, way) = if panels.0[panel].open {
+                    (close, Way::Close)
+                } else {
+                    (open, Way::Open)
+                };
+                Some(Offered {
+                    deed: Deed::Toggle(panel),
+                    verb: verb.clone(),
+                    blocked: panels.refusal(def, panel, way).map(str::to_owned),
+                })
+            }
+            (ActionDef::Sit { .. }, ActionRig::Sit(to)) => occupants.is_free(to).then(|| Offered {
+                deed: Deed::Sit(to),
+                verb: if seat.is_some() {
+                    "Move here"
+                } else {
+                    "Get in"
+                }
+                .to_owned(),
+                blocked: None,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vehicle::tests::{jeep_def, wreck_def};
+
+    struct Jeep {
+        def: &'static VehicleDef,
+        pose: VehiclePose,
+        panels: Panels,
+        seats: Occupants,
+    }
+
+    fn jeep() -> Jeep {
+        let def = jeep_def();
+        Jeep {
+            def,
+            pose: VehiclePose::rest(def),
+            panels: Panels::closed(def),
+            seats: Occupants::empty(def),
+        }
+    }
+
+    impl Jeep {
+        fn open(&mut self, panel: &str) {
+            let panel = self.def.panel(panel).unwrap();
+            self.panels.0[panel].set(true);
+            self.panels.0[panel].step(100.0, 1.0);
+        }
+
+        fn interaction(&self, id: &str) -> usize {
+            self.def
+                .interactions
+                .iter()
+                .position(|interaction| interaction.id == id)
+                .unwrap()
+        }
+
+        fn shape(&self, name: &str) -> usize {
+            self.def
+                .collision
+                .iter()
+                .position(|shape| shape == name)
+                .unwrap()
+        }
+
+        fn found(&self, look: &Look) -> Option<&'static str> {
+            resolve(self.def, &self.pose, &self.panels, &self.seats, look)
+                .map(|(at, _)| self.def.interactions[at].id.as_str())
+        }
+
+        fn verbs(&self, id: &str, seat: Option<usize>) -> Vec<String> {
+            offered(
+                self.def,
+                &self.panels,
+                &self.seats,
+                self.interaction(id),
+                seat,
+            )
+            .into_iter()
+            .map(|offer| offer.verb)
+            .collect()
+        }
+    }
+
+    /// A look from the driver's side, level, straight at the jeep's side.
+    fn from_left(height: f32, z: f32) -> Look {
+        Look {
+            origin: Vec3::new(-2.4, height, z),
+            direction: Vec3::X,
+            reach: 2.0,
+            slack: 0.15,
+            shape: None,
+            blocked_at: f32::INFINITY,
+            seat: None,
+        }
+    }
+
+    /// The first shape met names the target, and only it.
+    #[test]
+    fn a_shape_is_found_by_the_first_hit() {
+        let jeep = jeep();
+        let mut look = from_left(1.2, -0.1);
+        look.shape = Some((jeep.shape("col_door_fl"), 1.5));
+        look.blocked_at = 1.5;
+        assert_eq!(jeep.found(&look), Some("door_fl"));
+        // The tub is nobody's target.
+        look.shape = Some((jeep.shape("col_body_tub"), 1.5));
+        assert_eq!(jeep.found(&look), None);
+        // Out of reach.
+        look.shape = Some((jeep.shape("col_door_fl"), 2.1));
+        assert_eq!(jeep.found(&look), None);
+    }
+
+    /// A fuel cap on the quarter panel is found before the panel, from
+    /// near and from the limit of reach, and not from beyond it.
+    #[test]
+    fn a_fuel_cap_beats_the_surface_it_sits_on() {
+        let jeep = jeep();
+        let cap = jeep
+            .pose
+            .to_root(jeep.def, jeep.def.model.index("socket_fuel_l").unwrap())
+            .translation;
+        let quarter = jeep.shape("col_body_quarter_l");
+        for off in [0.10, 1.0, 1.95] {
+            let mut look = from_left(cap.y, cap.z);
+            look.origin.x = cap.x - off;
+            look.shape = Some((quarter, off));
+            look.blocked_at = off;
+            assert_eq!(jeep.found(&look), Some("fuelcap_l"), "from {off} m");
+        }
+        let mut look = from_left(cap.y, cap.z);
+        look.origin.x = cap.x - 2.4;
+        look.shape = Some((quarter, 2.4));
+        look.blocked_at = 2.4;
+        assert_eq!(jeep.found(&look), None, "beyond reach");
+        // Aimed wide by more than the cap and the slack.
+        let mut look = from_left(cap.y + 0.3, cap.z);
+        look.origin.x = cap.x - 1.0;
+        look.blocked_at = 1.0;
+        assert_eq!(jeep.found(&look), None);
+        // Something in the way (a post half a metre off).
+        let mut look = from_left(cap.y, cap.z);
+        look.origin.x = cap.x - 1.5;
+        look.blocked_at = 0.5;
+        assert_eq!(jeep.found(&look), None, "behind something");
+    }
+
+    /// The nearest of two targets on the line wins.
+    #[test]
+    fn the_nearest_target_wins() {
+        let mut jeep = jeep();
+        jeep.open("door_fl");
+        jeep.open("door_fr");
+        // Across the cab through both open doors: driver's seat, then
+        // the passenger's.
+        let seat = seat_at(&jeep, "driver");
+        let mut look = from_left(seat.y, seat.z);
+        look.reach = 4.0;
+        assert_eq!(jeep.found(&look), Some("seat_driver"));
+        // From the other side the passenger seat is the nearer.
+        look.origin.x = 2.4;
+        look.direction = Vec3::NEG_X;
+        assert_eq!(jeep.found(&look), Some("seat_passenger"));
+        // A door in front of the seat is nearer than the seat.
+        look.shape = Some((jeep.shape("col_door_fr"), 0.4));
+        look.blocked_at = 0.4;
+        assert_eq!(jeep.found(&look), Some("door_fr"));
+    }
+
+    fn seat_at(jeep: &Jeep, seat: &str) -> Vec3 {
+        super::super::seats::seat_frame(jeep.def, jeep.def.seat(seat).unwrap()).translation
+    }
+
+    /// A seat is not offered through a shut door, nor when taken.
+    #[test]
+    fn a_seat_needs_a_way_in() {
+        let mut jeep = jeep();
+        let seat = seat_at(&jeep, "driver");
+        let mut look = from_left(seat.y, seat.z);
+        // The door's shape is nearly on the seat's sphere: the slack
+        // alone would let the look through.
+        look.blocked_at = 2.4 - 0.883;
+        assert_eq!(jeep.found(&look), None, "the door is shut");
+        jeep.open("door_fl");
+        assert_eq!(jeep.found(&look), Some("seat_driver"));
+        // The middle of the bench is reached from either rear door.
+        let middle = seat_at(&jeep, "rear_middle");
+        let mut look = from_left(middle.y, middle.z);
+        // Straight down on it, so that no other seat is on the line.
+        look.origin = middle + Vec3::Y * 1.5;
+        look.direction = Vec3::NEG_Y;
+        assert_eq!(jeep.found(&look), None, "both rear doors are shut");
+        jeep.open("door_rr");
+        assert_eq!(jeep.found(&look), Some("seat_rear_middle"));
+        // The folding seats through the tailgate.
+        let fold = seat_at(&jeep, "fold_left");
+        let mut look = from_left(fold.y, fold.z);
+        look.origin = Vec3::new(fold.x, fold.y, 3.2);
+        look.direction = Vec3::NEG_Z;
+        // The shut gate stops the look.
+        look.blocked_at = 3.2 - 1.9;
+        assert_eq!(jeep.found(&look), None);
+        jeep.open("spare_carrier");
+        jeep.open("tailgate");
+        look.blocked_at = f32::INFINITY;
+        assert_eq!(jeep.found(&look), Some("seat_fold_left"));
+        // Taken, it is not offered.
+        let who = World::new().spawn_empty().id();
+        jeep.seats
+            .take(jeep.def.seat("fold_left").unwrap(), who, 80.0);
+        // (The bench beyond it is out of this look's reach.)
+        look.reach = 1.5;
+        assert_eq!(jeep.found(&look), None);
+    }
+
+    /// Each door leads to its seat, and says so by state.
+    #[test]
+    fn doors_lead_to_their_seats() {
+        let mut jeep = jeep();
+        for (door, seat) in [
+            ("door_fl", "driver"),
+            ("door_fr", "passenger"),
+            ("door_rl", "rear_left"),
+            ("door_rr", "rear_right"),
+        ] {
+            let offers = offered(
+                jeep.def,
+                &jeep.panels,
+                &jeep.seats,
+                jeep.interaction(door),
+                None,
+            );
+            assert_eq!(offers.len(), 2);
+            assert_eq!(
+                offers[0].deed,
+                Deed::Toggle(jeep.def.panel(door).unwrap()),
+                "{door}"
+            );
+            assert_eq!(offers[0].verb, "Open");
+            assert_eq!(offers[1].deed, Deed::Sit(jeep.def.seat(seat).unwrap()));
+            assert_eq!(offers[1].verb, "Get in");
+        }
+        jeep.open("door_fl");
+        assert_eq!(jeep.verbs("door_fl", None), ["Close", "Get in"]);
+        // From the passenger's seat the driver's door offers the move.
+        let passenger = jeep.def.seat("passenger");
+        assert_eq!(jeep.verbs("door_fl", passenger), ["Close", "Move here"]);
+        // Somebody in the driver's seat: the door is only a door.
+        let who = World::new().spawn_empty().id();
+        jeep.seats.take(jeep.def.seat("driver").unwrap(), who, 80.0);
+        assert_eq!(jeep.verbs("door_fl", None), ["Close"]);
+        assert!(jeep.verbs("seat_driver", passenger).is_empty());
+        // The driver's own door, from the driver's seat.
+        assert_eq!(jeep.verbs("door_fl", jeep.def.seat("driver")), ["Close"]);
+    }
+
+    /// The tailgate is refused behind the spare wheel, the windshield is
+    /// only folded from outside, and the carrier does not swing in over a
+    /// lowered gate.
+    #[test]
+    fn needs_block_with_their_reason() {
+        let mut jeep = jeep();
+        let gate = jeep.interaction("tailgate");
+        let offer =
+            |jeep: &Jeep| offered(jeep.def, &jeep.panels, &jeep.seats, gate, None).remove(0);
+        assert_eq!(
+            offer(&jeep).blocked.as_deref(),
+            Some("Spare wheel in the way")
+        );
+        let (def, tailgate) = (jeep.def, jeep.def.panel("tailgate").unwrap());
+        assert_eq!(
+            jeep.panels.toggle(def, tailgate),
+            Err("Spare wheel in the way")
+        );
+        jeep.open("spare_carrier");
+        assert_eq!(offer(&jeep).blocked, None);
+        assert_eq!(jeep.panels.toggle(def, tailgate), Ok(()));
+        jeep.panels.0[tailgate].step(100.0, 1.0);
+        let carrier = def.panel("spare_carrier").unwrap();
+        assert_eq!(jeep.panels.toggle(def, carrier), Err("Tailgate is down"));
+        // Closing the gate is never refused.
+        assert_eq!(offer(&jeep).verb, "Close");
+        assert_eq!(offer(&jeep).blocked, None);
+
+        assert_eq!(jeep.verbs("windshield", None), ["Fold down"]);
+        assert!(jeep.verbs("windshield", jeep.def.seat("driver")).is_empty());
+        jeep.open("hood");
+        let screen = jeep.interaction("windshield");
+        let offers = offered(jeep.def, &jeep.panels, &jeep.seats, screen, None);
+        assert_eq!(offers[0].blocked.as_deref(), Some("Hood is open"));
+    }
+
+    /// Getting out opens what stands in the way, in order.
+    #[test]
+    fn the_way_out_opens_in_order() {
+        let mut jeep = jeep();
+        let (def, tailgate, carrier) = (
+            jeep.def,
+            jeep.def.panel("tailgate").unwrap(),
+            jeep.def.panel("spare_carrier").unwrap(),
+        );
+        assert!(!jeep.panels.open_through(def, tailgate));
+        assert!(jeep.panels.0[carrier].open && !jeep.panels.0[tailgate].open);
+        jeep.panels.0[carrier].step(100.0, 1.0);
+        assert!(!jeep.panels.open_through(def, tailgate));
+        assert!(jeep.panels.0[tailgate].open);
+        jeep.panels.0[tailgate].step(100.0, 1.0);
+        assert!(jeep.panels.open_through(def, tailgate));
+    }
+
+    /// The wreck's three use the same data and code.
+    #[test]
+    fn the_wreck_offers_its_three() {
+        let def = wreck_def();
+        let (pose, mut panels, seats) = (
+            VehiclePose::rest(def),
+            Panels::closed(def),
+            Occupants::empty(def),
+        );
+        assert_eq!(def.interactions.len(), 3);
+        let gate = def.collision.iter().position(|s| s == "col_body_gate");
+        let look = Look {
+            origin: Vec3::new(0.0, 1.0, 3.0),
+            direction: Vec3::NEG_Z,
+            reach: 2.0,
+            slack: 0.15,
+            shape: gate.map(|shape| (shape, 1.1)),
+            blocked_at: 1.1,
+            seat: None,
+        };
+        // The spare hangs in front of the gate and is the nearer.
+        let spare = pose
+            .to_root(def, def.model.index("wheel_spare").unwrap())
+            .translation;
+        let aimed = Look {
+            origin: spare + Vec3::Z * 1.0,
+            ..look
+        };
+        let (found, _) = resolve(def, &pose, &panels, &seats, &aimed).unwrap();
+        assert_eq!(def.interactions[found].id, "spare_carrier");
+        let low = Look {
+            origin: Vec3::new(-0.6, 0.8, 3.0),
+            ..look
+        };
+        let (found, _) = resolve(def, &pose, &panels, &seats, &low).unwrap();
+        assert_eq!(def.interactions[found].id, "tailgate");
+        let offers = offered(def, &panels, &seats, found, None);
+        assert_eq!(offers[0].blocked.as_deref(), Some("Spare wheel in the way"));
+        let carrier = def.panel("spare_carrier").unwrap();
+        panels.0[carrier].set(true);
+        panels.0[carrier].step(100.0, 1.0);
+        assert_eq!(offered(def, &panels, &seats, found, None)[0].blocked, None);
+    }
+}

@@ -85,6 +85,9 @@ pub struct KeyBindings {
     /// The map key. Held, the scroll wheel zooms the minimap; on its own
     /// it will open the full map once there is one.
     pub map: KeyCode,
+    /// Seated in a vehicle: looks out of the body or at the vehicle from
+    /// outside (handoff V4). On foot it does nothing yet.
+    pub view: KeyCode,
     /// Saves a picture of the window (`app::screenshot`). Works in the
     /// menus too, so it is read straight from the keyboard, not through
     /// [`Actions`].
@@ -154,6 +157,7 @@ impl Default for KeyBindings {
             drive_auto_clutch: KeyCode::KeyU,
             drive_lights: KeyCode::KeyB,
             map: KeyCode::KeyM,
+            view: KeyCode::KeyV,
             screenshot: KeyCode::F12,
             summon_storm: KeyCode::F6,
             strike_lightning: KeyCode::F7,
@@ -241,6 +245,15 @@ pub struct Actions {
     pub check_hud: bool,
     /// The interact key was pressed this frame.
     pub interact: bool,
+    /// The interact key is down, and was let go this frame.
+    pub interact_held: bool,
+    pub interact_released: bool,
+    /// The view key was pressed this frame.
+    pub view: bool,
+    /// Scroll wheel notches turned with neither the crouch key nor the
+    /// map key held: up is positive. The selector panel's while it shows,
+    /// otherwise the seated third-person camera's.
+    pub scroll: f32,
     /// The inventory key was pressed this frame.
     pub toggle_inventory: bool,
     /// The rotate key was pressed this frame.
@@ -323,7 +336,17 @@ impl KeyBindings {
             self.toggle_vehicle_panel,
             self.drive_handbrake,
             self.drive_front_axle,
+            // The clutch is left out: it is Left Shift, which is sprint's
+            // until the player rebinds that, and must stay bindable.
+            self.drive_gear_up,
+            self.drive_gear_down,
+            self.drive_key,
+            self.drive_range,
+            self.drive_tank,
+            self.drive_auto_clutch,
+            self.drive_lights,
             self.map,
+            self.view,
             self.screenshot,
             self.summon_storm,
             self.strike_lightning,
@@ -445,7 +468,7 @@ pub(super) fn collect_actions(
     actions.drive_auto_clutch = pressed(bindings.drive_auto_clutch);
     actions.drive_lights = pressed(bindings.drive_lights);
     // The wheel belongs to whichever key is held with it; turned on its
-    // own it does nothing here (it is the stage 13 camera's).
+    // own it is `scroll`: the selector panel's, or a seated camera's.
     let notches = match mouse_scroll.unit {
         MouseScrollUnit::Line => mouse_scroll.delta.y,
         MouseScrollUnit::Pixel => mouse_scroll.delta.y / SCROLL_PIXELS_PER_NOTCH,
@@ -476,6 +499,9 @@ pub(super) fn collect_actions(
     actions.check_hud = keys.pressed(bindings.check_hud)
         && !(*chord && bindings.check_hud == bindings.toggle_free_fly);
     actions.interact = keys.just_pressed(bindings.interact) && !pointer.0;
+    actions.interact_held = keys.pressed(bindings.interact) && !pointer.0;
+    actions.interact_released = keys.just_released(bindings.interact) && !pointer.0;
+    actions.view = keys.just_pressed(bindings.view) && !pointer.0;
     actions.toggle_inventory = keys.just_pressed(bindings.inventory);
     actions.rotate_item = keys.just_pressed(bindings.rotate_item);
     actions.quick_use = bindings
@@ -495,6 +521,11 @@ pub(super) fn collect_actions(
         notches
     } else {
         0.0
+    };
+    actions.scroll = if keys.pressed(bindings.crouch) || keys.pressed(bindings.map) {
+        0.0
+    } else {
+        notches
     };
     actions.summon_storm = keys.just_pressed(bindings.summon_storm);
     actions.strike_lightning = keys.just_pressed(bindings.strike_lightning);

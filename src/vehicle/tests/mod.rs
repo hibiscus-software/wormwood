@@ -26,6 +26,20 @@ use super::{
 use crate::physics::{FIXED_HZ, GRAVITY, GameLayer};
 use crate::vehicle::debug::checks;
 
+/// The UAZ-469's definition, loaded once for the tests that only read
+/// it.
+pub(crate) fn jeep_def() -> &'static super::VehicleDef {
+    static DEFS: std::sync::OnceLock<Definitions> = std::sync::OnceLock::new();
+    uaz(DEFS.get_or_init(Definitions::load))
+}
+
+/// The wreck's.
+pub(crate) fn wreck_def() -> &'static super::VehicleDef {
+    static DEFS: std::sync::OnceLock<Definitions> = std::sync::OnceLock::new();
+    let defs = DEFS.get_or_init(Definitions::load);
+    defs.get(defs.find("uaz469_wreck").expect("the wreck is defined"))
+}
+
 fn uaz(defs: &Definitions) -> &super::VehicleDef {
     defs.get(defs.find("uaz469").expect("uaz469 is defined"))
 }

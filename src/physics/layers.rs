@@ -80,6 +80,12 @@ impl GameLayer {
         [Self::Terrain, Self::Dynamic, Self::Item, Self::Vehicle].into()
     }
 
+    /// What a vehicle's panel must not swing into: the ground, props,
+    /// other vehicles and whoever stands in its way.
+    pub fn panel_query_mask() -> LayerMask {
+        [Self::Terrain, Self::Player, Self::Dynamic, Self::Vehicle].into()
+    }
+
     /// What the player's movement queries collide with.
     pub fn player_query_mask() -> LayerMask {
         [Self::Terrain, Self::Dynamic, Self::Vehicle].into()
