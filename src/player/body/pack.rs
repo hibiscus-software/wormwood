@@ -5,8 +5,8 @@
  */
 
 //! The pack on the player's back: the worn scene of whatever pack the
-//! inventory says is worn, hung on the body's pack mount
-//! (`character::wearables`). The body fits it; this only says which.
+//! inventory says is worn, the one fitted to the player's body, hung on
+//! the body's pack mount (`character::wearables`).
 //!
 //! The first-person camera does not draw it: it sits behind the eyes, and
 //! would only ever show as a slab at the edge of the view when the spine
@@ -17,7 +17,10 @@ use bevy::{camera::visibility::RenderLayers, prelude::*};
 
 use super::PlayerBody;
 use crate::{
-    character::wearables::PackMount,
+    character::{
+        model::{Character, CharacterLibrary},
+        wearables::PackMount,
+    },
     inventory::{Definitions, Items, instance::Holder, scene::item_scene},
     player::Player,
     render::OWN_HEAD_LAYER,
@@ -33,13 +36,17 @@ pub(super) fn wear_pack(
     items: Res<Items>,
     defs: Res<Definitions>,
     player: Single<&Holder, With<Player>>,
-    body: Query<&PackMount, With<PlayerBody>>,
+    library: Res<CharacterLibrary>,
+    body: Query<(&PackMount, &Character), With<PlayerBody>>,
     shown: Query<(Entity, &WornPack, &ChildOf)>,
 ) {
-    let mount = body.iter().next().map(|mount| mount.0);
-    let wanted = items.worn(**player).map(|pack| {
+    let body = body.iter().next();
+    let mount = body.map(|(mount, _)| mount.0);
+    // The scene fitted to this body.
+    let fit = body.and_then(|(_, character)| library.body_of(&character.id));
+    let wanted = items.worn(**player).and_then(|pack| {
         let models = defs.get(pack.def).models(pack.finish, pack.pose);
-        models.worn.as_ref().unwrap_or(&models.inventory)
+        models.worn.get(fit?)
     });
     let mut hangs = false;
     for (entity, pack, parent) in &shown {

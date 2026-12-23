@@ -16,7 +16,10 @@
         storage: [[(3, 4)]],
         models: (
             inventory: "models/items/GEAR_PACK_RD54/GEAR_PACK_RD54_INV.gltf#Scene0",
-            worn: Some("models/items/GEAR_PACK_RD54/GEAR_PACK_RD54_WORN.gltf#Scene0"),
+            worn: {
+                "male": "models/items/GEAR_PACK_RD54/GEAR_PACK_RD54_M_WORN.gltf#Scene0",
+                "female": "models/items/GEAR_PACK_RD54/GEAR_PACK_RD54_F_WORN.gltf#Scene0",
+            },
         ),
     ),
     (
@@ -37,35 +40,50 @@
                 name: "Olive drab",
                 models: (
                     inventory: "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_INV.gltf#Scene0",
-                    worn: Some("models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_WORN.gltf#Scene0"),
+                    worn: {
+                "male": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_M_WORN.gltf#Scene0",
+                "female": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_F_WORN.gltf#Scene0",
+            },
                 ),
             ),
             (
                 name: "A-TACS FG",
                 models: (
                     inventory: "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_ATACS_FG_INV.gltf#Scene0",
-                    worn: Some("models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_ATACS_FG_WORN.gltf#Scene0"),
+                    worn: {
+                "male": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_ATACS_FG_M_WORN.gltf#Scene0",
+                "female": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_ATACS_FG_F_WORN.gltf#Scene0",
+            },
                 ),
             ),
             (
                 name: "MultiCam",
                 models: (
                     inventory: "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_MULTICAM_INV.gltf#Scene0",
-                    worn: Some("models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_MULTICAM_WORN.gltf#Scene0"),
+                    worn: {
+                "male": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_MULTICAM_M_WORN.gltf#Scene0",
+                "female": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_MULTICAM_F_WORN.gltf#Scene0",
+            },
                 ),
             ),
             (
                 name: "EMR Digital Flora",
                 models: (
                     inventory: "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_EMR_INV.gltf#Scene0",
-                    worn: Some("models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_EMR_WORN.gltf#Scene0"),
+                    worn: {
+                "male": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_EMR_M_WORN.gltf#Scene0",
+                "female": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_EMR_F_WORN.gltf#Scene0",
+            },
                 ),
             ),
             (
                 name: "Coyote brown",
                 models: (
                     inventory: "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_COYOTE_INV.gltf#Scene0",
-                    worn: Some("models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_COYOTE_WORN.gltf#Scene0"),
+                    worn: {
+                "male": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_COYOTE_M_WORN.gltf#Scene0",
+                "female": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_COYOTE_F_WORN.gltf#Scene0",
+            },
                 ),
             ),
         ],

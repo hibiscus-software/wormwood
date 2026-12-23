@@ -8,7 +8,7 @@
 //! (one file per category). An instance ([`super::instance::Instance`])
 //! points at its definition and adds what differs from one to the next.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -75,9 +75,10 @@ pub struct Models {
     /// Shown in cells and in the inspector.
     #[serde(default)]
     pub inventory: String,
-    /// Hung on the character while worn.
+    /// Hung on the character while worn: the scene fitted to each body,
+    /// by the body's key in `characters.ron`.
     #[serde(default)]
-    pub worn: Option<String>,
+    pub worn: BTreeMap<String, String>,
     /// Lying in the world, where the asset has a lighter mesh for that.
     /// The inventory scene when there is none.
     #[serde(default)]
@@ -297,13 +298,11 @@ impl Definitions {
                 .chain(def.finishes.iter().map(|finish| &finish.models))
                 .chain(def.poses.iter().map(|pose| &pose.models))
                 .flat_map(|models| {
-                    [
-                        Some(models.inventory.as_str()),
-                        models.worn.as_deref(),
-                        models.world.as_deref(),
-                    ]
+                    [Some(models.inventory.as_str()), models.world.as_deref()]
+                        .into_iter()
+                        .flatten()
+                        .chain(models.worn.values().map(String::as_str))
                 })
-                .flatten()
                 .filter(|scene| !scene.is_empty())
         })
     }

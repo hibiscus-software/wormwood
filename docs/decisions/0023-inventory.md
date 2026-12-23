@@ -202,28 +202,27 @@ These replace the handoff's figures.
 ## Worn packs (step 9)
 
 - `character::wearables` gives every character a pack mount: an entity on
-  `BB102_Socket` set to the fit of its body (`pack_fits` in
-  `characters.ron`). `player::body::pack` hangs the worn scene of the pack
-  the inventory says is worn on it. `character` knows nothing of the
-  inventory or the player.
-- The pack scenes face the other way from the socket: every fit has a half
-  turn. The pack is raised 0.10 m on the male body and 0.08 m on the female
-  (Cody: it sat too low).
-- The shoulder straps were modelled round a deeper chest than the MetaHuman
-  bodies have (0009d noted the packs needed refitting). Scaling the loops
-  did not make them lie on the shoulders, so they are wrapped onto the body
-  at load (`wearables/straps.rs`): seen from the side, each stretch of
-  strap is moved toward or away from the middle of the torso until its
-  inside lies 6 mm off the shirt, in the pose the body was bound in. Each
-  stretch moves as one piece (moved point by point, the sternum buckle was
-  crushed). The female fit first narrows the straps to 0.78 of their
-  spacing. The wearer gets its own copy of the mesh.
-- The wrap bends the straps that exist; it cannot lengthen them or re-sew
-  them. Packs remodelled on these bodies would sit better; the wrap stays
-  for whatever body comes next.
-- The straps are part of the bag's mesh, not a node of their own, so the
-  first-person camera draws none of the pack (it is on the own-head layer:
-  the lights and the free-fly camera draw it). The handoff wanted the
-  straps seen in first person; that needs them as a separate node.
-- Sizes as worn: BB-102 0.37 m wide, 0.56 m high, 0.20 m deep behind the
-  back panel; RD-54 0.41 by 0.28 by 0.12 m.
+  `socket_back`, at the socket itself. `player::body::pack` hangs the worn
+  scene of the pack the inventory says is worn on it. `character` knows
+  nothing of the inventory or the player.
+- A pack has one worn scene for each body (`_M_WORN`, `_F_WORN`; `worn` in
+  the item files is a map by the body key of `characters.ron`). Cody had
+  the packs refitted on the pilot bodies and their shirts (the pack fit
+  patch, 2026-12-22): the bag and its shaped straps are baked relative to
+  `socket_back`, so the scene hangs there with no offset, turn or scale.
+  A body with no scene of its own shows no pack.
+- Before the patch one worn scene served both bodies, hung on
+  `BB102_Socket` with a per-body offset and its straps wrapped onto the
+  body at load. That never made the straps lie on the shoulders; the wrap
+  and the `pack_fits` table are gone.
+- The pack is rigid: it follows `spine_04` and does not bend with the
+  chest or the arms. The patch checked it against the bind and standing
+  poses only.
+- The patch also carries preview scenes with the pilot bodies in them
+  (`Preview_*`, `Pilot_*.bin`). Those are not brought in: they are
+  MetaHuman meshes and the game has its own.
+- The BB-102's compression straps are nodes of their own; the shoulder
+  straps are still part of the bag's mesh, so the first-person camera
+  draws none of the pack (it is on the own-head layer: the lights and the
+  free-fly camera draw it). The handoff wanted the straps seen in first
+  person; that needs them as a separate node.

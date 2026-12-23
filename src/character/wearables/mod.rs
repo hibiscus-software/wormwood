@@ -8,10 +8,10 @@
 //! names, on or off ([`Wearing`]), and a place on its back for a pack
 //! ([`PackMount`]).
 //!
-//! The pack mount is an entity on the pack socket, set to the fit of the
-//! character's body (`pack_fits` in `characters.ron`). Whatever is made
-//! its child is carried there; which pack that is, is for whoever owns
-//! the character to say.
+//! The pack mount is an entity on `socket_back`, at the socket itself.
+//! The worn scenes of packs are made for it: each is fitted to one body,
+//! bag, straps and all, and hangs there untouched. Which scene that is,
+//! is for whoever owns the character to say.
 //!
 //! A garment lists the body parts it covers (`hides`). The converter has
 //! cut each of those in two: the skin that still shows, and the skin under
@@ -19,23 +19,14 @@
 //! covered skin is not drawn (it would poke through the cloth and costs
 //! triangles nobody sees); taken off, the whole body is there.
 
-mod straps;
-
 use std::collections::HashMap;
 
-use bevy::{
-    gltf::GltfMaterialName,
-    mesh::{
-        VertexAttributeValues,
-        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
-    },
-    prelude::*,
-};
+use bevy::{gltf::GltfMaterialName, prelude::*};
 
 use super::{
     model::{
         AssembleSystems, Character, CharacterChosen, CharacterLibrary, CharacterPart,
-        CharacterReady, MeshNode, PackFit, PartKind,
+        CharacterReady, MeshNode, PartKind,
     },
     skeleton::{Bone, CharacterSkeleton, Socket},
 };
@@ -51,36 +42,25 @@ pub struct Wearing(pub bool);
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PackMount(pub Entity);
 
-/// Marks the entity a [`PackMount`] points at, with the fit of its body.
+/// Marks the entity a [`PackMount`] points at.
 #[derive(Component, Clone, Copy, Debug)]
-struct PackMountPoint {
-    fit: PackFit,
-    character: Entity,
-}
-
-/// A mesh on a pack mount whose straps have been fitted to the body.
-#[derive(Component, Clone, Copy, Debug)]
-struct StrapsFitted;
+struct PackMountPoint;
 
 pub(super) fn build(app: &mut App) {
     app.add_observer(dress)
         .add_observer(colour_garment)
-        .add_systems(
-            Update,
-            (show_worn, mount_pack, fit_straps).after(AssembleSystems),
-        );
+        .add_systems(Update, (show_worn, mount_pack).after(AssembleSystems));
 }
 
-/// Gives every character with a pack socket its mount, and a new one
-/// when its skeleton has been put together again.
+/// Gives every character its pack mount, and a new one when its
+/// skeleton has been put together again.
 fn mount_pack(
     mut commands: Commands,
-    characters: Query<(Entity, &Character, &CharacterSkeleton, Option<&PackMount>)>,
+    characters: Query<(Entity, &CharacterSkeleton, Option<&PackMount>)>,
     points: Query<&ChildOf, With<PackMountPoint>>,
-    library: Res<CharacterLibrary>,
 ) {
-    for (root, character, skeleton, mount) in &characters {
-        let Some(socket) = skeleton.get(Bone::Socket(Socket::Pack)) else {
+    for (root, skeleton, mount) in &characters {
+        let Some(socket) = skeleton.get(Bone::Socket(Socket::Back)) else {
             continue;
         };
         let hangs = mount
@@ -97,105 +77,13 @@ fn mount_pack(
         let point = commands
             .spawn((
                 Name::new("Pack mount"),
-                PackMountPoint {
-                    fit: library.pack_fit_of(&character.id),
-                    character: root,
-                },
-                library.pack_fit_of(&character.id).transform(),
+                PackMountPoint,
+                Transform::IDENTITY,
                 Visibility::default(),
                 ChildOf(socket),
             ))
             .id();
         commands.entity(root).insert(PackMount(point));
-    }
-}
-
-/// Fits the straps of whatever hangs on a pack mount to the body under
-/// it: each mesh, once it and the body have loaded, is replaced by a
-/// copy with its straps wrapped onto the body ([`straps::Surface`]). The
-/// copy is the wearer's own, so the same pack fits someone else
-/// differently.
-#[allow(clippy::too_many_arguments)]
-fn fit_straps(
-    mut commands: Commands,
-    points: Query<(Entity, &PackMountPoint, &Transform, &ChildOf)>,
-    children: Query<&Children>,
-    unfitted: Query<&Mesh3d, Without<StrapsFitted>>,
-    nodes: Query<(&MeshNode, &Children)>,
-    skins: Query<(&Mesh3d, &SkinnedMesh)>,
-    places: Query<(&Transform, &ChildOf)>,
-    binds: Res<Assets<SkinnedMeshInverseBindposes>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-) {
-    for (point, mount, at, socket) in &points {
-        let waiting: Vec<(Entity, AssetId<Mesh>)> = children
-            .iter_descendants(point)
-            .filter_map(|entity| Some((entity, unfitted.get(entity).ok()?.id())))
-            .filter(|(_, mesh)| meshes.contains(*mesh))
-            .collect();
-        if waiting.is_empty() {
-            continue;
-        }
-        // The body's surface about the pack: the garment and the torso,
-        // at their nearest level, as they were bound.
-        let Ok((socket_at, joint)) = places.get(socket.parent()) else {
-            continue;
-        };
-        let mut surface = Vec::new();
-        let mut whole = true;
-        for entity in children.iter_descendants(mount.character) {
-            let Ok((node, primitives)) = nodes.get(entity) else {
-                continue;
-            };
-            let about = node.kind == PartKind::Garment || node.part.starts_with("Torso");
-            if node.lod != 0 || !about {
-                continue;
-            }
-            for (mesh, skin) in primitives.iter().filter_map(|child| skins.get(child).ok()) {
-                let bound = skin
-                    .joints
-                    .iter()
-                    .position(|other| *other == joint.parent())
-                    .and_then(|index| {
-                        Some(binds.get(&skin.inverse_bindposes)?.get(index)?.inverse())
-                    });
-                let positions = meshes
-                    .get(mesh.id())
-                    .and_then(|mesh| mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok());
-                let (Some(bound), Some(VertexAttributeValues::Float32x3(positions))) =
-                    (bound, positions)
-                else {
-                    whole = false;
-                    continue;
-                };
-                // Where the pack is in the pose the body was bound in.
-                let pack = bound * socket_at.to_matrix() * at.to_matrix();
-                let to_pack = pack.inverse();
-                surface.extend(
-                    positions
-                        .iter()
-                        .map(|position| to_pack.transform_point3(Vec3::from_array(*position))),
-                );
-            }
-        }
-        if !whole || surface.is_empty() {
-            // The body is still arriving.
-            continue;
-        }
-        let surface = straps::Surface::new(&surface);
-        for (entity, mesh) in waiting {
-            commands.entity(entity).insert(StrapsFitted);
-            let (Some(surface), Some(mut copy)) = (&surface, meshes.get(mesh).cloned()) else {
-                continue;
-            };
-            let Ok(VertexAttributeValues::Float32x3(positions)) =
-                copy.try_attribute_mut(Mesh::ATTRIBUTE_POSITION)
-            else {
-                continue;
-            };
-            surface.fit(mount.fit, positions);
-            commands.entity(entity).insert(Mesh3d(meshes.add(copy)));
-        }
     }
 }
 

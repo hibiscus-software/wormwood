@@ -27,29 +27,6 @@
             textures: "textures/character/pilot_female",
         ),
     },
-    // How a pack sits on each body: where the pack's origin is from the
-    // pack socket (metres, in the socket's space), how it is turned there
-    // (degrees: yaw, pitch, roll) and its scale. The pack scenes face the
-    // other way from the socket, hence the half turn. Their shoulder
-    // straps are wrapped onto the body (`character::wearables::straps`):
-    // `strap_width` first brings them to that share of their distance
-    // apart, and `strap_clearance` is how far off the body they lie.
-    pack_fits: {
-        "male": (
-            at: (0.0, 0.1, 0.0),
-            turn: (180.0, 0.0, 0.0),
-            scale: 1.0,
-            strap_width: 1.0,
-            strap_clearance: 0.006,
-        ),
-        "female": (
-            at: (0.0, 0.08, 0.0),
-            turn: (180.0, 0.0, 0.0),
-            scale: 1.0,
-            strap_width: 0.78,
-            strap_clearance: 0.006,
-        ),
-    },
     // `hides`: the body parts whose covered skin (`<Part>_under`) is not
     // drawn while the garment is on. `colours`: its materials, by name.
     // `fits`: its files for each body. Hides and colours: manifest.
