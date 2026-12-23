@@ -9,9 +9,8 @@
 //! stays in view) and the optional crosshair dot.
 //!
 //! The game writes [`HudPrompt`] while a valid target is in reach and
-//! clears it the moment it is not; the prompt goes at once. Nothing
-//! writes it yet (nothing can be interacted with), so it is seen only
-//! with the example the debug module can set.
+//! clears it the moment it is not; the prompt goes at once. `feed` writes
+//! it from what the player's interact key would do.
 
 use bevy::prelude::*;
 

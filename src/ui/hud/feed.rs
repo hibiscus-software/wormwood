@@ -15,7 +15,7 @@ use bevy::{prelude::*, transform::TransformSystems};
 
 use super::{
     aim::{HudPrompt, Prompt},
-    body::HudBody,
+    body::{HudBody, Stamina},
     compass::{CompassHeading, heading_from_forward},
     map_sheet,
     minimap::HudMinimap,
@@ -28,7 +28,11 @@ use crate::{
     inventory::{Definitions, Items},
     player::{
         interact::Interact,
-        vitals::using::{UseSaid, Using},
+        vitals::{
+            VitalsRules,
+            needs::{Boosts, Vitals},
+            using::{UseSaid, Using},
+        },
     },
     render::MainCamera,
     weather::{
@@ -103,20 +107,35 @@ fn prompt(
 /// How long what came of a use is said, seconds.
 const SAID_FOR: f32 = 2.0;
 
-/// The ring of the item being used, and what came of the last use.
+/// The ring of the item being used, what came of the last use, and the
+/// body's stamina.
 fn body(
     time: Res<Time<Real>>,
-    using: Option<Single<&Using>>,
+    rules: Option<Res<VitalsRules>>,
+    player: Option<Single<(&Using, &Vitals, &Boosts)>>,
     mut said: MessageReader<UseSaid>,
     mut until: Local<f32>,
     mut hud: ResMut<HudBody>,
 ) {
     let now = time.elapsed_secs();
     let mut next = HudBody {
-        using: using
-            .and_then(|using| using.0)
+        using: player
+            .as_ref()
+            .and_then(|player| player.0.0)
             .map(|using| using.progress()),
         said: hud.said.clone().filter(|_| now < *until),
+        stamina: player.as_ref().zip(rules).map(|(player, rules)| {
+            let (_, vitals, boosts) = **player;
+            let pool = vitals.pool(rules.needs(), boosts);
+            Stamina {
+                share: if pool > 0.0 {
+                    vitals.stamina / pool
+                } else {
+                    0.0
+                },
+                spent: vitals.spent,
+            }
+        }),
     };
     if let Some(UseSaid(text)) = said.read().last() {
         next.said = Some(text.clone());

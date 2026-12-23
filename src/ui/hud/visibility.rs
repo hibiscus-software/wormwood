@@ -58,9 +58,11 @@ pub enum HudGroup {
     Crosshair,
     /// The ring of an item being used, and what came of it.
     Use,
+    /// The stamina bar.
+    Stamina,
 }
 
-const GROUPS: usize = 7;
+const GROUPS: usize = 8;
 
 /// How strongly each group shows now, 0 to 1 (the HUD's opacity
 /// included), and what else the groups need to know.
@@ -91,6 +93,8 @@ pub struct Happened {
     pub prompt: bool,
     /// An item is being used, or something was just said of one.
     pub using: bool,
+    /// Stamina is not full.
+    pub tired: bool,
 }
 
 /// The state of the rules between frames.
@@ -108,6 +112,8 @@ pub struct Reveal {
     weapon: f32,
     /// The contextual groups' strengths, which fade.
     fading: [f32; 4],
+    /// The stamina bar's, which fades once stamina is full again.
+    stamina: f32,
 }
 
 impl Reveal {
@@ -185,6 +191,14 @@ impl Reveal {
         strength[HudGroup::Prompt as usize] = flag(settings.interaction_prompts && now.prompt);
         strength[HudGroup::Crosshair as usize] = flag(settings.crosshair);
         strength[HudGroup::Use as usize] = flag(now.using);
+        self.stamina = if !settings.show_hud {
+            0.0
+        } else if now.tired {
+            1.0
+        } else {
+            (self.stamina - dt / FADE_OUT).max(0.0)
+        };
+        strength[HudGroup::Stamina as usize] = self.stamina;
         (strength, checking && settings.show_hud)
     }
 }
@@ -310,6 +324,7 @@ pub(super) fn decide(
             .map(|weapon| (weapon_event, weapon.rounds == 0)),
         prompt: prompt.0.is_some(),
         using: body.busy(),
+        tired: body.stamina.is_some_and(|stamina| stamina.share < 1.0),
     };
     let interface = &settings.interface;
     let (mut strength, checking) = reveal.step(time.delta_secs(), on, now, interface);
@@ -394,6 +409,7 @@ mod tests {
         weapon: None,
         prompt: false,
         using: false,
+        tired: false,
     };
     const IDLE: Happened = Happened {
         check: false,
@@ -519,6 +535,33 @@ mod tests {
         };
         let (shown, _) = run(&mut reveal, 0.1, empty, &off);
         assert_eq!(shown[HudGroup::Weapon as usize], 0.0);
+    }
+
+    #[test]
+    fn the_stamina_bar_shows_while_tired_and_fades() {
+        let mut settings = InterfaceSettings::default();
+        let mut reveal = Reveal::default();
+        let bar = HudGroup::Stamina as usize;
+        let (shown, _) = run(&mut reveal, 0.5, IDLE, &settings);
+        assert_eq!(shown[bar], 0.0);
+        let tired = Happened {
+            tired: true,
+            ..IDLE
+        };
+        let (shown, _) = run(&mut reveal, 0.1, tired, &settings);
+        assert_eq!(shown[bar], 1.0);
+        let (shown, _) = run(&mut reveal, FADE_OUT / 2.0, IDLE, &settings);
+        assert!(
+            shown[bar] > 0.0 && shown[bar] < 1.0,
+            "fading: {}",
+            shown[bar]
+        );
+        let (shown, _) = run(&mut reveal, FADE_OUT, IDLE, &settings);
+        assert_eq!(shown[bar], 0.0);
+        // It obeys Show HUD.
+        settings.show_hud = false;
+        let (shown, _) = run(&mut reveal, 0.1, tired, &settings);
+        assert_eq!(shown[bar], 0.0);
     }
 
     #[test]
