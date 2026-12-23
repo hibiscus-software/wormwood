@@ -64,6 +64,9 @@
     ],
     // Where one level gives way to the next, from the camera.
     level_distances: [20.0, 60.0, 150.0],
+    // The coarsest level casts no shadow; the one before it casts where
+    // far plants do (decision 0018).
+    shadows: [Always, Always, Far, Never],
     // Kerb weight. The centre of mass is 0.62 m above the ground, on the
     // centreline, 1.10 m behind the front axle (which is at z = -1.19).
     mass_kg: 1650.0,

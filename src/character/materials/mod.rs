@@ -56,7 +56,8 @@ fn sampler() -> ImageSamplerDescriptor {
 }
 
 /// What a material names in its extras: the maps `base_color`, `normal`,
-/// `orm` (occlusion, roughness, metallic), `scatter` and `tint_mask`, each a
+/// `orm` (occlusion, roughness, metallic), `emissive`, `scatter` and
+/// `tint_mask`, each a
 /// file stem, and on an eye the iris radii.
 pub(super) fn named_maps(extras: &GltfMaterialExtras) -> Option<HashMap<String, String>> {
     // A JSON object of strings is also a RON map.
@@ -140,6 +141,10 @@ fn bind_textures(
         let orm = load("orm", false);
         material.occlusion_texture = orm.clone();
         material.metallic_roughness_texture = orm;
+        // A lit dial or lamp glows in its own colours (vehicles).
+        if let Some(emissive) = load("emissive", true) {
+            material.emissive_texture = Some(emissive);
+        }
     }
     commands
         .entity(ready.entity)

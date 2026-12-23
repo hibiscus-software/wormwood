@@ -31,6 +31,7 @@
     // the triangles of the live jeep's levels 1 to 3, so each is held a
     // little longer than the live jeep's first two.
     level_distances: [30.0, 90.0],
+    shadows: [Always, Always, Never],
     // Stripped: no engine ancillaries, seats, doors, glass or top.
     mass_kg: 1100.0,
     centre_of_mass: (0.0, 0.45, -0.09),

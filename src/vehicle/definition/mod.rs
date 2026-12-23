@@ -48,6 +48,26 @@ pub enum BodyKind {
     Static,
 }
 
+/// Whether a detail level casts shadows.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LevelShadows {
+    Always,
+    /// As far plants do: only where the tier lets their impostors cast.
+    Far,
+    Never,
+}
+
+/// Where the definition's named nodes are in its full-detail model.
+#[derive(Clone, Debug, Default)]
+pub struct ModelRig {
+    /// One for each of `parts`.
+    pub parts: Vec<usize>,
+    /// The wheel node and its steered hub, one for each wheel.
+    pub wheels: Vec<(usize, Option<usize>)>,
+    /// One for each of `collision`.
+    pub collision: Vec<usize>,
+}
+
 /// An axis of a node's own frame.
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
@@ -129,6 +149,9 @@ pub struct VehicleDef {
     /// Camera distances at which one level gives way to the next: one
     /// fewer than there are levels.
     pub level_distances: Vec<f32>,
+    /// What each level casts shadows for; a level left out always does.
+    #[serde(default)]
+    pub shadows: Vec<LevelShadows>,
     pub mass_kg: f32,
     centre_of_mass: (f32, f32, f32),
     inertia_box: (f32, f32, f32),
@@ -153,6 +176,9 @@ pub struct VehicleDef {
     /// The full-detail model's nodes, read when the definitions load.
     #[serde(skip)]
     pub model: Model,
+    /// Where the named nodes are in `model`.
+    #[serde(skip)]
+    pub rig: ModelRig,
     /// Triangles drawn at each level.
     #[serde(skip)]
     pub triangles: Vec<u32>,
@@ -180,6 +206,22 @@ impl VehicleDef {
             square.x + square.y,
         ) * (self.mass_kg / 12.0);
         box_inertia * Vec3::from(self.inertia_scale)
+    }
+
+    /// Finds the named nodes in the model. They must all be there
+    /// (`load::check`).
+    pub(super) fn index_nodes(&mut self) {
+        let at = |name: &String| self.model.index(name).unwrap_or_default();
+        self.rig = ModelRig {
+            parts: self.parts.iter().map(|part| at(&part.node)).collect(),
+            wheels: self
+                .wheels
+                .nodes
+                .iter()
+                .map(|wheel| (at(&wheel.node), wheel.steer.as_ref().map(at)))
+                .collect(),
+            collision: self.collision.iter().map(at).collect(),
+        };
     }
 
     pub fn finish(&self, id: &str) -> Option<usize> {

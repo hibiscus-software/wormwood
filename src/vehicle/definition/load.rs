@@ -44,6 +44,7 @@ impl Definitions {
             if let Err(reason) = check(&def) {
                 panic!("{from}: {reason}");
             }
+            def.index_nodes();
             defs.push(def);
         }
         Self(defs)
@@ -113,6 +114,9 @@ pub(super) fn check(def: &VehicleDef) -> Result<(), String> {
     }
     if !def.level_distances.is_sorted() || def.level_distances.iter().any(|&d| d <= 0.0) {
         return Err(format!("{id}: level distances must rise from above zero"));
+    }
+    if def.shadows.len() > def.levels() {
+        return Err(format!("{id}: more `shadows` entries than levels"));
     }
     if def.mass_kg <= 0.0 || def.inertia().min_element() <= 0.0 {
         return Err(format!("{id} needs a mass and an inertia box"));
