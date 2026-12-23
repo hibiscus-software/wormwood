@@ -106,6 +106,8 @@ struct Link {
     shown: Option<(Status, Instant)>,
     /// The last try to connect or to send.
     tried: Option<Instant>,
+    /// Whether the log already says Discord could not be reached.
+    missed: bool,
 }
 
 fn run(application_id: &str, started_ms: i64, heard: &Receiver<Word>) {
@@ -113,6 +115,7 @@ fn run(application_id: &str, started_ms: i64, heard: &Receiver<Word>) {
         pipe: None,
         shown: None,
         tried: None,
+        missed: false,
     };
     let mut wanted: Option<Status> = None;
     loop {
@@ -155,10 +158,18 @@ fn show(link: &mut Link, application_id: &str, started_ms: i64, status: &Status)
         Some(pipe) => pipe,
         None => {
             let mut pipe = DiscordIpcClient::new(application_id);
-            if pipe.connect().is_err() {
+            // `connect` shakes hands and reads Discord's answer itself.
+            // Discord is not running; said once, then tried quietly.
+            if let Err(error) = pipe.connect() {
+                if !link.missed {
+                    bevy::log::info!("Discord presence: not reached: {error}");
+                    link.missed = true;
+                }
                 link.shown = None;
                 return;
             }
+            bevy::log::info!("Discord presence: connected");
+            link.missed = false;
             pipe
         }
     };
@@ -171,12 +182,28 @@ fn show(link: &mut Link, application_id: &str, started_ms: i64, status: &Status)
     }
     // Discord answers every command; the answer is read so that the pipe
     // does not fill.
-    if pipe.set_activity(activity).is_ok() && pipe.recv().is_ok() {
-        link.shown = Some((status.clone(), Instant::now()));
-        link.pipe = Some(pipe);
-    } else {
-        let _ = pipe.close();
-        link.shown = None;
+    match pipe.set_activity(activity).and_then(|()| pipe.recv()) {
+        Ok((_, answer)) => {
+            // An activity Discord will not take (an art key it does not
+            // have is not one: it shows no picture, silently).
+            if answer["evt"] == "ERROR" {
+                bevy::log::warn!("Discord presence: {}", answer["data"]["message"]);
+            } else if link.shown.is_none() {
+                bevy::log::info!("Discord presence: showing {:?}", status.details);
+            }
+            link.shown = Some((status.clone(), Instant::now()));
+            link.pipe = Some(pipe);
+        }
+        // The pipe closed: Discord has gone, or it does not know the
+        // application.
+        Err(error) => {
+            if !link.missed {
+                bevy::log::warn!("Discord presence: dropped: {error}");
+                link.missed = true;
+            }
+            let _ = pipe.close();
+            link.shown = None;
+        }
     }
 }
 
@@ -205,6 +232,7 @@ mod tests {
             pipe: None,
             shown,
             tried,
+            missed: false,
         }
     }
 

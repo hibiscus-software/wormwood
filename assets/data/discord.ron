@@ -5,5 +5,5 @@
     // Portal, General Information, "Application ID"), in quotes. It is
     // public, not a secret. Empty turns the presence off. The application
     // needs one Rich Presence art asset with the key `wormwood`.
-    application_id: "",
+    application_id: "1585173522206949500",
 )
