@@ -1,0 +1,221 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! What a vehicle is: one data file each in `assets/data/vehicles/`, and
+//! what is read out of its full-detail model (`model`). Nothing about a
+//! particular vehicle is in code.
+
+mod load;
+pub mod model;
+
+use bevy::prelude::*;
+use serde::Deserialize;
+
+pub use model::{Model, Shape};
+
+/// Index of a definition in [`Definitions`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DefId(pub usize);
+
+/// Every vehicle definition, in the order of their file names.
+#[derive(Resource, Debug, Default)]
+pub struct Definitions(Vec<VehicleDef>);
+
+impl Definitions {
+    pub fn get(&self, id: DefId) -> &VehicleDef {
+        &self.0[id.0]
+    }
+
+    /// The definition with this `id` in its file.
+    pub fn find(&self, id: &str) -> Option<DefId> {
+        self.0.iter().position(|def| def.id == id).map(DefId)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (DefId, &VehicleDef)> {
+        self.0.iter().enumerate().map(|(at, def)| (DefId(at), def))
+    }
+}
+
+/// How a vehicle's body takes part in physics.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyKind {
+    /// A rigid body that falls, rests and can be pushed.
+    Dynamic,
+    /// Fixed where it is put (a wreck).
+    Static,
+}
+
+/// An axis of a node's own frame.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+impl Axis {
+    pub fn vector(self) -> Vec3 {
+        match self {
+            Axis::X => Vec3::X,
+            Axis::Y => Vec3::Y,
+            Axis::Z => Vec3::Z,
+        }
+    }
+}
+
+/// One look of a vehicle: a scene for each detail level and the folders
+/// its materials' maps are in.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Finish {
+    pub id: String,
+    pub name: String,
+    /// Asset paths, full detail first.
+    pub levels: Vec<String>,
+    /// Asset folders, looked through in order.
+    pub textures: Vec<String>,
+}
+
+/// A road wheel: the node that spins and, on a steered wheel, the node
+/// that turns about Y above it.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Wheel {
+    pub node: String,
+    #[serde(default)]
+    pub steer: Option<String>,
+    /// 1 or -1: which way the node's own X axis turns it forward.
+    pub spin_sign: f32,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct Wheels {
+    pub radius: f32,
+    pub width: f32,
+    /// Steering lock, degrees (right, left).
+    pub steer_range: (f32, f32),
+    pub nodes: Vec<Wheel>,
+}
+
+/// A part that turns about one axis of its own frame.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Part {
+    pub node: String,
+    pub axis: Axis,
+    /// Travel from the rest pose, degrees.
+    pub range: (f32, f32),
+}
+
+/// The placeholder ground contact of handoff V1. **Replaced by V2.**
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct Contact {
+    /// Of the body bouncing on its wheels.
+    pub frequency_hz: f32,
+    pub damping_ratio: f32,
+    /// How far below the tyre a ray still finds ground, metres.
+    pub reach: f32,
+    /// The share of a wheel's load the hold resists sideways.
+    pub hold: f32,
+}
+
+/// A vehicle, as its data file has it.
+#[derive(Deserialize, Clone, Debug)]
+pub struct VehicleDef {
+    pub id: String,
+    pub name: String,
+    pub body: BodyKind,
+    pub finishes: Vec<Finish>,
+    /// Camera distances at which one level gives way to the next: one
+    /// fewer than there are levels.
+    pub level_distances: Vec<f32>,
+    pub mass_kg: f32,
+    centre_of_mass: (f32, f32, f32),
+    inertia_box: (f32, f32, f32),
+    inertia_scale: (f32, f32, f32),
+    #[serde(default)]
+    pub wheels: Wheels,
+    #[serde(default)]
+    pub parts: Vec<Part>,
+    /// Other moving nodes code reaches for by name.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    #[serde(default)]
+    pub sockets: Vec<String>,
+    #[serde(default)]
+    pub lights: Vec<String>,
+    #[serde(default)]
+    pub collision: Vec<String>,
+    #[serde(default)]
+    pub clips: Vec<String>,
+    #[serde(default)]
+    pub contact: Option<Contact>,
+    /// The full-detail model's nodes, read when the definitions load.
+    #[serde(skip)]
+    pub model: Model,
+    /// Triangles drawn at each level.
+    #[serde(skip)]
+    pub triangles: Vec<u32>,
+}
+
+impl VehicleDef {
+    pub fn levels(&self) -> usize {
+        self.level_distances.len() + 1
+    }
+
+    /// In the vehicle's frame.
+    pub fn centre_of_mass(&self) -> Vec3 {
+        Vec3::from(self.centre_of_mass)
+    }
+
+    /// Principal moments of inertia about the centre of mass (X, Y, Z of
+    /// the vehicle's frame), kg m²: a solid box of `inertia_box` at the
+    /// mass, each axis scaled.
+    pub fn inertia(&self) -> Vec3 {
+        let size = Vec3::from(self.inertia_box);
+        let square = size * size;
+        let box_inertia = Vec3::new(
+            square.y + square.z,
+            square.x + square.z,
+            square.x + square.y,
+        ) * (self.mass_kg / 12.0);
+        box_inertia * Vec3::from(self.inertia_scale)
+    }
+
+    pub fn finish(&self, id: &str) -> Option<usize> {
+        self.finishes.iter().position(|finish| finish.id == id)
+    }
+
+    /// The level shown at `distance` from the camera.
+    pub fn level_at(&self, distance: f32) -> usize {
+        self.level_distances
+            .iter()
+            .take_while(|&&limit| distance >= limit)
+            .count()
+    }
+
+    /// Every node name the data file gives, with what it is given as.
+    pub fn named_nodes(&self) -> impl Iterator<Item = (&str, &'static str)> {
+        let wheels = self.wheels.nodes.iter().flat_map(|wheel| {
+            std::iter::once((wheel.node.as_str(), "wheel"))
+                .chain(wheel.steer.as_deref().map(|steer| (steer, "steered hub")))
+        });
+        wheels
+            .chain(self.parts.iter().map(|part| (part.node.as_str(), "part")))
+            .chain(list(&self.nodes, "node"))
+            .chain(list(&self.sockets, "socket"))
+            .chain(list(&self.lights, "light"))
+            .chain(list(&self.collision, "collision shape"))
+    }
+}
+
+fn list<'a>(
+    names: &'a [String],
+    kind: &'static str,
+) -> impl Iterator<Item = (&'a str, &'static str)> {
+    names.iter().map(move |name| (name.as_str(), kind))
+}
+
+pub(super) fn build(app: &mut App) {
+    app.insert_resource(Definitions::load());
+}

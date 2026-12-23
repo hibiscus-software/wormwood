@@ -16,6 +16,7 @@ mod player;
 mod render;
 mod sky;
 mod ui;
+mod vehicle;
 mod weather;
 mod world;
 

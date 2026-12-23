@@ -30,6 +30,7 @@ use crate::{
     render::RenderSetupPlugin,
     sky::SkyPlugin,
     ui::GameUiPlugin,
+    vehicle::VehiclePlugin,
     weather::WeatherPlugin,
     world::WorldPlugin,
 };
@@ -58,6 +59,7 @@ impl Plugin for AppPlugin {
             AudioPlugin,
             CharacterPlugin,
             InventoryPlugin,
+            VehiclePlugin,
             PlayerPlugin,
             SkyPlugin,
             RenderSetupPlugin,

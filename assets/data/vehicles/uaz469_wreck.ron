@@ -1,0 +1,62 @@
+// UAZ-469 wreck (`src/vehicle/definition`): static salvage, burnt or
+// rusted. Same frame as the live jeep; the hull sits 0.255 m lower. It is
+// placed in the world by handoff V11; here it only spawns from the panel.
+(
+    id: "uaz469_wreck",
+    name: "UAZ-469 wreck",
+    body: Static,
+    finishes: [
+        (
+            id: "burnt",
+            name: "Burnt",
+            levels: [
+                "models/vehicles/uaz469_wreck/VEH_UAZ469_WRECK.gltf",
+                "models/vehicles/uaz469_wreck/VEH_UAZ469_WRECK_LOD1.gltf",
+                "models/vehicles/uaz469_wreck/VEH_UAZ469_WRECK_LOD2.gltf",
+            ],
+            textures: ["textures/vehicles/uaz469_wreck/Textures_Wreck"],
+        ),
+        (
+            id: "rusted",
+            name: "Rusted",
+            levels: [
+                "models/vehicles/uaz469_wreck/VEH_UAZ469_WRECK_RUSTED.gltf",
+                "models/vehicles/uaz469_wreck/VEH_UAZ469_WRECK_RUSTED_LOD1.gltf",
+                "models/vehicles/uaz469_wreck/VEH_UAZ469_WRECK_RUSTED_LOD2.gltf",
+            ],
+            textures: ["textures/vehicles/uaz469_wreck/Textures_Wreck_Rusted"],
+        ),
+    ],
+    // The archive leaves these to the game. The wreck's levels have about
+    // the triangles of the live jeep's levels 1 to 3, so each is held a
+    // little longer than the live jeep's first two.
+    level_distances: [30.0, 90.0],
+    // Stripped: no engine ancillaries, seats, doors, glass or top.
+    mass_kg: 1100.0,
+    centre_of_mass: (0.0, 0.45, -0.09),
+    inertia_box: (1.785, 1.685, 4.025),
+    inertia_scale: (1.0, 1.0, 1.0),
+    // The hood rests buckled open at 34 degrees and has 36 more.
+    parts: [
+        (node: "hood", axis: X, range: (0.0, 36.0)),
+        (node: "tailgate", axis: X, range: (0.0, 90.0)),
+        (node: "spare_carrier", axis: Y, range: (0.0, 90.0)),
+    ],
+    // The five wheels can each be hidden (taken).
+    nodes: [
+        "body", "wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr",
+        "wheel_spare",
+    ],
+    sockets: [
+        "socket_battery", "socket_radiator",
+        "socket_plug_1", "socket_plug_2", "socket_plug_3", "socket_plug_4",
+        "socket_fuel_l", "socket_fuel_r",
+        "socket_jack", "socket_jack_a", "socket_jack_b", "socket_roll",
+        "socket_cargo",
+    ],
+    collision: [
+        "col_body_rails", "col_body_bumper", "col_body_bay",
+        "col_body_bonnet", "col_body_cabin", "col_body_door",
+        "col_body_screen", "col_body_rear", "col_body_gate",
+    ],
+)

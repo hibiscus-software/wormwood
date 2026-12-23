@@ -1,0 +1,162 @@
+// UAZ-469 (`src/vehicle/definition`). Everything later vehicle handoffs
+// tune is here; nothing about this jeep is in code. Lengths in metres,
+// angles in degrees, in the model's frame: +Y up, -Z forward, -X the
+// driver's side, origin on the ground midway between the axles. Paths are
+// asset paths under `assets/`. Every node named here must be in the full
+// detail model, or the game stops at start naming it.
+(
+    id: "uaz469",
+    name: "UAZ-469",
+    body: Dynamic,
+    // One scene a detail level, full detail first; `textures` are the
+    // folders its materials' maps are looked for in, in order.
+    finishes: [
+        (
+            id: "weathered",
+            name: "Weathered",
+            levels: [
+                "models/vehicles/uaz469/Weathered/VEH_UAZ469.gltf",
+                "models/vehicles/uaz469/Weathered/VEH_UAZ469_LOD1.gltf",
+                "models/vehicles/uaz469/Weathered/VEH_UAZ469_LOD2.gltf",
+                "models/vehicles/uaz469/Weathered/VEH_UAZ469_LOD3.gltf",
+            ],
+            textures: ["textures/vehicles/uaz469/Weathered/Textures"],
+        ),
+        (
+            id: "clean",
+            name: "Clean",
+            levels: [
+                "models/vehicles/uaz469/Clean/VEH_UAZ469.gltf",
+                "models/vehicles/uaz469/Clean/VEH_UAZ469_LOD1.gltf",
+                "models/vehicles/uaz469/Clean/VEH_UAZ469_LOD2.gltf",
+                "models/vehicles/uaz469/Clean/VEH_UAZ469_LOD3.gltf",
+            ],
+            textures: ["textures/vehicles/uaz469/Clean/Textures"],
+        ),
+        (
+            id: "civilian",
+            name: "Civilian",
+            levels: [
+                "models/vehicles/uaz469/Paint/VEH_UAZ469_Civilian.gltf",
+                "models/vehicles/uaz469/Paint/VEH_UAZ469_Civilian_LOD1.gltf",
+                "models/vehicles/uaz469/Paint/VEH_UAZ469_Civilian_LOD2.gltf",
+                "models/vehicles/uaz469/Paint/VEH_UAZ469_Civilian_LOD3.gltf",
+            ],
+            textures: [
+                "textures/vehicles/uaz469/Paint/Textures_Civilian",
+                "textures/vehicles/uaz469/Weathered/Textures",
+            ],
+        ),
+        (
+            id: "dark_green",
+            name: "Dark green",
+            levels: [
+                "models/vehicles/uaz469/Paint/VEH_UAZ469_DarkGreen.gltf",
+                "models/vehicles/uaz469/Paint/VEH_UAZ469_DarkGreen_LOD1.gltf",
+                "models/vehicles/uaz469/Paint/VEH_UAZ469_DarkGreen_LOD2.gltf",
+                "models/vehicles/uaz469/Paint/VEH_UAZ469_DarkGreen_LOD3.gltf",
+            ],
+            textures: [
+                "textures/vehicles/uaz469/Paint/Textures_DarkGreen",
+                "textures/vehicles/uaz469/Weathered/Textures",
+            ],
+        ),
+    ],
+    // Where one level gives way to the next, from the camera.
+    level_distances: [20.0, 60.0, 150.0],
+    // Kerb weight. The centre of mass is 0.62 m above the ground, on the
+    // centreline, 1.10 m behind the front axle (which is at z = -1.19).
+    mass_kg: 1650.0,
+    centre_of_mass: (0.0, 0.62, -0.09),
+    // The inertia tensor is that of a box of this size (the body: width,
+    // height, length) at the mass, about the centre of mass, each axis
+    // scaled by `inertia_scale`.
+    inertia_box: (1.785, 2.015, 4.025),
+    inertia_scale: (1.0, 1.0, 1.0),
+    wheels: (
+        radius: 0.395,
+        width: 0.230,
+        // Steering lock of the hubs, about Y.
+        steer_range: (-30.0, 30.0),
+        // `spin_sign`: the left wheels are turned half round, so their
+        // own X axis points the other way.
+        nodes: [
+            (node: "wheel_fl", steer: Some("hub_fl"), spin_sign: -1.0),
+            (node: "wheel_fr", steer: Some("hub_fr"), spin_sign: 1.0),
+            (node: "wheel_rl", steer: None, spin_sign: -1.0),
+            (node: "wheel_rr", steer: None, spin_sign: 1.0),
+        ],
+    ),
+    // Parts that turn about one axis of their own, with their travel from
+    // the rest pose.
+    parts: [
+        (node: "door_fl", axis: Y, range: (-70.0, 0.0)),
+        (node: "door_fr", axis: Y, range: (0.0, 70.0)),
+        (node: "door_rl", axis: Y, range: (-70.0, 0.0)),
+        (node: "door_rr", axis: Y, range: (0.0, 70.0)),
+        (node: "hood", axis: X, range: (0.0, 70.0)),
+        // Needs the spare carrier swung clear first.
+        (node: "tailgate", axis: X, range: (0.0, 90.0)),
+        (node: "spare_carrier", axis: Y, range: (0.0, 90.0)),
+        // Needs the top, bows and door tops off and the hood closed.
+        (node: "windshield", axis: X, range: (-114.0, 0.0)),
+        (node: "steering_wheel", axis: Z, range: (-540.0, 540.0)),
+    ],
+    // Every other moving node code will reach for.
+    nodes: [
+        "body", "axle_front", "axle_rear", "wheel_spare",
+        "top_canvas", "top_bows",
+        "doortop_fl", "doortop_fr", "doortop_rl", "doortop_rr",
+        "fuelcap_l", "fuelcap_r", "fuelneck_l", "fuelneck_r",
+        "fuelcap_l_open", "fuelcap_r_open",
+        "ctrl_ignition", "ctrl_lights", "ctrl_wiper", "ctrl_choke",
+        "ctrl_throttle", "ctrl_fuel_sel", "ctrl_fan", "ctrl_hazard",
+        "ctrl_search", "ctrl_cargo", "ctrl_reset",
+        "needle_speed", "needle_amp", "needle_oil", "needle_temp",
+        "needle_fuel",
+        "wiper_l", "wiper_r",
+        "pedal_clutch", "pedal_brake", "pedal_throttle",
+        "lever_gear", "lever_transfer_a", "lever_transfer_b",
+        "lever_handbrake",
+    ],
+    sockets: [
+        "socket_battery", "socket_radiator",
+        "socket_plug_1", "socket_plug_2", "socket_plug_3", "socket_plug_4",
+        "socket_fuel_l", "socket_fuel_r",
+        "socket_jack", "socket_jack_a", "socket_jack_b", "socket_roll",
+        "socket_cargo",
+        "socket_driver", "socket_passenger",
+        "socket_rear_1", "socket_rear_2", "socket_rear_3", "socket_rear_4",
+        "socket_rear_5",
+    ],
+    lights: [
+        "light_head_l", "light_head_r", "light_tail_l", "light_tail_r",
+        "light_dash", "light_high_beam",
+    ],
+    // Shapes stored in the model's nodes. Each follows its parent node.
+    collision: [
+        "col_body_frame", "col_body_nose", "col_body_bumper_front",
+        "col_body_bumper_rear", "col_body_tub", "col_body_quarter_l",
+        "col_body_quarter_r", "col_body_screen", "col_body_top",
+        "col_body_spare",
+        "col_door_fl", "col_door_fr", "col_door_rl", "col_door_rr",
+        "col_hood", "col_tailgate",
+        "col_floor_cab", "col_floor_cargo",
+    ],
+    clips: [
+        "fuelcap_l_open", "fuelcap_l_close",
+        "fuelcap_r_open", "fuelcap_r_close",
+    ],
+    // PLACEHOLDER, replaced by handoff V2 (suspension and tyres): one ray
+    // down from each wheel centre, a spring and damper along it and a hold
+    // against sliding. `frequency_hz` and `damping_ratio` are of the body
+    // bouncing on the four; `reach` is how far below the tyre a ray still
+    // finds ground; `hold` is the share of the load the hold can resist
+    // sideways (the tangent of the steepest slope it parks on).
+    contact: Some((
+        frequency_hz: 5.0,
+        damping_ratio: 1.0,
+        reach: 0.10,
+        hold: 0.45,
+    )),
+)
