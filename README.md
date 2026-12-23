@@ -30,7 +30,9 @@ without them, using procedural stand-ins).
 | Caps Lock         | Slow walk on / off                  |
 | Ctrl              | Free-fly: down                      |
 | M held + wheel    | Zoom the minimap (40 to 320 m)      |
-| F                 | Pick up what you are looking at (a pack is put on if none is worn) |
+| F                 | Use what you are looking at: pick it up (a pack is put on if none is worn), open or close a vehicle's door, hood, tailgate, spare wheel or fuel cap, get in a seat. In a seat: a tap uses what is looked at (another seat, a door), a hold of 0.4 s gets out |
+| Wheel             | With more than one thing F could do: move the highlight in the small panel by the crosshair. In the view round a vehicle: the camera's distance (3 to 9 m) |
+| V                 | In a seat: the view from the eyes, or round the vehicle (the mouse turns the camera about it). Nothing on foot |
 | Tab               | Open or close the Gear screen; Esc also closes it. The world keeps running |
 | F1                | Check HUD: a tap shows the hidden HUD groups and the bearing for 3 s, a hold while held |
 | Shift + F1        | Toggle free-fly camera              |
@@ -88,8 +90,8 @@ energy. A forced value is marked with `*`. A regime blends in over about
 | ----------------- | -------------------------------------------------------- |
 | F10               | Toggle the vehicle panel                                 |
 | Up / Down         | Panel: pick a row                                        |
-| Left / Right      | Panel: change the vehicle and finish to spawn, the detail level, the corner to shove, a part's angle, the clip, what the dashboard shows, what the engine is left without, the check, the wheel, a tuning value |
-| Enter             | Panel: spawn 5 m ahead, remove, shove, play the clip, turn the debug drive on or off, set the vehicle upright, put up the test course, run the check, fit or take off the wheel, write the tuning to the data file |
+| Left / Right      | Panel: change the vehicle and finish to spawn, the detail level, the corner to shove, a part's angle, the clip, what the dashboard shows, what the engine is left without, the check, the wheel, a tuning value, the seat |
+| Enter             | Panel: spawn 5 m ahead, remove, shove, play the clip, turn the debug drive on or off, set the vehicle upright, put up the test course, run the check, fit or take off the wheel, write the tuning to the data file, open or close a door or lid, put the player in the seat, put them out |
 | W                 | Debug drive on: throttle                                 |
 | S / Space         | Debug drive on: brake                                    |
 | A / D             | Debug drive on: steer                                    |
@@ -106,10 +108,14 @@ energy. A forced value is marked with `*`. A regime blends in over about
 | Backspace         | Panel: put the whole pose back at rest                   |
 
 The panel works on the vehicle nearest the camera. `WORMWOOD_VEHICLES`
-(see `src/vehicle/debug/place.rs`) parks vehicles at the start of play.
-The debug drive stands in for the driver until the player can sit in one:
-it works while its row is on and the camera is not free-fly, and the
-player stands still meanwhile. It drives through the engine and the gears:
+(see `src/vehicle/debug/place.rs`) parks vehicles at the start of play, handbrake on.
+The debug drive stands in for the driver's controls until the seat has
+its own (V5): it works while its row is on and the camera is not free-fly,
+from on foot (the player stands still meanwhile) or from any seat.
+The panel also lists every door, lid and cap with its state and how far
+open it is, who sits where and what they weigh, and what the player is
+looking at with what F offers there; with the panel open the things F
+can be pointed at are drawn (`docs/decisions/0029-interaction-seats.md`). It drives through the engine and the gears:
 start with I held, take first with E, and pull away on the throttle (the
 automatic clutch is off until U turns it on; without it, Left Shift is the
 pedal and the engine can be stalled). The panel shows the engine's speed

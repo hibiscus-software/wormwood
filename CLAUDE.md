@@ -197,10 +197,16 @@ stage and take precedence over any tool default.
 - While the F10 panel's debug drive is on, the nearest vehicle is driven
   and the player stands still: W throttle, S or Space brake, A/D steer,
   Left Shift clutch, E/Q gear up and down, I key and starter, H handbrake,
-  G front axle, L range, T fuel tank, U automatic clutch, B lights.
+  G front axle, L range, T fuel tank, U automatic clutch, B lights. It
+  works the same from any seat of that vehicle.
+- V is the view key (a game key, rebindable): in a seat, from the eyes or
+  round the vehicle. It does nothing on foot.
 - The number keys are Quick Use in play. They are the weather presets
   only while the F4 panel is open.
-- The bare scroll wheel is reserved for the stage 13 orbit camera.
+- The bare scroll wheel moves the highlight of the interaction selector
+  when F could do more than one thing, and otherwise sets the distance of
+  the view round a vehicle. On foot with nothing to choose it is still
+  free, reserved for the stage 13 orbit camera.
 
 ## Engineering
 
