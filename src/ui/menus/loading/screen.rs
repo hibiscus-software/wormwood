@@ -14,9 +14,9 @@ use bevy::{camera::ClearColorConfig, prelude::*};
 use crate::ui::{
     menus::{
         layout::{
-            BADGE, BOOT_EMBLEM, BOOT_LABEL, BOOT_SEGMENT, BOOT_TEXT, BOOT_TRACK, HINT_KEYCAP_TEXT,
-            HINT_TEXT, LANDSCAPE, PERCENT_TEXT, STAGE_TEXT, WORLD_EMBLEM, WORLD_HINT, WORLD_STATUS,
-            WORLD_TRACK,
+            BOOT_EMBLEM, BOOT_LABEL, BOOT_SEGMENT, BOOT_TEXT, BOOT_TRACK, HINT_KEYCAP_TEXT,
+            HINT_TEXT, LANDSCAPE, PERCENT_TEXT, STAGE_TEXT, TITLE, WORLD_EMBLEM, WORLD_HINT,
+            WORLD_STATUS, WORLD_TRACK,
         },
         place::{Covers, Fitted, FittedText, fitted_node},
     },
@@ -43,7 +43,8 @@ impl FromWorld for Art {
     fn from_world(world: &mut World) -> Self {
         let assets = world.resource::<AssetServer>();
         Self {
-            badge: assets.load(BADGE),
+            // The full logo, which the code still calls the badge.
+            badge: assets.load(TITLE),
             landscape: assets.load(LANDSCAPE),
         }
     }

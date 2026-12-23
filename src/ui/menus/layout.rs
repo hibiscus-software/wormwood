@@ -109,6 +109,8 @@ impl Menu {
 /// The textures, relative to the asset root. The logo's are the logo
 /// kit's exports; the rest came with the menus package.
 pub const TITLE: &str = "ui/textures/logo/title_2048.png";
+/// The badge alone: the window's icon (`app::icon`).
+#[cfg(test)]
 pub const BADGE: &str = "ui/textures/logo/badge_256.png";
 #[cfg_attr(
     not(test),
@@ -153,17 +155,19 @@ impl Rect {
     }
 }
 
-/// The boot field: the badge over a short line, and the one label between.
-pub const BOOT_EMBLEM: Rect = Rect(892., 440., 136., 136.);
+/// The boot field: the title logo over a short line, and the one label
+/// between. (The guide draws the badge alone here and on the world
+/// screen; Cody asked for the full logo, 16:3, about the same middle.)
+pub const BOOT_EMBLEM: Rect = Rect(640., 448., 640., 120.);
 pub const BOOT_LABEL: Rect = Rect(750., 633., 420., 27.);
 pub const BOOT_TRACK: Rect = Rect(750., 674., 420., 3.);
 /// The share of the boot track its moving segment covers.
 pub const BOOT_SEGMENT: f32 = 0.17;
 
-/// The world loading screen: the badge clear of the treetops; the stage
+/// The world loading screen: the title logo clear of the treetops; the stage
 /// and the percentage at opposite ends of one line; the track under it;
 /// the hint under that.
-pub const WORLD_EMBLEM: Rect = Rect(892., 251., 136., 136.);
+pub const WORLD_EMBLEM: Rect = Rect(640., 259., 640., 120.);
 pub const WORLD_STATUS: Rect = Rect(154., 876., 1612., 27.);
 pub const WORLD_TRACK: Rect = Rect(154., 919., 1612., 4.);
 pub const WORLD_HINT: Rect = Rect(154., 946., 1612., 26.);
@@ -231,7 +235,7 @@ mod tests {
         );
         // Narrower: smaller, and centred top to bottom.
         let narrow = BOOT_EMBLEM.fit(960., 1080.);
-        assert_eq!(narrow, Rect(446., 490., 68., 68.));
+        assert_eq!(narrow, Rect(320., 494., 320., 60.));
         // The loading screen's rows stay inside the drawing, in order.
         assert!(WORLD_STATUS.1 + WORLD_STATUS.3 <= WORLD_TRACK.1);
         assert!(WORLD_TRACK.1 + WORLD_TRACK.3 <= WORLD_HINT.1);
