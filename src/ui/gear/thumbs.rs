@@ -104,6 +104,9 @@ pub struct Thumbs {
     /// it is shown until the one of how it is now is made.
     last: HashMap<ItemId, String>,
     job: Option<Job>,
+    /// Pictures of parts asked for besides those of what lies loose: a
+    /// part as it would look alone, for the Modding window's cells.
+    extra: Vec<(String, Spec, (u8, u8))>,
     lamps: Vec<Entity>,
     /// Pictures finished so far.
     finished: u32,
@@ -123,6 +126,33 @@ impl Thumbs {
         }
         let key = parts_key(&Spec::of(items, defs, item.id), defs);
         self.of(&key).or_else(|| self.of(self.last.get(&item.id)?))
+    }
+
+    /// The picture of a thing put together so, if it has been asked for
+    /// ([`Thumbs::want`]) and made.
+    pub fn of_parts(&self, defs: &Definitions, spec: &Spec) -> Option<&Thumb> {
+        self.of(&parts_key(spec, defs))
+    }
+
+    /// Whether the pictures asked for besides the loose things' are
+    /// those of these specs.
+    pub fn wants(&self, defs: &Definitions, specs: &[(Spec, (u8, u8))]) -> bool {
+        self.extra.len() == specs.len()
+            && self
+                .extra
+                .iter()
+                .zip(specs)
+                .all(|((key, ..), (spec, _))| *key == parts_key(spec, defs))
+    }
+
+    /// Asks for the pictures of these (each with the cells it takes), in
+    /// place of whatever was asked for so before. They are kept while
+    /// they are wanted and let go of after.
+    pub fn want(&mut self, defs: &Definitions, specs: Vec<(Spec, (u8, u8))>) {
+        self.extra = specs
+            .into_iter()
+            .map(|(spec, cells)| (parts_key(&spec, defs), spec, cells))
+            .collect();
     }
 }
 
@@ -171,6 +201,12 @@ fn queue_parts(
             None => ask.push((key.clone(), spec, items.size(&defs, item.id))),
         }
         wanted.insert(key);
+    }
+    for (key, spec, cells) in &thumbs.extra {
+        if !thumbs.made.contains_key(key) && !wanted.contains(key) {
+            ask.push((key.clone(), spec.clone(), *cells));
+        }
+        wanted.insert(key.clone());
     }
     let queued =
         |thumbs: &Thumbs, key: &String| thumbs.queue.iter().any(|(other, ..)| other == key);

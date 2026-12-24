@@ -24,7 +24,7 @@ use super::{
     thumbs::Thumbs,
 };
 use crate::inventory::{
-    Definitions, Items, fitting,
+    Definitions, Items,
     instance::{Holder, ItemId},
     placement::{Formation, Plan, Reject, Target, apply_plan, formation, plan_at, rotate},
     storage::{Grid, Ground, View},
@@ -524,8 +524,7 @@ pub fn act(
                 if let Ok(plan) = plan {
                     let to_mount = matches!(&plan, Plan::Moves { label, .. }
                         if *label == "Equip" || *label == "Swap backpack");
-                    let single = matches!(&plan, Plan::Moves { moves, .. } if moves.len() <= 1)
-                        || matches!(&plan, Plan::Fit { .. });
+                    let single = matches!(&plan, Plan::Moves { moves, .. } if moves.len() <= 1);
                     match apply_plan(reach.items, reach.defs, reach.ground, reach.holder, &plan) {
                         Ok(()) => {
                             reach.changed = true;
@@ -559,39 +558,12 @@ fn preview(
     group: &Formation,
     pointer: Vec2,
 ) -> (Option<Over>, Result<Plan, Reject>) {
-    // W2: replaced by the Modding screen. Until then one part held over
-    // a weapon, or over a loose part that takes parts, is fitted to it.
-    if let [part] = group.parts.as_slice()
-        && let Some(tile) = tile_at(geometry, pointer).filter(|tile| {
-            tile.kind == TileKind::Cell && tile.id != part.id && takes(view, tile.id, part.id)
-        })
-    {
-        let onto = Over {
-            target: Target::Onto(tile.id),
-            x: tile.at[0],
-            y: tile.at[1],
-            cell: tile.at[2],
-            slot: Some((tile.at[2], tile.at[3])),
-            clip: tile.clip,
-            area: None,
-            col: 0,
-            row: 0,
-        };
-        return (Some(onto), plan_at(view, group, onto.target, 0, 0));
-    }
     let over = over(geometry, pointer);
     let plan = match over {
         Some(over) => plan_at(view, group, over.target, over.col, over.row),
         None => plan_at(view, group, Target::Nothing, 0, 0),
     };
     (over, plan)
-}
-
-/// Whether `onto` is something parts are fitted to and `part` is a part.
-fn takes(view: &View, onto: ItemId, part: ItemId) -> bool {
-    let def_of = |id: ItemId| view.items.get(id).map(|item| view.defs.get(item.def));
-    def_of(part).is_some_and(|def| def.part.is_some())
-        && !fitting::slots(view.items, view.defs, onto).is_empty()
 }
 
 /// About how wide a line of semibold capitals is.
@@ -719,7 +691,6 @@ pub fn paint(p: &mut Painter, hand: &Hand, view: &View, geometry: &Geometry, thu
                     let reason = match &plan {
                         Ok(Plan::Moves { label, .. }) => label,
                         Ok(Plan::Bind { .. }) => "Assign shortcut",
-                        Ok(Plan::Fit { .. }) => "Fit part",
                         Err(reject) => reject.text(),
                     };
                     let below = if bottom > 920.0 {

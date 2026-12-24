@@ -11,6 +11,7 @@
 //! moves it is kept. Holding, aiming and firing come with W3 and W4.
 
 mod debug;
+pub mod modding;
 
 use bevy::prelude::*;
 
@@ -45,6 +46,7 @@ impl Plugin for WeaponPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<WeaponPartMoved>()
             .add_systems(Update, tell.in_set(WeaponSystems).before(ModelSystems));
+        modding::build(app);
         debug::build(app);
     }
 }

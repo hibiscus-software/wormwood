@@ -184,11 +184,7 @@ impl Inspector {
         let mut placed = Vec::new();
         let (mut left, mut row) = (15.0, 0.0);
         for action in actions(view, self.id) {
-            // The parts that can come off are in the menu's own list.
-            if matches!(
-                action.id,
-                ActionId::Inspect | ActionId::Parts | ActionId::RemovePart(_)
-            ) {
+            if action.id == ActionId::Inspect {
                 continue;
             }
             let w = menu::button_width(&action.label, true);
@@ -751,6 +747,8 @@ fn show(
 ) {
     let viewer = &mut *viewer;
     let open: &[Inspector] = if gear.open { &gear.inspectors } else { &[] };
+    // The lamps are lit for the Modding window's stand as well.
+    let lit_for = !open.is_empty() || (gear.open && gear.modding.is_some());
     // A stand whose inspector has gone, or shows something else now, is
     // cleared.
     let stale: Vec<u8> = viewer
@@ -770,7 +768,7 @@ fn show(
             images.remove(&shown.image);
         }
     }
-    if open.is_empty() {
+    if !lit_for {
         for lamp in viewer.lamps.drain(..) {
             commands.entity(lamp).despawn();
         }

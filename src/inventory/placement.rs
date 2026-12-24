@@ -17,7 +17,6 @@ use std::collections::BTreeSet;
 
 use super::{
     defs::Definitions,
-    fitting,
     instance::{Holder, ItemId, Items, Location, turned},
     storage::{Grid, Ground, View, overlap},
 };
@@ -360,8 +359,6 @@ pub enum Target {
     /// middle.
     Pockets,
     Grid(Grid),
-    /// An item that takes parts: a weapon, or a part with slots.
-    Onto(ItemId),
     /// A slot that takes nothing yet.
     Reserved,
     Nothing,
@@ -377,12 +374,6 @@ pub enum Plan {
     Bind {
         slot: u8,
         id: ItemId,
-    },
-    /// Fit a part to a slot of something.
-    Fit {
-        parent: ItemId,
-        slot: u8,
-        part: ItemId,
     },
 }
 
@@ -438,31 +429,6 @@ pub fn plan_at(
                 return Err(Reject::ShortcutOccupied);
             }
             return Ok(Plan::Bind { slot, id: part.id });
-        }
-        Target::Onto(onto) => {
-            // W2: replaced by the Modding screen. Until then a part let
-            // go of over a weapon goes on the first empty slot of its
-            // tree, in the tree's order, that takes it.
-            let Some(part) = single else {
-                return Err(Reject::NotAPart);
-            };
-            let (parent, slot) = fitting::first_slot(view.items, view.defs, onto, part.id)?;
-            // Tried on a copy: the weapon may not have room to grow.
-            let (mut items, mut ground) = (view.items.clone(), view.ground.clone());
-            fitting::fit_in_place(
-                &mut items,
-                view.defs,
-                &mut ground,
-                view.holder,
-                parent,
-                slot,
-                part.id,
-            )?;
-            return Ok(Plan::Fit {
-                parent,
-                slot,
-                part: part.id,
-            });
         }
         Target::Reserved => return Err(Reject::WrongSlot),
         Target::Nothing => return Err(Reject::OutsideGrid),
@@ -550,9 +516,6 @@ pub fn apply_plan(
             }
             items.link(holder, *slot, *id);
             Ok(())
-        }
-        Plan::Fit { parent, slot, part } => {
-            fitting::fit_in_place(items, defs, ground, holder, *parent, *slot, *part)
         }
     }
 }

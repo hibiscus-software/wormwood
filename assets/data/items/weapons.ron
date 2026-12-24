@@ -15,6 +15,11 @@
 // space of `node` (the part's root without one): the origin on the
 // surface, +Y out of it, +Z the way the fingers point, +X to the thumb's
 // side of a right hand; `rotation` in degrees about X, Y and Z.
+// `anchor` and `callout` are the Modding window's (handoff W2): the point
+// a slot's cell is joined to (on a slot, in the space of the part that
+// has the slot, used while the slot is empty; on a part, in its own
+// space, used while it is fitted), and where the cell would like to lie
+// from it. The near side is -X: the weapon is seen from its left.
 // Sizes and weights are estimates, not measured from the real parts.
 [
     (
@@ -82,10 +87,26 @@
             ],
         )),
         slots: [
-            (id: "upper", label: "Upper receiver", accepts: ["brn180_upper"], required: true),
-            (id: "pistol_grip", label: "Pistol grip", accepts: ["ar15_grip"], required: true),
-            (id: "magazine", label: "Magazine", accepts: ["stanag_well"]),
-            (id: "stock", label: "Stock", accepts: ["rail_1913_rear"]),
+            (
+                id: "upper", label: "Upper", accepts: ["brn180_upper"], required: true,
+                anchor: (position: (-0.0234, 0.065, -0.0124)),
+                callout: (offset: (-26.0, -163.0), fan: 0.0, order: 3),
+            ),
+            (
+                id: "pistol_grip", label: "Pistol grip", accepts: ["ar15_grip"], required: true,
+                anchor: (position: (-0.0169, 0.018, 0.0778)),
+                callout: (offset: (55.0, 150.0), fan: 1.5, order: 8),
+            ),
+            (
+                id: "magazine", label: "Magazine", accepts: ["stanag_well"],
+                anchor: (position: (-0.0169, 0.031, -0.0711)),
+                callout: (offset: (8.0, 166.0), fan: 0.5, order: 9),
+            ),
+            (
+                id: "stock", label: "Adapter", accepts: ["rail_1913_rear"],
+                anchor: (position: (-0.0198, 0.0673, 0.2065)),
+                callout: (offset: (41.0, -169.0), fan: 2.0, order: 1),
+            ),
         ],
     ),
     (
@@ -99,6 +120,7 @@
         models: (inventory: "models/weapons/brn180/MOD_UPPER_BRN180_GEN3.gltf#Scene0"),
         part: Some((
             fits: "brn180_upper",
+            anchor: (position: (-0.014, 0.043, 0.01)),
             placement: OnRoot((-0.00540491, 0.05892301, -0.01238071)),
             extends: (columns: 1),
             detached: Sum,
@@ -119,9 +141,23 @@
             ],
         )),
         slots: [
-            (id: "barrel", label: "Barrel", accepts: ["brn180_barrel"], required: true),
-            (id: "handguard", label: "Handguard", accepts: ["brn180_handguard"], required: true),
-            (id: "rear_sight", label: "Rear sight", accepts: ["rail_1913"]),
+            // The barrel nut wants the wrenches.
+            (
+                id: "barrel", label: "Barrel", accepts: ["brn180_barrel"], required: true,
+                needs_tool: Some("VEH_TOOL_WRENCH_SET"),
+                anchor: (position: (-0.0115, 0.0267, -0.0976)),
+                callout: (offset: (17.0, 201.0), fan: -1.5, order: 11),
+            ),
+            (
+                id: "handguard", label: "Handguard", accepts: ["brn180_handguard"], required: true,
+                anchor: (position: (-0.0115, 0.0195, -0.1626)),
+                callout: (offset: (26.0, -148.0), fan: -1.0, order: 4),
+            ),
+            (
+                id: "rear_sight", label: "Rear sight", accepts: ["rail_1913"],
+                anchor: (position: (-0.0104, 0.0739, 0.0383)),
+                callout: (offset: (37.0, -139.0), fan: 1.0, order: 2),
+            ),
         ],
     ),
     (
@@ -136,11 +172,16 @@
         detail: Some(("Length", "353 mm")),
         part: Some((
             fits: "brn180_barrel",
+            anchor: (position: (-0.011, 0.01, -0.134)),
             placement: OnRoot((0.00107052, 0.0715863, -0.26152281)),
             extends: (columns: 1),
         )),
         slots: [
-            (id: "muzzle", label: "Muzzle device", accepts: ["thread_1_2x28"]),
+            (
+                id: "muzzle", label: "Muzzle", accepts: ["thread_1_2x28"],
+                anchor: (position: (-0.018, 0.0181, -0.2099)),
+                callout: (offset: (-55.0, -111.0), fan: -3.0, order: 6),
+            ),
         ],
     ),
     (
@@ -154,6 +195,7 @@
         models: (inventory: "models/weapons/brn180/MOD_HGUARD_BRN180_MED.gltf#Scene0"),
         part: Some((
             fits: "brn180_handguard",
+            anchor: (position: (-0.018, 0.035, 0.049)),
             placement: OnRoot((0.00107054, 0.064391, -0.26310288)),
             contacts: [
                 (name: "support", hand: Left, position: (0.0000, 0.0000, -0.0200), rotation: (180.0, 90.0, 0.0)),
@@ -161,8 +203,16 @@
             ],
         )),
         slots: [
-            (id: "front_sight", label: "Front sight", accepts: ["rail_1913"]),
-            (id: "foregrip", label: "Foregrip", accepts: ["mlok"]),
+            (
+                id: "front_sight", label: "Front sight", accepts: ["rail_1913"],
+                anchor: (position: (-0.0186, 0.0685, -0.1395)),
+                callout: (offset: (-7.0, -130.0), fan: -2.0, order: 5),
+            ),
+            (
+                id: "foregrip", label: "Foregrip", accepts: ["mlok"],
+                anchor: (position: (-0.018, 0.0016, 0.0118)),
+                callout: (offset: (-31.0, 190.0), fan: -0.5, order: 10),
+            ),
         ],
     ),
     (
@@ -176,6 +226,7 @@
         models: (inventory: "models/weapons/brn180/MOD_MUZZLE_PWS_FRC_TRIAD.gltf#Scene0"),
         part: Some((
             fits: "thread_1_2x28",
+            anchor: (position: (-0.011, 0.01, -0.008)),
             placement: OnRoot((0.00107052, 0.07570898, -0.4713827)),
             // The bare thread's protector comes off for it.
             hides: ["Thread_relief"],
@@ -184,7 +235,11 @@
             ],
         )),
         slots: [
-            (id: "suppressor", label: "Suppressor", accepts: ["pws_frc_mount"]),
+            (
+                id: "suppressor", label: "Suppressor", accepts: ["pws_frc_mount"],
+                anchor: (position: (-0.018, 0.0047, -0.0286)),
+                callout: (offset: (-18.0, 112.0), fan: -3.0, order: 12),
+            ),
         ],
     ),
     (
@@ -198,6 +253,7 @@
         models: (inventory: "models/weapons/brn180/MOD_SUPP_OCL_POLONIUM.gltf#Scene0"),
         part: Some((
             fits: "pws_frc_mount",
+            anchor: (position: (-0.02, 0.02, -0.02)),
             placement: OnRoot((0.00107053, 0.06639501, -0.54120977)),
             contacts: [
                 (name: "muzzle", hand: Either, position: (0.0000, 0.0200, -0.0790), rotation: (180.0, 0.0, 180.0)),
@@ -215,6 +271,7 @@
         models: (inventory: "models/weapons/brn180/MOD_PGRIP_MAGPUL_MOE_BLK.gltf#Scene0"),
         part: Some((
             fits: "ar15_grip",
+            anchor: (position: (-0.014, 0.061, 0)),
             placement: OnRoot((0.00107041, -0.06862462, 0.07782978)),
             extends: (rows: 1),
             contacts: [
@@ -234,6 +291,7 @@
         detail: Some(("Holds", "30 rounds")),
         part: Some((
             fits: "stanag_well",
+            anchor: (position: (-0.013, 0.061, 0)),
             placement: OnRoot((0.00106519, -0.10944907, -0.07114864)),
             extends: (rows: 1),
             states: [
@@ -269,6 +327,7 @@
         models: (inventory: "models/weapons/brn180/MOD_FGRIP_BCM_MOD_3_MLOK_BLK.gltf#Scene0"),
         part: Some((
             fits: "mlok",
+            anchor: (position: (-0.014, 0.025, 0)),
             placement: OnRoot((0.00107054, 0.00181043, -0.2512987)),
             contacts: [
                 (name: "support", hand: Left, position: (-0.0150, 0.0350, 0.0000), rotation: (180.0, 0.0, 90.0)),
@@ -286,6 +345,7 @@
         models: (inventory: "models/weapons/brn180/MOD_STOCKADPT_SIG_1913_LPT.gltf#Scene0"),
         part: Some((
             fits: "rail_1913_rear",
+            anchor: (position: (-0.016, 0.022, -0.091)),
             placement: OnRoot((-0.00177958, 0.05330583, 0.20653287)),
             states: [
                 (
@@ -301,7 +361,11 @@
             ],
         )),
         slots: [
-            (id: "stock", label: "Stock", accepts: ["buffer_tube_carbine"]),
+            (
+                id: "stock", label: "Stock", accepts: ["buffer_tube_carbine"],
+                anchor: (node: Some("socket_stock"), position: (-0.02, 0.108, 0.02)),
+                callout: (offset: (25.0, -142.0), fan: 3.0, order: 0),
+            ),
         ],
     ),
     (
@@ -315,6 +379,7 @@
         models: (inventory: "models/weapons/brn180/MOD_STOCK_MAGPUL_CTR.gltf#Scene0"),
         part: Some((
             fits: "buffer_tube_carbine",
+            anchor: (node: Some("socket_buttpad"), position: (-0.016, 0.085, -0.049)),
             placement: OnSocket("socket_stock"),
             // Folded alongside the receiver it adds no length.
             extends: (columns: 1, unless: Some("hinge")),
@@ -324,6 +389,7 @@
                     label: "Stock length",
                     values: ["Retracted", "Extended"],
                     motion: Clips(to_moved: "CTR_Extend", to_rest: "CTR_Retract"),
+                    menu: Some(["Retract stock", "Extend stock"]),
                 ),
             ],
             contacts: [
@@ -333,7 +399,11 @@
             ],
         )),
         slots: [
-            (id: "buttpad", label: "Butt pad", accepts: ["magpul_ctr_pad"]),
+            (
+                id: "buttpad", label: "Butt pad", accepts: ["magpul_ctr_pad"],
+                anchor: (node: Some("socket_buttpad"), position: (-0.018, 0.061, 0.004)),
+                callout: (offset: (16.0, 153.0), fan: 3.0, order: 7),
+            ),
         ],
     ),
     (
@@ -347,6 +417,7 @@
         models: (inventory: "models/weapons/brn180/MOD_BUTTPAD_MAGPUL_CTR.gltf#Scene0"),
         part: Some((
             fits: "magpul_ctr_pad",
+            anchor: (position: (-0.018, 0.061, 0.004)),
             placement: OnSocket("socket_buttpad"),
         )),
     ),
@@ -361,6 +432,7 @@
         models: (inventory: "models/weapons/brn180/MOD_SIGHT_MAGPUL_MBUS_PRO_FRONT.gltf#Scene0"),
         part: Some((
             fits: "rail_1913",
+            anchor: (position: (-0.013, 0.008, 0)),
             placement: OnRoot((0.00045344, 0.11884994, -0.40260672)),
             states: [
                 (
@@ -368,6 +440,7 @@
                     label: "Front sight",
                     values: ["Folded", "Raised"],
                     motion: Clips(to_moved: "Front_FlipUp", to_rest: "Front_FlipDown"),
+                    menu: Some(["Fold front sight", "Raise front sight"]),
                 ),
             ],
             contacts: [
@@ -386,6 +459,7 @@
         models: (inventory: "models/weapons/brn180/MOD_SIGHT_MAGPUL_MBUS_PRO_LR_REAR.gltf#Scene0"),
         part: Some((
             fits: "rail_1913",
+            anchor: (position: (-0.014, 0.01, 0)),
             placement: OnRoot((0.00215169, 0.11885, 0.02593503)),
             states: [
                 (
@@ -393,6 +467,7 @@
                     label: "Rear sight",
                     values: ["Folded", "Raised"],
                     motion: Clips(to_moved: "Rear_FlipUp", to_rest: "Rear_FlipDown"),
+                    menu: Some(["Fold rear sight", "Raise rear sight"]),
                 ),
             ],
             contacts: [

@@ -46,6 +46,8 @@ pub enum Layer {
     Items,
     /// Contents windows, and the items in them.
     Windows,
+    /// The Modding window, over the contents windows.
+    Modding,
     /// The inspector over everything else.
     Inspector,
     /// What follows the pointer: the menu, the ghosts of a drag, notices.
@@ -53,10 +55,11 @@ pub enum Layer {
 }
 
 impl Layer {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Panel,
         Self::Items,
         Self::Windows,
+        Self::Modding,
         Self::Inspector,
         Self::Float,
     ];
@@ -86,6 +89,13 @@ pub enum Shape {
     },
     /// A picture repeated over the rectangle.
     Tiled(Handle<Image>),
+    /// A straight line from `(x, y)` to this point, so thick; with a
+    /// dash, drawn in dashes of that length with gaps as long.
+    Line {
+        to: (f32, f32),
+        thickness: f32,
+        dash: Option<f32>,
+    },
     /// Text: `x` is where it starts, is centred or ends, `y` its
     /// baseline. `shadow` sets a dark copy under it.
     Text {
@@ -186,6 +196,26 @@ impl Painter<'_> {
         );
     }
 
+    /// A straight line.
+    pub fn line(&mut self, from: Vec2, to: Vec2, color: Color, thickness: f32) {
+        let shape = Shape::Line {
+            to: (to.x, to.y),
+            thickness,
+            dash: None,
+        };
+        self.push(from.x, from.y, 0.0, 0.0, color, shape);
+    }
+
+    /// A straight line in dashes of `dash` with gaps as long.
+    pub fn dashed_line(&mut self, from: Vec2, to: Vec2, color: Color, dash: f32) {
+        let shape = Shape::Line {
+            to: (to.x, to.y),
+            thickness: 1.0,
+            dash: Some(dash),
+        };
+        self.push(from.x, from.y, 0.0, 0.0, color, shape);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn write(
         &mut self,
@@ -220,6 +250,18 @@ impl Painter<'_> {
 
     pub fn middle(&mut self, x: f32, y: f32, text: impl Into<String>, size: f32, color: Color) {
         self.write(x, y, text, size, color, Align::Middle, true, false);
+    }
+
+    /// Regular-weight text centred on `x`.
+    pub fn light_middle(
+        &mut self,
+        x: f32,
+        y: f32,
+        text: impl Into<String>,
+        size: f32,
+        color: Color,
+    ) {
+        self.write(x, y, text, size, color, Align::Middle, false, false);
     }
 
     pub fn end(&mut self, x: f32, y: f32, text: impl Into<String>, size: f32, color: Color) {
@@ -462,6 +504,48 @@ fn spawn_mark(commands: &mut Commands, parent: Entity, ui: &UiAssets, mark: &Mar
                 },
             ))
             .id(),
+        Shape::Line {
+            to,
+            thickness,
+            dash,
+        } => {
+            // A thin node as long as the line (or one for each dash),
+            // laid about its middle and turned to the line's angle.
+            let from = Vec2::new(x, y);
+            let along = Vec2::new(to.0 - origin.x, to.1 - origin.y) - from;
+            let length = along.length();
+            if length < 0.5 {
+                return;
+            }
+            let turn = UiTransform::from_rotation(Rot2::radians(along.y.atan2(along.x)));
+            let way = along / length;
+            let piece = |commands: &mut Commands, start: f32, len: f32| {
+                let middle = from + way * (start + len * 0.5);
+                commands.spawn((
+                    place(
+                        middle.x - len * 0.5,
+                        middle.y - thickness * 0.5,
+                        len,
+                        *thickness,
+                    ),
+                    BackgroundColor(mark.color),
+                    turn,
+                    Pickable::IGNORE,
+                    ChildOf(parent),
+                ));
+            };
+            match dash {
+                None => piece(commands, 0.0, length),
+                Some(dash) => {
+                    let mut start = 0.0;
+                    while start < length {
+                        piece(commands, start, dash.min(length - start));
+                        start += dash * 2.0;
+                    }
+                }
+            }
+            return;
+        }
         Shape::Text { shadow, .. } => {
             if *shadow {
                 let dark = hex(0x060706).with_alpha(mark.color.alpha() * 0.9);

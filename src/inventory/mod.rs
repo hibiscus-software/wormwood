@@ -13,6 +13,7 @@ mod debug;
 pub mod defs;
 pub mod fitting;
 pub mod instance;
+pub mod modding;
 pub mod model;
 pub mod placement;
 pub mod scene;

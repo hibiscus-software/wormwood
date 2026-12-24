@@ -10,7 +10,6 @@
 
 use super::{
     defs::{DefId, Definitions},
-    fitting,
     instance::{Holder, Instance, ItemId, Items, Location, turned},
     placement::{Dest, Move, Reject, apply, bindable, swap_out},
     storage::{Grid, Ground, View, overlap},
@@ -35,14 +34,9 @@ pub enum ActionId {
     Carry,
     /// Stand what is carried in both hands on the ground ahead.
     PutDown,
-    /// The heading of the parts that can be taken off: it does nothing
-    /// itself, the [`ActionId::RemovePart`]s after it do.
-    Parts,
-    /// Take this part off, with all that is fitted to it.
-    RemovePart(ItemId),
-    /// Put a state of this part of the thing to a value (fold the
-    /// stock): the part, which of its states, the value.
-    State(ItemId, u8, u8),
+    /// Open the Modding window on it (handoff W2): a weapon, or a loose
+    /// part with slots of its own. Nothing of the inventory changes.
+    Modding,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -82,12 +76,23 @@ pub fn actions(view: &View, id: ItemId) -> Vec<Action> {
         return Vec::new();
     };
     let def = view.defs.get(item.def);
+    // Fitted to something it is looked at, and that is all: it comes off
+    // in the Modding window.
+    if matches!(item.loc, Location::Fitted { .. }) {
+        return vec![Action::new(ActionId::Inspect, "Inspect")];
+    }
     // In both hands it is on the holder but in no cell: it can be stowed
     // or put down, and nothing else.
     let held = item.loc == Location::Hands(view.holder);
     let carried = view.carried(id) && !held;
     let worn = view.worn();
     let mut list = vec![Action::new(ActionId::Inspect, "Inspect")];
+    // Parts go on and come off in the Modding window and nowhere else:
+    // it follows Inspect, for a weapon and for a loose part that takes
+    // parts itself.
+    if def.weapon.is_some() || !def.slots.is_empty() {
+        list.push(Action::new(ActionId::Modding, "Modding"));
+    }
     if def.is_pack() {
         list.push(Action::new(ActionId::Open, "Open"));
         if !carried {
@@ -113,9 +118,6 @@ pub fn actions(view: &View, id: ItemId) -> Vec<Action> {
             blocked: (!fits).then_some(Reject::NoSpace.text()),
             ..Action::new(ActionId::Pose, label)
         });
-    }
-    if def.assembles() {
-        part_actions(view, id, &mut list);
     }
     if !def.is_pack() {
         if !carried && def.stows() {
@@ -174,50 +176,6 @@ pub fn actions(view: &View, id: ItemId) -> Vec<Action> {
         ));
     }
     list
-}
-
-/// What can be done with the parts of a thing put together from them.
-fn part_actions(view: &View, id: ItemId, list: &mut Vec<Action>) {
-    let label_of = |part: ItemId| {
-        view.items
-            .get(part)
-            .map_or("", |item| view.defs.get(item.def).label.as_str())
-    };
-    let tree = fitting::parts(view.items, view.defs, id);
-    // W2: replaced by the Modding screen. Until then every fitted part
-    // has a line under "Remove part".
-    if tree.len() > 1 {
-        list.push(Action::new(ActionId::Parts, "Remove part"));
-        for part in &tree[1..] {
-            list.push(Action::new(ActionId::RemovePart(*part), label_of(*part)));
-        }
-    }
-    // What a state's menu line says takes it to its next value.
-    for part in &tree {
-        let Some(item) = view.items.get(*part) else {
-            continue;
-        };
-        for (state, def) in view.defs.get(item.def).states().iter().enumerate() {
-            let (Some(menu), Some(now)) = (&def.menu, item.states.get(state)) else {
-                continue;
-            };
-            let next = ((usize::from(*now) + 1) % def.values.len()) as u8;
-            let change = (*part, state as u8, next);
-            let size = fitting::footprint_if(view.items, view.defs, id, Some(change));
-            let fits = fits_where_it_lies(
-                view,
-                id,
-                turned(size, view.items.get(id).map_or(0, |i| i.turns)),
-            );
-            list.push(Action {
-                blocked: (!fits).then_some(Reject::NoRoomToGrow.text()),
-                ..Action::new(
-                    ActionId::State(*part, state as u8, next),
-                    &menu[usize::from(next)],
-                )
-            });
-        }
-    }
 }
 
 fn next_pose(poses: usize, pose: u8) -> u8 {
@@ -334,7 +292,6 @@ pub fn commit(
         return Err(match action {
             ActionId::Shortcut => Reject::NoSlot,
             ActionId::Carry => Reject::HandsFull,
-            ActionId::State(..) => Reject::NoRoomToGrow,
             _ => Reject::NoSpace,
         });
     }
@@ -389,12 +346,6 @@ pub fn commit(
             item.loc = Location::World;
             items.placed.push((id, holder));
             Ok(())
-        }
-        ActionId::RemovePart(part) => {
-            fitting::take_off(items, defs, ground, holder, part).map(|_| ())
-        }
-        ActionId::State(part, state, value) => {
-            fitting::set_state(items, defs, ground, holder, part, state, value)
         }
         _ => Err(Reject::NotAMove),
     }

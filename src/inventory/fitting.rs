@@ -15,7 +15,7 @@ use serde::Deserialize;
 use crate::core::tiered_textures::on_disk;
 
 use super::{
-    actions::{Received, fits_where_it_lies},
+    actions::fits_where_it_lies,
     defs::{Definitions, Detached, FireMode},
     instance::{Holder, ItemId, Items, Location},
     placement::Reject,
@@ -151,7 +151,7 @@ pub fn first_slot(
 }
 
 /// Fits a part, wherever the two are: only what [`can_fit`] asks is
-/// checked. Use [`fit_in_place`] for what a holder does.
+/// checked. What a holder does goes through `inventory::modding`.
 pub fn fit(
     items: &mut Items,
     defs: &Definitions,
@@ -344,89 +344,6 @@ fn settle(
     }
     ground.put(root, old);
     false
-}
-
-/// A holder fits a part to a slot: both in reach, the part loose and
-/// empty-handed of a place, and the weapon with room for the cells it
-/// then takes. Nothing changes if it is refused.
-pub fn fit_in_place(
-    items: &mut Items,
-    defs: &Definitions,
-    ground: &mut Ground,
-    holder: Holder,
-    parent: ItemId,
-    slot: u8,
-    part: ItemId,
-) -> Result<(), Reject> {
-    let view = View {
-        items,
-        defs,
-        ground,
-        holder,
-    };
-    if !view.reach(parent) || !view.reach(part) {
-        return Err(Reject::OutOfReach);
-    }
-    let Some(before) = items.get(part).map(|item| (item.loc, item.turns)) else {
-        return Err(Reject::OutOfReach);
-    };
-    fit(items, defs, parent, slot, part)?;
-    // The part has left its cell: the weapon may grow into it.
-    let cell = ground.cell(part);
-    ground.forget(part);
-    if !settle(items, defs, ground, holder, items.whole(parent)) {
-        if let Some(item) = items.get_mut(part) {
-            (item.loc, item.turns) = before;
-        }
-        if let Some(cell) = cell {
-            ground.put(part, cell);
-        }
-        return Err(Reject::NoRoomToGrow);
-    }
-    items.clean_quick();
-    Ok(())
-}
-
-/// A holder takes a part off, with all that is fitted to it: into the
-/// first pocket or compartment of the worn pack with room, else onto the
-/// ground in front of them.
-pub fn take_off(
-    items: &mut Items,
-    defs: &Definitions,
-    ground: &Ground,
-    holder: Holder,
-    part: ItemId,
-) -> Result<Received, Reject> {
-    let reach = View {
-        items,
-        defs,
-        ground,
-        holder,
-    }
-    .reach(part);
-    if !reach {
-        return Err(Reject::OutOfReach);
-    }
-    remove(items, part)?;
-    let view = View {
-        items,
-        defs,
-        ground,
-        holder,
-    };
-    let mut places = view.pockets().to_vec();
-    places.extend(view.zones(view.worn()));
-    let room = view.room(part, &places, None);
-    match (room, items.get_mut(part)) {
-        (Some((grid, x, y)), Some(item)) => {
-            item.loc = Location::Cell(grid, x, y);
-            Ok(Received::Stowed)
-        }
-        _ => {
-            items.drops.push((part, holder));
-            Ok(Received::Ground)
-        }
-    }
 }
 
 /// A holder puts one state of an instance to a value (folds a stock,
@@ -1030,187 +947,6 @@ mod tests {
         same(&bench, "dropped");
         bench.state(adapter, "hinge", 0).unwrap();
         assert_eq!(bench.size(rifle), (5, 2));
-    }
-
-    /// What a holder does is refused where the longer weapon has no
-    /// room, and leaves everything as it was.
-    #[test]
-    fn a_weapon_never_grows_over_its_neighbours() {
-        let mut bench = Bench::new();
-        let lower = bench.make(LOWER);
-        let upper = bench.make(UPPER);
-        bench.act(lower, ActionId::Take).unwrap();
-        let pocket = bench.items.get(lower).unwrap().loc;
-        assert!(matches!(pocket, Location::Cell(Grid::Pocket(..), 0, 0)));
-
-        // A pocket is two cells: the lower with an upper is three.
-        let (on, slot) = first_slot(&bench.items, &bench.defs, lower, upper).unwrap();
-        let (items, defs, ground) = (&mut bench.items, &bench.defs, &mut bench.ground);
-        assert_eq!(
-            fit_in_place(items, defs, ground, WHO, on, slot, upper),
-            Err(Reject::NoRoomToGrow)
-        );
-        assert_eq!(items.get(upper).unwrap().loc, Location::World);
-        assert!(ground.contains(upper), "still where it lay");
-        assert_eq!(items.get(lower).unwrap().loc, pocket);
-
-        // A grip adds a row, which a pocket has not got either; on the
-        // ground there is room for anything.
-        bench.act(lower, ActionId::Drop).unwrap();
-        let (items, defs, ground) = (&mut bench.items, &bench.defs, &mut bench.ground);
-        assert_eq!(
-            fit_in_place(items, defs, ground, WHO, on, slot, upper),
-            Ok(())
-        );
-        assert!(!ground.contains(upper), "a fitted part has no cell");
-        assert_eq!(footprint(items, defs, lower), (3, 1));
-
-        // Out of reach is out of reach.
-        let far = items.create(defs, defs.find(GRIP).unwrap(), 0, Location::World);
-        let (on, slot) = first_slot(items, defs, lower, far).unwrap();
-        assert_eq!(
-            fit_in_place(items, defs, ground, WHO, on, slot, far),
-            Err(Reject::OutOfReach)
-        );
-    }
-
-    #[test]
-    fn a_part_taken_off_goes_to_a_pocket_or_the_ground() {
-        let mut bench = Bench::new();
-        let rifle = bench.build("BRN-180 default");
-        let (items, defs, ground) = (&mut bench.items, &bench.defs, &bench.ground);
-        let front = parts(items, defs, rifle)
-            .into_iter()
-            .find(|id| defs.get(items.get(*id).unwrap().def).id == FRONT)
-            .unwrap();
-        assert_eq!(
-            take_off(items, defs, ground, WHO, front),
-            Ok(Received::Stowed)
-        );
-        assert!(matches!(
-            items.get(front).unwrap().loc,
-            Location::Cell(Grid::Pocket(..), ..)
-        ));
-        // The barrel group is three cells: no pocket takes it.
-        let barrel = parts(items, defs, rifle)
-            .into_iter()
-            .find(|id| defs.get(items.get(*id).unwrap().def).id == BARREL)
-            .unwrap();
-        assert_eq!(
-            take_off(items, defs, ground, WHO, barrel),
-            Ok(Received::Ground)
-        );
-        assert_eq!(items.get(barrel).unwrap().loc, Location::World);
-        assert_eq!(items.drops, [(barrel, WHO)]);
-        // What is loose is not taken off anything.
-        assert_eq!(
-            take_off(items, defs, ground, WHO, front),
-            Err(Reject::NotAPart)
-        );
-    }
-
-    /// The interim rules of the Gear screen: a part let go of over a
-    /// weapon goes on the first slot of the tree that takes it, the menu
-    /// lists every part that can come off and the stock's fold, and each
-    /// does what it says.
-    #[test]
-    fn the_gear_screen_fits_and_removes() {
-        use crate::inventory::{
-            actions::actions,
-            placement::{Formation, Part, Plan, Target, apply_plan, plan_at},
-        };
-        let mut bench = Bench::new();
-        let rifle = bench.build("BRN-180 default");
-        let foregrip = bench.make(FOREGRIP);
-        let spare = bench.make(FRONT);
-        let gauze = bench.make("MED_DRESS_GAUZE");
-        let held = |id: ItemId| Formation {
-            parts: vec![Part {
-                id,
-                x: 0,
-                y: 0,
-                w: 1,
-                h: 1,
-                turns: 0,
-            }],
-            turn: 0,
-        };
-        let plan = |bench: &Bench, id: ItemId| {
-            let view = View {
-                items: &bench.items,
-                defs: &bench.defs,
-                ground: &bench.ground,
-                holder: WHO,
-            };
-            plan_at(&view, &held(id), Target::Onto(rifle), 0, 0)
-        };
-        // Both rails are taken, and gauze is no part.
-        assert_eq!(plan(&bench, spare), Err(Reject::NoFreeSlot));
-        assert_eq!(plan(&bench, gauze), Err(Reject::NotAPart));
-        // The foregrip goes on the handguard, two levels down the tree.
-        let handguard = bench.part(rifle, HANDGUARD);
-        let fit = plan(&bench, foregrip).unwrap();
-        assert!(
-            matches!(fit, Plan::Fit { parent, part, .. } if parent == handguard && part == foregrip)
-        );
-        assert_eq!(bench.ids(rifle).len(), 12, "a plan changes nothing");
-        apply_plan(&mut bench.items, &bench.defs, &mut bench.ground, WHO, &fit).unwrap();
-        assert_eq!(bench.ids(rifle).len(), 13);
-        assert!(!bench.ground.contains(foregrip));
-
-        // The menu: a heading, a line for each of the twelve fitted
-        // parts, and the fold.
-        let list = |bench: &Bench| {
-            let view = View {
-                items: &bench.items,
-                defs: &bench.defs,
-                ground: &bench.ground,
-                holder: WHO,
-            };
-            actions(&view, rifle)
-        };
-        let menu = list(&bench);
-        assert_eq!(menu[0].id, ActionId::Inspect);
-        assert_eq!(menu[1].id, ActionId::Parts);
-        let removable = menu
-            .iter()
-            .filter(|action| matches!(action.id, ActionId::RemovePart(_)))
-            .count();
-        assert_eq!(removable, 12);
-        let fold = menu
-            .iter()
-            .find(|action| matches!(action.id, ActionId::State(..)))
-            .unwrap();
-        assert_eq!((fold.label.as_str(), fold.blocked), ("Fold stock", None));
-        bench.act(rifle, fold.id).unwrap();
-        assert_eq!(bench.size(rifle), (4, 2));
-        let unfold = list(&bench)
-            .into_iter()
-            .find(|action| matches!(action.id, ActionId::State(..)))
-            .unwrap();
-        assert_eq!(unfold.label, "Unfold stock");
-
-        // Taking the front sight off leaves its rail to the spare.
-        let front = bench.part(rifle, FRONT);
-        bench.act(rifle, ActionId::RemovePart(front)).unwrap();
-        assert!(matches!(
-            bench.items.get(front).unwrap().loc,
-            Location::Cell(Grid::Pocket(..), ..)
-        ));
-        let fit = plan(&bench, spare).unwrap();
-        assert!(matches!(fit, Plan::Fit { parent, .. } if parent == handguard));
-        // A loose part has no part menu of its own; in the pack, folded,
-        // the unfold is listed with why it cannot be done.
-        assert!(list(&bench).iter().any(|a| a.id == ActionId::Parts));
-        let pack = bench.make("GEAR_PACK_BB102");
-        bench.act(pack, ActionId::Equip).unwrap();
-        bench.act(rifle, ActionId::Take).unwrap();
-        let unfold = list(&bench)
-            .into_iter()
-            .find(|action| matches!(action.id, ActionId::State(..)))
-            .unwrap();
-        assert_eq!(unfold.blocked, Some(Reject::NoRoomToGrow.text()));
-        assert_eq!(bench.act(rifle, unfold.id), Err(Reject::NoRoomToGrow));
     }
 
     /// A rifle is not called by its lower receiver's name.

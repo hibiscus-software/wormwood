@@ -17,6 +17,7 @@ mod hand;
 mod inspect;
 pub mod layout;
 mod menu;
+pub mod modding;
 pub mod thumbs;
 mod windows;
 
@@ -83,6 +84,12 @@ pub struct Gear {
     moving: Option<(ItemId, Vec2)>,
     /// The item the menu or the inspector asked to have used.
     use_asked: Option<ItemId>,
+    /// The Modding window, when it is open: one at a time, in front of
+    /// the contents windows. While it is open the screen under it is
+    /// not worked; an inspector opened from it is in front of it.
+    modding: Option<modding::Modding>,
+    /// What the Modding window has to tell (`weapon::modding`).
+    news: Vec<modding::News>,
 }
 
 /// The figures the screen shows that are not the inventory's own: the
@@ -131,6 +138,11 @@ pub struct GearInput {
     pub up: bool,
     pub down: bool,
     pub accept: bool,
+    /// The keys of the Modding window: Tab from slot to slot, Space to
+    /// choose as Enter does, 0 to see the weapon side-on again.
+    pub tab: bool,
+    pub space: bool,
+    pub zero: bool,
 }
 
 /// Set by a debug tool that works the screen itself (`debug::gear`):
@@ -167,6 +179,7 @@ impl Plugin for GearPlugin {
         canvas::build(app);
         thumbs::build(app);
         inspect::build(app);
+        modding::build(app);
         app.add_systems(
             Update,
             figures
@@ -251,6 +264,7 @@ fn make_assets(
 #[allow(clippy::too_many_arguments)]
 fn toggle(
     actions: Res<Actions>,
+    bindings: Res<KeyBindings>,
     pause: Option<Res<State<PauseState>>>,
     mut asked: MessageReader<OpenGear>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
@@ -265,7 +279,10 @@ fn toggle(
         if asked.read().count() > 0 {
             open = true;
         }
-        if actions.toggle_inventory {
+        // In the Modding window Tab goes from slot to slot: where it is
+        // also the inventory key it does not shut the screen there.
+        let tabbing = gear.modding.is_some() && bindings.inventory == KeyCode::Tab;
+        if actions.toggle_inventory && !tabbing {
             open = !open;
         }
         if open && keys.just_pressed(KeyCode::Escape) {
@@ -285,6 +302,9 @@ fn toggle(
             gear.inspectors.clear();
             gear.bags.clear();
             gear.moving = None;
+            if let Some(modding) = gear.modding.take() {
+                gear.news.push(modding::News::Closed(modding.root));
+            }
         }
     }
     if pointer.0 != open {
@@ -347,6 +367,9 @@ fn read_input(
         up: keys.just_pressed(KeyCode::ArrowUp),
         down: keys.just_pressed(KeyCode::ArrowDown),
         accept: keys.just_pressed(KeyCode::Enter),
+        tab: keys.just_pressed(KeyCode::Tab),
+        space: keys.just_pressed(KeyCode::Space),
+        zero: keys.any_just_pressed([KeyCode::Digit0, KeyCode::Numpad0]),
     };
 }
 
@@ -375,7 +398,9 @@ fn wheel(input: Res<GearInput>, mut gear: ResMut<Gear>) {
         return;
     };
     let gear = &mut *gear;
-    if gear.geometry.window_at(pointer).is_some()
+    // Under the Modding window nothing scrolls: the wheel is its own.
+    if gear.modding.is_some()
+        || gear.geometry.window_at(pointer).is_some()
         || inspect::at(&gear.inspectors, pointer).is_some()
     {
         return;
@@ -413,9 +438,41 @@ impl Gear {
         self.hand.cancel_drag()
             || self.confirm.take().is_some()
             || self.menu.take().is_some()
+            // An inspector open over the Modding window, then its list,
+            // then the window itself.
             || self.inspectors.pop().is_some()
+            || self.modding.as_mut().is_some_and(modding::Modding::escape)
+            || self.close_modding()
             || self.hand.clear_selection()
             || self.bags.pop().is_some()
+    }
+}
+
+impl Gear {
+    /// Opens the Modding window on something parts are fitted to. The
+    /// inspectors go: it is the one window in front.
+    fn open_modding(&mut self, view: &View, id: ItemId) {
+        let Some(opened) = modding::Modding::open(view, id) else {
+            return;
+        };
+        self.close_modding();
+        self.hand.cancel_drag();
+        self.hand.clear_selection();
+        self.inspectors.clear();
+        self.menu = None;
+        self.news.push(modding::News::Opened(id));
+        self.modding = Some(opened);
+    }
+
+    /// Shuts the Modding window. Says whether it was open.
+    fn close_modding(&mut self) -> bool {
+        match self.modding.take() {
+            Some(modding) => {
+                self.news.push(modding::News::Closed(modding.root));
+                true
+            }
+            None => false,
+        }
     }
 }
 
@@ -445,7 +502,11 @@ fn using(
     if let Some(id) = linked {
         if !gear.open {
             ask.write(UseItem(id));
-        } else if gear.menu.is_none() && gear.confirm.is_none() && !gear.hand.dragging() {
+        } else if gear.menu.is_none()
+            && gear.confirm.is_none()
+            && gear.modding.is_none()
+            && !gear.hand.dragging()
+        {
             inspect::open(&mut gear.inspectors, id);
         }
     }
@@ -474,6 +535,10 @@ fn perform(gear: &mut Gear, reach: &mut hand::Reach, id: ItemId, action: ActionI
         ActionId::Inspect => {
             gear.hand.cancel_drag();
             inspect::open(&mut gear.inspectors, id);
+            return;
+        }
+        ActionId::Modding => {
+            gear.open_modding(&view, id);
             return;
         }
         // The player's own systems do the using and say what came of it.
@@ -510,7 +575,7 @@ fn drop_or_do(
     );
     if let Err(reject) = done {
         let why = match action {
-            ActionId::Carry | ActionId::RemovePart(_) | ActionId::State(..) => reject.text(),
+            ActionId::Carry => reject.text(),
             _ => "No free space",
         };
         gear.hand.tell(why, now);
@@ -549,20 +614,9 @@ fn drop_or_do(
             Some(slot) => format!("Assigned to {}", quick::key_label(slot)),
             None => "Shortcut removed".to_owned(),
         },
-        ActionId::RemovePart(part) => {
-            let label = reach
-                .items
-                .get(part)
-                .map_or("", |item| reach.defs.get(item.def).label.as_str());
-            gear.hand.tell(format!("Removed   /   {label}"), now);
+        ActionId::Pose | ActionId::Inspect | ActionId::Open | ActionId::Use | ActionId::Modding => {
             return;
         }
-        ActionId::Pose
-        | ActionId::Inspect
-        | ActionId::Open
-        | ActionId::Use
-        | ActionId::Parts
-        | ActionId::State(..) => return,
     };
     gear.hand.tell(format!("{said}   /   {name}"), now);
 }
@@ -648,6 +702,39 @@ fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
         if !input.right_pressed {
             return;
         }
+    }
+
+    // The Modding window is the one thing worked while it is open, but
+    // for an inspector opened from it, which is in front of it.
+    if gear.modding.is_some() {
+        let (asked, took) = inspect::act(&mut gear.inspectors, &reach.view(), input);
+        if asked.is_some() || took {
+            // What an inspector of a fitted part can do is look.
+            return;
+        }
+        let open: Vec<ItemId> = gear.bags.iter().map(|bag| bag.id).collect();
+        let mut news = std::mem::take(&mut gear.news);
+        let asked = gear
+            .modding
+            .as_mut()
+            .map_or(modding::Asked::Close, |modding| {
+                modding.act(input, reach, &open, &mut news)
+            });
+        gear.news = news;
+        match asked {
+            modding::Asked::Nothing => {}
+            modding::Asked::Close => {
+                gear.close_modding();
+            }
+            modding::Asked::Inspect => {
+                if let Some(modding) = gear.modding.take() {
+                    gear.news.push(modding::News::Closed(modding.root));
+                    inspect::open(&mut gear.inspectors, modding.root);
+                }
+            }
+            modding::Asked::InspectPart(part) => inspect::open(&mut gear.inspectors, part),
+        }
+        return;
     }
 
     // The inspectors are windows in front of everything but a menu: a
@@ -763,7 +850,7 @@ fn paint(
     (items, defs): (Res<Items>, Res<Definitions>),
     (figures, status, bindings): (Res<Figures>, Res<HudStatus>, Res<KeyBindings>),
     (thumbs, assets, input): (Res<Thumbs>, Res<GearAssets>, Res<GearInput>),
-    viewer: Res<inspect::Viewer>,
+    (viewer, stage): (Res<inspect::Viewer>, Res<modding::view::Stage>),
     player: Single<(&Holder, &Ground), With<Player>>,
 ) {
     if !gear.open {
@@ -795,6 +882,7 @@ fn paint(
     let mut painter = canvas.paint(Layer::Items);
     let hand = &gear.hand;
     let busy = hand.dragging()
+        || gear.modding.is_some()
         || gear.menu.is_some()
         || gear.confirm.is_some()
         || input
@@ -831,6 +919,15 @@ fn paint(
         input.pointer,
         look,
     );
+    let mut window = canvas.paint(Layer::Modding);
+    if let Some(modding) = &gear.modding {
+        // An inspector over it has the pointer where it covers it.
+        let pointer = input
+            .pointer
+            .filter(|at| gear.confirm.is_none() && inspect::at(&gear.inspectors, *at).is_none());
+        let picture = stage.picture(modding.root);
+        modding.paint(&mut window, &view, &thumbs, &assets.icons, picture, pointer);
+    }
     let mut over = canvas.paint(Layer::Inspector);
     // Back to front; only the front one under the pointer answers it.
     let pointed = input

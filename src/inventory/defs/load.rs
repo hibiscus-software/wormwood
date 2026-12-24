@@ -125,6 +125,14 @@ impl Definitions {
             for cycle in def.cycles() {
                 clip(&mut out, id, def, rig, &cycle.clip);
             }
+            for slot in &def.slots {
+                if let Some(name) = &slot.anchor.node {
+                    node(&mut out, id, def, rig, name, "slot anchor");
+                }
+            }
+            if let Some(name) = def.part.as_ref().and_then(|part| part.anchor.node.as_ref()) {
+                node(&mut out, id, def, rig, name, "anchor");
+            }
             // What it names on the part it is fitted to is looked for on
             // everything that could be that part.
             let Some(part) = &def.part else {
@@ -271,6 +279,12 @@ fn check_parts(def: &ItemDef) {
             slot.id
         );
     }
+    for requirement in def.part.iter().flat_map(|part| &part.requires) {
+        assert!(
+            !requirement.tag.is_empty() && !requirement.reason.is_empty(),
+            "{ITEMS_FOLDER}: {id} requires something without a tag or a reason"
+        );
+    }
     assert!(
         def.slots.len() < usize::from(u8::MAX) && def.states().len() < usize::from(u8::MAX),
         "{ITEMS_FOLDER}: {id} has too many slots or states"
@@ -344,6 +358,13 @@ fn check_state(id: &str, state: &StateDef) {
 impl Definitions {
     /// The data files as they are in the repository, for tests.
     pub fn from_repository() -> Self {
+        Self::from_repository_with("[]")
+    }
+
+    /// The repository's data files and, after them, the definitions of
+    /// `more` (a list written as the files are): for what a test needs
+    /// that the game has not got.
+    pub fn from_repository_with(more: &str) -> Self {
         let mut defs = Vec::new();
         for (name, text) in [
             (
@@ -365,6 +386,7 @@ impl Definitions {
         ] {
             defs.extend(parse(text, name));
         }
+        defs.extend(parse(more, "a test's own definitions"));
         check(&defs);
         let mut definitions = Self::new(defs);
         // The models are large files kept in LFS: where they are there,

@@ -276,6 +276,23 @@ impl Rig {
         world
     }
 
+    /// The box of each mesh that shows in a pose, in its node's own
+    /// space, with where that node is in the scene's: leaving out the
+    /// nodes in `hidden` and everything under them.
+    pub fn boxes(&self, pose: &[Transform], hidden: &[usize]) -> Vec<(Bounds, Affine3A)> {
+        let world = self.world(pose);
+        let mut shown = vec![true; self.nodes.len()];
+        let mut boxes = Vec::new();
+        for (place, node) in self.nodes.iter().enumerate() {
+            shown[place] =
+                !hidden.contains(&place) && node.parent.is_none_or(|parent| shown[parent]);
+            if let Some(mesh) = node.mesh.filter(|_| shown[place]) {
+                boxes.push((mesh, world[place]));
+            }
+        }
+        boxes
+    }
+
     /// The box the meshes fill in a pose, in the scene's space, leaving
     /// out the nodes in `hidden` and everything under them.
     pub fn bounds(&self, pose: &[Transform], hidden: &[usize]) -> Option<Bounds> {

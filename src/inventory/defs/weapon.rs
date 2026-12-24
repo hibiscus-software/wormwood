@@ -111,9 +111,9 @@ pub struct StateDef {
     /// What each value is called; the first is the model's rest pose.
     pub values: Vec<String>,
     pub motion: Motion,
-    /// What the item menu calls the action that brings it to each value
-    /// ("Unfold stock", "Fold stock"). Without it the menu does not offer
-    /// the state.
+    /// What the Modding window's button calls the action that brings it
+    /// to each value ("Unfold stock", "Fold stock"). Without it the window
+    /// has no button for the state.
     #[serde(default)]
     pub menu: Option<Vec<String>>,
 }
@@ -203,6 +203,49 @@ pub struct WeaponDef {
     pub contacts: Vec<Contact>,
 }
 
+/// A point the Modding window joins a slot's cell to (handoff W2): a
+/// place in the space of a node of a model, or of the model's root where
+/// no node is named. Metres. The side seen first is the model's -X.
+#[derive(Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct Anchor {
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub position: (f32, f32, f32),
+}
+
+/// How the Modding window sets out a slot's cell about its point
+/// (`docs/ui/gear/modding/README.md`, "Attachment projection and
+/// placement").
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Callout {
+    /// Where the cell would like to be from its point, seen side-on with
+    /// the muzzle to the left: pixels of the 978 by 652 view, +Y down.
+    pub offset: (f32, f32),
+    /// Its place in the fan the cells open into when the weapon is seen
+    /// end-on and their points fall together: below zero towards the
+    /// muzzle, above towards the butt.
+    #[serde(default)]
+    pub fan: f32,
+    /// Its place in the one Tab order.
+    #[serde(default = "last")]
+    pub order: u8,
+}
+
+fn last() -> u8 {
+    u8::MAX
+}
+
+impl Default for Callout {
+    fn default() -> Self {
+        Self {
+            offset: (0.0, -140.0),
+            fan: 0.0,
+            order: last(),
+        }
+    }
+}
+
 /// A place parts fit.
 #[derive(Deserialize, Clone, PartialEq, Debug)]
 pub struct SlotDef {
@@ -212,12 +255,30 @@ pub struct SlotDef {
     pub accepts: Vec<String>,
     #[serde(default)]
     pub required: bool,
-    /// How long fitting takes, and the tool it needs. Not used yet:
-    /// fitting is instant until the Modding screen of W2.
+    /// How long fitting takes. Not used yet: fitting is instant.
     #[serde(default)]
     pub seconds: f32,
+    /// The item, by id, that whoever changes what is in the slot must
+    /// carry (`inventory::modding`).
     #[serde(default)]
     pub needs_tool: Option<String>,
+    /// Where the slot is pointed at while it is empty, on the part that
+    /// has it. Filled, it is pointed at where the fitted part says
+    /// ([`PartDef::anchor`]).
+    #[serde(default)]
+    pub anchor: Anchor,
+    #[serde(default)]
+    pub callout: Callout,
+}
+
+/// Something a part needs of the tree it is fitted into: some part there
+/// that [`PartDef::provides`] the tag (a long handguard needs a barrel
+/// long enough to carry it).
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct Requirement {
+    pub tag: String,
+    /// What is said when it is not met: "Needs 16 in barrel".
+    pub reason: String,
 }
 
 /// Where a fitted part's model sits.
@@ -276,4 +337,25 @@ pub struct PartDef {
     pub cycles: Vec<CycleDef>,
     #[serde(default)]
     pub contacts: Vec<Contact>,
+    /// Where its slot is pointed at while it is fitted, on its own model;
+    /// its origin without.
+    #[serde(default)]
+    pub anchor: Anchor,
+    /// What it needs of the tree it is fitted into.
+    #[serde(default)]
+    pub requires: Vec<Requirement>,
+    /// The tags it meets of what other parts require.
+    #[serde(default)]
+    pub provides: Vec<String>,
+    /// What it does to the weapon's handling (handoff W2, step 4). Read
+    /// by nothing yet: W4 to W6 give them their meaning, and the Modding
+    /// window shows a dash until then.
+    #[serde(default)]
+    pub ergonomics: Option<f32>,
+    #[serde(default)]
+    pub recoil: Option<f32>,
+    #[serde(default)]
+    pub accuracy_moa: Option<f32>,
+    #[serde(default)]
+    pub velocity_ms: Option<f32>,
 }
