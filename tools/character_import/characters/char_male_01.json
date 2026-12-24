@@ -18,5 +18,37 @@
   },
   "brows": "Fitted brow fibers",
   "morph_floor_mm": 0.25,
-  "neck_cut_m": 1.5
+  "neck_cut_m": 1.5,
+  "strands": [
+    "Lashes",
+    "Brows"
+  ],
+  "levels": {
+    "note": "Triangles of each mesh at each level of detail (null: as the source has it, 0: not there). The first level keeps the source's meshes but for the teeth; the others add up to the stage 10 budgets (about 39,000 and 13,000 with the head and all its parts). Meshes listed in `strands` lose whole strands, the others are decimated.",
+    "skin": [
+      null,
+      31000,
+      11200
+    ],
+    "Teeth": [
+      8000,
+      800,
+      260
+    ],
+    "Eyes": [
+      null,
+      400,
+      160
+    ],
+    "Lashes": [
+      null,
+      800,
+      0
+    ],
+    "Brows": [
+      null,
+      5000,
+      1000
+    ]
+  }
 }

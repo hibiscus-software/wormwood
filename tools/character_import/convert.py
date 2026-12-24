@@ -42,6 +42,7 @@ import contract  # noqa: E402
 import glb as gltf  # noqa: E402
 import mesh as meshes  # noqa: E402
 import parts  # noqa: E402
+import reduce  # noqa: E402
 import skeleton as skeletons  # noqa: E402
 import write  # noqa: E402
 
@@ -260,6 +261,67 @@ def split_body(body, skeleton, spec, floor, report):
 
 
 # --------------------------------------------------------------------------
+# Levels of detail (step 4)
+
+
+def build_levels(spec, skeleton, body, eyes, face, floor, report):
+    """Per level of detail, the nodes of each file: {"body": [...],
+    "head": [...], "brows": [...]}, each a list of (node name without the
+    level, [(material, mesh), ...]).
+
+    The skin is reduced whole and cut into its parts afterwards, so the
+    parts of a level meet along the same vertices. Morph targets stay on
+    the first level only.
+    """
+    budget = spec["levels"]
+    surfaces = {}
+
+    def reduced(key, mesh, triangles, lod):
+        if triangles is None:
+            return mesh
+        if triangles == 0:
+            return None
+        if key in spec["strands"]:
+            out = reduce.thin(mesh, triangles)
+        else:
+            if key not in surfaces:
+                surfaces[key] = reduce.Surface(mesh)
+            out = reduce.decimate(mesh, triangles, surfaces[key], morphs=lod == 0)
+        if lod == 0:
+            out.prune_morphs(floor)
+        else:
+            out.morphs = {}
+        return out
+
+    levels = []
+    report["levels"] = []
+    for lod in range(3):
+        skin = reduced("skin", body, budget["skin"][lod], lod)
+        found = split_body(skin, skeleton, spec, floor, report if lod == 0 else {})
+        files = {"head": [("Head", [("skin_head", found.pop(parts.HEAD))])], "brows": []}
+        files["body"] = [(part, [("skin_body", mesh)]) for part, mesh in found.items()]
+        pair = [
+            (f"eye_{side}", reduced(f"eye_{side}", eyes[side], budget["Eyes"][lod] and budget["Eyes"][lod] // 2, lod))
+            for side in ("l", "r")
+        ]
+        files["head"].append(("Eyes", pair))
+        for part, mesh in face.items():
+            less = reduced(part, mesh, budget[part][lod], lod)
+            if less is not None:
+                files["brows" if part == "Brows" else "head"].append((part, [(part.lower(), less)]))
+        count = {
+            node: sum(mesh.triangle_count for _, mesh in primitives)
+            for nodes in files.values()
+            for node, primitives in nodes
+        }
+        count["all"] = sum(count.values())
+        report["levels"].append(count)
+        log(f"level {lod}: {count['all']} triangles (" + ", ".join(f"{k} {v}" for k, v in count.items() if k != "all") + ")")
+        levels.append(files)
+    return levels
+
+
+# --------------------------------------------------------------------------
 
 
 def main():
@@ -288,11 +350,8 @@ def main():
         side: rigid_part(look, spec["eyes"][side], skeleton.index[f"eye_{side}"], floor, report, f"eye_{side}")
         for side in ("l", "r")
     }
-    face = {
-        name: rigid_part(look, node, head, floor, report, name.lower())
-        for name, node in spec["face"].items()
-    }
-    brows = rigid_part(look, spec["brows"], head, floor, report, "brows")
+    face = {part: rigid_part(look, node, head, floor, report, part.lower()) for part, node in spec["face"].items()}
+    face["Brows"] = rigid_part(look, spec["brows"], head, floor, report, "brows")
     crown = float(body.positions[:, 1].max())
     sockets = sockets_of(skeleton, body, crown)
     report["sockets"] = {
@@ -304,27 +363,26 @@ def main():
         name: {"roughness": 1.0, "maps": {}}
         for name in ("skin_body", "skin_head", "eye_l", "eye_r", "teeth", "lashes", "brows")
     }
-    body_parts = split_body(body, skeleton, spec, floor, report)
-    head_skin = body_parts.pop(parts.HEAD)
-    size, _ = write.write_part(
-        os.path.join(model_dir, "body.near.glb"),
-        name,
-        skeleton,
-        [(f"{part}_LOD0", [("skin_body", mesh)]) for part, mesh in body_parts.items()],
-        materials,
-        sockets,
-        stand,
-    )
-    log(f"body.near.glb {size / 1e6:.1f} MB")
-    nodes = [("Head_LOD0", [("skin_head", head_skin)])]
-    nodes += [("Eyes_LOD0", [("eye_l", eyes["l"]), ("eye_r", eyes["r"])])]
-    nodes += [(f"{part}_LOD0", [(part.lower(), mesh)]) for part, mesh in face.items()]
-    size, _ = write.write_part(os.path.join(model_dir, "head.near.glb"), name, skeleton, nodes, materials)
-    log(f"head.near.glb {size / 1e6:.1f} MB")
-    size, _ = write.write_part(
-        os.path.join(model_dir, "brows.near.glb"), name, skeleton, [("Brows_LOD0", [("brows", brows)])], materials
-    )
-    log(f"brows.near.glb {size / 1e6:.1f} MB")
+    levels = build_levels(spec, skeleton, body, eyes, face, floor, report)
+
+    def save(file, nodes, body_file=False):
+        size, _ = write.write_part(
+            os.path.join(model_dir, file),
+            name,
+            skeleton,
+            nodes,
+            materials,
+            sockets if body_file else None,
+            stand if body_file else None,
+        )
+        log(f"{file} {size / 1e6:.1f} MB")
+
+    for reach, lods in (("near", (0,)), ("far", (1, 2))):
+        for part in ("body", "head", "brows"):
+            nodes = [
+                (f"{node}_LOD{lod}", primitives) for lod in lods for node, primitives in levels[lod][part]
+            ]
+            save(f"{part}.{reach}.glb", nodes, part == "body")
 
     with open(os.path.join(source_dir, "report.json"), "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=1)
