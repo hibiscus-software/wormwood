@@ -16,6 +16,7 @@
 //! inventory's [`Items`] whole and given back as it was when it comes
 //! off; a part the vehicle was made with has no instance until then.
 
+pub mod status;
 pub mod work;
 
 #[cfg(test)]
@@ -83,12 +84,16 @@ pub struct Parts {
     pub jack: Option<Jacked>,
 }
 
+/// The road wheels a bare vehicle is without: front left, rear right.
+const BARE_WITHOUT: [usize; 2] = [0, 3];
+
 /// A vehicle as it is made.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Preset {
     /// Everything fitted, every fluid full, the battery charged.
     Complete,
-    /// Nothing fitted and nothing in it.
+    /// No battery, plugs or radiator, two road wheels gone, and nothing
+    /// in the tanks, the radiator or the sump.
     Bare,
     Custom(Loadout),
 }
@@ -133,8 +138,17 @@ impl Parts {
                 charge: 1.0,
                 jack: None,
             },
+            // Two road wheels gone, on opposite corners, so that it
+            // stands level on the other two and two drums.
             Preset::Bare => Self {
-                slots: vec![None; slots.len()],
+                slots: slots
+                    .iter()
+                    .map(|slot| match slot.role {
+                        Role::Wheel(wheel) if !BARE_WITHOUT.contains(&wheel) => Some(new.clone()),
+                        Role::Spare => Some(new.clone()),
+                        _ => None,
+                    })
+                    .collect(),
                 ..default()
             },
             Preset::Custom(loadout) => Self {

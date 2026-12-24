@@ -287,6 +287,13 @@ pub struct ControlSettings {
     /// the driver's foot is off the clutch, not only while the shifter is
     /// held. Off, the clutch is the driver's but for the shifter.
     pub automatic_clutch_always: bool,
+    /// The forward gears change by themselves with the engine's speed;
+    /// the lever still chooses reverse, neutral and the gear to pull
+    /// away in. Off by default (Cody, after handoff V6).
+    pub automatic_gearbox: bool,
+    /// How far the gear lever goes for the mouse's travel while the
+    /// shifter is held, 1.0 is the default rate.
+    pub shifter_sensitivity: f32,
 }
 
 impl Default for ControlSettings {
@@ -297,6 +304,8 @@ impl Default for ControlSettings {
             mouse_sensitivity: 1.0,
             invert_y: false,
             automatic_clutch_always: true,
+            automatic_gearbox: false,
+            shifter_sensitivity: 1.0,
         }
     }
 }
@@ -382,7 +391,7 @@ pub struct InterfaceSettings {
     /// The game on the player's Discord profile (`src/app/presence`).
     pub discord_presence: bool,
     /// The strip with speed, gear and tell-tales shown while a vehicle is
-    /// driven in the view from outside.
+    /// driven.
     pub driving_readout: bool,
 }
 

@@ -79,6 +79,13 @@ pub struct Gate {
     /// What the refusal line says of a gear without synchromesh on the
     /// move.
     pub too_fast: String,
+    /// With the setting `automatic_gearbox` on: a forward gear gives way
+    /// to the next up above `auto_up_rpm` and to the next down below
+    /// `auto_down_rpm`, no sooner than `auto_dwell_s` after the last
+    /// change.
+    pub auto_up_rpm: f32,
+    pub auto_down_rpm: f32,
+    pub auto_dwell_s: f32,
 }
 
 /// The ignition switch.

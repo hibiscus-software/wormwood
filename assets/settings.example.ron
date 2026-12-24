@@ -74,6 +74,14 @@
         // Mouse look speed, 1.0 is the default rate.
         mouse_sensitivity: 1.0,
         invert_y: false,
+        // The clutch works itself whenever no foot is on it, not only
+        // while the shifter is held.
+        automatic_clutch_always: true,
+        // The forward gears change by themselves with the engine's speed.
+        automatic_gearbox: false,
+        // How far the gear lever goes for the mouse's travel, 1.0 is the
+        // default rate.
+        shifter_sensitivity: 1.0,
     ),
     interface: (
         // Off hides the whole HUD and keeps the choices below.

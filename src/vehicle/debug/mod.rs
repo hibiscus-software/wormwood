@@ -13,7 +13,7 @@ pub mod checks;
 pub mod course;
 mod draw;
 mod drive;
-mod panel;
+pub mod panel;
 mod place;
 
 use bevy::prelude::*;

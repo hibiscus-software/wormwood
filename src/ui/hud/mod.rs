@@ -23,6 +23,7 @@ pub mod drive;
 mod feed;
 mod map_sheet;
 pub mod minimap;
+pub mod parts;
 pub mod selector;
 pub mod status;
 pub mod visibility;
@@ -153,6 +154,7 @@ impl Plugin for HudPlugin {
                 weapon::WeaponPlugin,
                 aim::AimPlugin,
                 selector::SelectorPlugin,
+                parts::PartsPlugin,
                 body::BodyPlugin,
                 drive::DrivePlugin,
             ));

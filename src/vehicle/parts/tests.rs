@@ -288,7 +288,10 @@ fn a_wheel_needs_the_jack() {
     assert!(other[0].2.is_some());
     assert_eq!(yard.line("wheel_fr").1.as_deref(), Some("Jack it up first"));
     // Off comes the wheel, into the hands.
-    assert_eq!(yard.line("wheel_fl"), ("Remove wheel".to_owned(), None));
+    assert_eq!(
+        yard.line("wheel_fl"),
+        ("Remove front left wheel".to_owned(), None)
+    );
     assert!(remove(&mut yard.bench(), slot).is_ok());
     assert_eq!(yard.state().wheels, [false, true, true, true]);
     let wheel = yard.items.in_hands(WHO).unwrap();
@@ -461,12 +464,19 @@ fn presets_make_the_jeep() {
     // Complete is the jeep as it is defined: it adds no load.
     assert!(part_loads(def, &complete).is_empty());
     let bare = Parts::new(def, &Preset::Bare);
-    assert!(bare.slots.iter().all(Option::is_none));
+    let there: Vec<&str> = fittings
+        .slots
+        .iter()
+        .zip(&bare.slots)
+        .filter(|(_, fit)| fit.is_some())
+        .map(|(slot, _)| slot.id.as_str())
+        .collect();
+    assert_eq!(there, ["wheel_fr", "wheel_rl", "spare"]);
     assert_eq!(bare.fuel, [0.0, 0.0]);
     assert_eq!((bare.coolant, bare.oil, bare.charge), (0.0, 0.0, 0.0));
     // Bare it is lighter by its parts and what was in it.
     let lighter: f32 = part_loads(def, &bare).iter().map(|(_, kg)| kg).sum();
-    let parts = 19.0 + 9.0 + 0.3 + 5.0 * 32.0;
+    let parts = 19.0 + 9.0 + 0.3 + 2.0 * 32.0;
     let fluids = 78.0 * 0.74 + 13.0 + 5.8 * 0.88;
     assert!((lighter + parts + fluids).abs() < 0.3, "{lighter}");
     let custom = Parts::new(
@@ -527,4 +537,55 @@ fn the_parts_decide_whether_it_starts() {
     let wreck = crate::vehicle::tests::wreck_def();
     let built_in = PartsState::of(wreck, &Parts::new(wreck, &Preset::Bare), 20.0);
     assert!(built_in.plugs && built_in.radiator && built_in.spare);
+}
+
+/// The list under the hood says what is true of the jeep at each stage.
+#[test]
+fn the_status_list_says_what_is_there() {
+    use super::status::status_lines;
+    let def = jeep_def();
+    let read = |parts: &Parts| -> Vec<(String, String, bool)> {
+        status_lines(def, parts)
+            .into_iter()
+            .map(|line| (line.name, line.value, line.missing))
+            .collect()
+    };
+    let of = |lines: &[(String, String, bool)], name: &str| {
+        let line = lines.iter().find(|line| line.0 == name).unwrap();
+        (line.1.clone(), line.2)
+    };
+    let complete = read(&Parts::new(def, &Preset::Complete));
+    assert_eq!(complete.len(), 11);
+    assert!(complete.iter().all(|line| !line.2));
+    assert_eq!(of(&complete, "Battery").0, "Fitted, 100%");
+    assert_eq!(of(&complete, "Radiator").0, "Fitted, 13.0 / 13 L");
+    assert_eq!(of(&complete, "Oil").0, "5.8 / 5.8 L");
+    assert_eq!(of(&complete, "Left tank").0, "39.0 / 39 L");
+    let mut parts = Parts::new(def, &Preset::Bare);
+    let bare = read(&parts);
+    for name in [
+        "Battery",
+        "Radiator",
+        "Spark plugs",
+        "Front left wheel",
+        "Rear right wheel",
+    ] {
+        assert_eq!(of(&bare, name), ("Missing".to_owned(), true), "{name}");
+    }
+    for name in ["Front right wheel", "Rear left wheel", "Spare wheel"] {
+        assert_eq!(of(&bare, name), ("Fitted".to_owned(), false), "{name}");
+    }
+    assert_eq!(of(&bare, "Right tank").0, "0.0 / 39 L");
+    // Half way through the revival.
+    let fittings = def.fittings.as_ref().unwrap();
+    parts.set(fittings.slot("battery").unwrap(), true);
+    parts.charge = 0.62;
+    parts.set(fittings.slot("radiator").unwrap(), true);
+    parts.coolant = 6.5;
+    parts.fuel[0] = 20.0;
+    let half = read(&parts);
+    assert_eq!(of(&half, "Battery"), ("Fitted, 62%".to_owned(), false));
+    assert_eq!(of(&half, "Radiator").0, "Fitted, 6.5 / 13 L");
+    assert_eq!(of(&half, "Left tank").0, "20.0 / 39 L");
+    assert!(of(&half, "Spark plugs").1);
 }

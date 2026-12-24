@@ -91,6 +91,8 @@ pub enum Choice {
     HighContrastIcons,
     DiscordPresence,
     AutomaticClutch,
+    AutomaticGearbox,
+    ShifterSensitivity,
     DrivingReadout,
 }
 
@@ -182,6 +184,8 @@ impl Choice {
             Self::HudOpacity => "HUD opacity",
             Self::ExactBearing => "Exact bearing",
             Self::AutomaticClutch => "Automatic clutch",
+            Self::AutomaticGearbox => "Automatic gearbox",
+            Self::ShifterSensitivity => "Shifter sensitivity",
             Self::DrivingReadout => "Driving readout",
             Self::InteractionPrompts => "Interaction prompts",
             Self::Crosshair => "Crosshair",
@@ -241,9 +245,14 @@ impl Choice {
                 "The clutch works itself whenever your foot is off the pedal. Off, only while \
                  the shifter is held: pulling away and stopping are yours."
             }
-            Self::DrivingReadout => {
-                "Speed, gear and tell-tales in the view from outside a vehicle you drive."
+            Self::AutomaticGearbox => {
+                "The forward gears change by themselves. The lever still chooses reverse, \
+                 neutral and the gear to pull away in."
             }
+            Self::ShifterSensitivity => {
+                "How far the gear lever goes for the mouse's travel while the shifter is held."
+            }
+            Self::DrivingReadout => "Speed, gear and tell-tales while you drive a vehicle.",
             Self::InteractionPrompts => "Shows the key and the action for what can be used.",
             Self::Crosshair => {
                 "The mark at the centre of the view while something there can be used: \
@@ -270,6 +279,7 @@ impl Choice {
             | Self::ExactBearing
             | Self::InteractionPrompts
             | Self::AutomaticClutch
+            | Self::AutomaticGearbox
             | Self::DrivingReadout
             | Self::HighContrastIcons
             | Self::DiscordPresence => Control::Check,
@@ -281,7 +291,7 @@ impl Choice {
             | Self::AmbienceVolume
             | Self::WeatherVolume
             | Self::EffectsVolume => slider(SHARE),
-            Self::Sensitivity => slider(SENSITIVITY),
+            Self::Sensitivity | Self::ShifterSensitivity => slider(SENSITIVITY),
             Self::HudScale => slider(HUD_SCALE),
             Self::HudOpacity => slider(HUD_OPACITY),
             Self::Preset
@@ -329,6 +339,7 @@ impl Choice {
                 }
             }
             Self::Sensitivity => format!("{:.1}", s.controls.mouse_sensitivity),
+            Self::ShifterSensitivity => format!("{:.1}", s.controls.shifter_sensitivity),
             Self::HudStatus => s.interface.status.label().into(),
             Self::HudCompass => s.interface.compass.label().into(),
             Self::HudMinimap => s.interface.minimap.label().into(),
@@ -362,6 +373,7 @@ impl Choice {
             Self::ShowHud => &mut s.interface.show_hud,
             Self::ExactBearing => &mut s.interface.exact_bearing,
             Self::AutomaticClutch => &mut s.controls.automatic_clutch_always,
+            Self::AutomaticGearbox => &mut s.controls.automatic_gearbox,
             Self::DrivingReadout => &mut s.interface.driving_readout,
             Self::InteractionPrompts => &mut s.interface.interaction_prompts,
             Self::HighContrastIcons => &mut s.interface.high_contrast_icons,
@@ -381,6 +393,7 @@ impl Choice {
             Self::WeatherVolume => &mut s.audio.weather,
             Self::EffectsVolume => &mut s.audio.effects,
             Self::Sensitivity => &mut s.controls.mouse_sensitivity,
+            Self::ShifterSensitivity => &mut s.controls.shifter_sensitivity,
             Self::HudScale => &mut s.interface.hud_scale,
             Self::HudOpacity => &mut s.interface.hud_opacity,
             _ => return None,

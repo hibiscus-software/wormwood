@@ -213,7 +213,7 @@ const FLUIDS: [(&str, f32); 5] = [
 
 /// What the kit is: the tools, a can of each fluid and one of each part.
 /// The fluid is what a can comes full of.
-const KIT: [(&str, Option<Fluid>); 11] = [
+const KIT: [(&str, Option<Fluid>); 12] = [
     ("VEH_TOOL_WRENCH_SET", None),
     ("VEH_TOOL_LUG_WRENCH", None),
     ("VEH_TOOL_JACK", None),
@@ -224,6 +224,7 @@ const KIT: [(&str, Option<Fluid>); 11] = [
     ("VEH_PART_BATTERY_LIGHT", None),
     ("VEH_PART_RADIATOR_LIGHT", None),
     ("VEH_PART_PLUG_SPARK", None),
+    ("VEH_PART_WHEEL_UAZ469", None),
     ("VEH_PART_WHEEL_UAZ469", None),
 ];
 
@@ -237,7 +238,9 @@ pub fn spawn_kit(world: &mut World, at: Transform) {
                     continue;
                 };
                 let (row, column) = (place / 6, place % 6);
-                let offset = Vec3::new(1.6 + row as f32 * 0.9, 0.5, column as f32 * 0.7 - 1.75);
+                // Clear of the side, so that there is room to work at
+                // the wheels.
+                let offset = Vec3::new(2.8 + row as f32 * 0.9, 0.5, column as f32 * 0.7 - 1.75);
                 let made = spawn_in_world(
                     &mut items,
                     &mut lying,

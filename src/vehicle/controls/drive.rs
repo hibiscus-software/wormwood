@@ -84,6 +84,7 @@ pub(super) fn drive(
             controls.horn = false;
             auto.0 = false;
             cab.knob = None;
+            cab.grip = None;
             cab.hand = default();
             cab.line = default();
         }
@@ -220,17 +221,18 @@ pub(super) fn drive(
         let shape = gate::Shape::of(&chassis.dash.gear);
         let sensitivity = settings
             .as_ref()
-            .map_or(1.0, |settings| settings.controls.mouse_sensitivity);
+            .map_or(1.0, |settings| settings.controls.shifter_sensitivity);
         let per_count = shape.per_count(&data.gate) * sensitivity;
-        let knob = cab.knob.unwrap_or_else(|| shape.rest(next.gear));
+        let grip = cab.grip.unwrap_or_else(|| shape.rest(next.gear));
         // The mouse to the right leans the lever to the right, which is
         // negative across; towards the player is back.
         let by = Vec2::new(-keys.shift.x, keys.shift.y) * per_count;
         let fast = gear.speed.abs() > chassis.powertrain.gearbox.crash_speed;
         let held = next.gear;
-        let (knob, stopped) = shape.moved(&data.gate, knob, by, |gear| {
+        let (grip, knob, stopped) = shape.dragged(&data.gate, grip, by, |gear| {
             fast && gear != held && matches!(gear, Gear::First | Gear::Reverse)
         });
+        cab.grip = Some(grip);
         if stopped.is_some() {
             cab.refuse(data.gate.too_fast.clone(), now);
         }
@@ -243,13 +245,29 @@ pub(super) fn drive(
         // slots falls back to neutral. A gear that the box refused is
         // not held against it any longer.
         cab.knob = None;
+        cab.grip = None;
         if next.clutch > 0.0 && state.gear != next.gear {
             next.gear = state.gear;
         }
     }
+    // The automatic gearbox, if the setting has it: with a forward gear
+    // in and the lever let go, it changes up and down with the engine's
+    // speed, the helper working the clutch.
+    let automatic = settings
+        .as_ref()
+        .is_some_and(|settings| settings.controls.automatic_gearbox);
+    cab.change_in = (cab.change_in - dt).max(0.0);
+    if automatic && !keys.shifter && next.clutch == 0.0 && state.gear == next.gear {
+        let slow = gear.speed.abs() <= chassis.powertrain.gearbox.crash_speed;
+        let wanted = gate::Shape::automatic(&data.gate, next.gear, state.rpm, slow);
+        if wanted != next.gear && cab.change_in == 0.0 && state.running {
+            next.gear = wanted;
+            cab.change_in = data.gate.auto_dwell_s;
+        }
+    }
     // The helper works the clutch while the shifter is held, and always
     // if the setting says so; a foot on the pedal takes it over.
-    let helped = (keys.shifter || always) && next.clutch == 0.0;
+    let helped = (keys.shifter || always || automatic) && next.clutch == 0.0;
     if auto.0 != helped {
         auto.0 = helped;
     }

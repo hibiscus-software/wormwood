@@ -9,6 +9,12 @@
 //! poses), and it moves along the gate only: across in the neutral
 //! channel, and fore or aft in a slot. So no slot is reached from another
 //! without passing through neutral.
+//!
+//! The hand that holds it is not kept to the gate (Cody, after handoff
+//! V6: no walking the H with the mouse). It is dragged freely over the
+//! gate's box, and the knob goes to the slot that lies that way
+//! ([`Shape::dragged`]): forward and to the right of neutral is third
+//! from wherever the lever was.
 
 use bevy::prelude::*;
 
@@ -135,71 +141,69 @@ impl Shape {
         }
     }
 
-    /// Moves the knob by `by` degrees (x across, y fore and aft) along
-    /// the gate. A slot whose gear `refused` says will not go in stops
-    /// the knob at its mouth; the gear that did so is handed back.
-    pub fn moved(
+    /// Moves the hand on the knob by `by` degrees (x across, y fore and
+    /// aft) freely over the gate's box, and puts the knob where the gate
+    /// lets it be nearest that: in the channel while the hand is level
+    /// with it, else in the slot on that side whose plane is nearest, as
+    /// deep as the hand is. A slot whose gear `refused` says will not go
+    /// in stops the knob at its mouth; the gear that did so is handed
+    /// back. Returns the hand, then the knob.
+    pub fn dragged(
         &self,
         gate: &Gate,
-        knob: Lean,
+        hand: Lean,
         by: Vec2,
         refused: impl Fn(Gear) -> bool,
-    ) -> (Lean, Option<Gear>) {
-        let into = |slot: &Slot, fore: f32, was: f32| {
-            // `fore` from the channel, the slot's way. A refused gear
-            // lets the knob no deeper than the mouth, or than it is
-            // already: it still comes out of a slot it was in.
-            let depth = (fore / slot.throw).clamp(0.0, 1.0);
-            let most = gate.mouth.max(was);
-            if refused(slot.gear) && depth > most {
-                (most * slot.throw, Some(slot.gear))
-            } else {
-                (depth * slot.throw, None)
-            }
+    ) -> (Lean, Lean, Option<Gear>) {
+        let throws = self.slots.iter().map(|slot| slot.throw);
+        let reach = (
+            throws.clone().fold(0.0, f32::min),
+            throws.fold(0.0, f32::max),
+        );
+        let fore = (hand.fore - self.neutral.fore + by.y).clamp(reach.0, reach.1);
+        let hand = Lean {
+            fore: self.neutral.fore + fore,
+            across: (hand.across + by.x).clamp(self.ends.0, self.ends.1),
         };
-        if let Some(slot) = self.slot(knob) {
-            // In a slot: fore and aft only, as far as the channel.
-            let (fore, stopped) =
-                into(slot, knob.fore - self.neutral.fore + by.y, self.depth(knob));
-            let knob = Lean {
-                fore: self.neutral.fore + fore,
-                across: slot.across,
-            };
-            return (knob, stopped);
-        }
-        // In the channel: across, and into a slot that is near enough
-        // when the hand moves more fore and aft than across.
-        let across = (knob.across + by.x).clamp(self.ends.0, self.ends.1);
-        let near = self
-            .slots
-            .iter()
-            .filter(|slot| slot.throw * by.y > 0.0)
-            .filter(|slot| (slot.across - across).abs() <= gate.snap * self.spacing)
-            .min_by(|a, b| {
-                (a.across - across)
-                    .abs()
-                    .total_cmp(&(b.across - across).abs())
-            });
-        match near {
-            Some(slot) if by.y.abs() > by.x.abs() => {
-                let (fore, stopped) = into(slot, by.y, 0.0);
-                let knob = Lean {
-                    fore: self.neutral.fore + fore,
-                    across: slot.across,
-                };
-                (knob, stopped)
-            }
-            _ => (
+        let Some(slot) = self.slot(hand) else {
+            return (
+                hand,
                 Lean {
                     fore: self.neutral.fore,
-                    across,
+                    ..hand
                 },
                 None,
-            ),
+            );
+        };
+        let depth = (fore / slot.throw).clamp(0.0, 1.0);
+        let (depth, stopped) = if refused(slot.gear) && depth > gate.mouth {
+            (gate.mouth, Some(slot.gear))
+        } else {
+            (depth, None)
+        };
+        let knob = Lean {
+            fore: self.neutral.fore + depth * slot.throw,
+            across: slot.across,
+        };
+        (hand, knob, stopped)
+    }
+
+    /// The gear a gearbox that changes by itself takes next, from the
+    /// engine's speed with `gear` in: the next up above `up_rpm`, the
+    /// next down below `down_rpm`, among the forward gears only. First
+    /// has no synchromesh, so it is gone down to only when `slow`.
+    pub fn automatic(gate: &Gate, gear: Gear, rpm: f32, slow: bool) -> Gear {
+        match gear {
+            Gear::Reverse | Gear::Neutral => gear,
+            _ if rpm > gate.auto_up_rpm => gear.stepped(1),
+            Gear::Second if !slow => gear,
+            Gear::First => gear,
+            _ if rpm < gate.auto_down_rpm => gear.stepped(-1),
+            _ => gear,
         }
     }
 
-    /// Degrees the knob moves for one count of the mouse, at a mouse
+    /// Degrees the knob moves for one count of the mouse, at a shifter
     /// sensitivity of 1.
     pub fn per_count(&self, gate: &Gate) -> f32 {
         2.0 * self.throw / (gate.throw_cm * gate.counts_per_cm)
@@ -216,13 +220,14 @@ mod tests {
         (Shape::of(&chassis.dash.gear), chassis.controls.gate.clone())
     }
 
-    /// Walks the knob by small steps and collects every gear asked for on
-    /// the way.
-    fn walk(shape: &Shape, gate: &Gate, mut knob: Lean, steps: &[(Vec2, usize)]) -> Vec<Gear> {
-        let mut asked = vec![shape.asked(gate, knob, Gear::Neutral)];
+    /// Drags the hand by small steps and collects every gear asked for
+    /// on the way.
+    fn walk(shape: &Shape, gate: &Gate, mut hand: Lean, steps: &[(Vec2, usize)]) -> Vec<Gear> {
+        let mut asked = vec![shape.asked(gate, hand, Gear::Neutral)];
         for &(by, times) in steps {
             for _ in 0..times {
-                (knob, _) = shape.moved(gate, knob, by, |_| false);
+                let knob;
+                (hand, knob, _) = shape.dragged(gate, hand, by, |_| false);
                 let gear = shape.asked(gate, knob, *asked.last().unwrap());
                 if asked.last() != Some(&gear) {
                     asked.push(gear);
@@ -250,10 +255,10 @@ mod tests {
         }
     }
 
-    /// From any slot to any other the lever asks for neutral in between,
-    /// however the mouse is moved: a thousand random walks.
+    /// However the hand is dragged, the knob is on the gate: in the
+    /// channel or in a slot's plane. A thousand random walks.
     #[test]
-    fn no_slot_is_reached_without_passing_neutral() {
+    fn the_knob_stays_on_the_gate() {
         let (shape, gate) = gate();
         let mut seed = 0x2545_f491_u32;
         let mut random = || {
@@ -263,25 +268,35 @@ mod tests {
             (seed as f32 / u32::MAX as f32) * 2.0 - 1.0
         };
         for _ in 0..1000 {
-            let mut knob = shape.neutral;
-            let mut was = Gear::Neutral;
+            let mut hand = shape.neutral;
             for _ in 0..400 {
                 let by = Vec2::new(random(), random()) * 1.5;
-                (knob, _) = shape.moved(&gate, knob, by, |_| false);
-                let gear = shape.asked(&gate, knob, was);
-                assert!(
-                    gear == was || gear == Gear::Neutral || was == Gear::Neutral,
-                    "{was:?} to {gear:?} at {knob:?}"
-                );
-                // The knob is always on the gate.
+                let knob;
+                (hand, knob, _) = shape.dragged(&gate, hand, by, |_| false);
                 let on_channel = (knob.fore - shape.neutral.fore).abs() <= IN_CHANNEL;
                 let in_plane = shape
                     .slots
                     .iter()
                     .any(|slot| (slot.across - knob.across).abs() < 1e-4);
                 assert!(on_channel || in_plane, "{knob:?} is off the gate");
-                was = gear;
+                assert!(shape.depth(knob) <= 1.0 + 1e-4);
             }
+        }
+    }
+
+    /// From neutral, a straight drag towards where a gear is gets that
+    /// gear, and nothing else on the way.
+    #[test]
+    fn a_drag_towards_a_gear_gets_it() {
+        let (shape, gate) = gate();
+        for slot in &shape.slots {
+            let rest = shape.rest(slot.gear);
+            let way = Vec2::new(
+                rest.across - shape.neutral.across,
+                rest.fore - shape.neutral.fore,
+            ) / 40.0;
+            let asked = walk(&shape, &gate, shape.neutral, &[(way, 40)]);
+            assert_eq!(asked, [Gear::Neutral, slot.gear], "{:?}", slot.gear);
         }
     }
 
@@ -295,20 +310,15 @@ mod tests {
         assert_eq!(asked, [Gear::First, Gear::Neutral, Gear::Second]);
     }
 
+    /// No walking the H: one straight drag from second lands in third.
     #[test]
-    fn second_to_third_goes_across_the_channel() {
+    fn second_to_third_is_one_drag() {
         let (shape, gate) = gate();
         let second = shape.rest(Gear::Second);
         let third = shape.rest(Gear::Third);
-        let out = -(second.fore - shape.neutral.fore).signum();
-        let across = (third.across - second.across).signum();
-        let steps = [
-            (Vec2::new(0.0, out * 0.5), 14),
-            (Vec2::new(across * 0.5, 0.0), 10),
-            (Vec2::new(0.0, out * 0.5), 20),
-        ];
+        let way = Vec2::new(third.across - second.across, third.fore - second.fore) / 40.0;
         assert_eq!(
-            walk(&shape, &gate, second, &steps),
+            walk(&shape, &gate, second, &[(way, 40)]),
             [Gear::Second, Gear::Neutral, Gear::Third]
         );
     }
@@ -318,49 +328,62 @@ mod tests {
     fn a_refused_gear_stops_at_the_mouth() {
         let (shape, gate) = gate();
         let reverse = shape.rest(Gear::Reverse);
-        let mut knob = Lean {
+        let mut hand = Lean {
             fore: shape.neutral.fore,
             across: reverse.across,
         };
         let way = (reverse.fore - shape.neutral.fore).signum();
         let mut stopped = None;
+        let mut knob = hand;
         for _ in 0..40 {
-            let (next, by) = shape.moved(&gate, knob, Vec2::new(0.0, way * 0.5), |gear| {
+            let by;
+            (hand, knob, by) = shape.dragged(&gate, hand, Vec2::new(0.0, way * 0.5), |gear| {
                 gear == Gear::Reverse
             });
-            knob = next;
             stopped = stopped.or(by);
         }
         assert_eq!(stopped, Some(Gear::Reverse));
         assert!((shape.depth(knob) - gate.mouth).abs() < 1e-4);
         assert_eq!(shape.asked(&gate, knob, Gear::Neutral), Gear::Neutral);
-        // A lever that was home in a gear the box now refuses comes out
-        // of it without a word, and does not go back in.
-        let mut knob = reverse;
-        for _ in 0..40 {
-            let (next, by) = shape.moved(&gate, knob, Vec2::new(0.0, -way * 0.5), |gear| {
-                gear == Gear::Reverse
-            });
-            assert_eq!(by, None);
-            knob = next;
-        }
-        assert_eq!(shape.slot(knob), None);
-        // Third, in the next plane, is not refused by that.
-        let third = shape.rest(Gear::Third);
-        let knob = Lean {
-            fore: shape.neutral.fore,
-            across: third.across,
-        };
-        let way = (third.fore - shape.neutral.fore).signum();
-        let asked = walk(&shape, &gate, knob, &[(Vec2::new(0.0, way * 0.5), 40)]);
+        // Third, in another plane, is not refused by that.
+        let asked = walk(
+            &shape,
+            &gate,
+            Lean {
+                fore: shape.neutral.fore,
+                across: shape.rest(Gear::Third).across,
+            },
+            &[(Vec2::new(0.0, way * 0.5), 40)],
+        );
         assert_eq!(asked, [Gear::Neutral, Gear::Third]);
     }
 
     /// The whole throw, end to end, is the mouse travel the data gives.
     #[test]
-    fn the_throw_is_twelve_centimetres_of_mouse() {
+    fn the_throw_is_four_centimetres_of_mouse() {
         let (shape, gate) = gate();
         let counts = 2.0 * shape.throw / shape.per_count(&gate);
-        assert!((counts / gate.counts_per_cm - 12.0).abs() < 1e-3);
+        assert!((counts / gate.counts_per_cm - 4.0).abs() < 1e-3);
+    }
+
+    /// The automatic gearbox changes among the forward gears only, and
+    /// goes down to first only when all but stopped.
+    #[test]
+    fn the_automatic_gearbox_follows_the_engine() {
+        let (_, gate) = gate();
+        let (up, down) = (gate.auto_up_rpm + 100.0, gate.auto_down_rpm - 100.0);
+        let auto = |gear, rpm, slow| Shape::automatic(&gate, gear, rpm, slow);
+        assert_eq!(auto(Gear::First, up, false), Gear::Second);
+        assert_eq!(auto(Gear::Third, up, false), Gear::Fourth);
+        assert_eq!(auto(Gear::Fourth, up, false), Gear::Fourth);
+        assert_eq!(auto(Gear::Fourth, down, false), Gear::Third);
+        assert_eq!(auto(Gear::Second, down, false), Gear::Second);
+        assert_eq!(auto(Gear::Second, down, true), Gear::First);
+        assert_eq!(auto(Gear::First, down, true), Gear::First);
+        assert_eq!(auto(Gear::Third, 2000.0, false), Gear::Third);
+        for gear in [Gear::Reverse, Gear::Neutral] {
+            assert_eq!(auto(gear, up, true), gear);
+            assert_eq!(auto(gear, down, true), gear);
+        }
     }
 }

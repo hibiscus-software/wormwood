@@ -24,6 +24,7 @@ use super::{
     aim::HudPrompt,
     body::HudBody,
     drive::HudDrive,
+    parts::HudParts,
     selector::HudSelector,
     status::HudStatus,
     weapon::{HudWeapon, Weapon},
@@ -305,7 +306,12 @@ pub(super) fn decide(
     (settings, actions): (Res<Settings>, Res<Actions>),
     (app, pause): GameStates,
     (status, weapon, body): (Res<HudStatus>, Res<HudWeapon>, Res<HudBody>),
-    aim: (Res<HudPrompt>, Res<HudSelector>, Res<HudDrive>),
+    aim: (
+        Res<HudPrompt>,
+        Res<HudSelector>,
+        Res<HudDrive>,
+        Res<HudParts>,
+    ),
     mut shown: ResMut<HudShown>,
     mut memory: Local<Memory>,
 ) {
@@ -333,7 +339,7 @@ pub(super) fn decide(
             .0
             .as_ref()
             .map(|weapon| (weapon_event, weapon.rounds == 0)),
-        prompt: aim.0.0.is_some() || aim.1.0.is_some(),
+        prompt: aim.0.0.is_some() || aim.1.0.is_some() || aim.3.0.is_some(),
         using: body.busy(),
         tired: body.stamina.is_some_and(|stamina| stamina.share < 1.0),
         driving: aim.2.shows(),

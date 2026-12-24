@@ -90,6 +90,6 @@
         heavy_kg: 60.0,
         slowest: 0.6,
         // The arms come onto the thing and off it in this long.
-        arms_seconds: 0.3,
+        arms_seconds: 0.3, pour_degrees: 65.0, pour_lift: 0.25,
     ),
 )

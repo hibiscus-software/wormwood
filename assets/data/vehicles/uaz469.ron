@@ -672,28 +672,28 @@
             ),
             // A road wheel needs its corner on the jack as well.
             (
-                id: "wheel_fl", name: "Wheel", role: Wheel(0), socket: "wheel_fl",
+                id: "wheel_fl", name: "Front left wheel", role: Wheel(0), socket: "wheel_fl",
                 fits: [(item: "VEH_PART_WHEEL_UAZ469", kg: 32.0)],
                 tools: ["VEH_TOOL_LUG_WRENCH"],
                 fit_s: 14.0, remove_s: 12.0,
                 drawn: Nodes(["wheel_fl"]),
             ),
             (
-                id: "wheel_fr", name: "Wheel", role: Wheel(1), socket: "wheel_fr",
+                id: "wheel_fr", name: "Front right wheel", role: Wheel(1), socket: "wheel_fr",
                 fits: [(item: "VEH_PART_WHEEL_UAZ469", kg: 32.0)],
                 tools: ["VEH_TOOL_LUG_WRENCH"],
                 fit_s: 14.0, remove_s: 12.0,
                 drawn: Nodes(["wheel_fr"]),
             ),
             (
-                id: "wheel_rl", name: "Wheel", role: Wheel(2), socket: "wheel_rl",
+                id: "wheel_rl", name: "Rear left wheel", role: Wheel(2), socket: "wheel_rl",
                 fits: [(item: "VEH_PART_WHEEL_UAZ469", kg: 32.0)],
                 tools: ["VEH_TOOL_LUG_WRENCH"],
                 fit_s: 14.0, remove_s: 12.0,
                 drawn: Nodes(["wheel_rl"]),
             ),
             (
-                id: "wheel_rr", name: "Wheel", role: Wheel(3), socket: "wheel_rr",
+                id: "wheel_rr", name: "Rear right wheel", role: Wheel(3), socket: "wheel_rr",
                 fits: [(item: "VEH_PART_WHEEL_UAZ469", kg: 32.0)],
                 tools: ["VEH_TOOL_LUG_WRENCH"],
                 fit_s: 14.0, remove_s: 12.0,
@@ -746,6 +746,9 @@
         tool_reach: 2.0,
         // Work stops when whoever does it moves this far.
         work_slack: 0.5,
+        // The list of parts: shown with the hood up (from this share of
+        // its travel) to someone on foot this near the radiator's filler.
+        status: (panel: "hood", within: 2.2, open_from: 0.9),
     )),
     seating: Some((
         // From standing to the seat, from the seat to standing, and from
@@ -1198,21 +1201,29 @@
                 line_lost: 8.0,
             ),
             // The gear lever's gate: the slots are the lever's leans in
-            // `dash.gear`. From the end of one slot to the end of the
-            // one opposite is `throw_cm` of mouse travel at a mouse that
-            // gives `counts_per_cm` (800 counts an inch). A gear is asked
-            // for `select` of the way down its slot and let go at
-            // `release`; one that is refused stops the knob at `mouth`;
-            // the knob drops into a slot from `snap` of the way to the
-            // next plane.
+            // `dash.gear`. The hand is dragged freely over it and the
+            // knob goes to the slot that lies that way. From the end of
+            // one slot to the end of the one opposite is `throw_cm` of
+            // mouse travel at a mouse that gives `counts_per_cm` (800
+            // counts an inch) and a shifter sensitivity of 1 (Cody,
+            // after V6: 12 cm was far too much). A gear is asked for
+            // `select` of the way down its slot and let go at `release`;
+            // one that is refused stops the knob at `mouth`. `snap` is
+            // only the film scripts' walk along the gate. With the
+            // automatic gearbox on, a forward gear gives way to the next
+            // up above `auto_up_rpm` and the next down below
+            // `auto_down_rpm`, `auto_dwell_s` apart at the least.
             gate: (
-                throw_cm: 12.0,
+                throw_cm: 4.0,
                 counts_per_cm: 315.0,
-                select: 0.9,
-                release: 0.75,
+                select: 0.6,
+                release: 0.4,
                 mouth: 0.3,
                 snap: 0.45,
                 too_fast: "Too fast: no synchromesh",
+                auto_up_rpm: 3000.0,
+                auto_down_rpm: 1300.0,
+                auto_dwell_s: 1.2,
             ),
             ignition: (
                 // The key held this long turns the starter.

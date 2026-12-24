@@ -43,6 +43,11 @@ pub struct Refused {
 pub struct Cab {
     /// Where the gear lever's knob is held, while the shifter has it.
     pub knob: Option<Lean>,
+    /// Where the hand on it has been dragged to, which the gate does not
+    /// bound.
+    pub grip: Option<Lean>,
+    /// Seconds until the automatic gearbox may change again.
+    pub(super) change_in: f32,
     /// The hand on the key.
     pub(super) hand: KeyHand,
     /// Where the ignition switch is.

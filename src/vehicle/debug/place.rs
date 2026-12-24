@@ -17,6 +17,9 @@
 //! over a slope with the handbrake put on a moment later, it slid 9 m
 //! down the meadow). A broken entry stops the game with the reason: a
 //! capture of the wrong scene is worse than none.
+//!
+//! `WORMWOOD_VEHICLE_LIGHTS=<dim|bright>` puts them there with their
+//! headlamps on, for measuring a night with lamps lit.
 
 use bevy::prelude::*;
 
@@ -28,6 +31,7 @@ use super::super::{
 };
 
 const VARIABLE: &str = "WORMWOOD_VEHICLES";
+const LIGHTS: &str = "WORMWOOD_VEHICLE_LIGHTS";
 
 /// One entry of the variable.
 #[derive(Debug, PartialEq)]
@@ -143,6 +147,12 @@ pub(super) fn build(app: &mut App) {
     // Checked now, so that a broken entry stops the game at once; read
     // again with the definitions when the vehicles are made.
     parse(&text, None).unwrap_or_else(|reason| panic!("{VARIABLE}: {reason}"));
+    let (lights, high_beam) = match std::env::var(LIGHTS).as_deref() {
+        Err(_) => (false, false),
+        Ok("dim") => (true, false),
+        Ok("bright") => (true, true),
+        Ok(other) => panic!("{LIGHTS}: {other:?} is neither dim nor bright"),
+    };
     app.add_systems(
         Update,
         (move |mut commands: Commands,
@@ -171,10 +181,10 @@ pub(super) fn build(app: &mut App) {
                     Vec2::new(placement.x, placement.z),
                     placement.yaw.to_radians(),
                 );
-                let mut spawned = commands.spawn(vehicle(&defs, def, finish, at));
-                if let Some(made) = &placement.made {
-                    spawned.insert(Fitout(made.clone()));
-                }
+                // With the vehicle, not after it: its body is made as it
+                // is added, from the preset that is on it then.
+                let made = placement.made.clone().unwrap_or(Preset::Complete);
+                let mut spawned = commands.spawn((vehicle(&defs, def, finish, at), Fitout(made)));
                 if let Some(level) = placement.level {
                     let mut lod = VehicleLod::new(definition.levels());
                     lod.forced = Some(level.min(definition.levels() - 1));
@@ -186,6 +196,8 @@ pub(super) fn build(app: &mut App) {
                 if definition.chassis.is_some() {
                     spawned.insert(VehicleControls {
                         handbrake: true,
+                        lights,
+                        high_beam,
                         ..default()
                     });
                 }

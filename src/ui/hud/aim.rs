@@ -17,7 +17,9 @@
 use bevy::prelude::*;
 
 use super::{
-    HUD_Z, HudLayout, HudRoot, HudSystems, rebuild,
+    HUD_Z, HudLayout, HudRoot, HudSystems,
+    parts::HudParts,
+    rebuild,
     selector::HudSelector,
     visibility::{HudGroup, Ink, hud_text},
 };
@@ -198,10 +200,13 @@ fn style_mark(settings: Res<Settings>, mut pieces: Query<(&Mark, &mut Node)>) {
 fn update_prompt(
     prompt: Res<HudPrompt>,
     selector: Res<HudSelector>,
+    parts: Res<HudParts>,
     mut row: Query<&mut Node, With<PromptRow>>,
     mut texts: Query<(&PromptText, &mut Text, &mut Ink)>,
 ) {
-    let display = if selector.0.is_some() {
+    // The list of parts keeps the group lit, so a prompt that has
+    // nothing to say cannot fade with it and is taken away at once.
+    let display = if selector.0.is_some() || (prompt.0.is_none() && parts.0.is_some()) {
         Display::None
     } else {
         Display::Flex

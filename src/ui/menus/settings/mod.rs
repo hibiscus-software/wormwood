@@ -91,21 +91,25 @@ pub enum SettingsTab {
     Audio,
     Controls,
     Driving,
+    /// What the game does for the driver.
+    Assists,
     Interface,
 }
 
 impl SettingsTab {
     #[cfg(test)]
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Video,
         Self::Graphics,
         Self::Audio,
         Self::Controls,
         Self::Driving,
+        Self::Assists,
         Self::Interface,
     ];
 
-    /// The tabs of the bar. Driving is a page inside Controls.
+    /// The tabs of the bar. Driving and Assists are pages inside
+    /// Controls.
     pub const BAR: [Self; 5] = [
         Self::Video,
         Self::Graphics,
@@ -117,7 +121,7 @@ impl SettingsTab {
     /// The tab of the bar this page is under.
     pub fn bar(self) -> Self {
         match self {
-            Self::Driving => Self::Controls,
+            Self::Driving | Self::Assists => Self::Controls,
             other => other,
         }
     }
@@ -126,7 +130,11 @@ impl SettingsTab {
     /// with its name there.
     fn pages(self) -> &'static [(Self, &'static str)] {
         match self.bar() {
-            Self::Controls => &[(Self::Controls, "General"), (Self::Driving, "Driving")],
+            Self::Controls => &[
+                (Self::Controls, "General"),
+                (Self::Driving, "Driving"),
+                (Self::Assists, "Assists"),
+            ],
             _ => &[],
         }
     }
@@ -138,6 +146,7 @@ impl SettingsTab {
             Self::Audio => "Audio",
             Self::Controls => "Controls",
             Self::Driving => "Driving",
+            Self::Assists => "Assists",
             Self::Interface => "Interface",
         }
     }
@@ -156,6 +165,7 @@ impl SettingsTab {
             Self::Driving => {
                 "The keys of the driving seat. They are their own set: W can be forward and throttle."
             }
+            Self::Assists => "What the game does for the driver, and how the gear lever answers.",
             Self::Interface => {
                 "What the HUD shows and when. Contextual parts appear when they matter."
             }
@@ -238,8 +248,19 @@ impl SettingsTab {
                     ("Actions and mouse", right),
                 ]
             }
+            Self::Assists => [
+                (
+                    "Clutch and gears",
+                    options(&[
+                        C::AutomaticClutch,
+                        C::AutomaticGearbox,
+                        C::ShifterSensitivity,
+                    ]),
+                ),
+                ("", Vec::new()),
+            ],
             Self::Driving => {
-                let mut right: Vec<Row> = keys(&[
+                let right: Vec<Row> = keys(&[
                     BindAction::Horn,
                     BindAction::Lights,
                     BindAction::Wipers,
@@ -248,7 +269,6 @@ impl SettingsTab {
                     BindAction::FrontAxle,
                     BindAction::Range,
                 ]);
-                right.push(Row::Option(C::AutomaticClutch));
                 [
                     (
                         "Pedals, wheel and gears",
@@ -300,18 +320,22 @@ impl SettingsTab {
             Self::Graphics => settings.graphics = GraphicsSettings::default(),
             Self::Audio => settings.audio = AudioSettings::default(),
             // The walking keys and the mouse; the driving seat's are
-            // the Driving page's.
+            // the Driving page's and the driver's helps the Assists
+            // page's.
             Self::Controls => {
-                settings.controls = ControlSettings {
-                    vehicle_keys: settings.controls.vehicle_keys,
-                    automatic_clutch_always: settings.controls.automatic_clutch_always,
-                    ..default()
-                };
+                let fresh = ControlSettings::default();
+                settings.controls.keys = fresh.keys;
+                settings.controls.mouse_sensitivity = fresh.mouse_sensitivity;
+                settings.controls.invert_y = fresh.invert_y;
             }
             Self::Driving => {
+                settings.controls.vehicle_keys = ControlSettings::default().vehicle_keys;
+            }
+            Self::Assists => {
                 let fresh = ControlSettings::default();
-                settings.controls.vehicle_keys = fresh.vehicle_keys;
                 settings.controls.automatic_clutch_always = fresh.automatic_clutch_always;
+                settings.controls.automatic_gearbox = fresh.automatic_gearbox;
+                settings.controls.shifter_sensitivity = fresh.shifter_sensitivity;
             }
             Self::Interface => settings.interface = InterfaceSettings::default(),
         }

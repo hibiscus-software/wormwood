@@ -109,8 +109,28 @@ pub fn resolve(vehicle: &Found, look: &Look) -> Option<(usize, f32)> {
     let Found {
         def, pose, panels, ..
     } = *vehicle;
+    // What lies under a lid that stands open (the engine under the
+    // hood) is reached past the body's hulls, which are coarse there
+    // and do not move with the lid, and before the lid itself.
+    let bared = |actions: &[ActionRig]| {
+        actions.iter().any(|action| {
+            let panel = match *action {
+                ActionRig::Slot(slot) => def.rig.fittings.slots[slot].panel,
+                ActionRig::Fill(_, panel) => panel,
+                _ => None,
+            };
+            panel.is_some_and(|panel| panels.0[panel].is_open())
+        })
+    };
+    // The best so far, and its rank: what is under an open lid first,
+    // then what the look goes through before what it only passes within
+    // the slack of (a fuel cap above a wheel does not take the look
+    // that is on the wheel), then the nearest.
     let mut found: Option<(usize, f32)> = None;
+    let mut best = (true, true, f32::INFINITY);
     for (at, (target, actions)) in def.access.interactions.iter().enumerate() {
+        let inside = look.seat.is_none() && bared(actions);
+        let mut grazed = false;
         let distance = match *target {
             TargetRig::Shape(shape) => match look.shape {
                 Some((hit, distance)) if hit == shape => distance,
@@ -123,9 +143,10 @@ pub fn resolve(vehicle: &Found, look: &Look) -> Option<(usize, f32)> {
                 else {
                     continue;
                 };
+                grazed = enters(look.origin, look.direction, centre, radius).is_none();
                 // From a seat everything inside is in sight; the body's
                 // hulls wrap the cab and would hide it all.
-                if look.seat.is_none() && distance > look.blocked_at + look.slack {
+                if look.seat.is_none() && !inside && distance > look.blocked_at + look.slack {
                     continue;
                 }
                 // A seat is not reached through a shut door.
@@ -142,13 +163,12 @@ pub fn resolve(vehicle: &Found, look: &Look) -> Option<(usize, f32)> {
                 distance
             }
         };
-        if distance > look.reach
-            || found.is_some_and(|(_, nearest)| nearest <= distance)
-            || offered(vehicle, at, look.seat).is_empty()
-        {
+        let rank = (!inside, grazed, distance);
+        if distance > look.reach || rank >= best || offered(vehicle, at, look.seat).is_empty() {
             continue;
         }
         found = Some((at, distance));
+        best = rank;
     }
     found
 }

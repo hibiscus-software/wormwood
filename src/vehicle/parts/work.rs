@@ -518,8 +518,20 @@ fn can(bench: &Bench) -> Option<(ItemId, String, Option<Contents>, f32)> {
     Some((item.id, def.label.clone(), item.contents, holds.litres))
 }
 
+/// A capacity as it is said: whole litres without a decimal.
+fn litres(full: f32) -> String {
+    if full.fract().abs() < 0.05 {
+        format!("{full:.0}")
+    } else {
+        format!("{full:.1}")
+    }
+}
+
 fn levels(label: &str, in_can: f32, name: &str, now: f32, full: f32) -> String {
-    format!("{label} {in_can:.1} L, {name} {now:.1} / {full:.0} L")
+    format!(
+        "{label} {in_can:.1} L, {name} {now:.1} / {} L",
+        litres(full)
+    )
 }
 
 /// Pours a step's worth out of the can in the hands. Stops when the can
@@ -593,7 +605,7 @@ pub fn drain(bench: &mut Bench, dt: f32) -> Result<Step, String> {
     *now = (*now - fluids.drain * dt).max(0.0);
     Ok(Step {
         share: Some(1.0 - *now / fluids.coolant_l),
-        text: format!("Radiator {:.1} / {:.0} L", *now, fluids.coolant_l),
+        text: format!("Radiator {:.1} / {} L", *now, litres(fluids.coolant_l)),
         done: *now <= DROP,
     })
 }

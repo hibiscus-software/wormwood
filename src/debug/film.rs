@@ -79,11 +79,31 @@
 //!   or let it go (the ignition key held is the starter)
 //! - `shift <r|n|1 to 4>`: hold the shifter key and move the mouse to walk
 //!   the knob along the gate to that gear, then let the key go
+//! - `drag <r|n|1 to 4>`: the same with the mouse dragged straight
+//!   towards that gear, across the gate's walls
 //! - `clutch_always <0|1>`: the setting `automatic_clutch_always`
+//! - `automatic <0|1>`: the setting `automatic_gearbox`
 //! - `use <ignition|lights|wipers|hazard|tank_l|tank_r|choke|throttle>`:
 //!   works that control of the first vehicle as F on it would (for a
 //!   camera that F cannot be aimed from)
 //! - `battery <percent>`: the charge of the first vehicle's battery
+//! - `heat <celsius>`: the temperature of the first vehicle's coolant
+//! - `kit`: put the tools, a can of each fluid and one of each part on
+//!   the ground beside the nearest vehicle (the F10 panel's kit)
+//! - `give <item> [petrol|water|oil]`: hand the player a new item of
+//!   that id, a can full of that: into both hands if it is carried so
+//!   and they are empty, else into a pocket or the pack
+//! - `tools <0|1>`: whether work on parts asks for its tools
+//! - `near <item>`: stand the player by the nearest thing of that id
+//!   lying in the world, on the side they came from, looking at it
+//!   (things fall and roll, so a script cannot know where one lies)
+//! - `gear <command>`: a command for the Gear screen, as its own
+//!   scripts have them (`debug::gear`): `gear open`, `gear at <ID>
+//!   carried`, `gear down`, `gear pointer 900 400 0.5`, `gear up`
+//! - `fluid <left|right|coolant|oil> <litres>`: what is in the nearest
+//!   vehicle's tank, radiator or engine
+//! - `part <slot> <0|1>`: that part of the nearest vehicle fitted or
+//!   gone, without the work
 //! - `open <panel> <0|1>`: a door, lid or the windshield of the nearest
 //!   vehicle open or closed, whatever it needs (as the F10 panel does)
 //! - `dash <live|low|half|high|free>`: what the dashboards show
@@ -120,10 +140,18 @@ use bevy::{
     transform::TransformSystems,
 };
 
-use super::{overlay::DebugOverlay, profile::FrameReport};
+use super::{gear::GearCommand, overlay::DebugOverlay, profile::FrameReport};
 use crate::{
     core::Settings,
     input::{Actions, VehicleActions},
+    inventory::{
+        Definitions as ItemDefs, Items,
+        actions::receive,
+        defs::Fluid,
+        instance::{Contents, Holder, Location},
+        storage::Ground,
+        world::WorldItem,
+    },
     player::{CameraMode, Movement, Player, PlayerCamera, PlayerLook, Puppet, seat::Seated},
     vehicle::{
         AtTheWheel, AutoClutch, Cab, Definitions, EngineState, Panels, Parts, RunningGear, Vehicle,
@@ -137,9 +165,11 @@ use crate::{
         debug::{
             checks::{Check, CheckRun, Staged, StartCheck, put_on_course},
             course::COURSE_ORIGIN,
+            panel::spawn_kit,
         },
         definition::Shape,
         definition::powertrain::Gear,
+        parts::ToolsWaived,
         powertrain::{EngineStalled, EngineStarted, EngineStopped, GearGrind},
     },
     world::terrain::Heightmap,
@@ -243,9 +273,19 @@ enum Command {
     Tap(Tap),
     Hold(Hold, bool),
     Shift(Gear),
+    Drag(Gear),
+    Heat(f32),
+    Automatic(bool),
     ClutchAlways(bool),
     Use(Operate),
     Battery(f32),
+    Kit,
+    Give(&'static str, Option<Fluid>),
+    Tools(bool),
+    Near(&'static str),
+    Gear(&'static str),
+    Fluid(usize, f32),
+    Part(&'static str, bool),
     Open(&'static str, bool),
     Dash(DashTest),
     Watch(Vec3),
@@ -303,6 +343,8 @@ pub(super) struct Film {
     /// The gear the mouse is walking the knob to, since when, and when
     /// it got there.
     shift: Option<(Gear, f32, Option<f32>)>,
+    /// The hand goes straight for the gear, not along the gate.
+    straight: bool,
     /// How the checked vehicle is filmed, once a script says.
     watch: Option<Watch>,
     /// The height the vehicle camera has followed to.
@@ -479,6 +521,17 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                     })
                     .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: no such gear in {line:?}")),
             ),
+            Some("drag") => Command::Drag(
+                words
+                    .next()
+                    .and_then(|name| {
+                        Gear::ALL
+                            .into_iter()
+                            .find(|gear| gear.name().eq_ignore_ascii_case(name))
+                    })
+                    .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: no such gear in {line:?}")),
+            ),
+            Some("automatic") => Command::Automatic(number(words.next(), line) != 0.0),
             Some("clutch_always") => Command::ClutchAlways(number(words.next(), line) != 0.0),
             Some("use") => Command::Use(match words.next() {
                 Some("ignition") => Operate::Ignition,
@@ -492,6 +545,49 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                 _ => panic!("{SCRIPT_ENV_VAR}: no such control in {line:?}"),
             }),
             Some("battery") => Command::Battery(number(words.next(), line) / 100.0),
+            Some("heat") => Command::Heat(number(words.next(), line)),
+            Some("kit") => Command::Kit,
+            Some("give") => Command::Give(
+                words
+                    .next()
+                    .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: which item in {line:?}"))
+                    .to_owned()
+                    .leak(),
+                match words.next() {
+                    None => None,
+                    Some("petrol") => Some(Fluid::Petrol),
+                    Some("water") => Some(Fluid::Water),
+                    Some("oil") => Some(Fluid::Oil),
+                    _ => panic!("{SCRIPT_ENV_VAR}: no such fluid in {line:?}"),
+                },
+            ),
+            Some("tools") => Command::Tools(number(words.next(), line) != 0.0),
+            Some("near") => Command::Near(
+                words
+                    .next()
+                    .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: which item in {line:?}"))
+                    .to_owned()
+                    .leak(),
+            ),
+            Some("gear") => Command::Gear(words.collect::<Vec<_>>().join(" ").leak()),
+            Some("fluid") => Command::Fluid(
+                match words.next() {
+                    Some("left") => 0,
+                    Some("right") => 1,
+                    Some("coolant") => 2,
+                    Some("oil") => 3,
+                    _ => panic!("{SCRIPT_ENV_VAR}: no such fluid in {line:?}"),
+                },
+                number(words.next(), line),
+            ),
+            Some("part") => Command::Part(
+                words
+                    .next()
+                    .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: which slot in {line:?}"))
+                    .to_owned()
+                    .leak(),
+                number(words.next(), line) != 0.0,
+            ),
             Some("open") => Command::Open(
                 words
                     .next()
@@ -596,6 +692,7 @@ pub(super) fn from_env() -> Option<Film> {
         keys: VehicleActions::default(),
         key_until: None,
         shift: None,
+        straight: false,
         watch: None,
         watch_height: None,
         end_checked: None,
@@ -624,8 +721,25 @@ pub(super) fn build<M>(app: &mut App, film: Film, warmed_up: impl SystemConditio
         .add_systems(Last, (start.run_if(warmed_up), roll).chain())
         .add_systems(
             PostUpdate,
-            (follow.before(TransformSystems::Propagate), hear),
+            (follow.before(TransformSystems::Propagate), hear, weigh),
         );
+}
+
+/// Writes a vehicle body's mass, as the physics has it, to the log when
+/// it changes: what is fitted and poured in is checked against it.
+fn weigh(
+    film: Res<Film>,
+    bodies: Query<
+        &avian3d::prelude::ComputedMass,
+        (With<Vehicle>, Changed<avian3d::prelude::ComputedMass>),
+    >,
+) {
+    let Some(at) = film.at else {
+        return;
+    };
+    for mass in &bodies {
+        info!("film: {at:.2} s body mass {:.1} kg", mass.value());
+    }
 }
 
 /// What the powertrain and the cab say, for the film's log.
@@ -923,7 +1037,17 @@ pub(super) fn act(
                 Hold::Shifter => film.keys.shifter = held,
                 Hold::Clutch => film.keys.clutch = held,
             },
-            Command::Shift(gear) => film.shift = Some((gear, at, None)),
+            Command::Shift(gear) => {
+                film.shift = Some((gear, at, None));
+                film.straight = false;
+            }
+            Command::Drag(gear) => {
+                film.shift = Some((gear, at, None));
+                film.straight = true;
+            }
+            Command::Automatic(on) => vehicles.commands.queue(move |world: &mut World| {
+                world.resource_mut::<Settings>().controls.automatic_gearbox = on;
+            }),
             Command::ClutchAlways(on) => vehicles.commands.queue(move |world: &mut World| {
                 world
                     .resource_mut::<Settings>()
@@ -938,10 +1062,61 @@ pub(super) fn act(
                     info!("film: refused: {why}");
                 }
             }),
+            Command::Heat(celsius) => vehicles.commands.queue(move |world: &mut World| {
+                let mut trains = world.query::<&mut crate::vehicle::Drivetrain>();
+                if let Some(mut train) = trains.iter_mut(world).next() {
+                    train.temperature = celsius;
+                }
+            }),
             Command::Battery(charge) => vehicles.commands.queue(move |world: &mut World| {
                 let mut parts = world.query::<&mut Parts>();
                 if let Some(mut parts) = parts.iter_mut(world).next() {
                     parts.charge = charge.clamp(0.0, 1.0);
+                }
+            }),
+            Command::Kit => vehicles.commands.queue(|world: &mut World| {
+                if let Some((_, _, _, place)) = nearest_vehicle(world) {
+                    spawn_kit(world, place);
+                }
+            }),
+            Command::Give(item, fill) => vehicles.commands.queue(move |world: &mut World| {
+                give(world, item, fill);
+            }),
+            Command::Near(item) => {
+                film.turn = None;
+                vehicles
+                    .commands
+                    .queue(move |world: &mut World| stand_near(world, item));
+            }
+            Command::Gear(command) => vehicles.commands.queue(move |world: &mut World| {
+                world.write_message(GearCommand(command.to_owned()));
+            }),
+            Command::Tools(needed) => vehicles.commands.queue(move |world: &mut World| {
+                world.resource_mut::<ToolsWaived>().0 = !needed;
+            }),
+            Command::Fluid(which, litres) => vehicles.commands.queue(move |world: &mut World| {
+                let Some((_, _, vehicle, _)) = nearest_vehicle(world) else {
+                    return;
+                };
+                if let Some(mut parts) = world.get_mut::<Parts>(vehicle) {
+                    match which {
+                        0 | 1 => parts.fuel[which] = litres,
+                        2 => parts.coolant = litres,
+                        _ => parts.oil = litres,
+                    }
+                }
+            }),
+            Command::Part(name, fitted) => vehicles.commands.queue(move |world: &mut World| {
+                let Some((_, _, vehicle, _)) = nearest_vehicle(world) else {
+                    return;
+                };
+                let slot = world.get::<Vehicle>(vehicle).and_then(|kind| {
+                    let def = world.resource::<Definitions>().get(kind.def);
+                    def.fittings.as_ref()?.slot(name)
+                });
+                match (slot, world.get_mut::<Parts>(vehicle)) {
+                    (Some(slot), Some(mut parts)) => parts.set(slot, fitted),
+                    _ => warn!("film: part: the nearest vehicle has no slot {name}"),
                 }
             }),
             Command::Open(name, open) => vehicles.commands.queue(move |world: &mut World| {
@@ -1019,7 +1194,12 @@ pub(super) fn act(
                 let step = SHIFT_HAND * film.step;
                 // Out of a slot of another plane to the channel, along
                 // it, then into the slot.
-                let by = if (knob.across - to.across).abs() > 1e-3 {
+                let by = if film.straight {
+                    // One drag of the hand towards the gear, wherever
+                    // the gate's walls are.
+                    let hand = cab.grip.unwrap_or(knob);
+                    Vec2::new(to.across - hand.across, to.fore - hand.fore).clamp_length_max(step)
+                } else if (knob.across - to.across).abs() > 1e-3 {
                     let out = shape.neutral.fore - knob.fore;
                     if out.abs() > 1e-3 {
                         Vec2::new(0.0, out.clamp(-step, step))
@@ -1032,7 +1212,7 @@ pub(super) fn act(
                 let sensitivity = vehicles
                     .settings
                     .as_ref()
-                    .map_or(1.0, |settings| settings.controls.mouse_sensitivity);
+                    .map_or(1.0, |settings| settings.controls.shifter_sensitivity);
                 let per_count = shape.per_count(&chassis.controls.gate) * sensitivity;
                 Some(Vec2::new(-by.x, by.y) / per_count)
             });
@@ -1072,7 +1252,7 @@ pub(super) fn act(
         info!(
             "film: drive {at:.2} s  {:.1} km/h  gear {} (lever {})  {:.0} rpm  clutch {:.2}  \
              throttle {:.2}  brake {:.2}  steer {:.2} of {:.2}  side {:.2} g  helper {}  key {:?}  \
-             lights {}  battery {:.0} %  at {:.0} {:.0} {:.0}",
+             lights {}  battery {:.0} %  at {:.0} {:.0} {:.0}  coolant {:.1} C",
             gear.speed * 3.6,
             engine.gear.name(),
             controls.gear.name(),
@@ -1090,6 +1270,7 @@ pub(super) fn act(
             place.x,
             place.y,
             place.z,
+            engine.temperature,
         );
     }
     // A script that holds the controls has them to itself.
@@ -1177,6 +1358,99 @@ fn nearest_vehicle(world: &mut World) -> Option<(Entity, Transform, Entity, Tran
         distance(a.1).total_cmp(&distance(b.1))
     })?;
     Some((who, at, vehicle, *place))
+}
+
+/// How far from a thing lying in the world `near` stands the player,
+/// metres.
+const NEAR: f32 = 0.9;
+
+/// Stands the player by the nearest thing of that id lying in the world
+/// and turns the view to it.
+fn stand_near(world: &mut World, item: &str) {
+    let Some((who, at, _, place)) = nearest_vehicle(world) else {
+        return;
+    };
+    let Some(def) = world.resource::<ItemDefs>().find(item) else {
+        warn!("film: near: no item {item}");
+        return;
+    };
+    // The middle of its box: a model's origin may be at its foot.
+    let mut lying = world.query::<(
+        &WorldItem,
+        &GlobalTransform,
+        Option<&avian3d::prelude::ColliderAabb>,
+    )>();
+    let items = world.resource::<Items>();
+    let found = lying
+        .iter(world)
+        .filter(|(body, ..)| {
+            items
+                .get(body.0)
+                .is_some_and(|instance| instance.def == def)
+        })
+        .map(|(_, place, bounds)| bounds.map_or(place.translation(), |bounds| bounds.center()))
+        .min_by(|a, b| {
+            a.distance_squared(at.translation)
+                .total_cmp(&b.distance_squared(at.translation))
+        });
+    let Some(thing) = found else {
+        warn!("film: near: no {item} lies in the world");
+        return;
+    };
+    // Already beside it: only the look is turned, so that a second
+    // `near` a moment later corrects the first once the body has settled.
+    let apart = (at.translation - thing).with_y(0.0);
+    if apart.length() <= NEAR + 0.2 {
+        aim(
+            world,
+            place.compute_affine().inverse().transform_point3(thing),
+        );
+        return;
+    }
+    let away = apart.normalize_or(Vec3::X);
+    let over = thing + away * NEAR;
+    let ground = world
+        .get_resource::<Heightmap>()
+        .map_or(over.y, |heightmap| heightmap.height_at(over.x, over.z));
+    let feet = over.with_y(ground + 0.02);
+    if let Some(mut transform) = world.get_mut::<Transform>(who) {
+        transform.translation = feet;
+    }
+    if let Some(mut position) = world.get_mut::<avian3d::prelude::Position>(who) {
+        position.0 = feet;
+    }
+    aim(
+        world,
+        place.compute_affine().inverse().transform_point3(thing),
+    );
+}
+
+/// Hands the player a new item: into both hands if it is carried so
+/// and they are empty, else into a pocket or the pack, else onto the
+/// ground. A can comes full of `fill`.
+fn give(world: &mut World, item: &str, fill: Option<Fluid>) {
+    let mut players = world.query_filtered::<(&Holder, &Ground), With<Player>>();
+    let Ok((holder, ground)) = players
+        .single(world)
+        .map(|(holder, ground)| (*holder, ground.clone()))
+    else {
+        return;
+    };
+    world.resource_scope(|world, mut items: Mut<Items>| {
+        let defs = world.resource::<ItemDefs>();
+        let Some(def) = defs.find(item) else {
+            warn!("film: give: no item {item}");
+            return;
+        };
+        let id = items.create(defs, def, 0, Location::World);
+        if let (Some(fluid), Some(holds)) = (fill, &defs.get(def).holds) {
+            let litres = holds.litres;
+            items.set_contents(defs, id, Some(Contents { fluid, litres }));
+        }
+        if let Some(instance) = items.take(id) {
+            receive(&mut items, defs, &ground, holder, instance);
+        }
+    });
 }
 
 /// Stands the player on the ground at a place in the nearest vehicle's

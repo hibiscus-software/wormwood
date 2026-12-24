@@ -156,7 +156,7 @@ impl Bay {
 pub enum TileKind {
     /// In a cell of a grid.
     Cell,
-    /// The worn pack, on its mount.
+    /// On a mount: the worn pack, or what both hands carry.
     Mount,
     /// A Quick Use link.
     Quick(u8),
@@ -193,6 +193,8 @@ pub struct Geometry {
     pub areas: Vec<Area>,
     /// The backpack mount.
     pub mount: [f32; 4],
+    /// The square of what both hands carry.
+    pub hands: [f32; 4],
     /// The Quick Use slots.
     pub quick: Vec<[f32; 4]>,
     /// The equipment slots, which take nothing yet.
@@ -348,11 +350,11 @@ fn viewport(
 }
 
 /// A mount of the Carried column: its heading, its square and what is on
-/// it. Returns where its grid begins.
+/// it, or `bare` when nothing is. Returns where its grid begins.
 fn mount(
     p: &mut Painter,
     hatch: &Handle<Image>,
-    name: &str,
+    (name, bare): (&str, &str),
     x: f32,
     y: f32,
     worn: Option<(&str, Option<&str>, String)>,
@@ -369,7 +371,7 @@ fn mount(
                 p.light(x + 110.0, b + 64.0, finish, 14.0, GREY);
             }
         }
-        None => p.light(x + 110.0, b + 53.0, "Not equipped", 15.0, GREY),
+        None => p.light(x + 110.0, b + 53.0, bare, 15.0, GREY),
     }
     [x, b, 96.0, 96.0]
 }
@@ -480,8 +482,39 @@ pub fn draw(p: &mut Painter, scene: &Scene, scroll: &mut Scroll) -> Geometry {
 
     // Carried: the mounts, then the pockets and special slots.
     p.rect(906.0, 160.0, 1.0, 600.0, hex(0x353a39), 1.0);
-    mount(p, scene.hatch, "TACTICAL RIG", 597.0, 160.0, None);
-    mount(p, scene.hatch, "BELT", 597.0, 160.0 + 132.0 + 24.0, None);
+    let bare = "Not equipped";
+    mount(p, scene.hatch, ("TACTICAL RIG", bare), 597.0, 160.0, None);
+    mount(p, scene.hatch, ("BELT", bare), 597.0, 160.0 + 156.0, None);
+    // What both hands carry: dragged from here into a grid it is stowed.
+    let held = view
+        .items
+        .in_hands(view.holder)
+        .and_then(|id| view.items.get(id))
+        .map(|item| (item, view.defs.get(item.def)));
+    let label = held.map(|(item, def)| {
+        (
+            def.label.as_str(),
+            def.finish_name(item.finish),
+            format!("{:.1} kg", view.items.loaded_weight(view.defs, item.id)),
+        )
+    });
+    geometry.hands = mount(
+        p,
+        scene.hatch,
+        ("HANDS", "Empty"),
+        597.0,
+        160.0 + 2.0 * 156.0,
+        label,
+    );
+    if let Some((item, _)) = held {
+        geometry.tiles.push(Tile {
+            id: item.id,
+            at: geometry.hands,
+            clip: None,
+            kind: TileKind::Mount,
+            window: None,
+        });
+    }
     let (px, py) = (924.0, 160.0);
     let label = worn.map(|(pack, def)| {
         (
@@ -490,7 +523,7 @@ pub fn draw(p: &mut Painter, scene: &Scene, scroll: &mut Scroll) -> Geometry {
             format!("{} / {}", used_in(&pack_grids), def.capacity()),
         )
     });
-    geometry.mount = mount(p, scene.hatch, "BACKPACK", px, py, label);
+    geometry.mount = mount(p, scene.hatch, ("BACKPACK", bare), px, py, label);
     if let Some((pack, def)) = worn {
         geometry.tiles.push(Tile {
             id: pack.id,

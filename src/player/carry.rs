@@ -14,7 +14,7 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use super::{Eye, Player, body::PlayerBody};
+use super::{Eye, Player, body::PlayerBody, interact::Interact};
 use crate::{
     character::animation::Hold,
     inventory::{
@@ -37,6 +37,10 @@ pub struct CarryRules {
     pub slowest: f32,
     /// Seconds the arms take to come onto the thing and off it.
     pub arms_seconds: f32,
+    /// A can that is poured from is tipped this far forward, degrees,
+    /// and lifted this much, metres, over `arms_seconds`.
+    pub pour_degrees: f32,
+    pub pour_lift: f32,
 }
 
 impl CarryRules {
@@ -138,17 +142,31 @@ pub(super) fn follow(
 
 /// Holds the model in front of the chest and puts the hands on its
 /// sides.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn hold(
     time: Res<Time>,
     rules: Res<Rules>,
     vitals: Res<super::vitals::VitalsRules>,
     (items, defs): (Res<Items>, Res<Definitions>),
-    player: Single<(&Eye, &Carrying), With<Player>>,
+    player: Single<(&Eye, &Carrying, &Interact), With<Player>>,
     mut body: Single<&mut Hold, With<PlayerBody>>,
     mut models: Query<(&CarriedModel, &mut Transform)>,
+    mut tipped: Local<f32>,
 ) {
-    let (eye, carrying) = *player;
+    let (eye, carrying, interact) = *player;
     let step = time.delta_secs() / vitals.carry.arms_seconds.max(1e-3);
+    // Pouring out of what is held tips it over the filler.
+    let pouring = interact
+        .work
+        .as_ref()
+        .is_some_and(|work| matches!(work.job, crate::vehicle::parts::work::Job::Pour(_)));
+    *tipped = if pouring {
+        (*tipped + step).min(1.0)
+    } else {
+        (*tipped - step).max(0.0)
+    };
+    let eased = *tipped * *tipped * (3.0 - 2.0 * *tipped);
+    let tip = Quat::from_rotation_x((vitals.carry.pour_degrees * eased).to_radians());
     let mut next = **body;
     let held = carrying
         .0
@@ -163,9 +181,10 @@ pub(super) fn hold(
             let place = Transform {
                 translation: Vec3::new(
                     -grip.translation.x,
-                    chest + grip.translation.y,
+                    chest + grip.translation.y + vitals.carry.pour_lift * eased,
                     -grip.translation.z,
                 ),
+                rotation: tip * grip.rotation,
                 ..grip
             };
             for (model, mut at) in &mut models {

@@ -133,6 +133,17 @@ pub struct Fittings {
     pub tool_reach: f32,
     /// Work stops when whoever does it moves this far, metres.
     pub work_slack: f32,
+    pub status: StatusDef,
+}
+
+/// When the list of parts is shown: with this panel open, to someone on
+/// foot within this far of the radiator's filler, metres.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct StatusDef {
+    pub panel: String,
+    pub within: f32,
+    /// The panel counts as open from this share of its travel.
+    pub open_from: f32,
 }
 
 /// Where what the fittings name is in the model.
@@ -141,6 +152,8 @@ pub struct FittingsRig {
     /// Each slot's socket node, the panel it needs open and the nodes it
     /// is drawn by.
     pub slots: Vec<SlotRig>,
+    /// The panel the list of parts is shown under.
+    pub status_panel: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -209,7 +222,14 @@ impl VehicleDef {
         if fluids.coolant_l <= 0.0 || fluids.oil_l <= 0.0 || fittings.jack.seconds <= 0.0 {
             return Err("fittings: capacities and the jack's time are above zero".to_owned());
         }
-        Ok(FittingsRig { slots })
+        let status = &fittings.status;
+        let status_panel = self
+            .panel(&status.panel)
+            .ok_or_else(|| format!("fittings: no panel {}", status.panel))?;
+        Ok(FittingsRig {
+            slots,
+            status_panel: Some(status_panel),
+        })
     }
 
     /// Where the jack stands under a wheel's corner, in the vehicle's

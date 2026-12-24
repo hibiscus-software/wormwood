@@ -20,6 +20,7 @@ use super::{
     drive::{HudDrive, Shifter, Slot, Strip},
     map_sheet,
     minimap::HudMinimap,
+    parts::{self, HudParts, PartLine},
     selector::{HudSelector, Selector},
     status::{HudStatus, Season, Weather},
 };
@@ -28,8 +29,9 @@ use crate::{
     core::{Settings, time::WorldClock},
     input::{Actions, KeyBindings},
     player::{
-        CameraMode,
+        Player,
         interact::Interact,
+        seat::Seated,
         vitals::{
             VitalsRules,
             needs::{Boosts, Vitals},
@@ -38,8 +40,8 @@ use crate::{
     },
     render::MainCamera,
     vehicle::{
-        AtTheWheel, Cab, Definitions, EngineState, Vehicle, VehicleControls, controls::gate,
-        definition::powertrain::Lean,
+        AtTheWheel, Cab, Definitions, EngineState, Panels, Parts, Vehicle, VehicleControls,
+        controls::gate, definition::powertrain::Lean, parts::status::status_lines,
     },
     weather::{
         WeatherState,
@@ -68,7 +70,8 @@ const MAP_ZOOM_STEP: f32 = 1.2;
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        (heading, status, minimap, prompt, body, drive).after(TransformSystems::Propagate),
+        (heading, status, minimap, prompt, body, drive, parts_list)
+            .after(TransformSystems::Propagate),
     )
     .add_systems(Update, draw_sheet.run_if(in_state(AppState::InGame)));
 }
@@ -86,8 +89,10 @@ fn prompt(
 ) {
     let interact = player.as_deref();
     let refusal = interact.and_then(|interact| interact.refused.as_ref());
+    // Nothing is offered while a pick-up or work on a part is under way:
+    // the ring and its line say what is being done.
     let offer = interact
-        .filter(|interact| interact.pick_up.is_none())
+        .filter(|interact| interact.pick_up.is_none() && interact.work.is_none())
         .and_then(|interact| {
             let target = interact.target.as_ref()?;
             Some((target, target.offers.get(interact.highlight)?))
@@ -186,6 +191,48 @@ fn body(
     }
     if *hud != next {
         *hud = next;
+    }
+}
+
+/// Where the player stands, when not in a seat.
+type OnFoot<'w, 's> = Single<'w, 's, &'static GlobalTransform, (With<Player>, Without<Seated>)>;
+
+/// The list of parts: of the nearest vehicle whose hood is up, for a
+/// player on foot at its engine.
+fn parts_list(
+    defs: Option<Res<Definitions>>,
+    player: Option<OnFoot>,
+    vehicles: Query<(&Vehicle, &GlobalTransform, &Parts, &Panels)>,
+    mut hud: ResMut<HudParts>,
+) {
+    let lines = defs.zip(player).and_then(|(defs, player)| {
+        let at = player.translation();
+        vehicles
+            .iter()
+            .filter_map(|(vehicle, place, fitted, panels)| {
+                let def = defs.get(vehicle.def);
+                let status = &def.fittings.as_ref()?.status;
+                let panel = def.rig.fittings.status_panel?;
+                let filler = Vec3::from(def.fittings.as_ref()?.fluids.coolant_at);
+                let away = place.transform_point(filler).distance(at);
+                (panels.fraction(panel) >= status.open_from && away <= status.within)
+                    .then_some((away, def, fitted))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, def, fitted)| {
+                status_lines(def, fitted)
+                    .into_iter()
+                    .take(parts::LINES)
+                    .map(|line| PartLine {
+                        name: line.name,
+                        value: line.value,
+                        missing: line.missing,
+                    })
+                    .collect::<Vec<_>>()
+            })
+    });
+    if hud.0 != lines {
+        hud.0 = lines;
     }
 }
 
@@ -308,7 +355,6 @@ fn status(
 #[allow(clippy::too_many_arguments)]
 fn drive(
     (actions, bindings, settings): (Res<Actions>, Res<KeyBindings>, Res<Settings>),
-    mode: Option<Res<CameraMode>>,
     at: Res<AtTheWheel>,
     defs: Res<Definitions>,
     vehicles: Query<(&Vehicle, &Cab, &EngineState, &VehicleControls)>,
@@ -362,9 +408,10 @@ fn drive(
             refusal: cab.refused.as_ref().map(|refused| refused.text.clone()),
         }
     });
-    let outside = mode.is_some_and(|mode| *mode == CameraMode::ThirdPerson);
+    // The readout shows from the eyes as well as from outside (Cody,
+    // after handoff V6: it was the view from outside only).
     let interface = &settings.interface;
-    let strip = (outside && interface.show_hud && interface.driving_readout).then(|| Strip {
+    let strip = (interface.show_hud && interface.driving_readout).then(|| Strip {
         kmh: (state.speed.abs() * 3.6).round() as u32,
         gear: state.gear.name(),
         lights: cab.head,
