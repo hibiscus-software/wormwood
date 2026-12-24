@@ -37,12 +37,19 @@
             textures: "textures/character/pilot_female",
         ),
     },
-    // `hides`: the body parts whose covered skin (`<Part>_under`) is not
-    // drawn while the garment is on. `colours`: its materials, by name.
-    // `fits`: its files for each body. Hides and colours: manifest.
+    // `slot`: where it is worn; a character wears one garment to a slot.
+    // `hides`: the nodes of the body not drawn while the garment is on,
+    // which is the skin it covers (the converters put that in nodes of its
+    // own) and what it replaces. `colours`: its materials, by name, where
+    // the engine is to colour them. `fits`: its files for each body.
+    //
+    // "underlayer" is the test garment of stage 09d (hides and colours:
+    // manifest). The `r4_*` are the clothes CHAR_MALE_01 comes with
+    // (`tools/character_import`, whose report lists what each hides).
     garments: {
         "underlayer": (
-            hides: ["Arms", "Feet", "Legs", "Torso"],
+            slot: "body",
+            hides: ["Arms_under", "Feet_under", "Legs_under", "Torso_under"],
             colours: {
                 "outfit_shirt": (0.2, 0.22, 0.2),
                 "outfit_shorts": (0.05, 0.055, 0.07),
@@ -57,6 +64,51 @@
                     near: "models/character/pilot_female/garment.near.glb",
                     far: "models/character/pilot_female/garment.far.glb",
                     textures: "textures/character/pilot_female",
+                ),
+            },
+        ),
+        "r4_sweater": (
+            slot: "top",
+            hides: [
+                "Arms_under_top",
+                "Hands_under_top",
+                "Torso_under_top",
+                "Torso_under_top_legs",
+            ],
+            fits: {
+                "male": (
+                    near: "models/characters/char_male_01/sweater.near.glb",
+                    far: "models/characters/char_male_01/sweater.far.glb",
+                    textures: "textures/characters/char_male_01",
+                ),
+            },
+        ),
+        // The briefs are the body's own and go under the trousers.
+        "r4_trousers": (
+            slot: "legs",
+            hides: [
+                "Briefs",
+                "Legs_under_legs",
+                "Legs_under_legs_feet",
+                "Torso_under_legs",
+                "Torso_under_top_legs",
+            ],
+            fits: {
+                "male": (
+                    near: "models/characters/char_male_01/trousers.near.glb",
+                    far: "models/characters/char_male_01/trousers.far.glb",
+                    textures: "textures/characters/char_male_01",
+                ),
+            },
+        ),
+        "r4_boots": (
+            slot: "feet",
+            hides: ["Feet_under_feet", "Legs_under_feet", "Legs_under_legs_feet"],
+            fits: {
+                "male": (
+                    near: "models/characters/char_male_01/boots.near.glb",
+                    far: "models/characters/char_male_01/boots.far.glb",
+                    textures: "textures/characters/char_male_01",
                 ),
             },
         ),
@@ -148,6 +200,7 @@
                 ),
                 colour: (1.0, 1.0, 1.0),
             )),
+            garments: ["r4_sweater", "r4_trousers", "r4_boots"],
             skin_tint: (1.0, 1.0, 1.0),
             morphs: Some("arkit"),
         ),
@@ -190,7 +243,7 @@
                 ),
                 colour: (0.10221, 0.04857, 0.01215),
             )),
-            garment: Some("underlayer"),
+            garments: ["underlayer"],
             // Hair colours and iris: manifest.
             skin_tint: (1.0, 1.0, 1.0),
             eyes: Some((
@@ -221,7 +274,7 @@
                 ),
                 colour: (0.04575, 0.0171, 0.00277),
             )),
-            garment: Some("underlayer"),
+            garments: ["underlayer"],
             // Hair colours and iris: manifest.
             skin_tint: (1.0, 1.0, 1.0),
             eyes: Some((

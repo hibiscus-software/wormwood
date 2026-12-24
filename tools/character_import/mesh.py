@@ -140,6 +140,29 @@ class Mesh:
         self.tangents = np.concatenate([tangent, sign[:, None]], axis=1).astype(np.float32)
 
 
+def join(meshes):
+    """Several meshes as one. Morph targets are not carried."""
+    out = Mesh(
+        np.concatenate([mesh.positions for mesh in meshes]),
+        np.concatenate(
+            [
+                mesh.triangles.astype(np.int64) + start
+                for mesh, start in zip(meshes, np.cumsum([0] + [len(mesh) for mesh in meshes[:-1]]))
+            ]
+        ),
+    )
+    for key in ("normals", "tangents", "uv", "colour", "joints", "weights"):
+        if all(getattr(mesh, key) is not None for mesh in meshes):
+            setattr(out, key, np.concatenate([getattr(mesh, key) for mesh in meshes]))
+    return out
+
+
+def area(mesh):
+    """The area of a mesh's surface."""
+    a, b, c = (mesh.positions[mesh.triangles[:, i]].astype(np.float64) for i in range(3))
+    return float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum() * 0.5)
+
+
 def read_primitive(glb, node_index, primitive, joint_of=None, target_names=None):
     """One primitive of a source file as a `Mesh`, in the file's world.
 

@@ -148,7 +148,7 @@ fn preload(
             id: character.0.clone(),
             files: files
                 .into_iter()
-                .map(|(_, _, path, _)| required(asset_server.load(path)))
+                .map(|file| required(asset_server.load(file.path)))
                 .collect(),
         });
         return;

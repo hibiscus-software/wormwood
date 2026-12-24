@@ -40,6 +40,8 @@ sys.path.insert(0, os.path.join(HERE, "..", "metahuman", "blender"))
 
 import briefs  # noqa: E402
 import contract  # noqa: E402
+import cover as covers  # noqa: E402
+import garments  # noqa: E402
 import glb as gltf  # noqa: E402
 import mesh as meshes  # noqa: E402
 import parts  # noqa: E402
@@ -348,10 +350,13 @@ def build_materials(spec, look, texture_dir, report):
 # Levels of detail (step 4)
 
 
-def build_levels(spec, skeleton, body, eyes, face, floor, report):  # noqa: C901
+def build_levels(spec, skeleton, body, eyes, face, floor, cover, report):  # noqa: C901
     """Per level of detail, the nodes of each file: {"body": [...],
     "head": [...], "brows": [...]}, each a list of (node name without the
     level, [(material, mesh), ...]).
+
+    The skin of a body part that a garment covers goes to nodes of its
+    own (`cover.py`).
 
     The skin is reduced whole and cut into its parts afterwards, so the
     parts of a level meet along the same vertices. Morph targets stay on
@@ -385,7 +390,11 @@ def build_levels(spec, skeleton, body, eyes, face, floor, report):  # noqa: C901
         skin = reduced("skin", body, budget["skin"][lod], lod)
         found = split_body(skin, skeleton, spec, floor, report if lod == 0 else {})
         files = {"head": [("Head", [("skin_head", found.pop(parts.HEAD))])], "brows": []}
-        files["body"] = [(part, [("skin_body", mesh)]) for part, mesh in found.items()]
+        files["body"] = [
+            (node, [("skin_body", piece)])
+            for part, mesh in found.items()
+            for node, piece in cover.split(part, mesh)
+        ]
         files["body"].append(("Briefs", [("briefs", briefs.build(skin, skeleton, waist, leg, spec["briefs"]))]))
         pair = [
             (f"eye_{side}", reduced(f"eye_{side}", eyes[side], budget["Eyes"][lod] and budget["Eyes"][lod] // 2, lod))
@@ -447,7 +456,31 @@ def main():
     }
     stand = {joint: pose["stand"] for joint, pose in skeletons.contract_pose().items()}
     materials = build_materials(spec, look, os.path.join(source_dir, "textures"), report)
-    levels = build_levels(spec, skeleton, body, eyes, face, floor, report)
+    worn = garments.build(
+        spec,
+        sources["worn"],
+        look,
+        skeleton,
+        body,
+        os.path.join(source_dir, "textures"),
+        os.path.join(source_dir, "cache"),
+        report,
+        log,
+    )
+    for key, garment in worn.items():
+        materials[key] = garment["material"]
+    cover = covers.Cover(body, [(garment["entry"]["slot"], garment["levels"][0]) for garment in worn.values()])
+    levels = build_levels(spec, skeleton, body, eyes, face, floor, cover, report)
+    # What each garment hides: the nodes of skin it covers, and what the
+    # character's entry says besides (the briefs under the trousers).
+    for key, garment in worn.items():
+        slot = garment["entry"]["slot"]
+        hidden = {
+            node
+            for node, _ in levels[0]["body"]
+            if "_under_" in node and slot in node.split("_under_")[1].split("_")
+        }
+        report["garments"][key]["hides"] = sorted(hidden | set(garment["entry"].get("hides", [])))
 
     def save(file, nodes, body_file=False):
         size, _ = write.write_part(
@@ -467,6 +500,11 @@ def main():
                 (f"{node}_LOD{lod}", primitives) for lod in lods for node, primitives in levels[lod][part]
             ]
             save(f"{part}.{reach}.glb", nodes, part == "body")
+
+    for key, garment in worn.items():
+        file, node = garment["entry"]["file"], garment["entry"]["part"]
+        for reach, lods in (("near", (0,)), ("far", (1, 2))):
+            save(f"{file}.{reach}.glb", [(f"{node}_LOD{lod}", [(key, garment["levels"][lod])]) for lod in lods])
 
     with open(os.path.join(source_dir, "report.json"), "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=1)

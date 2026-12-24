@@ -85,12 +85,14 @@ def copy(glb, texture, path):
     if _png_has_alpha(data):
         pixels = _load(path)
         if (pixels[:, :, 3] < 0.5).any():
-            _save(padded(pixels), pixels.shape[1], pixels.shape[0], path)
+            save(padded(pixels), pixels.shape[1], pixels.shape[0], path)
     with open(note, "w", encoding="utf-8") as handle:
         handle.write(mark)
 
 
-def _save(pixels, width, height, path):
+def save(pixels, width, height, path):
+    """Writes (height, width, 3) values in 0..1, bottom row first, as a
+    PNG, as they are."""
     image = bpy.data.images.new("map", width, height, alpha=False)
     image.colorspace_settings.name = "Non-Color"
     rgba = np.ones((height, width, 4), dtype=np.float32)
@@ -113,9 +115,9 @@ def flattened_normal(glb, texture, scale, path):
     normal = pixels[:, :, :3] * 2.0 - 1.0
     normal[:, :, :2] *= scale
     normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-6)
-    _save(normal * 0.5 + 0.5, width, height, path)
+    save(normal * 0.5 + 0.5, width, height, path)
 
 
 def flat(value, path, size=16):
     """A map that is one value everywhere."""
-    _save(np.full((size, size, 3), value, dtype=np.float32), size, size, path)
+    save(np.full((size, size, 3), value, dtype=np.float32), size, size, path)

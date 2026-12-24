@@ -78,10 +78,17 @@ pub struct EyeEntry {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct GarmentEntry {
-    /// The body parts the garment covers: their `<Part>_under` nodes are
-    /// hidden while it is worn.
+    /// Where it is worn (`top`, `legs`, `feet`; `body` for one that is
+    /// all of them). A character wears one garment to a slot.
+    pub slot: String,
+    /// The nodes of the body that are not drawn while it is worn, by
+    /// their names without the level: the skin it covers, which the
+    /// converters put in nodes of its own (`Torso_under`,
+    /// `Legs_under_legs`), and whatever else it replaces.
     pub hides: Vec<String>,
-    /// Linear RGB of each of its materials, by name.
+    /// Linear RGB of each of its materials, by name. A material not
+    /// listed keeps the colour its file gives it.
+    #[serde(default)]
     pub colours: BTreeMap<String, [f32; 3]>,
     /// Its fit for each body, by body key.
     pub fits: BTreeMap<String, PartFiles>,
@@ -105,9 +112,10 @@ pub struct CharacterEntry {
     pub skin_tint: [f32; 3],
     #[serde(default)]
     pub eyes: Option<EyeEntry>,
-    /// Key into [`CharacterLibrary::garments`]: what it wears to start with.
+    /// Keys into [`CharacterLibrary::garments`]: what it wears to start
+    /// with.
     #[serde(default)]
-    pub garment: Option<String>,
+    pub garments: Vec<String>,
     /// Key into [`CharacterLibrary::morph_maps`], for files whose morph
     /// targets are not in the engine's names.
     #[serde(default)]
@@ -154,19 +162,25 @@ impl CharacterLibrary {
                     "{LIBRARY_FILE}: character {id} names the unknown morph map {map:?}"
                 );
             }
-            if let Some(garment) = &entry.garment {
-                let fits = library.garments.get(garment).map(|garment| &garment.fits);
+            let mut slots = Vec::new();
+            for key in &entry.garments {
+                let garment = library.garments.get(key);
                 assert!(
-                    fits.is_some_and(|fits| fits.contains_key(&entry.body)),
-                    "{LIBRARY_FILE}: character {id} wears {garment:?}, which has no fit for body {:?}",
+                    garment.is_some_and(|garment| garment.fits.contains_key(&entry.body)),
+                    "{LIBRARY_FILE}: character {id} wears {key:?}, which has no fit for body {:?}",
                     entry.body
                 );
+                let slot = garment.map(|garment| garment.slot.as_str());
+                assert!(
+                    !slots.contains(&slot),
+                    "{LIBRARY_FILE}: character {id} wears two garments in the slot {slot:?}"
+                );
+                slots.push(slot);
             }
         }
         library
     }
 
-    /// The garment a character's entry gives it.
     /// The key of a character's body: which fit of a worn thing is its.
     pub fn body_of(&self, id: &str) -> Option<&str> {
         self.characters.get(id).map(|entry| entry.body.as_str())
@@ -178,17 +192,36 @@ impl CharacterLibrary {
             .get(self.characters.get(id)?.morphs.as_ref()?)
     }
 
-    pub fn garment_of(&self, id: &str) -> Option<&GarmentEntry> {
-        self.garments
-            .get(self.characters.get(id)?.garment.as_ref()?)
+    /// The garments a character's entry gives it, by key.
+    pub fn garments_of(&self, id: &str) -> Vec<(&str, &GarmentEntry)> {
+        self.characters
+            .get(id)
+            .into_iter()
+            .flat_map(|entry| &entry.garments)
+            .filter_map(|key| Some((key.as_str(), self.garments.get(key)?)))
+            .collect()
     }
 
-    /// The parts of a character and their files, the body first.
-    pub fn parts(&self, id: &str) -> Option<Vec<(PartKind, &PartFiles)>> {
+    /// The nodes of a character's body that are not drawn while it wears
+    /// the garments `worn` (keys), by their names without the level.
+    pub fn hidden_by<'a>(
+        &'a self,
+        id: &str,
+        worn: impl Fn(&str) -> bool,
+    ) -> impl Iterator<Item = &'a str> {
+        self.garments_of(id)
+            .into_iter()
+            .filter(move |(key, _)| worn(key))
+            .flat_map(|(_, garment)| garment.hides.iter().map(String::as_str))
+    }
+
+    /// The parts of a character and their files, the body first; a
+    /// garment with its key.
+    pub fn parts(&self, id: &str) -> Option<Vec<(PartKind, &PartFiles, Option<&str>)>> {
         let entry = self.characters.get(id)?;
         let mut parts = vec![
-            (PartKind::Body, self.bodies.get(&entry.body)?),
-            (PartKind::Head, &entry.head),
+            (PartKind::Body, self.bodies.get(&entry.body)?, None),
+            (PartKind::Head, &entry.head, None),
         ];
         for (kind, hair) in [
             (PartKind::Hair, &entry.hair),
@@ -197,16 +230,13 @@ impl CharacterLibrary {
             (PartKind::Moustache, &entry.moustache),
         ] {
             if let Some(hair) = hair {
-                parts.push((kind, &hair.files));
+                parts.push((kind, &hair.files, None));
             }
         }
-        if let Some(garment) = entry
-            .garment
-            .as_ref()
-            .and_then(|key| self.garments.get(key))
-            && let Some(fit) = garment.fits.get(&entry.body)
-        {
-            parts.push((PartKind::Garment, fit));
+        for (key, garment) in self.garments_of(id) {
+            if let Some(fit) = garment.fits.get(&entry.body) {
+                parts.push((PartKind::Garment, fit, Some(key)));
+            }
         }
         Some(parts)
     }
@@ -276,7 +306,7 @@ mod tests {
         for (id, entry) in &library.characters {
             let mut body_joints: Option<Vec<String>> = None;
             let mut head_targets: Vec<String> = Vec::new();
-            for (kind, part) in library.parts(id).unwrap() {
+            for (kind, part, _) in library.parts(id).unwrap() {
                 for (path, levels) in [(&part.near, &[0][..]), (&part.far, &[1, 2][..])] {
                     let Some(file) = glb_json(path) else {
                         return;
@@ -345,6 +375,79 @@ mod tests {
         }
     }
 
+    /// The mesh nodes of a file by their names without the level, for
+    /// one level.
+    fn nodes_of_level(file: &serde_json::Value, level: u8) -> Vec<String> {
+        file["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|node| node.get("mesh").is_some())
+            .filter_map(|node| {
+                let (part, found) = node["name"].as_str()?.rsplit_once("_LOD")?;
+                (found.parse() == Ok(level)).then(|| part.to_owned())
+            })
+            .collect()
+    }
+
+    /// What a garment hides is there to hide on some body that wears it
+    /// (the bodies of one garment need not be cut alike), and no skin a
+    /// converter set aside as covered is left to no garment: it would be
+    /// drawn under the cloth for good.
+    #[test]
+    fn garments_hide_what_the_body_has() {
+        let library = CharacterLibrary::load();
+        let mut there: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for (id, entry) in &library.characters {
+            let body = &library.bodies[&entry.body];
+            let hidden: Vec<&str> = library.hidden_by(id, |_| true).collect();
+            for (path, levels) in [(&body.near, &[0][..]), (&body.far, &[1, 2][..])] {
+                let Some(file) = glb_json(path) else {
+                    return;
+                };
+                for &level in levels {
+                    let nodes = nodes_of_level(&file, level);
+                    for node in nodes.iter().filter(|node| node.contains("_under")) {
+                        assert!(
+                            hidden.contains(&node.as_str()),
+                            "{id}: no garment hides {node} of {path}"
+                        );
+                    }
+                    for key in &entry.garments {
+                        there.entry(key).or_default().extend(nodes.iter().cloned());
+                    }
+                }
+            }
+        }
+        for (key, nodes) in there {
+            for node in &library.garments[key].hides {
+                assert!(
+                    nodes.contains(node),
+                    "{key} hides {node}, which no body that wears it has"
+                );
+            }
+        }
+    }
+
+    /// Each garment hides its own skin and leaves the rest.
+    #[test]
+    fn a_garment_hides_only_what_it_covers() {
+        let library = CharacterLibrary::load();
+        let hidden = |worn: &[&str]| -> Vec<&str> {
+            library
+                .hidden_by("char_male_01", |key| worn.contains(&key))
+                .collect()
+        };
+        assert!(hidden(&[]).is_empty());
+        let trousers = hidden(&["r4_trousers"]);
+        assert!(trousers.contains(&"Briefs"));
+        assert!(trousers.contains(&"Legs_under_legs"));
+        assert!(!trousers.iter().any(|node| node.ends_with("_under_top")));
+        let sweater = hidden(&["r4_sweater"]);
+        assert!(sweater.contains(&"Torso_under_top"));
+        assert!(!sweater.contains(&"Briefs"));
+    }
+
     /// Bevy's own loader takes every part file: a headless app loads each
     /// one whole, as the game does.
     #[test]
@@ -361,7 +464,7 @@ mod tests {
         let library = CharacterLibrary::load();
         let mut paths = Vec::new();
         for id in library.characters.keys() {
-            for (_, part) in library.parts(id).unwrap() {
+            for (_, part, _) in library.parts(id).unwrap() {
                 for path in [&part.near, &part.far] {
                     if glb_json(path).is_none() {
                         return;

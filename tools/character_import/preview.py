@@ -44,6 +44,14 @@ VIEWS = {
     "lod1_front": ("dressed", 1, 0.5, 2.3, 0.0),
     "lod1_chest": ("bare", 1, 0.8, 0.5, 0.0),
     "lod2_front": ("dressed", 2, 0.5, 2.3, 0.0),
+    "sweater": ("dressed", 0, 0.72, 0.55, 20.0),
+    "sweater_back": ("dressed", 0, 0.72, 0.55, 200.0),
+    "trousers": ("dressed", 0, 0.42, 0.6, 20.0),
+    "trousers_back": ("dressed", 0, 0.42, 0.6, 200.0),
+    "fly": ("dressed", 0, 0.44, 0.28, 10.0),
+    "boots": ("dressed", 0, 0.06, 0.55, 35.0),
+    "lod1_sweater": ("dressed", 1, 0.72, 0.55, 20.0),
+    "lod1_boots": ("dressed", 1, 0.06, 0.55, 35.0),
 }
 
 
@@ -115,8 +123,20 @@ def shade(material, entry, texture_dirs, coloured):
         links.new(split.outputs["Blue"], bsdf.inputs["Metallic"])
     normal = texture("normal", False)
     if normal is not None:
+        # The files' normal maps are green-down (`bake.py`), Blender's
+        # green-up.
+        apart = nodes.new("ShaderNodeSeparateColor")
+        links.new(normal.outputs["Color"], apart.inputs["Color"])
+        over = nodes.new("ShaderNodeMath")
+        over.operation = "SUBTRACT"
+        over.inputs[0].default_value = 1.0
+        links.new(apart.outputs["Green"], over.inputs[1])
+        together = nodes.new("ShaderNodeCombineColor")
+        links.new(apart.outputs["Red"], together.inputs["Red"])
+        links.new(over.outputs[0], together.inputs["Green"])
+        links.new(apart.outputs["Blue"], together.inputs["Blue"])
         bump = nodes.new("ShaderNodeNormalMap")
-        links.new(normal.outputs["Color"], bump.inputs["Color"])
+        links.new(together.outputs[0], bump.inputs["Color"])
         links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     material.use_backface_culling = not entry.get("doubleSided", False)
 
@@ -128,6 +148,10 @@ def load(path, texture_dirs):
     entries = {entry["name"]: entry for entry in gltf.Glb(path).doc.get("materials", [])}
     found = {}
     for obj in set(bpy.data.objects) - before:
+        if obj.type == "ARMATURE":
+            # As the file holds it: the body's `stand` clip is not played.
+            obj.animation_data_clear()
+            obj.data.pose_position = "REST"
         if obj.type != "MESH":
             continue
         found[obj.name.split(".")[0]] = obj

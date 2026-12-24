@@ -8,6 +8,9 @@
 
 Usage: python tools/character_import/review.py <body.near.glb> [<body.near.glb> ...]
 
+A garment's file can be given as well: its cloth is looked at the same
+way, round the joints it reaches.
+
 Plays every clip of `assets/animations/character/locomotion.glb` on each
 body given (eight poses a clip) and looks at the skin round the shoulders,
 elbows, wrists, hips and knees: how much each triangle there shrinks or
@@ -148,6 +151,9 @@ def review(path):
     out = {}
     for name, found in ratios.items():
         found = np.concatenate(found)
+        if not len(found):
+            # A garment does not reach every joint.
+            continue
         out[name] = (
             int(regions[name].sum()),
             float(np.percentile(found, 1)),

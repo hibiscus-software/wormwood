@@ -9,7 +9,8 @@
 //!
 //! Up and Down pick a row; Left and Right change it (held, they repeat);
 //! Delete puts a colour row back to what `characters.ron` gives. The rows:
-//! which character it is, garment on or off, the level of detail (by
+//! which character it is, what it wears (everything, everything but one
+//! garment in turn, nothing), the level of detail (by
 //! distance or held), whether its head is drawn for the camera inside it,
 //! the skeleton drawn over it, the skin tint and the eye colour.
 //!
@@ -213,6 +214,24 @@ type Steered<'a> = (
     Option<&'a mut CharacterColours>,
 );
 
+/// What the garment row steps through: everything the character's entry
+/// gives it, that without each garment in turn, and nothing.
+fn outfits(library: &CharacterLibrary, id: &str) -> Vec<Wearing> {
+    let all = Wearing::all(library, id);
+    let mut choices = vec![all.clone()];
+    if all.0.len() > 1 {
+        for key in &all.0 {
+            let mut without = all.clone();
+            without.0.remove(key);
+            choices.push(without);
+        }
+    }
+    if !all.0.is_empty() {
+        choices.push(Wearing::default());
+    }
+    choices
+}
+
 /// The level after this one: by distance, then each level held.
 fn next_level(lod: CharacterLod, step: i32) -> CharacterLod {
     let index = match lod {
@@ -276,7 +295,10 @@ fn steer(
         }
         Row::Garment => {
             if let Some(mut wearing) = wearing {
-                wearing.0 = !wearing.0;
+                let choices = outfits(&library, &character.id);
+                let now = choices.iter().position(|choice| *choice == *wearing);
+                let next = (now.unwrap_or(0) as i32 + press.x).rem_euclid(choices.len() as i32);
+                *wearing = choices[next as usize].clone();
             }
         }
         Row::Level => {
@@ -355,11 +377,10 @@ fn show_panel(
             Row::Garment => (
                 "garment".to_owned(),
                 match wearing {
-                    Some(Wearing(true)) => "worn",
-                    Some(Wearing(false)) => "off",
-                    None => "none",
-                }
-                .to_owned(),
+                    Some(wearing) if wearing.0.is_empty() => "off".to_owned(),
+                    Some(wearing) => wearing.0.iter().cloned().collect::<Vec<_>>().join(", "),
+                    None => "none".to_owned(),
+                },
             ),
             Row::Level => (
                 "level of detail".to_owned(),

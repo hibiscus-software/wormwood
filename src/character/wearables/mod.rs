@@ -4,22 +4,24 @@
  * root directory of this project.
  */
 
-//! What a character wears: the one garment its entry in `characters.ron`
-//! names, on or off ([`Wearing`]), and a place on its back for a pack
-//! ([`PackMount`]).
+//! What a character wears: the garments its entry in `characters.ron`
+//! names, each on or off ([`Wearing`]), and a place on its back for a
+//! pack ([`PackMount`]).
 //!
 //! The pack mount is an entity on `socket_back`, at the socket itself.
 //! The worn scenes of packs are made for it: each is fitted to one body,
 //! bag, straps and all, and hangs there untouched. Which scene that is,
 //! is for whoever owns the character to say.
 //!
-//! A garment lists the body parts it covers (`hides`). The converter has
-//! cut each of those in two: the skin that still shows, and the skin under
-//! the cloth, in nodes named `<Part>_under`. While the garment is on, the
-//! covered skin is not drawn (it would poke through the cloth and costs
+//! A garment lists the nodes of the body it hides (`hides`). The
+//! converters have cut each body part it covers in two: the skin that
+//! still shows, and the skin under the cloth, in nodes of its own
+//! (`Torso_under`; `Torso_under_top`, `Legs_under_legs_feet` where
+//! several garments each cover some). While a garment is on, the skin it
+//! covers is not drawn (it would poke through the cloth and costs
 //! triangles nobody sees); taken off, the whole body is there.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use bevy::{gltf::GltfMaterialName, prelude::*};
 
@@ -31,12 +33,22 @@ use super::{
     skeleton::{Bone, CharacterSkeleton, Socket},
 };
 
-/// The suffix of a node that holds skin a garment covers.
-const COVERED_SUFFIX: &str = "_under";
+/// The garments the character has on, by their keys in `characters.ron`.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wearing(pub BTreeSet<String>);
 
-/// Whether the character has its garment on.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Wearing(pub bool);
+impl Wearing {
+    /// Everything a character's entry gives it.
+    pub fn all(library: &CharacterLibrary, id: &str) -> Self {
+        Self(
+            library
+                .garments_of(id)
+                .into_iter()
+                .map(|(key, _)| key.to_owned())
+                .collect(),
+        )
+    }
+}
 
 /// Where a pack hangs on the character: make it the parent of the pack.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,39 +99,52 @@ fn mount_pack(
     }
 }
 
-/// A character starts out wearing what its entry gives it.
-fn dress(chosen: On<CharacterChosen>, mut commands: Commands, wearing: Query<(), With<Wearing>>) {
-    if !wearing.contains(chosen.entity) {
-        commands.entity(chosen.entity).insert(Wearing(true));
+/// A character starts out wearing what its entry gives it, and so does
+/// one that becomes another; one that was bare stays bare.
+fn dress(
+    chosen: On<CharacterChosen>,
+    mut commands: Commands,
+    characters: Query<(&Character, Option<&Wearing>)>,
+    library: Res<CharacterLibrary>,
+) {
+    let Ok((character, wearing)) = characters.get(chosen.entity) else {
+        return;
+    };
+    let all = Wearing::all(&library, &character.id);
+    match wearing {
+        Some(wearing) if wearing.0.is_empty() || *wearing == all => {}
+        _ => {
+            commands.entity(chosen.entity).insert(all);
+        }
     }
 }
 
-/// Gives the garment the colours `characters.ron` lists for its materials.
+/// Gives each garment the colours `characters.ron` lists for its materials.
 #[allow(clippy::too_many_arguments)]
 fn colour_garment(
     ready: On<CharacterReady>,
     mut commands: Commands,
-    characters: Query<&Character>,
+    characters: Query<(), With<Character>>,
     library: Res<CharacterLibrary>,
     children: Query<&Children>,
     parts: Query<&CharacterPart>,
     primitives: Query<(&GltfMaterialName, &MeshMaterial3d<StandardMaterial>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let Some(garment) = characters
-        .get(ready.entity)
-        .ok()
-        .and_then(|character| library.garment_of(&character.id))
-    else {
+    if !characters.contains(ready.entity) {
         return;
-    };
+    }
     // The character's own copy of each material, so that the same garment
     // can be another colour on someone else.
     let mut copies: HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>> = HashMap::new();
     for part in children.get(ready.entity).into_iter().flatten() {
-        if parts.get(*part).map(|part| part.kind) != Ok(PartKind::Garment) {
+        let Some(garment) = parts
+            .get(*part)
+            .ok()
+            .and_then(|part| library.garments.get(part.garment.as_ref()?))
+        else {
             continue;
-        }
+        };
         for entity in children.iter_descendants(*part) {
             let Ok((name, material)) = primitives.get(entity) else {
                 continue;
@@ -144,10 +169,12 @@ fn colour_garment(
     }
 }
 
-/// A character whose garment went on or off, or that was just put together.
+/// A character a garment of which went on or off, or that was just put
+/// together.
 type ChangedDress = Or<(Changed<Wearing>, Added<super::model::Assembled>)>;
 
-/// Shows the garment and hides the skin under it, or the other way round.
+/// Shows the garments that are on and hides the skin under them, and the
+/// other way round for those that are off.
 fn show_worn(
     characters: Query<(Entity, &Character, &Wearing), ChangedDress>,
     library: Res<CharacterLibrary>,
@@ -157,15 +184,23 @@ fn show_worn(
     mut visibility: Query<&mut Visibility>,
 ) {
     for (root, character, wearing) in &characters {
-        let Some(garment) = library.garment_of(&character.id) else {
+        // What any of its garments can hide, and what those on do hide.
+        let hideable: BTreeSet<&str> = library.hidden_by(&character.id, |_| true).collect();
+        if hideable.is_empty() {
             continue;
-        };
-        let worn = wearing.0;
+        }
+        let hidden: BTreeSet<&str> = library
+            .hidden_by(&character.id, |key| wearing.0.contains(key))
+            .collect();
         for part in children.get(root).into_iter().flatten() {
-            let Ok(kind) = parts.get(*part).map(|part| part.kind) else {
+            let Ok(found) = parts.get(*part) else {
                 continue;
             };
-            if kind == PartKind::Garment {
+            if found.kind == PartKind::Garment {
+                let worn = found
+                    .garment
+                    .as_ref()
+                    .is_some_and(|key| wearing.0.contains(key));
                 if let Ok(mut visibility) = visibility.get_mut(*part) {
                     *visibility = shown(worn);
                 }
@@ -175,12 +210,10 @@ fn show_worn(
                 let Ok(node) = nodes.get(entity) else {
                     continue;
                 };
-                let covered = node
-                    .part
-                    .strip_suffix(COVERED_SUFFIX)
-                    .is_some_and(|part| garment.hides.iter().any(|hidden| hidden == part));
-                if covered && let Ok(mut visibility) = visibility.get_mut(entity) {
-                    *visibility = shown(!worn);
+                if hideable.contains(node.part.as_str())
+                    && let Ok(mut visibility) = visibility.get_mut(entity)
+                {
+                    *visibility = shown(!hidden.contains(node.part.as_str()));
                 }
             }
         }

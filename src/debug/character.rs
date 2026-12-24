@@ -15,7 +15,7 @@
 //! `WORMWOOD_CHARACTER_LOD=<0|1|2>` holds the test characters at that level
 //! of detail instead of going by distance.
 //!
-//! `WORMWOOD_CHARACTER_BARE=1` takes the garment off every character.
+//! `WORMWOOD_CHARACTER_BARE=1` takes the garments off every character.
 //!
 //! `WORMWOOD_CHARACTER_MORPH=<name>:<weight>[,...]` sets morph targets on
 //! every character (`jaw_open:0.7,blink_l:1`).
@@ -511,10 +511,10 @@ fn check_pack(
     }
 }
 
-/// Takes the garment off every character as it is dressed.
+/// Takes the garments off every character as it is dressed.
 fn undress(mut characters: Query<&mut Wearing, Added<Wearing>>) {
     for mut wearing in &mut characters {
-        wearing.0 = false;
+        wearing.0.clear();
     }
 }
 

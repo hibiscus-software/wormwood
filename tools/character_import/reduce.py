@@ -180,18 +180,9 @@ def _from_blender(data):
     return points.reshape(-1, 3), vertex[loops].reshape(-1, 3).astype(np.int64)
 
 
-def decimate(mesh, triangles, surface=None, morphs=False):
-    """`mesh` at about `triangles` triangles. `surface` is what the
-    reduced mesh's values are read off; `mesh` itself by default.
-
-    Only the shape goes through the decimator. A texture layout cut into
-    many pieces (the skin's is an atlas of hundreds) does not survive it:
-    a reduced triangle whose corners end up in two pieces draws whatever
-    lies between them in the texture. So each reduced triangle is laid
-    out afterwards, whole, in the piece of the original's layout that most
-    of it lies on (`Surface.lay_out`).
-    """
-    surface = surface or Surface(mesh)
+def shape(mesh, triangles):
+    """The shape of `mesh` at about `triangles` triangles: (points,
+    triangles), welded to one skin."""
     data = _to_blender(mesh)
     obj = bpy.data.objects.new("reduce", data)
     bpy.context.scene.collection.objects.link(obj)
@@ -204,6 +195,22 @@ def decimate(mesh, triangles, surface=None, morphs=False):
     evaluated.to_mesh_clear()
     bpy.data.objects.remove(obj)
     bpy.data.meshes.remove(data)
+    return points, tri
+
+
+def decimate(mesh, triangles, surface=None, morphs=False):
+    """`mesh` at about `triangles` triangles. `surface` is what the
+    reduced mesh's values are read off; `mesh` itself by default.
+
+    Only the shape goes through the decimator. A texture layout cut into
+    many pieces (the skin's is an atlas of hundreds) does not survive it:
+    a reduced triangle whose corners end up in two pieces draws whatever
+    lies between them in the texture. So each reduced triangle is laid
+    out afterwards, whole, in the piece of the original's layout that most
+    of it lies on (`Surface.lay_out`).
+    """
+    surface = surface or Surface(mesh)
+    points, tri = shape(mesh, triangles)
     if mesh.uv is None:
         out = meshes.Mesh(points, tri)
     else:

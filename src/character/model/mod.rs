@@ -7,7 +7,7 @@
 //! Loading and putting together a character.
 //!
 //! Spawn an entity with [`Character`]. Its parts (body, head, hair, brows,
-//! beard, moustache, garment: `characters.ron`) are loaded as scenes under
+//! beard, moustache, garments: `characters.ron`) are loaded as scenes under
 //! it. Every part file carries the whole skeleton; once all are there the
 //! parts are bound to the body's skeleton, joint by joint name, and their
 //! own copies are removed. [`CharacterReady`] is then triggered on the
@@ -61,6 +61,8 @@ pub enum Reach {
 pub struct CharacterPart {
     pub kind: PartKind,
     pub reach: Reach,
+    /// For a garment, its key in `characters.ron`.
+    pub garment: Option<String>,
     /// The file, as an asset path.
     pub path: String,
     /// The file itself. A file is only ever asked for whole: asking the
@@ -91,7 +93,8 @@ pub struct Assembled {
 #[derive(Component, Clone, Debug)]
 pub struct MeshNode {
     pub kind: PartKind,
-    /// The node's name without the level: `Torso`, `Torso_under`, `Head`.
+    /// The node's name without the level: `Torso`, `Torso_under_top`,
+    /// `Head`.
     pub part: String,
     pub lod: u8,
 }
@@ -132,18 +135,33 @@ fn part_and_level(name: &str) -> Option<(&str, u8)> {
     Some((part, level.parse().ok()?))
 }
 
-/// The part files a character is made of: kind, which of the two files,
-/// its path and its texture folder.
-pub fn part_files(
-    library: &CharacterLibrary,
-    character: &Character,
-) -> Option<Vec<(PartKind, Reach, String, String)>> {
+/// One of the files a character is made of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartFile {
+    pub kind: PartKind,
+    pub reach: Reach,
+    /// For a garment, its key in `characters.ron`.
+    pub garment: Option<String>,
+    pub path: String,
+    /// Its texture folder.
+    pub textures: String,
+}
+
+/// The part files a character is made of.
+pub fn part_files(library: &CharacterLibrary, character: &Character) -> Option<Vec<PartFile>> {
     let mut files = Vec::new();
-    for (kind, part) in library.parts(&character.id)? {
+    for (kind, part, garment) in library.parts(&character.id)? {
+        let file = |reach, path: &String| PartFile {
+            kind,
+            reach,
+            garment: garment.map(str::to_owned),
+            path: path.clone(),
+            textures: part.textures.clone(),
+        };
         if character.detail == Detail::Near {
-            files.push((kind, Reach::Near, part.near.clone(), part.textures.clone()));
+            files.push(file(Reach::Near, &part.near));
         }
-        files.push((kind, Reach::Far, part.far.clone(), part.textures.clone()));
+        files.push(file(Reach::Far, &part.far));
     }
     Some(files)
 }
@@ -184,17 +202,18 @@ fn load_parts(
             .entity(root)
             .remove::<Assembled>()
             .insert((Loaded(character.clone()), Visibility::Hidden));
-        for (kind, reach, path, textures) in files {
-            let file = required(asset_server.load(path.clone()));
+        for part in files {
+            let file = required(asset_server.load(part.path.clone()));
             commands.spawn((
-                Name::new(format!("{kind:?} {reach:?}")),
+                Name::new(format!("{:?} {:?}", part.kind, part.reach)),
                 CharacterPart {
-                    kind,
-                    reach,
-                    path,
+                    kind: part.kind,
+                    reach: part.reach,
+                    garment: part.garment,
+                    path: part.path,
                     file,
                 },
-                TextureFolders(vec![textures, library.shared_textures.clone()]),
+                TextureFolders(vec![part.textures, library.shared_textures.clone()]),
                 Transform::default(),
                 Visibility::default(),
                 ChildOf(root),

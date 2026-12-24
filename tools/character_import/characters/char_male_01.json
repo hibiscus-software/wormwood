@@ -62,5 +62,63 @@
       0.06
     ],
     "roughness": 0.85
-  }
+  },
+  "garments": {
+    "r4_sweater": {
+      "node": "R4 | Commando",
+      "slot": "top",
+      "file": "sweater",
+      "part": "Sweater",
+      "shell": [
+        "Ribbed wool",
+        "Elastic rib",
+        "Crew neck"
+      ],
+      "levels": [
+        9000,
+        2800,
+        750
+      ],
+      "map_size": 4096
+    },
+    "r4_trousers": {
+      "node": "R4 | Field trousers",
+      "slot": "legs",
+      "file": "trousers",
+      "part": "Trousers",
+      "shell": [
+        "Field twill"
+      ],
+      "leave_out": [
+        "Pocketing"
+      ],
+      "hides": [
+        "Briefs"
+      ],
+      "levels": [
+        10000,
+        3000,
+        800
+      ],
+      "map_size": 4096
+    },
+    "r4_boots": {
+      "node": "Lace-up boots",
+      "slot": "feet",
+      "file": "boots",
+      "part": "Boots",
+      "shell": [
+        "upper",
+        "rubber",
+        "facing"
+      ],
+      "levels": [
+        6000,
+        1800,
+        530
+      ],
+      "map_size": 2048
+    }
+  },
+  "garments_note": "The clothes the character comes with, each a worn item of the engine (key: its entry in characters.ron). node: its node in the `worn` source. slot: where it is worn; names the skin it covers (`<Part>_under_<slot>`). shell: the materials that are its cloth and so its shape; everything else, and cloth that only lies on other cloth, is baked into its maps. leave_out: materials not used at all (the trousers' pocket bags are inside them). hides: nodes it hides besides the skin it covers. levels: triangles at each level of detail; together the stage 10 garment budget (25,258 / 7,632 / 2,082). map_size: the side of its three maps."
 }
