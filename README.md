@@ -131,8 +131,15 @@ the hands or lying within 2 m: the wrench set under the hood, the wheel
 wrench and the jack for a wheel (handbrake on or in gear; place the jack,
 change the wheel, lower the jack). Water goes in at the radiator, oil at
 the engine's filler, petrol at either fuel cap from a jerrycan, with F
-held; the siphon hose takes petrol back out. With the hood up a list to
-the left shows what is fitted and how much of each fluid is in.
+held; the siphon hose takes petrol back out. With the hood up the vehicle
+condition panel, under the weather block, says what is missing and how
+much of each fluid is in; F1 (tapped or held) makes it the whole list.
+
+What F would do is written centred under the aim point; with more than
+one thing to do it is a list, and the wheel moves the key down it. While
+something is being done a ring is there instead, then for a moment what
+came of it or why it could not be done
+(`docs/decisions/0032-interaction-vehicle-hud.md`).
 
 ### Vehicles (temporary debug controls)
 
@@ -194,15 +201,19 @@ The in-game settings menu (Esc, Settings) has five tabs and writes them to
 view, head motion), Graphics (the quality preset or the tier of each
 feature; TAA, bloom, film grain, vignette, lightning flashes, render scale
 and brightness), Audio (volumes), Controls (key bindings, mouse sensitivity,
-invert Y) and Interface (when each HUD group shows, HUD scale and opacity,
-exact bearing, interaction prompts, crosshair, high contrast, Discord
-status). A new
+invert Y) and Interface (when each HUD group shows, the vehicle condition panel, the
+driving readout, the shifter with the HUD off, HUD scale and opacity,
+exact bearing, interaction prompts and where they stand (below the aim
+point, above it, or beside it as they used to), crosshair, high contrast,
+Discord status). A new
 display mode is asked about for 15 seconds and taken back if not kept. The
 menus work with the mouse or with the arrows, Enter, Q / E (tabs) and Esc.
 
-The weapon panel and the interaction prompt have nothing to show yet (no
-weapons, nothing to interact with). `WORMWOOD_HUD_EXAMPLE=weapon,prompt,always`
-puts examples on the HUD for a run; see `src/debug/hud.rs` for the rest. The same file also holds development tuning that is not in the
+The weapon panel has nothing to show yet (no weapons).
+`WORMWOOD_HUD_EXAMPLE=weapon,offers=6,always` puts examples on the HUD
+for a run, and can put interface settings on for it
+(`scale=1.3,contrast,placement=above`); see `src/debug/hud.rs` for the
+rest. The same file also holds development tuning that is not in the
 menu: the world clock (day length, latitude, longitude, start date), sky
 multipliers (moonlight, stars, drawn sun and moon size), the fog (dawn and
 dusk mist, all-day haze, or off), the colour grading and the starting wind.
@@ -270,7 +281,9 @@ or `blender` on the path). The clock is stepped a frame at a time, so the
 films come out the same on any machine. The films of stage 11 are in
 `docs/screenshots/11/`. `tools/vehicles/drive_films.py` and
 `tools/vehicles/parts_films.py` write and run the films of the driving
-and of the parts work (`docs/screenshots/30/`, `docs/screenshots/31/`).
+and of the parts work (`docs/screenshots/30/`, `docs/screenshots/31/`);
+`tools/ui/u1_films.py` those of the interaction prompt and the vehicle HUD
+(`docs/screenshots/32/`).
 
 ## Layout
 
