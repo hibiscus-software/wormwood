@@ -1,6 +1,6 @@
 {
   "name": "char_male_01",
-  "note": "CHAR_MALE_01, the male player character (handoff 11b). Node names are those of the source files under assets/source/characters/char_male_01/. morph_floor_mm: a morph target that moves no vertex of a mesh this far is left out of that mesh.",
+  "note": "CHAR_MALE_01, the male player character (handoff 11b). Node names are those of the source files under assets/source/characters/char_male_01/. morph_floor_mm: a morph target that moves no vertex of a mesh this far is left out of that mesh. neck_cut_m: the height at which the head part ends, below every vertex a face morph target moves and inside the R4 sweater's collar (1.486 to 1.574 m).",
   "sources": {
     "look": "CHAR_MALE_01.glb",
     "fit": "CHAR_MALE_01_Fit_Reference.glb",
@@ -17,5 +17,6 @@
     "Lashes": "Articulated lashes"
   },
   "brows": "Fitted brow fibers",
-  "morph_floor_mm": 0.25
+  "morph_floor_mm": 0.25,
+  "neck_cut_m": 1.5
 }

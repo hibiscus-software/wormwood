@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "metahuman", "blender"))
 import contract  # noqa: E402
 import glb as gltf  # noqa: E402
 import mesh as meshes  # noqa: E402
+import parts  # noqa: E402
 import skeleton as skeletons  # noqa: E402
 import write  # noqa: E402
 
@@ -234,6 +235,31 @@ def rigid_part(look, node, joint, floor, report, name):
 
 
 # --------------------------------------------------------------------------
+# Parts (step 3)
+
+
+def split_body(body, skeleton, spec, floor, report):
+    """The body cut into the head and the contract's parts. The face's
+    morph targets must all end up in the head."""
+    found = parts.split(body, skeleton, contract.BODY_PARTS, spec["neck_cut_m"])
+    counts = {}
+    for part, mesh in found.items():
+        reach = mesh.prune_morphs(floor)
+        if part != parts.HEAD and reach:
+            target, far = max(reach.items(), key=lambda item: item[1])
+            raise SystemExit(
+                f"the neck cut at {spec['neck_cut_m']} m is too high: {target} moves the "
+                f"{part} below it by {far * 1000:.2f} mm"
+            )
+        counts[part] = {"vertices": len(mesh), "triangles": mesh.triangle_count}
+    if sum(count["triangles"] for count in counts.values()) != body.triangle_count:
+        raise SystemExit("the body's parts do not add up to the body")
+    report["parts"] = counts
+    log("parts: " + ", ".join(f"{part} {count['triangles']}" for part, count in counts.items()))
+    return found
+
+
+# --------------------------------------------------------------------------
 
 
 def main():
@@ -276,19 +302,22 @@ def main():
     stand = {joint: pose["stand"] for joint, pose in skeletons.contract_pose().items()}
     materials = {
         name: {"roughness": 1.0, "maps": {}}
-        for name in ("skin_body", "eye_l", "eye_r", "teeth", "lashes", "brows")
+        for name in ("skin_body", "skin_head", "eye_l", "eye_r", "teeth", "lashes", "brows")
     }
+    body_parts = split_body(body, skeleton, spec, floor, report)
+    head_skin = body_parts.pop(parts.HEAD)
     size, _ = write.write_part(
         os.path.join(model_dir, "body.near.glb"),
         name,
         skeleton,
-        [("Body_LOD0", [("skin_body", body)])],
+        [(f"{part}_LOD0", [("skin_body", mesh)]) for part, mesh in body_parts.items()],
         materials,
         sockets,
         stand,
     )
     log(f"body.near.glb {size / 1e6:.1f} MB")
-    nodes = [("Eyes_LOD0", [("eye_l", eyes["l"]), ("eye_r", eyes["r"])])]
+    nodes = [("Head_LOD0", [("skin_head", head_skin)])]
+    nodes += [("Eyes_LOD0", [("eye_l", eyes["l"]), ("eye_r", eyes["r"])])]
     nodes += [(f"{part}_LOD0", [(part.lower(), mesh)]) for part, mesh in face.items()]
     size, _ = write.write_part(os.path.join(model_dir, "head.near.glb"), name, skeleton, nodes, materials)
     log(f"head.near.glb {size / 1e6:.1f} MB")
