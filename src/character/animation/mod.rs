@@ -30,6 +30,7 @@ pub mod clips;
 mod driver;
 mod hold;
 mod reach;
+pub mod rifle;
 mod sit;
 
 use bevy::{
@@ -126,6 +127,7 @@ pub struct AnimationRig {
 }
 
 pub(super) fn build(app: &mut App) {
+    rifle::build(app);
     app.insert_resource(ClipSet::load())
         .add_message::<Footfall>()
         .configure_sets(

@@ -1,0 +1,40 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The rifle takes of a character (handoff 11c): nine takes made on the
+//! character's own body with its rifle (`tools/player_motion`), the ten
+//! finger poses they are made of, and where the hands are on the rifle
+//! in each.
+//!
+//! - [`data`]: what is known of each take (`player_motion.ron`).
+//! - [`poses`]: the finger poses (`hand_poses.ron`).
+//! - [`grips`]: the hands on the rifle over time (`grips/brn180.ron`),
+//!   for the hand solver of handoff 12.
+
+#![expect(
+    dead_code,
+    unused_imports,
+    reason = "the data is loaded and checked; the rifle layer that plays it is the next step"
+)]
+
+pub mod data;
+pub mod grips;
+pub mod poses;
+
+use bevy::prelude::*;
+
+pub use data::{Layer, RifleMotion, Take, TakeEvent, TakeId};
+pub use grips::Grips;
+pub use poses::{HandPose, HandPoses};
+
+pub(super) fn build(app: &mut App) {
+    let motion = RifleMotion::load();
+    let poses = HandPoses::load();
+    let grips = Grips::load(&motion, &poses);
+    app.insert_resource(motion)
+        .insert_resource(poses)
+        .insert_resource(grips);
+}
