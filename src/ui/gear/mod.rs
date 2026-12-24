@@ -74,8 +74,9 @@ pub struct Gear {
     menu: Option<menu::Menu>,
     /// The question before a loaded pack is dropped.
     confirm: Option<menu::Confirm>,
-    /// The inspector, when it is open.
-    inspector: Option<inspect::Inspector>,
+    /// The open inspectors, front last. They are in front of the
+    /// contents windows.
+    inspectors: Vec<inspect::Inspector>,
     /// The open contents windows, front last.
     bags: Vec<windows::Bag>,
     /// The window held by its title bar, and where on it.
@@ -281,7 +282,7 @@ fn toggle(
             gear.hand.reset();
             gear.menu = None;
             gear.confirm = None;
-            gear.inspector = None;
+            gear.inspectors.clear();
             gear.bags.clear();
             gear.moving = None;
         }
@@ -374,7 +375,9 @@ fn wheel(input: Res<GearInput>, mut gear: ResMut<Gear>) {
         return;
     };
     let gear = &mut *gear;
-    if gear.geometry.window_at(pointer).is_some() || gear.inspector.is_some() {
+    if gear.geometry.window_at(pointer).is_some()
+        || inspect::at(&gear.inspectors, pointer).is_some()
+    {
         return;
     }
     let over = gear.geometry.areas.iter().find(|area| {
@@ -410,7 +413,7 @@ impl Gear {
         self.hand.cancel_drag()
             || self.confirm.take().is_some()
             || self.menu.take().is_some()
-            || self.inspector.take().is_some()
+            || self.inspectors.pop().is_some()
             || self.hand.clear_selection()
             || self.bags.pop().is_some()
     }
@@ -443,7 +446,7 @@ fn using(
         if !gear.open {
             ask.write(UseItem(id));
         } else if gear.menu.is_none() && gear.confirm.is_none() && !gear.hand.dragging() {
-            gear.inspector = Some(inspect::Inspector::new(id));
+            inspect::open(&mut gear.inspectors, id);
         }
     }
     for UseSaid { text, .. } in said.read() {
@@ -470,7 +473,7 @@ fn perform(gear: &mut Gear, reach: &mut hand::Reach, id: ItemId, action: ActionI
         }
         ActionId::Inspect => {
             gear.hand.cancel_drag();
-            gear.inspector = Some(inspect::Inspector::new(id));
+            inspect::open(&mut gear.inspectors, id);
             return;
         }
         // The player's own systems do the using and say what came of it.
@@ -629,27 +632,6 @@ fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
         return;
     }
 
-    if let Some(mut inspector) = gear.inspector.take() {
-        // It goes with its item, and stays open only while turning it or
-        // changing how it is packed.
-        let asked = if reach.view().reach(inspector.id) {
-            inspector.act(&reach.view(), input)
-        } else {
-            inspect::Asked::Close
-        };
-        match asked {
-            inspect::Asked::Nothing => gear.inspector = Some(inspector),
-            inspect::Asked::Close => {}
-            inspect::Asked::Action(action) => {
-                if action == ActionId::Pose {
-                    gear.inspector = Some(inspector);
-                }
-                perform(gear, reach, inspector.id, action, now);
-            }
-        }
-        return;
-    }
-
     if let Some(open) = &mut gear.menu {
         let (chosen, keep) = open.act(&reach.view(), input);
         if !keep || input.right_pressed {
@@ -664,6 +646,30 @@ fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
             menu::Chosen::Nothing => {}
         }
         if !input.right_pressed {
+            return;
+        }
+    }
+
+    // The inspectors are windows in front of everything but a menu: a
+    // press on one is its own, and it stays open whatever is done under
+    // or beside it. Each goes when its item is out of reach.
+    if gear.hand.dragging() {
+        // Something let go of over one goes back where it was, not into
+        // what the inspector hides.
+        if input.left_released
+            && input
+                .pointer
+                .is_some_and(|at| inspect::at(&gear.inspectors, at).is_some())
+        {
+            gear.hand.cancel_drag();
+            return;
+        }
+    } else if gear.moving.is_none() {
+        let (asked, took) = inspect::act(&mut gear.inspectors, &reach.view(), input);
+        if let Some((id, action)) = asked {
+            perform(gear, reach, id, action, now);
+        }
+        if took {
             return;
         }
     }
@@ -791,7 +797,9 @@ fn paint(
     let busy = hand.dragging()
         || gear.menu.is_some()
         || gear.confirm.is_some()
-        || gear.inspector.is_some();
+        || input
+            .pointer
+            .is_some_and(|at| inspect::at(&gear.inspectors, at).is_some());
     let under = (!busy)
         .then_some(input.pointer)
         .flatten()
@@ -824,9 +832,16 @@ fn paint(
         look,
     );
     let mut over = canvas.paint(Layer::Inspector);
-    if let Some(inspector) = &gear.inspector {
-        let pointer = input.pointer.filter(|_| gear.confirm.is_none());
-        inspector.paint(&mut over, &view, &assets.icons, viewer.picture(), pointer);
+    // Back to front; only the front one under the pointer answers it.
+    let pointed = input
+        .pointer
+        .filter(|_| gear.confirm.is_none() && gear.menu.is_none() && !hand.dragging())
+        .and_then(|at| inspect::at(&gear.inspectors, at))
+        .map(|inspector| inspector.id);
+    for inspector in &gear.inspectors {
+        let pointer = input.pointer.filter(|_| pointed == Some(inspector.id));
+        let picture = viewer.picture(inspector);
+        inspector.paint(&mut over, &view, &assets.icons, picture, pointer);
     }
     let mut float = canvas.paint(Layer::Float);
     hand::paint(&mut float, hand, &view, &gear.geometry, &thumbs);

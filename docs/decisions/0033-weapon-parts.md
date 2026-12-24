@@ -97,9 +97,16 @@ slots and marks an incomplete weapon.
   map (`render::studio`): dim below, brighter overhead, a soft panel
   where each lamp is; the flat ambient is lowered to make room for it.
   Not yet seen in game: the levels are worked out, not judged by eye.
-- **The inspector is moved by its title bar** and stays on the panel, as
-  the contents windows do. It is still one window that takes every
-  press; "Reset view" leaves it where it was put.
+- **Inspectors are windows, as in Tarkov.** Up to six are open at once,
+  each with its own live picture (a stand each in the studio); a seventh
+  closes the one longest untouched. Each is moved by its title bar and
+  stays on the panel; a press on one brings it to the front; the screen
+  is no longer dimmed and a press beside one no longer closes it. What
+  is not under an inspector is worked as ever. One closes by its cross,
+  by Esc (front first) or when its item goes out of reach, and stays
+  open after its own buttons are used. Inspectors are always in front
+  of the contents windows, and something let go of over one goes back
+  where it was.
 
 ## Names
 
@@ -139,8 +146,8 @@ rifles, and the time the rifle adds to loading.
   LFS as the item maps did.
 - Polymer parts use `KHR_materials_specular`, which this build's glTF
   loader does not read; they render without it.
-- The inspector's part list is not a drop target (the inspector is
-  modal); parts are fitted by dropping them on the weapon's tile.
+- The inspector's part list is not a drop target; parts are fitted by
+  dropping them on the weapon's tile.
 - "Remove part" opens as a second list in the same menu, not a fly-out.
 - A part taken off that fits no pocket or pack is put on the ground in
   front of the holder.

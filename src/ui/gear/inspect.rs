@@ -4,14 +4,23 @@
  * root directory of this project.
  */
 
-//! The inspector: one item looked at closely. A window over the dimmed
-//! screen with the item itself, lit in the studio (`render::studio`) and
-//! turned by dragging, its weight, size and condition, what its
-//! definition says of it, and what can be done with it.
+//! The inspector: one item looked at closely. A window with the item
+//! itself, lit in the studio (`render::studio`) and turned by dragging,
+//! its weight, size and condition, what its definition says of it, and
+//! what can be done with it.
 //!
-//! The item is drawn live while the window is open: a camera on a stand
+//! Several may be open at once (Cody, after W1: as in Tarkov). Each is
+//! moved by its title bar, the one last pressed is in front, and what is
+//! not under one is worked as ever: things are dragged, menus opened and
+//! other windows used beside it. One closes by its cross, by Esc (the
+//! front one first) and when its item goes out of reach; what is done
+//! from its buttons leaves it open.
+//!
+//! The item is drawn live while its window is open: a camera on a stand
 //! of its own draws it into a picture every frame. Closed, nothing of it
 //! is left in the world.
+
+use std::collections::BTreeMap;
 
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 
@@ -50,7 +59,13 @@ const BUTTON: f32 = 35.0;
 const LINE: f32 = 22.0;
 const PAD: f32 = 20.0;
 /// The stand the inspected item is on; pictures are taken on stand 0.
-const STAND: u8 = 1;
+/// The most inspectors open at once: each has a stand of its own in the
+/// studio (the first of them is this one) and a live picture. One more
+/// closes the one longest untouched.
+const MOST: usize = 6;
+const FIRST_STAND: u8 = 1;
+/// How far each next inspector opens from the last.
+const CASCADE: f32 = 28.0;
 /// The picture is drawn at twice the size it is shown.
 const PICTURE: UVec2 = UVec2::new(1308, 820);
 /// How the item is first turned, radians, and how far it tips.
@@ -67,10 +82,16 @@ const FILL: f32 = 0.74;
 /// Frames the item is drawn before its picture is shown.
 const SETTLE_FRAMES: u32 = 3;
 
-/// The open inspector: what it shows and how it is turned.
+/// An open inspector: what it shows and how it is turned. Several may be
+/// open; they are windows like the contents windows, moved by their title
+/// bars, and what is not under one is worked as ever.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Inspector {
     pub id: ItemId,
+    /// Its stand in the studio.
+    stand: u8,
+    /// Where it was last, for what asks whether the pointer is on it.
+    window: [f32; 4],
     yaw: f32,
     pitch: f32,
     zoom: f32,
@@ -139,9 +160,11 @@ fn part_lines(view: &View, id: ItemId) -> Vec<PartLine> {
 }
 
 impl Inspector {
-    pub fn new(id: ItemId) -> Self {
+    fn new(id: ItemId, stand: u8) -> Self {
         Self {
             id,
+            stand,
+            window: [0.0; 4],
             yaw: YAW,
             pitch: PITCH,
             zoom: 1.0,
@@ -233,12 +256,29 @@ impl Inspector {
         })
     }
 
-    /// Works the inspector for a frame. It takes every press: nothing
-    /// under it is touched while it is open.
-    pub fn act(&mut self, view: &View, input: &GearInput) -> Asked {
+    /// Whether the pointer is on the window.
+    pub fn covers(&self, at: Vec2) -> bool {
+        inside(self.window, at)
+    }
+
+    /// Whether it is being turned or moved.
+    fn busy(&self) -> bool {
+        self.held.is_some() || self.moving.is_some()
+    }
+
+    /// Works the inspector for a frame. Says what was asked of it, and
+    /// whether the frame's presses and wheel were its own: what is under
+    /// it is not to have them.
+    pub fn act(&mut self, view: &View, input: &GearInput) -> (Asked, bool) {
         let Some(rects) = self.rects(view) else {
-            return Asked::Close;
+            return (Asked::Close, false);
         };
+        self.window = rects.window;
+        let (asked, took) = self.act_in(&rects, input);
+        (asked, took)
+    }
+
+    fn act_in(&mut self, rects: &Rects, input: &GearInput) -> (Asked, bool) {
         let pointer = input.pointer;
         if let Some(last) = self.moving {
             match (input.left, pointer) {
@@ -256,7 +296,7 @@ impl Inspector {
                 (true, None) => {}
                 (false, _) => self.moving = None,
             }
-            return Asked::Nothing;
+            return (Asked::Nothing, true);
         }
         if let Some(last) = self.held {
             match (input.left, pointer) {
@@ -269,32 +309,34 @@ impl Inspector {
                 (true, None) => {}
                 (false, _) => self.held = None,
             }
-            return Asked::Nothing;
+            return (Asked::Nothing, true);
         }
-        let Some(at) = pointer else {
-            return Asked::Nothing;
+        let Some(at) = pointer.filter(|at| inside(rects.window, *at)) else {
+            return (Asked::Nothing, false);
         };
         if input.wheel != 0.0 && inside(rects.viewer, at) {
             self.zoom = (self.zoom * ZOOM_STEP.powf(input.wheel)).clamp(ZOOM.0, ZOOM.1);
         }
         if !input.left_pressed {
-            return Asked::Nothing;
+            // A right click or the wheel on it is not for what is under.
+            return (Asked::Nothing, input.right_pressed || input.wheel != 0.0);
         }
-        if inside(rects.close, at) || !inside(rects.window, at) {
-            return Asked::Close;
+        if inside(rects.close, at) {
+            return (Asked::Close, true);
         }
         if inside(rects.reset, at) {
             *self = Self {
                 moved: self.moved,
-                ..Self::new(self.id)
+                window: self.window,
+                ..Self::new(self.id, self.stand)
             };
-            return Asked::Nothing;
+            return (Asked::Nothing, true);
         }
         if let Some((id, _, _, blocked)) = rects.buttons.iter().find(|b| inside(b.2, at)) {
             return if *blocked {
-                Asked::Nothing
+                (Asked::Nothing, true)
             } else {
-                Asked::Action(*id)
+                (Asked::Action(*id), true)
             };
         }
         if inside(rects.viewer, at) {
@@ -302,7 +344,7 @@ impl Inspector {
         } else if inside(rects.title, at) {
             self.moving = Some(at);
         }
-        Asked::Nothing
+        (Asked::Nothing, true)
     }
 
     pub fn paint(
@@ -318,8 +360,8 @@ impl Inspector {
         };
         let def = view.defs.get(item.def);
         let [x, y, w, h] = rects.window;
-        p.rect(-2000.0, -1000.0, 5920.0, 3080.0, hex(0x050606), 0.52);
         p.rect(x - 4.0, y + 8.0, w + 8.0, h + 6.0, hex(0x000000), 0.35);
+        p.rect(x - 1.0, y - 1.0, w + 2.0, h + 2.0, hex(0x434a49), 1.0);
         p.rect(x, y, w, h, hex(0x121617), 1.0);
         p.rect(x + 1.0, y + 1.0, w - 2.0, TITLE - 1.0, hex(0x1a1f20), 1.0);
         p.text(
@@ -588,46 +630,111 @@ impl Inspector {
     }
 }
 
-/// The item on the stand.
+/// What is on a stand: the inspector's item, the camera on it and the
+/// picture it draws.
 struct Shown {
+    id: ItemId,
     scene: String,
     subject: Entity,
+    camera: Entity,
+    image: Handle<Image>,
     /// Frames it has been drawn.
     drawn: u32,
 }
 
-/// The inspector's stand: its picture, and what is on it while the
-/// inspector is open.
+/// The inspectors' stands, by number, and the lamps they share while any
+/// is in use.
 #[derive(Resource, Default)]
 pub struct Viewer {
-    image: Handle<Image>,
-    shown: Option<Shown>,
-    camera: Option<Entity>,
+    stands: BTreeMap<u8, Shown>,
     lamps: Vec<Entity>,
 }
 
 impl Viewer {
-    /// The live picture, once the item on the stand has been drawn.
-    pub fn picture(&self) -> Option<Handle<Image>> {
-        self.shown
-            .as_ref()
-            .filter(|shown| shown.drawn >= SETTLE_FRAMES)
-            .map(|_| self.image.clone())
+    /// An inspector's live picture, once its item has been drawn.
+    pub fn picture(&self, inspector: &Inspector) -> Option<Handle<Image>> {
+        self.stands
+            .get(&inspector.stand)
+            .filter(|shown| shown.id == inspector.id && shown.drawn >= SETTLE_FRAMES)
+            .map(|shown| shown.image.clone())
     }
+}
+
+/// Opens an item's inspector, or brings the one it has to the front. One
+/// more than there are stands for closes the one longest untouched.
+pub fn open(inspectors: &mut Vec<Inspector>, id: ItemId) {
+    if let Some(index) = inspectors.iter().position(|open| open.id == id) {
+        let inspector = inspectors.remove(index);
+        inspectors.push(inspector);
+        return;
+    }
+    if inspectors.len() >= MOST {
+        inspectors.remove(0);
+    }
+    let stand = (FIRST_STAND..)
+        .find(|stand| inspectors.iter().all(|open| open.stand != *stand))
+        .unwrap_or(FIRST_STAND);
+    let mut inspector = Inspector::new(id, stand);
+    // The first is in the middle of the screen; each next one is set off
+    // from where the last one opened.
+    inspector.moved = Vec2::splat(CASCADE * ((stand - FIRST_STAND) as usize % MOST) as f32);
+    inspectors.push(inspector);
+}
+
+/// Works the open inspectors for a frame, the front one first. Says
+/// what one of them asked to have done, and whether the frame's presses
+/// were theirs.
+pub fn act(
+    inspectors: &mut Vec<Inspector>,
+    view: &View,
+    input: &GearInput,
+) -> (Option<(ItemId, ActionId)>, bool) {
+    // One goes with its item.
+    inspectors.retain(|open| view.reach(open.id));
+    // One that is being turned or moved has the pointer wherever it is.
+    let order: Vec<usize> = match inspectors.iter().position(Inspector::busy) {
+        Some(busy) => vec![busy],
+        None => (0..inspectors.len()).rev().collect(),
+    };
+    for index in order {
+        let (asked, took) = inspectors[index].act(view, input);
+        let id = inspectors[index].id;
+        match asked {
+            Asked::Close => {
+                inspectors.remove(index);
+                return (None, took);
+            }
+            Asked::Action(action) => {
+                let inspector = inspectors.remove(index);
+                inspectors.push(inspector);
+                return (Some((id, action)), true);
+            }
+            Asked::Nothing if took => {
+                // A press on one brings it to the front.
+                if input.left_pressed {
+                    let inspector = inspectors.remove(index);
+                    inspectors.push(inspector);
+                }
+                return (None, true);
+            }
+            Asked::Nothing => {}
+        }
+    }
+    (None, false)
+}
+
+/// The front inspector the pointer is on.
+pub fn at(inspectors: &[Inspector], pointer: Vec2) -> Option<&Inspector> {
+    inspectors.iter().rev().find(|open| open.covers(pointer))
 }
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<Viewer>()
-        .add_systems(Startup, make_picture)
         .add_systems(Update, show.after(super::GearSystems::Act));
 }
 
-fn make_picture(mut viewer: ResMut<Viewer>, mut images: ResMut<Assets<Image>>) {
-    viewer.image = images.add(studio::picture(PICTURE));
-}
-
-/// Keeps the stand as the inspector wants it: the item on it, turned and
-/// framed, or nothing at all.
+/// Keeps the stands as the inspectors want them: each one's item on its
+/// stand, turned and framed, and nothing where no inspector is.
 #[allow(clippy::too_many_arguments)]
 fn show(
     mut commands: Commands,
@@ -635,6 +742,7 @@ fn show(
     mut viewer: ResMut<Viewer>,
     items: Res<Items>,
     (defs, room): (Res<Definitions>, Res<studio::Studio>),
+    mut images: ResMut<Assets<Image>>,
     children: Query<&Children>,
     bare: Query<(), (With<Mesh3d>, Without<RenderLayers>)>,
     lit: Query<(), (With<Mesh3d>, With<RenderLayers>)>,
@@ -642,101 +750,178 @@ fn show(
     mut projections: Query<&mut Projection>,
 ) {
     let viewer = &mut *viewer;
-    let wanted = gear
-        .inspector
-        .filter(|_| gear.open)
-        .and_then(|inspector| Some((inspector, items.get(inspector.id)?)))
-        .and_then(|(inspector, item)| {
-            let def = defs.get(item.def);
-            let scene = &def.models(item.finish, item.pose).inventory;
-            // What is put together from parts is shown as it is, and
-            // framed by the whole of it.
-            let spec = def.assembles().then(|| Spec::of(&items, &defs, item.id));
-            let bounds = match &spec {
-                Some(spec) => spec.bounds(&defs),
-                None => defs.bounds(scene),
-            };
-            Some((inspector, scene, bounds?, spec))
-        });
-    let Some((inspector, scene, bounds, spec)) = wanted else {
-        if let Some(shown) = viewer.shown.take() {
+    let open: &[Inspector] = if gear.open { &gear.inspectors } else { &[] };
+    // A stand whose inspector has gone, or shows something else now, is
+    // cleared.
+    let stale: Vec<u8> = viewer
+        .stands
+        .iter()
+        .filter(|(stand, shown)| {
+            !open
+                .iter()
+                .any(|inspector| inspector.stand == **stand && inspector.id == shown.id)
+        })
+        .map(|(stand, _)| *stand)
+        .collect();
+    for stand in stale {
+        if let Some(shown) = viewer.stands.remove(&stand) {
             commands.entity(shown.subject).despawn();
+            commands.entity(shown.camera).despawn();
+            images.remove(&shown.image);
         }
-        if let Some(camera) = viewer.camera.take() {
-            commands.entity(camera).despawn();
-        }
+    }
+    if open.is_empty() {
         for lamp in viewer.lamps.drain(..) {
             commands.entity(lamp).despawn();
         }
         return;
-    };
-
-    // Framed by its longest diagonal, so it fits however it is turned.
-    let size = bounds.size();
-    let height = size.length().max(1e-3) / FILL / inspector.zoom;
-    // As wide as the place it is shown in, which is lower above a list of
-    // parts: the picture is stretched to that place, so what is drawn
-    // into it must be of that shape or it comes out squashed.
-    let shown_height = if fitting::slots(&items, &defs, inspector.id).is_empty() {
-        VIEW
-    } else {
-        PARTS_VIEW
-    };
-    let width = height * (WIDTH - 2.0) / shown_height;
-    // A weapon starts as it lies in its cells: its muzzle to the left.
-    let facing = if spec.is_some() {
-        thumbs::side_on()
-    } else {
-        thumbs::facing(size)
-    };
-    let rotation =
-        Quat::from_rotation_x(inspector.pitch) * Quat::from_rotation_y(inspector.yaw) * facing;
-    let at = studio::turned(STAND, bounds.centre(), rotation);
-
+    }
     if viewer.lamps.is_empty() {
         viewer.lamps = studio::lamps()
             .into_iter()
             .map(|lamp| commands.spawn(lamp).id())
             .collect();
     }
-    match viewer
-        .camera
-        .and_then(|camera| projections.get_mut(camera).ok())
-    {
-        Some(mut projection) => *projection = studio::projection(width, height),
-        None if viewer.camera.is_none() => {
-            let camera = studio::camera(&room, STAND, viewer.image.clone(), width, height);
-            viewer.camera = Some(commands.spawn(camera).id());
+
+    for inspector in open {
+        let Some(item) = items.get(inspector.id) else {
+            continue;
+        };
+        let def = defs.get(item.def);
+        let scene = &def.models(item.finish, item.pose).inventory;
+        // What is put together from parts is shown as it is, and framed
+        // by the whole of it.
+        let spec = def.assembles().then(|| Spec::of(&items, &defs, item.id));
+        let bounds = match &spec {
+            Some(spec) => spec.bounds(&defs),
+            None => defs.bounds(scene),
+        };
+        let Some(bounds) = bounds else {
+            continue;
+        };
+        // Framed by its longest diagonal, so it fits however it is turned.
+        let size = bounds.size();
+        let height = size.length().max(1e-3) / FILL / inspector.zoom;
+        // As wide as the place it is shown in, which is lower above a
+        // list of parts: the picture is stretched to that place, so what
+        // is drawn into it must be of that shape or it comes out squashed.
+        let shown_height = if fitting::slots(&items, &defs, inspector.id).is_empty() {
+            VIEW
+        } else {
+            PARTS_VIEW
+        };
+        let width = height * (WIDTH - 2.0) / shown_height;
+        // A weapon starts as it lies in its cells: its muzzle to the left.
+        let facing = if spec.is_some() {
+            thumbs::side_on()
+        } else {
+            thumbs::facing(size)
+        };
+        let rotation =
+            Quat::from_rotation_x(inspector.pitch) * Quat::from_rotation_y(inspector.yaw) * facing;
+        let at = studio::turned(inspector.stand, bounds.centre(), rotation);
+
+        // Another pose of the same item is another scene: the stand is
+        // set again.
+        if viewer
+            .stands
+            .get(&inspector.stand)
+            .is_some_and(|shown| shown.scene != *scene)
+            && let Some(shown) = viewer.stands.remove(&inspector.stand)
+        {
+            commands.entity(shown.subject).despawn();
+            commands.entity(shown.camera).despawn();
+            images.remove(&shown.image);
         }
-        None => {}
-    }
-    if viewer
-        .shown
-        .as_ref()
-        .is_some_and(|shown| shown.scene != *scene)
-        && let Some(shown) = viewer.shown.take()
-    {
-        commands.entity(shown.subject).despawn();
-    }
-    let shown = viewer.shown.get_or_insert_with(|| Shown {
-        scene: scene.clone(),
-        subject: match spec {
-            // It follows the instance: a part taken off while it is
-            // looked at goes from the stand as well.
-            Some(spec) => commands.spawn(assembly(spec, Some(inspector.id), at)).id(),
-            None => commands.spawn(item_scene(scene, at)).id(),
-        },
-        drawn: 0,
-    });
-    if let Ok(mut place) = places.get_mut(shown.subject) {
-        *place = at;
-    }
-    let mut any = false;
-    for entity in children.iter_descendants(shown.subject) {
-        if bare.contains(entity) {
-            commands.entity(entity).insert(studio::layers());
+        let shown = viewer.stands.entry(inspector.stand).or_insert_with(|| {
+            let image = images.add(studio::picture(PICTURE));
+            let camera = studio::camera(&room, inspector.stand, image.clone(), width, height);
+            Shown {
+                id: inspector.id,
+                scene: scene.clone(),
+                subject: match spec {
+                    // It follows the instance: a part taken off while it
+                    // is looked at goes from the stand as well.
+                    Some(spec) => commands.spawn(assembly(spec, Some(inspector.id), at)).id(),
+                    None => commands.spawn(item_scene(scene, at)).id(),
+                },
+                camera: commands.spawn(camera).id(),
+                image,
+                drawn: 0,
+            }
+        });
+        if let Ok(mut projection) = projections.get_mut(shown.camera) {
+            *projection = studio::projection(width, height);
         }
-        any |= lit.contains(entity);
+        if let Ok(mut place) = places.get_mut(shown.subject) {
+            *place = at;
+        }
+        let mut any = false;
+        for entity in children.iter_descendants(shown.subject) {
+            if bare.contains(entity) {
+                commands.entity(entity).insert(studio::layers());
+            }
+            any |= lit.contains(entity);
+        }
+        shown.drawn = if any { shown.drawn + 1 } else { 0 };
     }
-    shown.drawn = if any { shown.drawn + 1 } else { 0 };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Several inspectors are open at once, each on a stand of its own;
+    /// asking for one that is open brings it to the front, and one more
+    /// than there is room for closes the one longest untouched.
+    #[test]
+    fn inspectors_open_side_by_side() {
+        let mut open_now = Vec::new();
+        for id in 1..=3 {
+            open(&mut open_now, ItemId(id));
+        }
+        let ids = |open_now: &[Inspector]| open_now.iter().map(|i| i.id.0).collect::<Vec<_>>();
+        assert_eq!(ids(&open_now), [1, 2, 3]);
+        open(&mut open_now, ItemId(1));
+        assert_eq!(ids(&open_now), [2, 3, 1]);
+        assert_eq!(open_now.len(), 3);
+        for id in 4..=7 {
+            open(&mut open_now, ItemId(id));
+        }
+        assert_eq!(open_now.len(), MOST);
+        assert_eq!(ids(&open_now), [3, 1, 4, 5, 6, 7]);
+        let mut stands: Vec<u8> = open_now.iter().map(|i| i.stand).collect();
+        stands.sort_unstable();
+        stands.dedup();
+        assert_eq!(stands.len(), MOST, "no two share a stand");
+        assert!(stands.iter().all(|stand| *stand >= FIRST_STAND));
+        // The first opens in the middle; the next are set off from it.
+        assert_eq!(
+            open_now.iter().find(|i| i.id.0 == 1).unwrap().moved,
+            Vec2::ZERO
+        );
+        assert_ne!(
+            open_now.iter().find(|i| i.id.0 == 3).unwrap().moved,
+            Vec2::ZERO
+        );
+    }
+
+    /// The front one under the pointer is the one that answers it.
+    #[test]
+    fn the_front_inspector_has_the_pointer() {
+        let mut open_now = Vec::new();
+        open(&mut open_now, ItemId(1));
+        open(&mut open_now, ItemId(2));
+        open_now[0].window = [100.0, 100.0, 400.0, 400.0];
+        open_now[1].window = [300.0, 300.0, 400.0, 400.0];
+        assert_eq!(
+            at(&open_now, Vec2::new(350.0, 350.0)).unwrap().id,
+            ItemId(2)
+        );
+        assert_eq!(
+            at(&open_now, Vec2::new(150.0, 150.0)).unwrap().id,
+            ItemId(1)
+        );
+        assert!(at(&open_now, Vec2::new(50.0, 50.0)).is_none());
+    }
 }
