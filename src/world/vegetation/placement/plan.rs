@@ -472,14 +472,14 @@ mod tests {
     use super::*;
     use crate::world::{
         terrain::{
-            CELLS, Heightmap, HillParams, SAMPLE_SPACING,
+            Heightmap,
             ground::{GROUND_SEED, GroundMap},
         },
         vegetation::species,
     };
 
     fn planned(seed: u32) -> (GroundMap, Vec<Placed>) {
-        let heightmap = Heightmap::generate(CELLS, SAMPLE_SPACING, HillParams::default());
+        let heightmap = Heightmap::test512();
         let ground = GroundMap::generate(&heightmap, GROUND_SEED);
         let table = species::load();
         let plants = plan(&Land::new(&ground, seed), &table, seed);

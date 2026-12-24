@@ -1,0 +1,679 @@
+#!/usr/bin/env python3
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+"""Generates the first-slice map data for Wormwood: the 2 x 2 km square
+around Pervomaisk.
+
+Everything follows from the layout tables below and one seed, so the map can
+be rebuilt and edited: move a control point, run again.
+
+Conventions (the engine's): metres, +X east, +Z south (north is -Z), +Y up.
+The square is centred on the origin: X and Z run from -1000 to +1000.
+Y = 0 is the surface of the Tysna. Rasters are north-up: row 0 is Z = -1000,
+column 0 is X = -1000.
+
+Usage: gen_slice01.py <output directory>
+Needs numpy, scipy, Pillow.
+"""
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from scipy import ndimage
+from scipy.spatial import cKDTree
+
+SEED = 0x51CE01
+HALF = 1000.0
+N = 2049  # height samples per side, 1 m apart
+DECK = 7.0  # road level on the Tysna bridge, metres above the water
+
+# --------------------------------------------------------------------------
+# Layout tables (world X, Z in metres)
+# --------------------------------------------------------------------------
+
+# Centre line of the Tysna, flowing west to east.
+RIVER = [(-1150, -428), (-1000, -436), (-800, -430), (-600, -452), (-420, -475),
+         (-300, -484), (-150, -508), (0, -526), (150, -531), (300, -530),
+         (450, -527), (560, -516), (680, -500), (780, -505), (880, -528),
+         (1000, -562), (1150, -600)]
+FORD_X, BRIDGE_X = -300.0, 300.0
+BRIDGE_Z = (-570.0, -490.0)  # abutment faces, north and south
+
+# The mill brook: from the south edge down to the Tysna beside the old mill.
+BROOK = [(-150, 1080), (-150, 1000), (-172, 800), (-138, 600), (-165, 400),
+         (-118, 200), (-150, 20), (-128, -150), (-112, -265), (-70, -370),
+         (-32, -440), (-24, -490), (-22, -520)]
+BROOK_SOURCE_Y = 9.5  # bed height where it enters the map
+
+# An old channel of the Tysna on the north floodplain, now a marshy hollow.
+OXBOW = [(-800, -545), (-730, -605), (-640, -632), (-550, -612), (-495, -560)]
+
+# Town plan: 640 x 520 m. Plan metres (mx east, mz south) map to the world by
+# X = TOWN_X0 + mx, Z = TOWN_Z0 + mz.
+TOWN_X0, TOWN_Z0 = -20.0, -526.0
+TOWN_RECT = (-20.0, -476.0, 620.0, -6.0)  # built ground: x0, z0, x1, z1
+VILLAGE_RECT = (-750.0, 562.0, -490.0, 760.0)
+FIELD_RECT = (-899.0, 350.0, -199.0, 948.0)
+
+# Flat yards: name, centre X, Z, half sizes, level (None = as the ground lies)
+YARDS = [
+    ("bridge_checkpoint", 300.0, -618.0, 34.0, 34.0, 6.3),
+    ("fuel_station_ruin", 522.0, 392.0, 22.0, 17.0, None),
+    ("farm_yard", -380.0, 792.0, 58.0, 44.0, None),
+    ("forester_lodge", 849.0, 300.0, 24.0, 18.0, None),
+]
+
+# Road classes: carriageway width, shoulder, how far the cut or fill runs out,
+# how smooth the profile is along the road (metres), height above the ground.
+CLASSES = {
+    "paved_main":   dict(width=7.0, shoulder=1.5, batter=7.0, smooth=45.0, lift=0.35, surface="asphalt"),
+    "paved_street": dict(width=5.5, shoulder=0.8, batter=3.0, smooth=30.0, lift=0.10, surface="asphalt"),
+    "track":        dict(width=3.2, shoulder=0.4, batter=2.5, smooth=14.0, lift=-0.08, surface="dirt"),
+    "forest_track": dict(width=3.0, shoulder=0.3, batter=2.0, smooth=12.0, lift=-0.10, surface="sand"),
+    "path":         dict(width=0.9, shoulder=0.0, batter=1.2, smooth=9.0, lift=-0.03, surface="footpath"),
+}
+
+# name, class, control points, straight (True = polyline, False = smooth curve)
+ROADS = [
+    # Footpaths first, then tracks, then paved: later ones win where they meet.
+    ("ford_path_south", "path", [(20, -446), (-10, -449), (-27, -452), (-60, -447), (-130, -436),
+                                 (-215, -428), (-290, -433)], False),
+    ("ford_crossing", "path", [(-290, -433), (-303, -460), (-312, -500), (-316, -536)], False),
+    ("ford_path_north", "path", [(-316, -536), (-314, -585), (-292, -640), (-215, -678), (-100, -700),
+                                 (40, -722), (180, -716), (296, -700)], False),
+    ("riverbank_path", "path", [(580, -452), (640, -462), (720, -455), (800, -466), (890, -490),
+                                (1000, -522)], False),
+    ("lodge_river_path", "path", [(852, 282), (870, 150), (835, 0), (850, -160), (815, -320),
+                                  (800, -466)], False),
+    ("field_path", "path", [(-505, 572), (-470, 380), (-520, 200), (-500, 20), (-420, -180),
+                            (-330, -330), (-292, -430)], False),
+    ("kalynivka_track", "track", [(-14, -267), (-70, -264), (-112, -265), (-170, -240), (-255, -130),
+                                  (-330, 40), (-395, 240), (-450, 420), (-500, 565), (-565, 636),
+                                  (-650, 672), (-750, 700), (-860, 728), (-1000, 752)], False),
+    ("farm_yard_track", "track", [(-488, 532), (-452, 630), (-405, 720), (-384, 762)], False),
+    ("farm_track_south", "track", [(-608, 657), (-618, 740), (-640, 850), (-625, 930), (-600, 1000)], False),
+    ("lodge_track", "forest_track", [(478, 368), (540, 372), (640, 352), (740, 318), (826, 300)], False),
+    ("embankment_street", "paved_street", [(20, -446), (580, -446)], True),
+    ("central_street", "paved_street", [(-14, -267), (580, -267)], True),
+    ("west_street", "paved_street", [(130, -446), (130, -86)], True),
+    ("east_street", "paved_street", [(470, -446), (470, -86)], True),
+    ("south_street", "paved_street", [(130, -86), (470, -86)], True),
+    ("plant_road_north", "paved_main", [(338, -1000), (322, -900), (306, -800), (300, -700),
+                                        (300, -630), (300, -570)], False),
+    ("tysna_bridge", "paved_main", [(300, -570), (300, -490)], True),
+    ("bridge_street", "paved_main", [(300, -490), (300, -21)], True),
+    ("plant_road_south", "paved_main", [(300, -21), (303, 60), (335, 170), (405, 280), (470, 372),
+                                        (535, 520), (590, 700), (640, 860), (690, 1000)], False),
+]
+
+# Planted shelterbelts (straight double rows of trees) on the field edges.
+SHELTERBELTS = [((-899, 350), (-215, 350)), ((-215, 365), (-215, 930)), ((-540, 365), (-540, 555))]
+SPAWN = (300.0, 12.0)
+
+POIS = [
+    ("Tysna bridge (deck +7.0)", 300, -530), ("Bridge checkpoint", 300, -618), ("Old ford", -303, -484),
+    ("Old mill", 18, -467), ("Market Square", 300, -267), ("West gate", -14, -267),
+    ("South gate", 300, -21), ("Kalynivka", -620, 661), ("Farm yard", -380, 792),
+    ("Fuel station ruin", 522, 392), ("Forester lodge", 849, 300),
+    ("Mill brook bridge", -112, -265),
+]
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+
+rng_master = np.random.SeedSequence(SEED)
+
+
+def rng_for(tag):
+    return np.random.default_rng([SEED, sum(tag.encode())])
+
+
+def smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def value_noise(wavelength, tag, n=N):
+    """Smooth noise with roughly unit spread and the given wavelength."""
+    rng = rng_for(tag)
+    cells = int(np.ceil((n - 1) / wavelength)) + 4
+    grid = rng.standard_normal((cells, cells)).astype(np.float32)
+    factor = wavelength
+    big = ndimage.zoom(grid, factor, order=3, mode="reflect")
+    off = int(wavelength)
+    out = big[off:off + n, off:off + n]
+    return out / (out.std() + 1e-6)
+
+
+def fbm(wavelength, octaves, tag, gain=0.5):
+    total, amp, norm = 0.0, 1.0, 0.0
+    for o in range(octaves):
+        total = total + amp * value_noise(wavelength / (2 ** o), f"{tag}{o}")
+        norm += amp * amp
+        amp *= gain
+    return (total / np.sqrt(norm)).astype(np.float32)
+
+
+def catmull_rom(points, step=1.0):
+    """Centripetal Catmull-Rom through the points, resampled every `step` m."""
+    p = np.asarray(points, dtype=np.float64)
+    p = np.vstack([2 * p[0] - p[1], p, 2 * p[-1] - p[-2]])
+    out = []
+    for i in range(1, len(p) - 2):
+        p0, p1, p2, p3 = p[i - 1], p[i], p[i + 1], p[i + 2]
+        t0 = 0.0
+        t1 = t0 + np.linalg.norm(p1 - p0) ** 0.5
+        t2 = t1 + np.linalg.norm(p2 - p1) ** 0.5
+        t3 = t2 + np.linalg.norm(p3 - p2) ** 0.5
+        ts = np.linspace(t1, t2, max(int(np.linalg.norm(p2 - p1) * 4), 8), endpoint=False)[:, None]
+        a1 = (t1 - ts) / (t1 - t0) * p0 + (ts - t0) / (t1 - t0) * p1
+        a2 = (t2 - ts) / (t2 - t1) * p1 + (ts - t1) / (t2 - t1) * p2
+        a3 = (t3 - ts) / (t3 - t2) * p2 + (ts - t2) / (t3 - t2) * p3
+        b1 = (t2 - ts) / (t2 - t0) * a1 + (ts - t0) / (t2 - t0) * a2
+        b2 = (t3 - ts) / (t3 - t1) * a2 + (ts - t1) / (t3 - t1) * a3
+        out.append((t2 - ts) / (t2 - t1) * b1 + (ts - t1) / (t2 - t1) * b2)
+    dense = np.vstack(out + [p[-2][None]])
+    return resample(dense, step)
+
+
+def resample(poly, step=1.0):
+    poly = np.asarray(poly, dtype=np.float64)
+    seg = np.linalg.norm(np.diff(poly, axis=0), axis=1)
+    s = np.concatenate([[0.0], np.cumsum(seg)])
+    count = max(int(round(s[-1] / step)), 1)
+    target = np.linspace(0.0, s[-1], count + 1)
+    return np.column_stack([np.interp(target, s, poly[:, 0]), np.interp(target, s, poly[:, 1])])
+
+
+def tangents(line):
+    t = np.gradient(line, axis=0)
+    return t / np.linalg.norm(t, axis=1, keepdims=True)
+
+
+class Line:
+    """A dense centre line with a nearest-point lookup."""
+
+    def __init__(self, pts):
+        self.pts = pts
+        self.tan = tangents(pts)
+        self.nrm = np.column_stack([-self.tan[:, 1], self.tan[:, 0]])  # to the right of travel
+        seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+        self.s = np.concatenate([[0.0], np.cumsum(seg)])
+        self.tree = cKDTree(pts)
+
+    def nearest(self, x, z, reach=np.inf):
+        """Index of the nearest point, distance, and signed offset to its right."""
+        q = np.column_stack([x.ravel(), z.ravel()])
+        dist, idx = self.tree.query(q, distance_upper_bound=reach, workers=-1)
+        ok = np.isfinite(dist)
+        idx = np.where(ok, idx, 0)
+        d = q - self.pts[idx]
+        off = np.einsum("ij,ij->i", d, self.nrm[idx])
+        # Distance along the line, continuous between its points.
+        self.along = (self.s[idx] + np.einsum("ij,ij->i", d, self.tan[idx])).reshape(x.shape)
+        dist = np.where(ok, dist, np.inf)
+        return idx.reshape(x.shape), dist.reshape(x.shape), off.reshape(x.shape), ok.reshape(x.shape)
+
+    def at(self, values, along=None):
+        """Values given per point, read at a continuous distance along."""
+        return np.interp(self.along if along is None else along, self.s, values)
+
+    def noise(self, wavelength, tag):
+        """Smooth unit noise along the line."""
+        v = ndimage.gaussian_filter1d(rng_for(tag).standard_normal(len(self.pts)), wavelength / 2.5, mode="wrap")
+        return v / (v.std() + 1e-9)
+
+
+def bilinear(h, x, z):
+    gx = np.clip(np.asarray(x) + HALF, 0, N - 1.001)
+    gz = np.clip(np.asarray(z) + HALF, 0, N - 1.001)
+    c, r = gx.astype(int), gz.astype(int)
+    fx, fz = gx - c, gz - r
+    return (h[r, c] * (1 - fx) * (1 - fz) + h[r, c + 1] * fx * (1 - fz)
+            + h[r + 1, c] * (1 - fx) * fz + h[r + 1, c + 1] * fx * fz)
+
+
+def rect_weight(x, z, rect, fall):
+    """1 inside the rectangle, falling smoothly to 0 `fall` metres outside."""
+    x0, z0, x1, z1 = rect
+    dx = np.maximum(np.maximum(x0 - x, x - x1), 0.0)
+    dz = np.maximum(np.maximum(z0 - z, z - z1), 0.0)
+    return 1.0 - smoothstep(0.0, fall, np.hypot(dx, dz))
+
+
+def bump(x, centre, width):
+    return np.exp(-((x - centre) / width) ** 2)
+
+
+# --------------------------------------------------------------------------
+# Terrain
+# --------------------------------------------------------------------------
+
+def build():
+    axis = np.arange(N, dtype=np.float32) - HALF
+    X, Z = np.meshgrid(axis, axis)  # row = Z, column = X
+
+    # ---- The upland: what the land would be without the river valley ----
+    up = 9.5 + 4.6 * fbm(950, 3, "broad") + 1.9 * fbm(260, 4, "medium") + 0.32 * fbm(42, 3, "small")
+    # The south-east forest stands on a long rise; the lodge is near its top.
+    up += 8.5 * np.exp(-(((X - 800) / 330) ** 2 + ((Z - 380) / 420) ** 2))
+    # Old wind-blown sand ridges under the western pine forest.
+    dunes = 1.0 - np.abs(fbm(130, 2, "dunes"))
+    west = smoothstep(-470, -620, X) * smoothstep(-380, -260, Z) * smoothstep(380, 260, Z)
+    up += 3.2 * west * (dunes - 0.45)
+    # The north bank climbs into the forest.
+    up += 3.0 * smoothstep(-700, -950, Z)
+    # Kalynivka's fields: a broad, even shelf.
+    field_w = rect_weight(X, Z, FIELD_RECT, 120.0)
+    up = up * (1 - 0.55 * field_w) + (12.0 + 1.6 * fbm(420, 2, "fields")) * 0.55 * field_w
+    up = np.maximum(up, 4.2)
+
+    # The town stands on a terrace that tilts gently down to the river.
+    town_w = rect_weight(X, Z, TOWN_RECT, 70.0)
+    town_plane = 5.0 + (Z + 476.0) * (2.6 / 470.0) + 0.0012 * (X - 300.0)
+    up = up * (1 - 0.88 * town_w) + town_plane * 0.88 * town_w
+    # High ground on the north bank at the bridge: bridges go where both
+    # banks are firm.
+    nb = np.exp(-(((X - 300) / 150) ** 2 + ((Z + 640) / 90) ** 2))
+    up = up * (1 - 0.9 * nb) + 6.3 * 0.9 * nb
+    village_w = rect_weight(X, Z, VILLAGE_RECT, 60.0)
+    up = up * (1 - 0.6 * village_w) + ndimage.gaussian_filter(up, 35) * 0.6 * village_w
+    up = up.astype(np.float32)
+
+    # ---- The Tysna ----
+    river = Line(catmull_rom(RIVER))
+    idx, dist, off, _ = river.nearest(X, Z)  # off > 0 is south of the centre line
+    ralong = river.along
+    rx = river.at(river.pts[:, 0]).astype(np.float32)
+    ford = bump(rx, FORD_X, 75.0)
+    bridge = bump(rx, BRIDGE_X, 70.0)
+    wobble = 3.5 * river.at(river.noise(160, "width"))
+    half_w = 0.5 * (84.0 + wobble + 18.0 * ford - 6.0 * bridge)
+    # The deep line swings to the outside of each bend.
+    curv = np.gradient(np.arctan2(river.tan[:, 1], river.tan[:, 0]))
+    curv = ndimage.gaussian_filter1d(curv, 60) * 900.0
+    shift = np.clip(river.at(curv), -0.45, 0.45)
+    t = np.clip(off / half_w, -1.0, 1.0)
+    tt = np.clip((t - shift) / np.where(t > shift, 1.0 - shift, 1.0 + shift), -1.0, 1.0)
+    depth_max = 3.3 + 0.4 * river.at(river.noise(300, "depth")) + 0.6 * bridge
+    # The ford: a sand and gravel bar lying slantwise across, knee deep at most.
+    fd = rx - FORD_X + 0.35 * off
+    ford_bar = smoothstep(-100.0, -42.0, fd) * smoothstep(100.0, 42.0, fd)
+    depth_max = depth_max * (1 - ford_bar) + 0.5 * ford_bar
+    bed_noise = 0.12 * fbm(18, 2, "bed") * (1 - 0.6 * ford_bar)
+    bed = -depth_max * (1.0 - np.abs(tt) ** 2.4) - 0.05 + bed_noise * (1.0 - np.abs(t) ** 4)
+    bed = np.minimum(bed, -0.04)
+    in_river = np.abs(off) < half_w
+
+    # ---- Banks, floodplain and the scarp up to the upland ----
+    dl = np.abs(off) - half_w  # metres from the water's edge
+    south = off > 0
+    town_reach = smoothstep(-230, -40, rx) * smoothstep(850, 640, rx)
+    bridge_reach = smoothstep(40, 230, rx) * smoothstep(560, 370, rx)
+    n1 = river.at(river.noise(260, "ws"))
+    n2 = river.at(river.noise(260, "wn"))
+    w_south = (95.0 + 28.0 * n1 + 30.0 * ford) * (1 - town_reach) + 1.0 * town_reach
+    w_north = (215.0 + 40.0 * n2) * (1 - bridge_reach) + 5.0 * bridge_reach
+    flood_w = np.where(south, w_south, w_north)
+    scarp_w = np.where(south, 40.0 * (1 - town_reach) + 15.0 * town_reach,
+                       55.0 * (1 - bridge_reach) + 26.0 * bridge_reach)
+    edge_warp = 14.0 * fbm(90, 2, "scarp") * np.where(south, 1 - town_reach, 1 - bridge_reach)
+    gentle = np.clip(ford_bar + smoothstep(0.06, 0.2, -np.sign(off) * shift), 0.0, 1.0)  # inside of bends
+    bank = (1.25 * smoothstep(0.0, 4.5, dl)) * (1 - gentle) + (0.9 * smoothstep(0.0, 16.0, dl)) * gentle
+    flood = bank + (0.55 + 0.35 * fbm(110, 2, "flood")) * smoothstep(4.0, 45.0, dl) \
+        + 0.3 * np.exp(-np.maximum(dl, 0) / 14.0) * (1 - gentle) + 0.07 * fbm(9, 2, "micro")
+    oxbow = Line(catmull_rom(OXBOW))
+    _, od, _, _ = oxbow.nearest(X, Z, reach=80.0)
+    ox = np.where(np.isfinite(od), 1.0 - smoothstep(9.0, 30.0, od), 0.0)
+    flood = flood - 1.45 * ox
+    w = smoothstep(flood_w + edge_warp, flood_w + edge_warp + scarp_w, dl)
+    land = flood * (1 - w) + np.maximum(up, flood + 0.8) * w
+    h = np.where(in_river, bed, land).astype(np.float32)
+
+    # ---- The mill brook ----
+    brook = Line(catmull_rom(BROOK))
+    # Small meanders on top of the drawn course, dying out at the mouth.
+    wig = (10.0 * np.sin(brook.s / 34.0) + 5.5 * np.sin(brook.s / 15.0 + 1.3)) \
+        * smoothstep(0.0, 120.0, brook.s[-1] - brook.s) * smoothstep(0.0, 60.0, brook.s)
+    near_track = bump(brook.pts[:, 1], -265.0, 25.0)  # straight under the track bridge
+    brook = Line(resample(brook.pts + brook.nrm * (wig * (1 - near_track))[:, None]))
+    ground_c = ndimage.gaussian_filter1d(bilinear(h, brook.pts[:, 0], brook.pts[:, 1]), 25)
+    frac = 1.0 - brook.s / brook.s[-1]
+    bed_c = np.minimum(BROOK_SOURCE_Y * frac ** 0.8 - 0.35, ground_c - 0.9)
+    bed_c = np.minimum.accumulate(bed_c)  # never runs uphill
+    bed_c = ndimage.gaussian_filter1d(bed_c, 8)
+    bed_c = np.minimum.accumulate(bed_c)
+    brook_y = bed_c + 0.32  # water surface
+    brook_y = np.maximum(brook_y, 0.0)
+    bidx, bd, boff, bok = brook.nearest(X, Z, reach=70.0)
+    brook_half = brook.at(1.9 + 0.5 * np.sin(brook.s / 37.0))
+    bdl = bd - brook_half
+    brook_surface = brook.at(brook_y)
+    profile = brook.at(bed_c) + 0.06 * fbm(6, 1, "brookbed") \
+        + 0.55 * smoothstep(-0.6, 1.2, bdl) + np.maximum(bdl - 1.2, 0.0) * (0.10 + 0.05 * fbm(70, 1, "bval") )
+    carved = np.minimum(h, profile)
+    # Blend the cut back into the land so the valley sides have no crease.
+    soft = smoothstep(70.0, 20.0, np.where(bok, bd, 70.0))
+    h = np.where(bok & ~in_river, h * (1 - soft) + carved * soft, h).astype(np.float32)
+    in_brook = bok & (bdl < 0.0) & ~in_river & (h < brook_surface + 0.02)
+
+    # ---- Ease anything steeper than a sandy bank can stand ----
+    keep = in_river | (np.hypot(X - BRIDGE_X, Z + 530.0) < 60.0)
+    for _ in range(6):
+        gz, gx = np.gradient(h)
+        steep = smoothstep(0.50, 0.70, np.hypot(gx, gz))  # about 27 to 35 degrees
+        steep = ndimage.gaussian_filter(np.where(keep, 0.0, steep), 1.5)
+        h = (h * (1 - steep) + ndimage.gaussian_filter(h, 3.0) * steep).astype(np.float32)
+    h = np.where(in_river, bed, h).astype(np.float32)
+
+    # ---- Yards ----
+    for name, cx, cz, hx, hz, level in YARDS:
+        wy = rect_weight(X, Z, (cx - hx, cz - hz, cx + hx, cz + hz), 14.0)
+        if level is None:
+            level = float(bilinear(ndimage.gaussian_filter(h, 12), cx, cz))
+        h = (h * (1 - 0.95 * wy) + level * 0.95 * wy).astype(np.float32)
+
+    # ---- Roads: cut and fill ----
+    road_data = []
+    lines = {}
+    for name, cls, pts, straight in ROADS:
+        c = CLASSES[cls]
+        line = Line(resample(pts) if straight else catmull_rom(pts))
+        lines[name] = line
+        px, pz = line.pts[:, 0], line.pts[:, 1]
+        ground = bilinear(h, px, pz)
+        prof = ndimage.gaussian_filter1d(ground, c["smooth"], mode="nearest") + c["lift"]
+        skip = np.zeros(len(px), bool)
+        if name == "tysna_bridge":
+            prof[:] = DECK
+            skip[:] = True
+        if name in ("plant_road_north", "bridge_street"):
+            # Ramps up to the deck.
+            end = np.array([BRIDGE_X, BRIDGE_Z[0] if name == "plant_road_north" else BRIDGE_Z[1]])
+            d = np.hypot(px - end[0], pz - end[1])
+            k = np.exp(-(d / (70.0 if name == "plant_road_north" else 45.0)) ** 2)
+            prof = prof * (1 - k) + DECK * k
+        if cls in ("track", "forest_track", "path"):
+            # Water crossings: the brook is bridged, the ford is waded.
+            _, d_b, _, _ = brook.nearest(px, pz)
+            near = d_b < 7.0
+            if near.any() and name != "ford_crossing":
+                skip |= d_b < 4.5
+                level = prof[near].max()
+                k = np.exp(-(d_b / 10.0) ** 2)
+                prof = prof * (1 - k) + np.maximum(prof, level + 0.25) * k
+            skip |= ground < 0.15
+        if cls == "paved_street" or name == "bridge_street":
+            prof = np.where(skip, prof, prof)
+        half = 0.5 * c["width"] + c["shoulder"]
+        reach = half + c["batter"]
+        x0, x1 = px.min() - reach - 2, px.max() + reach + 2
+        z0, z1 = pz.min() - reach - 2, pz.max() + reach + 2
+        c0, c1 = max(int(np.floor(x0 + HALF)), 0), min(int(np.ceil(x1 + HALF)), N - 1)
+        r0, r1 = max(int(np.floor(z0 + HALF)), 0), min(int(np.ceil(z1 + HALF)), N - 1)
+        sx, sz = X[r0:r1 + 1, c0:c1 + 1], Z[r0:r1 + 1, c0:c1 + 1]
+        i, d, o, ok = line.nearest(sx, sz, reach=reach)
+        wgt = np.where(ok, 1.0 - smoothstep(half, reach, d), 0.0)
+        if cls == "path":
+            wgt *= 0.7
+        wgt = np.where(skip[i], 0.0, wgt)
+        prof_here = line.at(prof)
+        # A little camber on paved roads; ruts are left to the surface maps.
+        camber = -0.02 * np.minimum(np.abs(o), half) if cls.startswith("paved") else 0.0
+        target = prof_here + camber
+        sub = h[r0:r1 + 1, c0:c1 + 1]
+        sub[...] = sub * (1 - wgt) + target * wgt
+        if cls == "paved_main" and name != "bridge_street" and name != "tysna_bridge":
+            # Roadside ditches, where the road is on dry ground.
+            ditch = np.where(ok, bump(np.abs(o), half + 3.4, 1.5), 0.0)
+            dry = smoothstep(2.6, 4.0, prof_here) * (1 - np.exp(-(np.hypot(sx - BRIDGE_X, sz + 530) / 150.0) ** 2))
+            sub[...] = sub - 0.45 * ditch * dry * (1 - skip[i])
+        road_data.append((name, cls, pts, straight, line, prof, skip))
+
+    # The river keeps its bed whatever the roads did near it.
+    h = np.where(in_river, np.minimum(h, bed), h).astype(np.float32)
+    return dict(X=X, Z=Z, h=h, river=river, half_w=half_w, off=off, idx=idx, in_river=in_river,
+                dl=dl, w=w, ox=ox, brook=brook, brook_y=brook_y, in_brook=in_brook, bd=bd, bok=bok,
+                roads=road_data, town_reach=town_reach, bridge_reach=bridge_reach, gentle=gentle,
+                shift=shift, depth_max=depth_max)
+
+
+# --------------------------------------------------------------------------
+# Land use, road surfaces, flow
+# --------------------------------------------------------------------------
+
+LAND = ["meadow", "pine_forest", "mixed_forest", "field", "town", "village", "wet_meadow",
+        "riparian", "river", "sandbar", "brook", "yard"]
+
+
+def land_use(m):
+    X, Z, h = m["X"], m["Z"], m["h"]
+    warp = 34.0 * fbm(150, 2, "fedge") + 9.0 * fbm(32, 2, "fedge2")
+    upland = m["w"] > 0.55
+    north = m["off"] < 0
+
+    def depth_rect(x0, z0, x1, z1):
+        return np.minimum(np.minimum(X - x0, x1 - X), np.minimum(Z - z0, z1 - Z))
+
+    # Forest depth in metres (positive inside), before the wandering edge.
+    road_gap = 150.0 + 0.10 * (Z + 1000)
+    d_north = np.where(north & upland, np.minimum(np.abs(X - 312) - road_gap * 0.75, m["dl"] - 250.0 * 0 ), -500.0)
+    d_north = np.where(north, np.minimum(d_north, -Z - 590.0), -500.0)
+    d_west = depth_rect(-1100, -300, -550, 298)
+    # South-east: east of a line from (303, 150) to (503, 1000), south of Z = 150.
+    line_d = ((X - 303.0) - (Z - 150.0) * (200.0 / 850.0)) * 0.973
+    d_se = np.minimum(line_d, Z - 150.0)
+    depth = np.maximum(np.maximum(d_north, d_west), d_se) + warp
+    depth = np.where(upland | (d_se + warp > 0), depth, np.minimum(depth, -5.0))
+    forest = depth > 0
+
+    lu = np.zeros(h.shape, np.uint8)
+    wet = (~upland) & (h < 1.75 + 0.3 * fbm(60, 2, "wet"))
+    lu[wet] = 6
+    lu[(m["ox"] > 0.3)] = 6
+    pine = fbm(190, 2, "pine") + 0.25 * (h - 12.0) > -0.15
+    lu[forest & pine] = 1
+    lu[forest & ~pine] = 2
+    fx0, fz0, fx1, fz1 = FIELD_RECT
+    fields = (depth_rect(fx0, fz0, fx1, fz1) + 6.0 * fbm(200, 1, "fieldedge") > 0) & ~forest
+    lu[fields] = 3
+    lu[rect_weight(X, Z, TOWN_RECT, 1.0) > 0.5] = 4
+    lu[rect_weight(X, Z, VILLAGE_RECT, 1.0) > 0.5] = 5
+    rip = (m["dl"] > 0) & (m["dl"] < 9.0 + 5.0 * fbm(40, 1, "rip")) & (m["town_reach"] < 0.5) & (m["bridge_reach"] < 0.5)
+    lu[rip] = 7
+    lu[m["bok"] & (m["bd"] < 6.5) & (lu != 4) & (lu != 3)] = 7
+    lu[(m["dl"] > 0) & (m["dl"] < 11.0) & (m["gentle"] > 0.5) & (h < 0.75)] = 9
+    for name, cx, cz, hx, hz, _ in YARDS:
+        lu[(np.abs(X - cx) < hx) & (np.abs(Z - cz) < hz)] = 11
+    lu[m["in_brook"]] = 10
+    lu[m["in_river"]] = 8
+    depth = np.where(lu == 11, np.minimum(depth, -4.0), depth)
+    depth = np.where((lu == 4) | (lu == 5) | (lu == 3) | (lu == 8), np.minimum(depth, -1.0), depth)
+    lu[(lu == 1) & (depth <= 0)] = 0
+    lu[(lu == 2) & (depth <= 0)] = 0
+    return lu, depth.astype(np.float32)
+
+
+SURF = {"none": 0, "asphalt": 1, "shoulder": 2, "dirt": 3, "sand": 4, "footpath": 5, "bridge": 6}
+
+
+def road_surfaces(m, scale=2):
+    """Road surfaces at 0.5 m per texel.
+
+    R: surface class of the nearest road. G: signed distance to the edge of
+    its carriageway, 128 on the edge, 63.5 steps per metre, higher inside
+    (so 0 is 2 m outside, 255 is 2 m inside). Sampled with filtering this
+    gives a clean edge at any zoom. B: gravel shoulder, 0..255.
+    """
+    side = (N - 1) * scale
+    cls_img = np.zeros((side, side), np.uint8)
+    sdf_img = np.zeros((side, side), np.uint8)
+    sh_img = np.zeros((side, side), np.uint8)
+    texel = 1.0 / scale
+    for name, cls, pts, straight, line, prof, skip in m["roads"]:
+        c = CLASSES[cls]
+        half = 0.5 * c["width"]
+        reach = half + max(c["shoulder"] + 0.8, 2.1)
+        px, pz = line.pts[:, 0], line.pts[:, 1]
+        c0 = max(int((px.min() - reach + HALF) * scale), 0)
+        c1 = min(int((px.max() + reach + HALF) * scale) + 1, side - 1)
+        r0 = max(int((pz.min() - reach + HALF) * scale), 0)
+        r1 = min(int((pz.max() + reach + HALF) * scale) + 1, side - 1)
+        xs = (np.arange(c0, c1 + 1) + 0.5) * texel - HALF
+        zs = (np.arange(r0, r1 + 1) + 0.5) * texel - HALF
+        sx, sz = np.meshgrid(xs, zs)
+        i, d, o, ok = line.nearest(sx, sz, reach=reach)
+        gap = skip[i] & (name != "tysna_bridge")
+        sd = np.where(ok & ~gap, d - half, 99.0)
+        v = np.clip(128.0 - sd * 63.5, 0, 255).astype(np.uint8)
+        code = SURF["bridge"] if name == "tysna_bridge" else SURF[c["surface"]]
+        sub_c, sub_v, sub_s = (a[r0:r1 + 1, c0:c1 + 1] for a in (cls_img, sdf_img, sh_img))
+        win = (v > sub_v) | ((v >= 128) & (sd < 90))
+        sub_c[win] = code
+        sub_v[win] = v[win]
+        if c["shoulder"] > 0 and name != "tysna_bridge":
+            band = 1.0 - smoothstep(c["shoulder"], c["shoulder"] + 0.7, sd)
+            band = np.where((sd > -0.3) & (sd < 90), band, 0.0)
+            sub_s[...] = np.maximum(sub_s, (255 * band).astype(np.uint8))
+        sub_s[v >= 128] = 0
+    return cls_img, sdf_img, sh_img
+
+
+def flow_map(m, step=4):
+    """Surface flow of the Tysna: R, G = velocity X, Z in m/s mapped from
+    -1.5..1.5 to 0..255; B = depth, 0..5 m to 0..255."""
+    idx, off, half_w = m["idx"][::step, ::step], m["off"][::step, ::step], m["half_w"][::step, ::step]
+    h = m["h"][::step, ::step]
+    river = m["river"]
+    t = np.clip(off / half_w, -1.2, 1.2)
+    area = (half_w * 2) * (0.62 * m["depth_max"][::step, ::step])
+    speed = np.clip(95.0 / area, 0.25, 1.35) * (1.0 - 0.75 * np.clip(np.abs(t), 0, 1) ** 2.5)
+    vx, vz = river.tan[idx, 0] * speed, river.tan[idx, 1] * speed
+    inside = m["in_river"][::step, ::step]
+    enc = lambda v: np.clip((v / 1.5) * 127.5 + 127.5, 0, 255).astype(np.uint8)
+    depth = np.clip(-h, 0, 5) / 5 * 255
+    out = np.dstack([enc(vx), enc(vz), np.where(inside, depth, 0).astype(np.uint8)])
+    return out[:-1, :-1]
+
+
+# --------------------------------------------------------------------------
+# Output
+# --------------------------------------------------------------------------
+
+def write(out, m):
+    out.mkdir(parents=True, exist_ok=True)
+    h = m["h"]
+    lo, hi = float(np.floor(h.min() - 0.5)), float(np.ceil(h.max() + 0.5))
+    q = np.round((h - lo) / (hi - lo) * 65535.0).astype(np.uint16)
+    Image.fromarray(q).save(out / "height.png")
+    lu, depth = land_use(m)
+    Image.fromarray(lu[:-1, :-1]).save(out / "landuse.png")
+    fd = np.clip(depth[:-1, :-1], -127.0, 127.0)
+    Image.fromarray((fd + 128.0).astype(np.uint8)).save(out / "forest_depth.png")
+    cls_img, sdf_img, sh_img = road_surfaces(m)
+    Image.fromarray(np.dstack([cls_img, sdf_img, sh_img])).save(out / "road_surface.png")
+    Image.fromarray(flow_map(m)).save(out / "river_flow.png")
+
+    hq = lo + q.astype(np.float64) / 65535.0 * (hi - lo)  # heights as the engine will read them
+    roads = []
+    for name, cls, pts, straight, line, prof, skip in m["roads"]:
+        c = CLASSES[cls]
+        keep = np.arange(0, len(line.pts), 2)
+        if keep[-1] != len(line.pts) - 1:
+            keep = np.append(keep, len(line.pts) - 1)
+        px, pz = line.pts[keep, 0], line.pts[keep, 1]
+        y = bilinear(hq, px, pz)
+        if name == "tysna_bridge":
+            y = np.full(len(keep), DECK)
+        roads.append(dict(
+            name=name, **{"class": cls}, surface=c["surface"], width=c["width"], shoulder=c["shoulder"],
+            length=round(float(line.s[-1]), 1), bridge=name == "tysna_bridge",
+            control=[[float(a), float(b)] for a, b in pts], straight=straight,
+            points=[[round(float(a), 2), round(float(b), 3), round(float(c2), 2), int(s)]
+                    for a, b, c2, s in zip(px, y, pz, skip[keep])],
+        ))
+    (out / "roads.json").write_text(json.dumps(dict(
+        note="points are [x, y, z, gap]: centre line every 2 m, y on the terrain (deck level on the bridge); "
+             "gap = 1 where no road surface is laid (bridge deck, brook crossings, the ford)",
+        classes=CLASSES, roads=roads), separators=(",", ":")))
+
+    river, brook = m["river"], m["brook"]
+    rk = np.arange(0, len(river.pts), 4)
+    half_c = np.zeros(len(river.pts))
+    cnt = np.zeros(len(river.pts))
+    np.add.at(half_c, m["idx"].ravel(), m["half_w"].ravel())
+    np.add.at(cnt, m["idx"].ravel(), 1)
+    half_c = half_c / np.maximum(cnt, 1)
+    bk = np.arange(0, len(brook.pts), 2)
+    inside = (np.abs(brook.pts[:, 0]) <= HALF) & (np.abs(brook.pts[:, 1]) <= HALF)
+    water = dict(
+        river=dict(name="Tysna", level=0.0, flows="west to east",
+                   note="centre is [x, z, half width]; the water surface is flat at `level`; "
+                        "depth is -height inside the river mask (landuse 8)",
+                   ford=dict(x=FORD_X, z=-484.0, length=100.0, max_depth=0.55),
+                   centre=[[round(float(river.pts[i, 0]), 1), round(float(river.pts[i, 1]), 1),
+                            round(float(half_c[i]), 1)] for i in rk if cnt[i] > 0]),
+        brook=dict(name="Mill brook", flows="south to north, into the Tysna beside the old mill",
+                   note="centre is [x, surface y, z, half width]; the surface follows the bed down",
+                   centre=[[round(float(brook.pts[i, 0]), 1), round(float(m["brook_y"][i]), 2),
+                            round(float(brook.pts[i, 1]), 1),
+                            round(float(1.9 + 0.5 * np.sin(brook.s[i] / 37.0)), 2)] for i in bk if inside[i]]),
+    )
+    (out / "water.json").write_text(json.dumps(water, separators=(",", ":")))
+
+    counts = np.bincount(lu[:-1, :-1].ravel(), minlength=len(LAND))
+    meta = dict(
+        name="slice01", title="First slice: Pervomaisk", seed=SEED,
+        size_m=2 * HALF, origin_xz=[-HALF, -HALF], axes="+X east, +Z south, +Y up; rasters are north-up",
+        datum="Y = 0 is the Tysna's surface; add 104.0 for metres above sea level",
+        height=dict(file="height.png", side=N, spacing_m=1.0, format="16-bit grey PNG",
+                    min_m=lo, max_m=hi, decode="y = min_m + value / 65535 * (max_m - min_m)",
+                    lowest=round(float(h.min()), 2), highest=round(float(h.max()), 2)),
+        landuse=dict(file="landuse.png", side=N - 1, texel_m=1.0, classes=LAND,
+                     area_km2={n: round(float(c) / 1e6, 3) for n, c in zip(LAND, counts)}),
+        forest_depth=dict(file="forest_depth.png", side=N - 1, texel_m=1.0,
+                          decode="metres into the forest = value - 128 (negative outside, clamped)"),
+        road_surface=dict(file="road_surface.png", side=(N - 1) * 2, texel_m=0.5,
+                          channels="R = surface class of the nearest road; G = signed distance to its "
+                                   "carriageway edge: metres inside = (value - 128) / 63.5; "
+                                   "B = gravel shoulder 0..255", classes=SURF),
+        river_flow=dict(file="river_flow.png", side=(N - 1) // 4, texel_m=4.0,
+                        channels="R, G = surface velocity X, Z: v = (value - 127.5) / 127.5 * 1.5 m/s; "
+                                 "B = depth: value / 255 * 5 m"),
+        town=dict(plan_origin_xz=[TOWN_X0, TOWN_Z0], note="plan metres (mx east, mz south) to world: "
+                  "X = plan_origin.x + mx, Z = plan_origin.z + mz; plan px to plan m: "
+                  "mx = (px - 42) * 0.565, mz = (py - 99) * 0.565", rect=TOWN_RECT),
+        village=dict(rect=VILLAGE_RECT), fields=dict(rect=FIELD_RECT),
+        shelterbelts=[dict(from_xz=list(a), to_xz=list(b)) for a, b in SHELTERBELTS],
+        spawn=dict(x=SPAWN[0], z=SPAWN[1], y=round(float(bilinear(hq, SPAWN[0], SPAWN[1])), 2),
+                   faces="north (-Z)", note="on Plant Road just outside the south gate"),
+        bridge=dict(x=BRIDGE_X, z_north=BRIDGE_Z[0], z_south=BRIDGE_Z[1], length=BRIDGE_Z[1] - BRIDGE_Z[0],
+                    deck_y=DECK, water_width=round(float(2 * m["half_w"][np.abs(m["Z"] + 530) < 1][
+                        np.argmin(np.abs(m["X"][np.abs(m["Z"] + 530) < 1] - 300))]), 1)),
+        yards=[dict(name=n, x=cx, z=cz, half_x=hx, half_z=hz,
+                    y=round(float(bilinear(hq, cx, cz)), 2)) for n, cx, cz, hx, hz, _ in YARDS],
+        pois=[dict(name=n, x=x, z=z, y=round(float(bilinear(hq, x, z)), 2)) for n, x, z in POIS],
+        files=["height.png", "landuse.png", "forest_depth.png", "road_surface.png", "river_flow.png",
+               "roads.json", "water.json"],
+    )
+    (out / "slice01.json").write_text(json.dumps(meta, indent=1))
+    return meta
+
+
+if __name__ == "__main__":
+    target = Path(sys.argv[1])
+    model = build()
+    info = write(target, model)
+    print(json.dumps({k: info[k] for k in ("height", "bridge", "yards", "pois")}, indent=1))
+    print(info["landuse"]["area_km2"])
+    for name, cls, pts, straight, line, prof, skip in model["roads"]:
+        g = np.abs(np.gradient(prof)) * 100
+        k = int(g.argmax())
+        print(f"{name:20s} {cls:13s} {line.s[-1]:7.0f} m  y {prof.min():5.1f}..{prof.max():5.1f}  "
+              f"max grade {g.max():4.1f}% at ({line.pts[k, 0]:.0f}, {line.pts[k, 1]:.0f})")

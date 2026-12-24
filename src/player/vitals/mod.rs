@@ -38,7 +38,7 @@ use crate::{
         instance::{Holder, Location},
         storage::{Grid, Ground},
     },
-    world::terrain::Heightmap,
+    world::{map::SpawnPoint, terrain::Heightmap},
 };
 use load::{Ballast, Burden, LoadRules};
 use needs::{Boosts, Doing, Needs, Vitals};
@@ -330,7 +330,7 @@ type Mortal<'a> = (
 #[allow(clippy::too_many_arguments)]
 pub(super) fn die(
     rules: Res<HealthRules>,
-    heightmap: Res<Heightmap>,
+    (heightmap, spawn): (Res<Heightmap>, Res<SpawnPoint>),
     defs: Res<Definitions>,
     vitals_rules: Res<VitalsRules>,
     mut items: ResMut<Items>,
@@ -366,7 +366,8 @@ pub(super) fn die(
     **vitals = Vitals::full(vitals_rules.needs());
     effects.0.clear();
     using.0 = None;
-    place.translation = Vec3::new(0.0, heightmap.height_at(0.0, 0.0) + 0.05, 0.0);
+    let at = spawn.0;
+    place.translation = Vec3::new(at.x, heightmap.height_at(at.x, at.y) + 0.05, at.y);
     velocity.0 = Vec3::ZERO;
 }
 

@@ -32,7 +32,7 @@ use crate::{
     input::InputOverrideSystems,
     physics::GameLayer,
     render::MainCamera,
-    world::terrain::Heightmap,
+    world::{map::SpawnPoint, terrain::Heightmap},
 };
 
 pub use body::{PlayerCharacter, PlayerMeasured, measured};
@@ -254,7 +254,7 @@ pub fn player_body(
 #[allow(clippy::too_many_arguments)]
 fn spawn_player(
     mut commands: Commands,
-    heightmap: Res<Heightmap>,
+    (heightmap, spawn): (Res<Heightmap>, Res<SpawnPoint>),
     settings: Res<Settings>,
     character: Res<PlayerCharacter>,
     measured: Res<PlayerMeasured>,
@@ -266,7 +266,8 @@ fn spawn_player(
 ) {
     let _span = crate::core::profile::span("player::spawn_player");
     let measurements = &measured.0;
-    let feet = Vec3::new(0.0, heightmap.height_at(0.0, 0.0) + 0.05, 0.0);
+    let at = spawn.0;
+    let feet = Vec3::new(at.x, heightmap.height_at(at.x, at.y) + 0.05, at.y);
     let player = commands
         .spawn((
             player_body(feet, measurements, &movement),

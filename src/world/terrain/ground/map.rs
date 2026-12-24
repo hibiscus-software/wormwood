@@ -356,10 +356,9 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::terrain::{CELLS, HillParams, SAMPLE_SPACING};
 
     fn map() -> GroundMap {
-        let heightmap = Heightmap::generate(CELLS, SAMPLE_SPACING, HillParams::default());
+        let heightmap = Heightmap::test512();
         GroundMap::generate(&heightmap, 7)
     }
 

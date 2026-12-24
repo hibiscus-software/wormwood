@@ -4,9 +4,10 @@
  * root directory of this project.
  */
 
-//! The world: terrain, wind, grass and vegetation.
+//! The world: the map, terrain, wind, grass and vegetation.
 
 pub mod grass;
+pub mod map;
 mod props;
 pub mod terrain;
 pub mod vegetation;

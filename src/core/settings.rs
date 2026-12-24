@@ -17,6 +17,7 @@ use bevy::{asset::io::file::FileAssetReader, prelude::*};
 use serde::{Deserialize, Serialize};
 
 use super::quality::QualityLevels;
+use crate::world::map::MapChoice;
 
 /// Settings file, relative to the asset root.
 const SETTINGS_FILE: &str = "settings.ron";
@@ -27,6 +28,8 @@ const SETTINGS_FILE: &str = "settings.ron";
 pub struct Settings {
     /// The character the player is: an id in `assets/data/characters.ron`.
     pub player_character: String,
+    /// The map the game runs on. `WORMWOOD_MAP` overrides it.
+    pub map: MapChoice,
     pub video: VideoSettings,
     pub graphics: GraphicsSettings,
     pub audio: AudioSettings,
@@ -44,6 +47,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             player_character: "char_male_01".to_owned(),
+            map: default(),
             video: default(),
             graphics: default(),
             audio: default(),

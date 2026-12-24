@@ -4,24 +4,32 @@
  * root directory of this project.
  */
 
-//! Terrain height samples generated from layered noise.
+//! Terrain height samples: generated from layered noise, or read from a
+//! map's data.
+
+use std::sync::Arc;
 
 use bevy::prelude::*;
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 
-/// A square grid of height samples centred on the world origin.
+/// A square grid of height samples. A generated map is centred on the
+/// world origin; a map from data starts where its data says.
 ///
 /// Samples are stored row-major, rows along +Z and columns along +X.
 /// [`Heightmap::height_at`]
 /// interpolates with the same triangle split as the collider and the render
 /// mesh, so all three agree exactly.
+///
+/// Cheap to clone: the samples are shared, so a task can take a copy.
 #[derive(Resource, Clone, Debug)]
 pub struct Heightmap {
     /// Samples per side (cells per side + 1).
     side: usize,
     /// Distance between neighbouring samples in metres.
     spacing: f32,
-    heights: Vec<f32>,
+    /// World XZ of sample (col 0, row 0).
+    origin: Vec2,
+    heights: Arc<[f32]>,
 }
 
 /// Noise parameters for the rolling hills.
@@ -49,6 +57,11 @@ impl Default for HillParams {
 }
 
 impl Heightmap {
+    /// The generated map `test512`: 512 m of rolling hills, 1 m apart.
+    pub fn test512() -> Self {
+        Self::generate(512, 1.0, HillParams::default())
+    }
+
     /// Generates `cells + 1` samples per side, `spacing` metres apart.
     pub fn generate(cells: usize, spacing: f32, params: HillParams) -> Self {
         let side = cells + 1;
@@ -72,10 +85,18 @@ impl Heightmap {
                 heights.push(params.amplitude * (hills + 0.6 * broad));
             }
         }
+        Self::from_samples(side, spacing, Vec2::splat(-half), heights)
+    }
+
+    /// A heightmap of `side` x `side` samples, row by row from `origin`
+    /// (the -X, -Z corner).
+    pub fn from_samples(side: usize, spacing: f32, origin: Vec2, heights: Vec<f32>) -> Self {
+        assert_eq!(heights.len(), side * side, "a square of samples");
         Self {
             side,
             spacing,
-            heights,
+            origin,
+            heights: heights.into(),
         }
     }
 
@@ -94,7 +115,12 @@ impl Heightmap {
 
     /// World XZ position of sample (col 0, row 0).
     pub fn origin(&self) -> Vec2 {
-        Vec2::splat(-self.size() * 0.5)
+        self.origin
+    }
+
+    /// World XZ of the middle of the covered square.
+    pub fn centre(&self) -> Vec2 {
+        self.origin + Vec2::splat(0.5 * self.size())
     }
 
     /// Height of the sample at `col` (along X) and `row` (along Z).

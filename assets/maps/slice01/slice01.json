@@ -1,0 +1,276 @@
+{
+ "name": "slice01",
+ "title": "First slice: Pervomaisk",
+ "seed": 5361153,
+ "size_m": 2000.0,
+ "origin_xz": [
+  -1000.0,
+  -1000.0
+ ],
+ "axes": "+X east, +Z south, +Y up; rasters are north-up",
+ "datum": "Y = 0 is the Tysna's surface; add 104.0 for metres above sea level",
+ "height": {
+  "file": "height.png",
+  "side": 2049,
+  "spacing_m": 1.0,
+  "format": "16-bit grey PNG",
+  "min_m": -6.0,
+  "max_m": 27.0,
+  "decode": "y = min_m + value / 65535 * (max_m - min_m)",
+  "lowest": -4.81,
+  "highest": 25.76
+ },
+ "landuse": {
+  "file": "landuse.png",
+  "side": 2048,
+  "texel_m": 1.0,
+  "classes": [
+   "meadow",
+   "pine_forest",
+   "mixed_forest",
+   "field",
+   "town",
+   "village",
+   "wet_meadow",
+   "riparian",
+   "river",
+   "sandbar",
+   "brook",
+   "yard"
+  ],
+  "area_km2": {
+   "meadow": 1.733,
+   "pine_forest": 0.685,
+   "mixed_forest": 0.527,
+   "field": 0.359,
+   "town": 0.301,
+   "village": 0.052,
+   "wet_meadow": 0.288,
+   "riparian": 0.028,
+   "river": 0.178,
+   "sandbar": 0.019,
+   "brook": 0.006,
+   "yard": 0.018
+  }
+ },
+ "forest_depth": {
+  "file": "forest_depth.png",
+  "side": 2048,
+  "texel_m": 1.0,
+  "decode": "metres into the forest = value - 128 (negative outside, clamped)"
+ },
+ "road_surface": {
+  "file": "road_surface.png",
+  "side": 4096,
+  "texel_m": 0.5,
+  "channels": "R = surface class of the nearest road; G = signed distance to its carriageway edge: metres inside = (value - 128) / 63.5; B = gravel shoulder 0..255",
+  "classes": {
+   "none": 0,
+   "asphalt": 1,
+   "shoulder": 2,
+   "dirt": 3,
+   "sand": 4,
+   "footpath": 5,
+   "bridge": 6
+  }
+ },
+ "river_flow": {
+  "file": "river_flow.png",
+  "side": 512,
+  "texel_m": 4.0,
+  "channels": "R, G = surface velocity X, Z: v = (value - 127.5) / 127.5 * 1.5 m/s; B = depth: value / 255 * 5 m"
+ },
+ "town": {
+  "plan_origin_xz": [
+   -20.0,
+   -526.0
+  ],
+  "note": "plan metres (mx east, mz south) to world: X = plan_origin.x + mx, Z = plan_origin.z + mz; plan px to plan m: mx = (px - 42) * 0.565, mz = (py - 99) * 0.565",
+  "rect": [
+   -20.0,
+   -476.0,
+   620.0,
+   -6.0
+  ]
+ },
+ "village": {
+  "rect": [
+   -750.0,
+   562.0,
+   -490.0,
+   760.0
+  ]
+ },
+ "fields": {
+  "rect": [
+   -899.0,
+   350.0,
+   -199.0,
+   948.0
+  ]
+ },
+ "shelterbelts": [
+  {
+   "from_xz": [
+    -899,
+    350
+   ],
+   "to_xz": [
+    -215,
+    350
+   ]
+  },
+  {
+   "from_xz": [
+    -215,
+    365
+   ],
+   "to_xz": [
+    -215,
+    930
+   ]
+  },
+  {
+   "from_xz": [
+    -540,
+    365
+   ],
+   "to_xz": [
+    -540,
+    555
+   ]
+  }
+ ],
+ "spawn": {
+  "x": 300.0,
+  "z": 12.0,
+  "y": 9.39,
+  "faces": "north (-Z)",
+  "note": "on Plant Road just outside the south gate"
+ },
+ "bridge": {
+  "x": 300.0,
+  "z_north": -570.0,
+  "z_south": -490.0,
+  "length": 80.0,
+  "deck_y": 7.0,
+  "water_width": 81.3
+ },
+ "yards": [
+  {
+   "name": "bridge_checkpoint",
+   "x": 300.0,
+   "z": -618.0,
+   "half_x": 34.0,
+   "half_z": 34.0,
+   "y": 6.48
+  },
+  {
+   "name": "fuel_station_ruin",
+   "x": 522.0,
+   "z": 392.0,
+   "half_x": 22.0,
+   "half_z": 17.0,
+   "y": 17.5
+  },
+  {
+   "name": "farm_yard",
+   "x": -380.0,
+   "z": 792.0,
+   "half_x": 58.0,
+   "half_z": 44.0,
+   "y": 11.89
+  },
+  {
+   "name": "forester_lodge",
+   "x": 849.0,
+   "z": 300.0,
+   "half_x": 24.0,
+   "half_z": 18.0,
+   "y": 22.86
+  }
+ ],
+ "pois": [
+  {
+   "name": "Tysna bridge (deck +7.0)",
+   "x": 300,
+   "z": -530,
+   "y": -4.37
+  },
+  {
+   "name": "Bridge checkpoint",
+   "x": 300,
+   "z": -618,
+   "y": 6.48
+  },
+  {
+   "name": "Old ford",
+   "x": -303,
+   "z": -484,
+   "y": -0.56
+  },
+  {
+   "name": "Old mill",
+   "x": 18,
+   "z": -467,
+   "y": 1.72
+  },
+  {
+   "name": "Market Square",
+   "x": 300,
+   "z": -267,
+   "y": 6.62
+  },
+  {
+   "name": "West gate",
+   "x": -14,
+   "z": -267,
+   "y": 6.29
+  },
+  {
+   "name": "South gate",
+   "x": 300,
+   "z": -21,
+   "y": 8.86
+  },
+  {
+   "name": "Kalynivka",
+   "x": -620,
+   "z": 661,
+   "y": 10.01
+  },
+  {
+   "name": "Farm yard",
+   "x": -380,
+   "z": 792,
+   "y": 11.89
+  },
+  {
+   "name": "Fuel station ruin",
+   "x": 522,
+   "z": 392,
+   "y": 17.5
+  },
+  {
+   "name": "Forester lodge",
+   "x": 849,
+   "z": 300,
+   "y": 22.86
+  },
+  {
+   "name": "Mill brook bridge",
+   "x": -112,
+   "z": -265,
+   "y": 1.86
+  }
+ ],
+ "files": [
+  "height.png",
+  "landuse.png",
+  "forest_depth.png",
+  "road_surface.png",
+  "river_flow.png",
+  "roads.json",
+  "water.json"
+ ]
+}

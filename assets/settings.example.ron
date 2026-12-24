@@ -7,6 +7,10 @@
     // The character the player is: an id in `assets/data/characters.ron`
     // (char_male_01, pilot_female).
     player_character: "char_male_01",
+    // The map: Slice01 (the 2 km square round Pervomaisk) or Test512 (the
+    // 512 m of generated hills the test scenes use). The environment
+    // variable WORMWOOD_MAP=slice01|test512 overrides it.
+    map: Slice01,
     video: (
         // Fullscreen, Borderless or Windowed.
         display_mode: Windowed,

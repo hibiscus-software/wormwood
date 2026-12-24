@@ -15,7 +15,10 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use super::terrain::{Heightmap, ground::SurfaceWater};
+use super::{
+    map::SpawnPoint,
+    terrain::{Heightmap, ground::SurfaceWater},
+};
 use crate::{app::AppState, physics::GameLayer, weather::precipitation::occlusion::RainCover};
 
 /// Density of the crates, kg/m³ (light timber).
@@ -91,6 +94,7 @@ impl Plugin for PropsPlugin {
 fn spawn_crates(
     mut commands: Commands,
     heightmap: Res<Heightmap>,
+    spawn: Res<SpawnPoint>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -112,6 +116,8 @@ fn spawn_crates(
             .filter(|&&(px, pz, _)| px == x && pz == z)
             .map(|&(_, _, s)| s + 0.1)
             .sum::<f32>();
+        // The crates stand round the spawn point.
+        let (x, z) = (spawn.0.x + x, spawn.0.y + z);
         let y = heightmap.height_at(x, z) + size * 0.5 + 0.3 + stack;
         commands.spawn((
             Crate,

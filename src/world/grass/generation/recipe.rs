@@ -265,14 +265,14 @@ pub fn blade(root: &Root, ground: GroundSample) -> Blade {
 mod tests {
     use super::super::slots::r2;
     use super::*;
-    use crate::world::terrain::{CELLS, Heightmap, HillParams, SAMPLE_SPACING, ground::GroundMap};
+    use crate::world::terrain::{Heightmap, ground::GroundMap};
 
     const SEED: u32 = 0x5e7;
     const SLOTS: u32 = 4096;
 
     /// Every blade of a block of patches, on the real ground map.
     fn blades(patches: u32) -> Vec<Blade> {
-        let heightmap = Heightmap::generate(CELLS, SAMPLE_SPACING, HillParams::default());
+        let heightmap = Heightmap::test512();
         let map = GroundMap::generate(&heightmap, SEED);
         let origin = map.origin();
         let mut out = Vec::new();

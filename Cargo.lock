@@ -8214,6 +8214,7 @@ dependencies = [
  "chrono",
  "dirs",
  "discord-rich-presence",
+ "image",
  "noise",
  "ron",
  "serde",

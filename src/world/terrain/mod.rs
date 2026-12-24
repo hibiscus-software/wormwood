@@ -4,8 +4,8 @@
  * root directory of this project.
  */
 
-//! 512 m x 512 m rolling-hill terrain: chunked render meshes over a single
-//! heightfield collider, covered by the blended PBR ground.
+//! The terrain of the chosen map (`world::map`): chunked render meshes
+//! over a single heightfield collider, covered by the blended PBR ground.
 
 pub mod ground;
 mod heightmap;
@@ -15,20 +15,19 @@ pub mod surface;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use crate::physics::GameLayer;
+use crate::{
+    core::Settings,
+    physics::GameLayer,
+    world::map::{MapChoice, MapDef, SpawnPoint},
+};
 
-pub use heightmap::{Heightmap, HillParams};
+pub use heightmap::Heightmap;
+#[cfg(test)]
+pub use heightmap::HillParams;
 pub use surface::{Surface, SurfaceTag};
 
-/// Edge length of the terrain in metres.
-pub const TERRAIN_SIZE: f32 = 512.0;
-/// Distance between height samples in metres.
-pub const SAMPLE_SPACING: f32 = 1.0;
-/// Cells per chunk side. 64 m chunks give an 8 x 8 grid.
+/// Cells per chunk side: 64 m chunks at the maps' 1 m spacing.
 pub const CHUNK_CELLS: usize = 64;
-
-pub(crate) const CELLS: usize = (TERRAIN_SIZE / SAMPLE_SPACING) as usize;
-const CHUNKS_PER_SIDE: usize = CELLS / CHUNK_CELLS;
 
 /// One render chunk of the terrain. Stage 03 attaches grass per chunk.
 #[derive(Component, Clone, Copy, Debug)]
@@ -58,7 +57,7 @@ impl Plugin for TerrainPlugin {
 }
 
 /// Builds the heightfield collider for a heightmap. Its local origin is the
-/// centre of the map.
+/// centre of the map: stand it at [`Heightmap::centre`].
 pub fn heightfield_collider(heightmap: &Heightmap) -> Collider {
     // Avian takes `heights[outer][inner]` with the outer index along X and the
     // inner index along Z. It flattens that row by row into parry's
@@ -70,17 +69,38 @@ pub fn heightfield_collider(heightmap: &Heightmap) -> Collider {
     Collider::heightfield(heights, Vec3::new(heightmap.size(), 1.0, heightmap.size()))
 }
 
+/// The heights of the chosen map, and its definition if it is made from
+/// data. A data map that cannot be read gives way to the generated one,
+/// with an error in the log, so the game still starts.
+fn load_map(choice: MapChoice) -> (MapChoice, Heightmap, Option<MapDef>) {
+    if choice == MapChoice::Slice01 {
+        match MapDef::load(choice.name()) {
+            Ok((def, heightmap)) => return (choice, heightmap, Some(def)),
+            Err(err) => error!("map {} not loaded ({err}); using test512", choice.name()),
+        }
+    }
+    (MapChoice::Test512, Heightmap::test512(), None)
+}
+
 fn spawn_terrain(
     mut commands: Commands,
+    settings: Res<Settings>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<ground::GroundMaterial>>,
 ) {
     let _span = crate::core::profile::span("world::terrain::spawn_terrain");
-    let heightmap = Heightmap::generate(CELLS, SAMPLE_SPACING, HillParams::default());
+    let (choice, heightmap, def) = load_map(MapChoice::chosen(settings.map));
+    info!(
+        "map {}: {} m square from {}",
+        choice.name(),
+        heightmap.size(),
+        heightmap.origin()
+    );
     let material = ground::create(&heightmap, &mut commands, &mut images, &mut materials);
 
     let spacing = heightmap.spacing();
+    let chunks_per_side = (heightmap.side() - 1) / CHUNK_CELLS;
     commands
         .spawn((
             Terrain,
@@ -89,8 +109,8 @@ fn spawn_terrain(
             Visibility::default(),
         ))
         .with_children(|parent| {
-            for cz in 0..CHUNKS_PER_SIDE {
-                for cx in 0..CHUNKS_PER_SIDE {
+            for cz in 0..chunks_per_side {
+                for cx in 0..chunks_per_side {
                     let (col0, row0) = (cx * CHUNK_CELLS, cz * CHUNK_CELLS);
                     let min = heightmap.sample_position(col0, row0).xz();
                     let max = min + Vec2::splat(CHUNK_CELLS as f32 * spacing);
@@ -113,15 +133,24 @@ fn spawn_terrain(
             }
         });
 
+    let centre = heightmap.centre();
     commands.spawn((
         TerrainCollider,
         Name::new("Terrain collider"),
         RigidBody::Static,
         heightfield_collider(&heightmap),
         GameLayer::terrain(),
-        Transform::default(),
+        Transform::from_xyz(centre.x, 0.0, centre.y),
     ));
 
+    commands.insert_resource(
+        def.as_ref()
+            .map_or_else(SpawnPoint::default, MapDef::spawn_point),
+    );
+    if let Some(def) = def {
+        commands.insert_resource(def);
+    }
+    commands.insert_resource(choice);
     commands.insert_resource(heightmap);
 }
 
@@ -129,22 +158,20 @@ fn spawn_terrain(
 mod tests {
     use super::*;
 
-    /// The collider must sit exactly on `Heightmap::height_at`, which the
-    /// render mesh also follows. This catches row/column or diagonal mix-ups.
-    #[test]
-    fn collider_matches_heightmap() {
-        let heightmap = Heightmap::generate(64, 2.0, HillParams::default());
-        let collider = heightfield_collider(&heightmap);
-        let half = heightmap.size() * 0.5;
-
+    /// The worst difference between the collider, stood at the map's
+    /// centre, and `Heightmap::height_at` over `count` scattered points.
+    fn collider_error(heightmap: &Heightmap, collider: &Collider, count: usize) -> f32 {
+        let (centre, half) = (heightmap.centre(), heightmap.size() * 0.5);
+        let at = Vec3::new(centre.x, 0.0, centre.y);
         let mut worst: f32 = 0.0;
-        for i in 0..400 {
+        for i in 0..count {
             // Deterministic scatter, including points near cell diagonals.
-            let x = ((i * 37 % 400) as f32 / 400.0 * 2.0 - 1.0) * (half - 0.5);
-            let z = ((i * 91 % 400) as f32 / 400.0 * 2.0 - 1.0) * (half - 0.5);
+            let unit = |step: usize| ((i * step % count) as f32 / count as f32) * 2.0 - 1.0;
+            let x = centre.x + unit(37) * (half - 0.5);
+            let z = centre.y + unit(91) * (half - 0.5);
             let (distance, _) = collider
                 .cast_ray(
-                    Vec3::ZERO,
+                    at,
                     Quat::IDENTITY,
                     Vec3::new(x, 1000.0, z),
                     Vec3::NEG_Y,
@@ -155,6 +182,35 @@ mod tests {
             let error = ((1000.0 - distance) - heightmap.height_at(x, z)).abs();
             worst = worst.max(error);
         }
+        worst
+    }
+
+    /// The collider must sit exactly on `Heightmap::height_at`, which the
+    /// render mesh also follows. This catches row/column or diagonal mix-ups.
+    #[test]
+    fn collider_matches_heightmap() {
+        let heightmap = Heightmap::generate(64, 2.0, HillParams::default());
+        let collider = heightfield_collider(&heightmap);
+        let worst = collider_error(&heightmap, &collider, 400);
+        assert!(
+            worst < 1e-3,
+            "collider deviates from heightmap by {worst} m"
+        );
+    }
+
+    /// The same on the first slice, whose square is not centred on the
+    /// origin: one heightfield over all 2049 x 2049 samples. Prints what
+    /// it cost to build (`cargo test collider_matches_slice01 -- --nocapture`).
+    #[test]
+    fn collider_matches_slice01() {
+        let (_, heightmap) = crate::world::map::tests::slice01();
+        let start = std::time::Instant::now();
+        let collider = heightfield_collider(heightmap);
+        println!(
+            "slice01 heightfield collider built in {:?}",
+            start.elapsed()
+        );
+        let worst = collider_error(heightmap, &collider, 4000);
         assert!(
             worst < 1e-3,
             "collider deviates from heightmap by {worst} m"
@@ -163,7 +219,7 @@ mod tests {
 
     #[test]
     fn hills_are_gentle() {
-        let heightmap = Heightmap::generate(CELLS, SAMPLE_SPACING, HillParams::default());
+        let heightmap = Heightmap::test512();
         let steepest = (0..heightmap.side())
             .flat_map(|row| (0..heightmap.side()).map(move |col| (col, row)))
             .map(|(col, row)| heightmap.sample_normal(col, row).y.acos().to_degrees())
