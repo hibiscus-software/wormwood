@@ -8,9 +8,12 @@
 //! made of and how it is put together is the inventory's
 //! (`inventory::fitting`, `inventory::model`); here the rest of the game
 //! is told when something on a weapon moves, and the debug panel that
-//! moves it is kept. Holding, aiming and firing come with W3 and W4.
+//! moves it is kept. A rifle is shown in a character's hands as its
+//! rifle takes have it ([`held`]); aiming and firing come with W3 and
+//! W4.
 
 mod debug;
+pub mod held;
 pub mod modding;
 
 use bevy::prelude::*;
@@ -47,6 +50,7 @@ impl Plugin for WeaponPlugin {
         app.add_message::<WeaponPartMoved>()
             .add_systems(Update, tell.in_set(WeaponSystems).before(ModelSystems));
         modding::build(app);
+        held::build(app);
         debug::build(app);
     }
 }

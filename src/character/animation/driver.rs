@@ -20,6 +20,7 @@ use super::{
     AnimationRig, Footfall, LocomotionGraph,
     blend::{self, Stride, ease},
     clips::{ClipId, ClipSet},
+    rifle::RifleLayer,
 };
 
 /// How long one group takes to give way to another, seconds.
@@ -226,6 +227,7 @@ type Driven<'a> = (
     &'a mut AnimationDrive,
     &'a mut DriverState,
     &'a mut AnimationReport,
+    Option<&'a RifleLayer>,
 );
 
 pub(super) fn drive(
@@ -240,7 +242,7 @@ pub(super) fn drive(
         return;
     };
     let dt = time.delta_secs();
-    for (entity, rig, mut drive, mut state, mut report) in &mut rigs {
+    for (entity, rig, mut drive, mut state, mut report, rifle) in &mut rigs {
         let Ok(mut player) = players.get_mut(rig.player) else {
             continue;
         };
@@ -409,11 +411,19 @@ pub(super) fn drive(
         // In a seat.
         pose.add(set.sit_idle, state.groups[SEATED], state.clock);
 
+        // Where a rifle take has the body, the poses give way to it: they
+        // keep the joints the take leaves alone (`rifle::layer`). What
+        // is laid over the pose is laid over the take as well.
+        let left = rifle.map_or(1.0, RifleLayer::locomotion);
         for (clip, &node) in graph.nodes.iter().enumerate() {
             let Some(playing) = player.animation_mut(node) else {
                 continue;
             };
-            let weight = pose.weights[clip];
+            let weight = if ClipId(clip) == set.land_bend {
+                pose.weights[clip]
+            } else {
+                pose.weights[clip] * left
+            };
             if playing.weight() != weight {
                 playing.set_weight(weight);
             }

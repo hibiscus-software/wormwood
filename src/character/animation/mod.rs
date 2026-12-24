@@ -94,11 +94,17 @@ pub struct LocomotionGraph {
     pub graph: Handle<AnimationGraph>,
     /// The node of each clip, by [`ClipId`].
     pub nodes: Vec<AnimationNodeIndex>,
+    /// The node of each rifle take, by [`rifle::TakeId`].
+    pub rifle: Vec<AnimationNodeIndex>,
 }
 
-/// The clip file, held so it stays loaded.
+/// The clip files, held so they stay loaded: the locomotion and the
+/// rifle takes.
 #[derive(Resource, Clone, Debug)]
-struct ClipFile(Handle<Gltf>);
+struct ClipFile {
+    locomotion: Handle<Gltf>,
+    rifle: Handle<Gltf>,
+}
 
 /// A character whose joints are bound to the shared graph.
 #[derive(Component, Clone, Debug)]
@@ -111,7 +117,8 @@ struct ClipFile(Handle<Gltf>);
     Hold,
     hold::Held,
     SitPose,
-    sit::Sat
+    sit::Sat,
+    rifle::RifleDrive
 )]
 pub struct AnimationRig {
     /// The entity with the [`AnimationPlayer`].
@@ -147,18 +154,31 @@ pub(super) fn build(app: &mut App) {
         )
         .add_systems(Startup, load_clips)
         .add_systems(Update, (build_graph, bind).chain())
-        .add_systems(PostUpdate, driver::drive.in_set(AnimationStages::Drive))
+        .add_systems(
+            PostUpdate,
+            (rifle::layer::play, driver::drive)
+                .chain()
+                .in_set(AnimationStages::Drive),
+        )
         .add_systems(PostUpdate, fit_pelvis.in_set(AnimationStages::Fit))
         .add_systems(
             PostUpdate,
-            (sit::sit, hold::hold, reach::reach)
+            (sit::sit, rifle::layer::hold_chest, hold::hold, reach::reach)
                 .chain()
                 .in_set(AnimationStages::Procedural),
         );
 }
 
-fn load_clips(mut commands: Commands, set: Res<ClipSet>, asset_server: Res<AssetServer>) {
-    commands.insert_resource(ClipFile(required(asset_server.load(set.file.clone()))));
+fn load_clips(
+    mut commands: Commands,
+    set: Res<ClipSet>,
+    motion: Res<rifle::RifleMotion>,
+    asset_server: Res<AssetServer>,
+) {
+    commands.insert_resource(ClipFile {
+        locomotion: required(asset_server.load(set.file.clone())),
+        rifle: required(asset_server.load(motion.file.clone())),
+    });
 }
 
 /// The id a joint is animated under: its names from the pelvis down, which
@@ -190,10 +210,10 @@ fn of_lower_body(bone: Bone) -> bool {
     }
 }
 
-/// Makes the shared graph once the clip file is in.
+/// Makes the shared graph once the clip files are in.
 fn build_graph(
     mut commands: Commands,
-    set: Res<ClipSet>,
+    (set, motion): (Res<ClipSet>, Res<rifle::RifleMotion>),
     file: Option<Res<ClipFile>>,
     made: Option<Res<LocomotionGraph>>,
     asset_server: Res<AssetServer>,
@@ -203,13 +223,19 @@ fn build_graph(
     let Some(file) = file.filter(|_| made.is_none()) else {
         return;
     };
-    if asset_server.load_state(&file.0).is_failed() {
+    if asset_server.load_state(&file.locomotion).is_failed() {
         panic!(
             "animation: {} did not load (tools/retarget_animation makes it)",
             set.file
         );
     }
-    let Some(gltf) = files.get(&file.0) else {
+    if asset_server.load_state(&file.rifle).is_failed() {
+        panic!(
+            "animation: {} did not load (tools/player_motion/import_pilot.py makes it)",
+            motion.file
+        );
+    }
+    let (Some(gltf), Some(takes)) = (files.get(&file.locomotion), files.get(&file.rifle)) else {
         return;
     };
     // Every pose clip is blended under one node; the additive clip is
@@ -230,6 +256,24 @@ fn build_graph(
             graph.add_clip(clip.clone(), 1.0, parent)
         })
         .collect();
+    // The rifle takes are poses among the others. One of the upper body
+    // is kept off the pelvis and legs, which go on as the locomotion has
+    // them (`rifle::layer`).
+    let rifle = motion
+        .takes
+        .iter()
+        .map(|take| {
+            let clip = takes
+                .named_animations
+                .get(take.name.as_str())
+                .unwrap_or_else(|| panic!("animation: {} has no clip {}", motion.file, take.name));
+            let mask = match take.layer {
+                rifle::Layer::Upper => 1 << LOWER_BODY_MASK_GROUP,
+                rifle::Layer::Full => 0,
+            };
+            graph.add_clip_with_mask(clip.clone(), mask, 1.0, poses)
+        })
+        .collect();
     for bone in Bone::all().into_iter().filter(|bone| !bone.is_socket()) {
         let group = if of_lower_body(bone) {
             LOWER_BODY_MASK_GROUP
@@ -241,6 +285,7 @@ fn build_graph(
     commands.insert_resource(LocomotionGraph {
         graph: graphs.add(graph),
         nodes,
+        rifle,
     });
 }
 
@@ -278,7 +323,7 @@ fn bind(
             Err(_) => &mut fresh,
         };
         playing.stop_all();
-        for &node in &graph.nodes {
+        for &node in graph.nodes.iter().chain(&graph.rifle) {
             playing.play(node).set_weight(0.0).pause();
         }
         if !players.contains(player) {

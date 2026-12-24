@@ -18,6 +18,13 @@
 //! the view is perfectly steady, at 1 it is the head's own. A landing
 //! dips it (`movement.ron`). Rotation is the mouse's alone.
 //!
+//! Down the sights of a rifle the eye is not steadied: it is where the
+//! take being played has it, on the sight line behind the rear sight,
+//! carried by the head as it is posed, and the view takes the take's
+//! sway (`character::animation::rifle`). The body's rifle points the way
+//! the body faces, level: looking up or down leaves the sights, until
+//! the spine follows the aim (handoff 12).
+//!
 //! This runs after the frame's pose is on the joints
 //! ([`AnimationStages::Camera`]), and reads the head from the joints'
 //! own transforms, so the camera is never a frame behind the body. See
@@ -28,7 +35,7 @@ use bevy::{ecs::query::QueryFilter, prelude::*};
 use super::{CameraMode, HEAD_PITCH_SHARE, PlayerCamera, PlayerLook};
 use crate::{
     character::{
-        animation::ClipSet,
+        animation::{ClipSet, rifle::RifleLayer},
         skeleton::{BodyMeasurements, Bone, CharacterSkeleton, Side},
     },
     core::Settings,
@@ -93,8 +100,21 @@ pub(in crate::player) fn posed_point<F: QueryFilter>(
     parents: &Query<&ChildOf>,
     transforms: &Query<&Transform, F>,
 ) -> Option<Vec3> {
+    posed_place(skeleton, bone, Vec3::ZERO, body, parents, transforms)
+}
+
+/// Where a point in the space of a joint of the posed body is, from the
+/// point under the player's feet.
+fn posed_place<F: QueryFilter>(
+    skeleton: &CharacterSkeleton,
+    bone: Bone,
+    local: Vec3,
+    body: Entity,
+    parents: &Query<&ChildOf>,
+    transforms: &Query<&Transform, F>,
+) -> Option<Vec3> {
     let mut at = skeleton.get(bone)?;
-    let mut point = Vec3::ZERO;
+    let mut point = local;
     loop {
         point = transforms.get(at).ok()?.transform_point(point);
         if at == body {
@@ -137,13 +157,13 @@ pub(in crate::player) fn place_eye(
     (mode, look): (Res<CameraMode>, Res<PlayerLook>),
     (settings, movement, set): (Res<Settings>, Res<Movement>, Res<ClipSet>),
     player: Single<Looking, With<Player>>,
-    body: Single<(Entity, &CharacterSkeleton), With<PlayerBody>>,
+    body: Single<(Entity, &CharacterSkeleton, Option<&RifleLayer>), With<PlayerBody>>,
     parents: Query<&ChildOf>,
     transforms: Query<&Transform, Without<PlayerCamera>>,
     mut camera: Single<&mut Transform, With<PlayerCamera>>,
 ) {
     let (measurements, stance, posture, facing, lie, locomotion, mut eye) = player.into_inner();
-    let (body, skeleton) = *body;
+    let (body, skeleton, rifle) = *body;
 
     let wanted = steady_eye(&set, measurements, stance.height, *posture);
     let follow = 1.0 - (-time.delta_secs() / SETTLE_S).exp();
@@ -169,9 +189,24 @@ pub(in crate::player) fn place_eye(
         point.y -= landed.dip(&movement.air, now - landed.at);
     }
 
+    // Down the sights the eye is where the take has it, behind the rear
+    // sight, and the view sways as the take does.
+    let sighted = rifle.filter(|rifle| rifle.sighted > 0.0);
+    if let Some(rifle) = sighted
+        && let Some(behind_sight) =
+            posed_place(skeleton, Bone::Head, rifle.eye, body, &parents, &transforms)
+    {
+        point = point.lerp(behind_sight, rifle.sighted.min(1.0));
+    }
+
     eye.point = point;
     if *mode == CameraMode::FirstPerson {
         camera.translation = point;
+        // `mouse_look` set the view to the look; this is the look still,
+        // whether or not it ran this frame.
+        camera.rotation = sighted.map_or(look.rotation(), |rifle| {
+            look.rotation() * Quat::IDENTITY.slerp(rifle.sway, rifle.sighted.min(1.0))
+        });
     }
 }
 

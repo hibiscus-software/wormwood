@@ -280,6 +280,20 @@ pub struct PartModel {
     hidden: Vec<usize>,
     /// Its nodes are to be put where its pose says.
     dirty: bool,
+    /// Where whoever holds the thing has some of its nodes, over its
+    /// states and clips.
+    held: Vec<HeldNode>,
+}
+
+/// A node of a part where a hand has it: what of its place is given is
+/// taken, the rest is as the part's own states have it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeldNode {
+    /// The node, by its place in the part's rig.
+    pub node: usize,
+    pub translation: Option<Vec3>,
+    pub rotation: Option<Quat>,
+    pub scale: Option<Vec3>,
 }
 
 impl PartModel {
@@ -287,6 +301,20 @@ impl PartModel {
     #[cfg(test)]
     pub fn index(&self) -> usize {
         self.index
+    }
+
+    /// What it is a model of.
+    pub fn def(&self) -> DefId {
+        self.def
+    }
+
+    /// Puts some of its nodes where a hand has them, until told
+    /// otherwise; with none, they go back to where its states have them.
+    pub fn hold(&mut self, held: Vec<HeldNode>) {
+        if self.held != held {
+            self.held = held;
+            self.dirty = true;
+        }
     }
 
     /// Whether anything on it is still moving.
@@ -417,6 +445,7 @@ fn rebuild(
                 pose: rig.map(Rig::rest).unwrap_or_default(),
                 hidden: hidden[index].clone(),
                 dirty: true,
+                held: Vec::new(),
             };
             commands.spawn((
                 model,
@@ -550,6 +579,14 @@ fn animate(
                     if let Some(clip) = rig.clip(clip) {
                         clip.apply(*seconds, &mut pose);
                     }
+                }
+                for held in &model.held {
+                    let Some(place) = pose.get_mut(held.node) else {
+                        continue;
+                    };
+                    place.translation = held.translation.unwrap_or(place.translation);
+                    place.rotation = held.rotation.unwrap_or(place.rotation);
+                    place.scale = held.scale.unwrap_or(place.scale);
                 }
                 model.pose = pose;
                 if model.mapped {
