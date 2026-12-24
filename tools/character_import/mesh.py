@@ -77,6 +77,34 @@ class Mesh:
         length = np.linalg.norm(normal, axis=1, keepdims=True)
         return normal / np.maximum(length, 1e-20)
 
+    def prune_morphs(self, floor):
+        """Drops the targets that move no vertex by `floor` metres, and
+        from the others the rows they leave alone. Returns what each kept
+        target moves at most."""
+        kept, reach = {}, {}
+        for name, (where, moved, turned) in self.morphs.items():
+            far = np.linalg.norm(moved, axis=1)
+            if not len(where) or far.max() < floor:
+                continue
+            rows = (far > 1e-6) | (np.abs(turned).max(axis=1) > 1e-3)
+            kept[name] = (where[rows], moved[rows], turned[rows])
+            reach[name] = float(far.max())
+        self.morphs = kept
+        return reach
+
+    def bind_to(self, joint):
+        """Hangs the whole mesh on one joint."""
+        self.joints = np.zeros((len(self), 4), dtype=np.int64)
+        self.joints[:, 0] = joint
+        self.weights = np.zeros((len(self), 4), dtype=np.float32)
+        self.weights[:, 0] = 1.0
+
+    def finish(self):
+        """Fills in what a primitive of the engine's files must have."""
+        if self.uv is not None and self.tangents is None:
+            self.compute_tangents()
+        return self
+
     def dominant_joint(self):
         """Per vertex, the joint with the largest weight."""
         return self.joints[np.arange(len(self.joints)), self.weights.argmax(axis=1)]
@@ -157,7 +185,8 @@ def read_primitive(glb, node_index, primitive, joint_of=None, target_names=None)
             if "NORMAL" in target
             else np.zeros_like(moved)
         )
-        where = np.nonzero(np.abs(moved).max(axis=1) > 0.0)[0].astype(np.uint32)
+        changed = (np.abs(moved).max(axis=1) > 0.0) | (np.abs(turned).max(axis=1) > 0.0)
+        where = np.nonzero(changed)[0].astype(np.uint32)
         mesh.morphs[name] = (where, moved[where], turned[where])
     return mesh
 

@@ -1,6 +1,6 @@
 {
   "name": "char_male_01",
-  "note": "CHAR_MALE_01, the male player character (handoff 11b). Node names are those of the source files under assets/source/characters/char_male_01/.",
+  "note": "CHAR_MALE_01, the male player character (handoff 11b). Node names are those of the source files under assets/source/characters/char_male_01/. morph_floor_mm: a morph target that moves no vertex of a mesh this far is left out of that mesh.",
   "sources": {
     "look": "CHAR_MALE_01.glb",
     "fit": "CHAR_MALE_01_Fit_Reference.glb",
@@ -11,5 +11,11 @@
   "eyes": {
     "l": "Left eye",
     "r": "Right eye"
-  }
+  },
+  "face": {
+    "Teeth": "Teeth",
+    "Lashes": "Articulated lashes"
+  },
+  "brows": "Fitted brow fibers",
+  "morph_floor_mm": 0.25
 }

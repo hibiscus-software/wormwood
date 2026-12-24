@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 
 use bevy::{mesh::skinning::SkinnedMesh, prelude::*, world_serialization::WorldInstanceReady};
 
-pub use library::{CharacterLibrary, PartKind};
+pub use library::{CharacterLibrary, MorphMap, PartKind};
 pub use lod::CharacterLod;
 
 use super::materials::TextureFolders;

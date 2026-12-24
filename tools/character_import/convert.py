@@ -206,6 +206,34 @@ def build_skin(spec, look, fit, report):
 
 
 # --------------------------------------------------------------------------
+# Face morph targets (step 2)
+
+
+def kept_targets(part, floor, report, name):
+    """Leaves a mesh the targets that move it, and notes which."""
+    before = sorted(part.morphs)
+    reach = part.prune_morphs(floor)
+    report.setdefault("morph_targets", {})[name] = {
+        "kept": {target: round(far * 1000, 2) for target, far in sorted(reach.items())},
+        "dropped": [target for target in before if target not in reach],
+    }
+    log(f"morph targets: {name} keeps {len(reach)} of {len(before)}")
+    return part
+
+
+def rigid_part(look, node, joint, floor, report, name):
+    """A mesh of the look file that hangs on one joint (the eyes, teeth,
+    lashes and brows all do), with the targets that move it."""
+    index, _, mesh = look.mesh_node(node)
+    names = mesh.get("extras", {}).get("targetNames")
+    if len(mesh["primitives"]) != 1:
+        raise SystemExit(f"{node!r} has {len(mesh['primitives'])} primitives, one was expected")
+    part = meshes.read_primitive(look, index, mesh["primitives"][0], None, names)
+    part.bind_to(joint)
+    return kept_targets(part, floor, report, name).finish()
+
+
+# --------------------------------------------------------------------------
 
 
 def main():
@@ -226,8 +254,19 @@ def main():
     os.makedirs(model_dir, exist_ok=True)
     report = {"name": name}
 
+    floor = spec["morph_floor_mm"] / 1000.0
     skeleton, body = build_skin(spec, look, fit, report)
-    body.morphs = {}
+    kept_targets(body, floor, report, "body").finish()
+    head = skeleton.index["head"]
+    eyes = {
+        side: rigid_part(look, spec["eyes"][side], skeleton.index[f"eye_{side}"], floor, report, f"eye_{side}")
+        for side in ("l", "r")
+    }
+    face = {
+        name: rigid_part(look, node, head, floor, report, name.lower())
+        for name, node in spec["face"].items()
+    }
+    brows = rigid_part(look, spec["brows"], head, floor, report, "brows")
     crown = float(body.positions[:, 1].max())
     sockets = sockets_of(skeleton, body, crown)
     report["sockets"] = {
@@ -235,7 +274,10 @@ def main():
         for socket, (joint, position) in sockets.items()
     }
     stand = {joint: pose["stand"] for joint, pose in skeletons.contract_pose().items()}
-    materials = {"skin_body": {"roughness": 1.0, "maps": {}}}
+    materials = {
+        name: {"roughness": 1.0, "maps": {}}
+        for name in ("skin_body", "eye_l", "eye_r", "teeth", "lashes", "brows")
+    }
     size, _ = write.write_part(
         os.path.join(model_dir, "body.near.glb"),
         name,
@@ -246,6 +288,14 @@ def main():
         stand,
     )
     log(f"body.near.glb {size / 1e6:.1f} MB")
+    nodes = [("Eyes_LOD0", [("eye_l", eyes["l"]), ("eye_r", eyes["r"])])]
+    nodes += [(f"{part}_LOD0", [(part.lower(), mesh)]) for part, mesh in face.items()]
+    size, _ = write.write_part(os.path.join(model_dir, "head.near.glb"), name, skeleton, nodes, materials)
+    log(f"head.near.glb {size / 1e6:.1f} MB")
+    size, _ = write.write_part(
+        os.path.join(model_dir, "brows.near.glb"), name, skeleton, [("Brows_LOD0", [("brows", brows)])], materials
+    )
+    log(f"brows.near.glb {size / 1e6:.1f} MB")
 
     with open(os.path.join(source_dir, "report.json"), "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=1)

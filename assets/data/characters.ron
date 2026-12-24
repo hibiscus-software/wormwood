@@ -51,6 +51,72 @@
             },
         ),
     },
+    // For characters whose files name their morph targets otherwise than
+    // the engine does (`morphs` in a character): each of the engine's names
+    // is the sum of the file's targets listed, at those weights.
+    //
+    // "arkit": the 51 targets of the imported characters
+    // (`tools/character_import`), the ARKit set without `mouthClose` and
+    // with no tongue but `tongueOut`. Three visemes are therefore near
+    // misses: `viseme_mbp` presses and rolls the lips where the MetaHuman
+    // rig closes them, `viseme_fv` rolls the lower lip in where it bites
+    // it, and `viseme_dd` has no tongue to raise.
+    morph_maps: {
+        "arkit": {
+            "blink_l": [("eyeBlinkLeft", 1.0)],
+            "blink_r": [("eyeBlinkRight", 1.0)],
+            "squint_l": [("eyeSquintLeft", 1.0), ("cheekSquintLeft", 0.6)],
+            "squint_r": [("eyeSquintRight", 1.0), ("cheekSquintRight", 0.6)],
+            "eye_wide_l": [("eyeWideLeft", 1.0)],
+            "eye_wide_r": [("eyeWideRight", 1.0)],
+            "brow_down_l": [("browDownLeft", 1.0)],
+            "brow_down_r": [("browDownRight", 1.0)],
+            "brow_inner_up": [("browInnerUp", 1.0)],
+            "brow_outer_up_l": [("browOuterUpLeft", 1.0)],
+            "brow_outer_up_r": [("browOuterUpRight", 1.0)],
+            "jaw_open": [("jawOpen", 1.0)],
+            "jaw_left": [("jawLeft", 1.0)],
+            "jaw_right": [("jawRight", 1.0)],
+            "jaw_forward": [("jawForward", 1.0)],
+            "smile_l": [("mouthSmileLeft", 1.0)],
+            "smile_r": [("mouthSmileRight", 1.0)],
+            "frown_l": [("mouthFrownLeft", 1.0)],
+            "frown_r": [("mouthFrownRight", 1.0)],
+            "mouth_stretch_l": [("mouthStretchLeft", 1.0)],
+            "mouth_stretch_r": [("mouthStretchRight", 1.0)],
+            "nose_wrinkle": [("noseSneerLeft", 1.0), ("noseSneerRight", 1.0)],
+            "upper_lip_raise": [("mouthUpperUpLeft", 1.0), ("mouthUpperUpRight", 1.0)],
+            "lower_lip_depress": [("mouthLowerDownLeft", 1.0), ("mouthLowerDownRight", 1.0)],
+            "lips_press": [("mouthPressLeft", 1.0), ("mouthPressRight", 1.0)],
+            "lips_pucker": [("mouthPucker", 1.0)],
+            "lips_funnel": [("mouthFunnel", 1.0)],
+            "cheek_puff": [("cheekPuff", 1.0)],
+            "viseme_aa": [("jawOpen", 0.6), ("mouthLowerDownLeft", 0.2), ("mouthLowerDownRight", 0.2)],
+            "viseme_ee": [
+                ("jawOpen", 0.2), ("mouthStretchLeft", 0.5), ("mouthStretchRight", 0.5),
+                ("mouthSmileLeft", 0.3), ("mouthSmileRight", 0.3),
+            ],
+            "viseme_ih": [
+                ("jawOpen", 0.25), ("mouthStretchLeft", 0.25), ("mouthStretchRight", 0.25),
+                ("mouthUpperUpLeft", 0.2), ("mouthUpperUpRight", 0.2),
+            ],
+            "viseme_oh": [("jawOpen", 0.45), ("mouthFunnel", 0.7)],
+            "viseme_ou": [("jawOpen", 0.2), ("mouthPucker", 0.9), ("mouthFunnel", 0.3)],
+            "viseme_fv": [
+                ("jawOpen", 0.1), ("mouthRollLower", 0.7),
+                ("mouthUpperUpLeft", 0.3), ("mouthUpperUpRight", 0.3),
+            ],
+            "viseme_mbp": [
+                ("mouthPressLeft", 0.4), ("mouthPressRight", 0.4),
+                ("mouthRollLower", 0.3), ("mouthRollUpper", 0.3),
+            ],
+            "viseme_th": [("jawOpen", 0.2), ("tongueOut", 0.6)],
+            "viseme_dd": [("jawOpen", 0.2), ("mouthUpperUpLeft", 0.15), ("mouthUpperUpRight", 0.15)],
+            "viseme_ss": [("jawOpen", 0.08), ("mouthStretchLeft", 0.4), ("mouthStretchRight", 0.4)],
+            "viseme_ch": [("jawOpen", 0.15), ("mouthFunnel", 0.6), ("mouthPucker", 0.2)],
+            "viseme_rr": [("jawOpen", 0.2), ("mouthPucker", 0.4), ("mouthFunnel", 0.3)],
+        },
+    },
     characters: {
         "pilot_male": (
             body: "male",

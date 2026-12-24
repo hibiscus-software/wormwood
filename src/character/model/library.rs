@@ -27,8 +27,16 @@ pub struct CharacterLibrary {
     /// Bodies by key (one per sex): several heads share one.
     pub bodies: BTreeMap<String, PartFiles>,
     pub garments: BTreeMap<String, GarmentEntry>,
+    /// Name maps for characters whose files name their morph targets
+    /// otherwise than the engine does, by key.
+    #[serde(default)]
+    pub morph_maps: BTreeMap<String, MorphMap>,
     pub characters: BTreeMap<String, CharacterEntry>,
 }
+
+/// The engine's morph target names in terms of a file's own: each is the
+/// sum of the file's targets listed for it, at those weights.
+pub type MorphMap = BTreeMap<String, Vec<(String, f32)>>;
 
 /// Where the levels of detail hand over, metres from the camera.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -98,6 +106,10 @@ pub struct CharacterEntry {
     /// Key into [`CharacterLibrary::garments`]: what it wears to start with.
     #[serde(default)]
     pub garment: Option<String>,
+    /// Key into [`CharacterLibrary::morph_maps`], for files whose morph
+    /// targets are not in the engine's names.
+    #[serde(default)]
+    pub morphs: Option<String>,
 }
 
 /// The kinds of part a character is put together from.
@@ -134,6 +146,12 @@ impl CharacterLibrary {
                 "{LIBRARY_FILE}: character {id} names the unknown body {:?}",
                 entry.body
             );
+            if let Some(map) = &entry.morphs {
+                assert!(
+                    library.morph_maps.contains_key(map),
+                    "{LIBRARY_FILE}: character {id} names the unknown morph map {map:?}"
+                );
+            }
             if let Some(garment) = &entry.garment {
                 let fits = library.garments.get(garment).map(|garment| &garment.fits);
                 assert!(
@@ -150,6 +168,12 @@ impl CharacterLibrary {
     /// The key of a character's body: which fit of a worn thing is its.
     pub fn body_of(&self, id: &str) -> Option<&str> {
         self.characters.get(id).map(|entry| entry.body.as_str())
+    }
+
+    /// The name map of a character's morph targets, if its files need one.
+    pub fn morph_map_of(&self, id: &str) -> Option<&MorphMap> {
+        self.morph_maps
+            .get(self.characters.get(id)?.morphs.as_ref()?)
     }
 
     pub fn garment_of(&self, id: &str) -> Option<&GarmentEntry> {
@@ -199,5 +223,35 @@ mod tests {
             assert_eq!(parts[0].0, PartKind::Body);
         }
         assert!(library.lod.near < library.lod.far);
+    }
+
+    /// A morph map names every one of the engine's targets (the list the
+    /// MetaHuman converter bakes), so a caller's names work on every
+    /// character.
+    #[test]
+    fn morph_maps_cover_the_engines_names() {
+        let text = include_str!("../../../assets/data/characters.ron");
+        let library: CharacterLibrary = ron::from_str(text).unwrap();
+        let engine = include_str!("../../../tools/metahuman/blender/expressions.json");
+        let names: Vec<&str> = engine
+            .lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_suffix(": {")?
+                    .strip_prefix('"')?
+                    .strip_suffix('"')
+            })
+            .filter(|name| *name != "expressions")
+            .collect();
+        assert_eq!(names.len(), 40);
+        for (key, map) in &library.morph_maps {
+            for name in &names {
+                assert!(
+                    map.get(*name).is_some_and(|parts| !parts.is_empty()),
+                    "morph map {key} lacks {name}"
+                );
+            }
+            assert_eq!(map.len(), names.len(), "morph map {key} has unknown names");
+        }
     }
 }
