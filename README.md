@@ -88,6 +88,29 @@ foregrip and the suppressor).
 The panel is on the weapon in your hands, or the nearest one within
 reach. Nothing fires yet (`docs/decisions/0033-weapon-parts.md`).
 
+Parts go on and come off in the Modding window
+(`docs/decisions/0034-modding-screen.md`): in the Gear screen, right-click
+a weapon (or a loose part that takes parts) and choose Modding, or use
+Modding in its inspector.
+
+| In the Modding window | Action                                              |
+|-----------------------|-----------------------------------------------------|
+| Drag in the view      | Turn the weapon on two axes                         |
+| Wheel in the view     | Zoom, 0.5x to 3x                                    |
+| Double-click / 0      | The side view again (muzzle to the left)            |
+| Click a cell          | List the parts within reach that fit its slot       |
+| Hover a row           | Try it on the weapon and the readouts               |
+| Click a row           | Fit it (or remove what is there)                    |
+| Right-click a cell    | Inspect or remove the part on it                    |
+| Tab / Shift+Tab       | From slot to slot                                   |
+| Enter                 | Open the list of the slot the keys are on           |
+| Up / Down             | Through the list, rows that cannot be chosen too    |
+| Enter / Space         | Choose the row                                      |
+| Esc                   | The list, then the window, then the Gear screen     |
+
+Changing the barrel wants the wrench set carried. Fold, extend and the
+two sights are the buttons under the tree.
+
 ### Vitals (temporary debug controls)
 
 | Input             | Action                                                   |

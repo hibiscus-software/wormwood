@@ -81,6 +81,9 @@ a part let go of over a weapon's tile goes on the first free slot in the
 tree that takes it; the weapon's menu has "Remove part", a list of what
 can come off, and the fold. The inspector shows the tree with empty
 slots and marks an incomplete weapon.
+(W2 took these out: see `0034-modding-screen.md`. `fit_in_place`,
+`take_off`, `Target::Onto`, `Plan::Fit` and the menu's part lines are
+gone; `set_state` stays for the F11 panel.)
 
 ## After the handoff (Cody, 2026-12-24)
 
