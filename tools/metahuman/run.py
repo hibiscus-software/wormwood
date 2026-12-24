@@ -18,15 +18,13 @@ export, convert, compress.
   convert   turns the exports into a .glb and PNG texture sources with Blender
   compress  turns the PNG sources into tiered KTX2 textures
             (tools/compress_textures, jobs `character_<preset>_*`, and
-            `character_shared_*` with pilot_male)
+            `character_shared_*` with pilot_female)
   review    renders the review pictures of the .glb to
             docs/screenshots/<stage>/<name>/
             (only when named; not part of a rebuild)
   topology  compares the raw meshes of the first two characters vertex for
             vertex and renders their blend (only when named; needs both
             exported)
-  colour    compares pilot_male with the test build of him in another skin
-            tone and eye colour (only when named; needs both converted)
   garment   renders the two test characters that wear the MetaHuman garment,
             with it on and removed (only when named; needs both converted)
 
@@ -54,7 +52,6 @@ STAGES = (*REBUILD, "review")
 # script and the pair it compares (`None`: the first two game characters).
 CHECKS = {
     "topology": ("topology.py", None),
-    "colour": ("colour.py", ("pilot_male", "test_male_tone")),
     "garment": ("garment.py", ("test_male_garment", "test_female_garment")),
 }
 # Folders the export stage fills; emptied first so nothing stale survives.
@@ -168,7 +165,7 @@ def run_blender(local, script, arguments):
 # The character whose PNG sources the shared maps are compressed from
 # (`character_shared_*` in assets/textures/compress.ron): the teeth maps and
 # the eye normal are byte for byte the same for every character.
-SHARED_FROM = "pilot_male"
+SHARED_FROM = "pilot_female"
 
 
 def run_compress(name):

@@ -20,7 +20,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 OUT = os.path.join(ROOT, "docs", "screenshots", "18")
-BODIES = ("pilot_male", "pilot_female")
+BODIES = ("char_male_01", "pilot_female")
 SIZE = ("--size", "1920x1080", "--display", "borderless")
 
 

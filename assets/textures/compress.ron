@@ -1476,14 +1476,14 @@
         // `tools/metahuman/blender/contract.py`). A new character is added to
         // the `each` lists of the maps it has. The `character_shared_*` maps
         // (teeth, eye normal) are byte for byte the same for every character
-        // and are built once, from `pilot_male`. The iris in `eye_BaseColor`
+        // and are built once, from `pilot_female`. The iris in `eye_BaseColor`
         // is grey (its colour is a material parameter); `body_TintMask` keeps
         // palms, soles and nails out of the skin tint (R, the body's layout).
         (
             name: "character_{}_body_basecolor",
             source: "assets/source/metahuman/{}/textures/body_BaseColor.png",
             transfer: Srgb,
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/body_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1498,7 +1498,7 @@
             source: "assets/source/metahuman/{}/textures/body_Normal.png",
             transfer: Linear,
             rgb_normal: true,
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/body_Normal",
             format: Bc5Unorm,
             tiers: [
@@ -1513,7 +1513,7 @@
             source: "assets/source/metahuman/{}/textures/body_ORM.png",
             transfer: Linear,
             data: true,
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/body_ORM",
             format: Bc7Unorm,
             tiers: [
@@ -1527,7 +1527,7 @@
             name: "character_{}_body_scatter",
             source: "assets/source/metahuman/{}/textures/body_Scatter.png",
             transfer: Srgb,
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/body_Scatter",
             format: Bc7Srgb,
             tiers: [
@@ -1541,7 +1541,7 @@
             name: "character_{}_head_basecolor",
             source: "assets/source/metahuman/{}/textures/head_BaseColor.png",
             transfer: Srgb,
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/head_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1556,7 +1556,7 @@
             source: "assets/source/metahuman/{}/textures/head_Normal.png",
             transfer: Linear,
             rgb_normal: true,
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/head_Normal",
             format: Bc5Unorm,
             tiers: [
@@ -1571,7 +1571,7 @@
             source: "assets/source/metahuman/{}/textures/head_ORM.png",
             transfer: Linear,
             data: true,
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/head_ORM",
             format: Bc7Unorm,
             tiers: [
@@ -1585,7 +1585,7 @@
             name: "character_{}_head_scatter",
             source: "assets/source/metahuman/{}/textures/head_Scatter.png",
             transfer: Srgb,
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/head_Scatter",
             format: Bc7Srgb,
             tiers: [
@@ -1599,7 +1599,7 @@
             name: "character_{}_eye_basecolor",
             source: "assets/source/metahuman/{}/textures/eye_BaseColor.png",
             transfer: Srgb,
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/eye_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1611,7 +1611,7 @@
         ),
         (
             name: "character_shared_eye_normal",
-            source: "assets/source/metahuman/pilot_male/textures/eye_Normal.png",
+            source: "assets/source/metahuman/pilot_female/textures/eye_Normal.png",
             transfer: Linear,
             rgb_normal: true,
             output: "assets/textures/character/shared/eye_Normal",
@@ -1625,7 +1625,7 @@
         ),
         (
             name: "character_shared_teeth_basecolor",
-            source: "assets/source/metahuman/pilot_male/textures/teeth_BaseColor.png",
+            source: "assets/source/metahuman/pilot_female/textures/teeth_BaseColor.png",
             transfer: Srgb,
             output: "assets/textures/character/shared/teeth_BaseColor",
             format: Bc7Srgb,
@@ -1638,7 +1638,7 @@
         ),
         (
             name: "character_shared_teeth_normal",
-            source: "assets/source/metahuman/pilot_male/textures/teeth_Normal.png",
+            source: "assets/source/metahuman/pilot_female/textures/teeth_Normal.png",
             transfer: Linear,
             rgb_normal: true,
             output: "assets/textures/character/shared/teeth_Normal",
@@ -1655,7 +1655,7 @@
             source: "assets/source/metahuman/{}/textures/lashes_BaseColor.png",
             transfer: Srgb,
             alpha: Some((cutoff: 0.3)),
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/lashes_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1670,7 +1670,7 @@
             source: "assets/source/metahuman/{}/textures/hair_BaseColor.png",
             transfer: Srgb,
             alpha: Some((cutoff: 0.3)),
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/hair_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1681,41 +1681,11 @@
             ],
         ),
         (
-            name: "character_{}_beard_basecolor",
-            source: "assets/source/metahuman/{}/textures/beard_BaseColor.png",
-            transfer: Srgb,
-            alpha: Some((cutoff: 0.3)),
-            each: Some(["pilot_male"]),
-            output: "assets/textures/character/{}/beard_BaseColor",
-            format: Bc7Srgb,
-            tiers: [
-                (name: "low", width: 256),
-                (name: "medium", width: 512),
-                (name: "high", width: 1024),
-                (name: "ultra", width: 2048),
-            ],
-        ),
-        (
-            name: "character_{}_moustache_basecolor",
-            source: "assets/source/metahuman/{}/textures/moustache_BaseColor.png",
-            transfer: Srgb,
-            alpha: Some((cutoff: 0.3)),
-            each: Some(["pilot_male"]),
-            output: "assets/textures/character/{}/moustache_BaseColor",
-            format: Bc7Srgb,
-            tiers: [
-                (name: "low", width: 256),
-                (name: "medium", width: 512),
-                (name: "high", width: 1024),
-                (name: "ultra", width: 2048),
-            ],
-        ),
-        (
             name: "character_{}_brows_basecolor",
             source: "assets/source/metahuman/{}/textures/brows_BaseColor.png",
             transfer: Srgb,
             alpha: Some((cutoff: 0.3)),
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/brows_BaseColor",
             format: Bc7Srgb,
             tiers: [
@@ -1730,7 +1700,7 @@
             source: "assets/source/metahuman/{}/textures/body_TintMask.png",
             transfer: Linear,
             data: true,
-            each: Some(["pilot_male", "pilot_female"]),
+            each: Some(["pilot_female"]),
             output: "assets/textures/character/{}/body_TintMask",
             format: Bc7Unorm,
             tiers: [

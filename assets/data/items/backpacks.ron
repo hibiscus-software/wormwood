@@ -18,7 +18,6 @@
             inventory: "models/items/GEAR_PACK_RD54/GEAR_PACK_RD54_INV.gltf#Scene0",
             worn: {
                 "male": "models/items/GEAR_PACK_RD54/GEAR_PACK_RD54_M_WORN.gltf#Scene0",
-                "male_old": "models/items/GEAR_PACK_RD54/GEAR_PACK_RD54_M_WORN.gltf#Scene0",
                 "female": "models/items/GEAR_PACK_RD54/GEAR_PACK_RD54_F_WORN.gltf#Scene0",
             },
         ),
@@ -43,7 +42,6 @@
                     inventory: "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_INV.gltf#Scene0",
                     worn: {
                 "male": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_M_WORN.gltf#Scene0",
-                "male_old": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_M_WORN.gltf#Scene0",
                 "female": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_F_WORN.gltf#Scene0",
             },
                 ),
@@ -54,7 +52,6 @@
                     inventory: "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_ATACS_FG_INV.gltf#Scene0",
                     worn: {
                 "male": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_ATACS_FG_M_WORN.gltf#Scene0",
-                "male_old": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_ATACS_FG_M_WORN.gltf#Scene0",
                 "female": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_ATACS_FG_F_WORN.gltf#Scene0",
             },
                 ),
@@ -65,7 +62,6 @@
                     inventory: "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_MULTICAM_INV.gltf#Scene0",
                     worn: {
                 "male": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_MULTICAM_M_WORN.gltf#Scene0",
-                "male_old": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_MULTICAM_M_WORN.gltf#Scene0",
                 "female": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_MULTICAM_F_WORN.gltf#Scene0",
             },
                 ),
@@ -76,7 +72,6 @@
                     inventory: "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_EMR_INV.gltf#Scene0",
                     worn: {
                 "male": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_EMR_M_WORN.gltf#Scene0",
-                "male_old": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_EMR_M_WORN.gltf#Scene0",
                 "female": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_EMR_F_WORN.gltf#Scene0",
             },
                 ),
@@ -87,7 +82,6 @@
                     inventory: "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_COYOTE_INV.gltf#Scene0",
                     worn: {
                 "male": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_COYOTE_M_WORN.gltf#Scene0",
-                "male_old": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_COYOTE_M_WORN.gltf#Scene0",
                 "female": "models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_COYOTE_F_WORN.gltf#Scene0",
             },
                 ),

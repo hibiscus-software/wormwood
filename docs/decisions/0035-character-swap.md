@@ -149,8 +149,25 @@ hair, beard and garment maps):
 Models: 47.5 MB (new, with clothes and hair) against 59.2 MB (old).
 Memory in the running game was not measured.
 
-## Not done here
+## The old male
 
-Removing the old male (step 12 of the handoff) waits until Cody has seen
-the pictures in `docs/screenshots/11b/`. Those are offline renders of the
-converted files in their rest pose under a plain sky, not the engine.
+Removed after Cody saw the pictures in `docs/screenshots/11b/` (offline
+renders of the converted files in their rest pose, not the engine):
+
+- `assets/models/character/pilot_male/` (14 files, 59.2 MB) and
+  `assets/textures/character/pilot_male/` (60 files, 403.9 MB);
+- his body, garment fit and character entries in `characters.ron`, his
+  pack fits in `backpacks.ron`, his jobs in `compress.ron` (the beard and
+  moustache jobs were his alone);
+- the `pilot_male` and `test_male_tone` presets, his manifest entry, and
+  the `colour` check of `tools/metahuman/run.py` with its script, which
+  compared those two.
+
+The maps every MetaHuman character shares (teeth, eye normal) are now
+compressed from `pilot_female`'s sources, which are byte for byte the
+same. `test_male_garment` stays: it is a test preset, not shipped, and
+the garment check pairs it with the female one. The `topology` check
+needs two game characters and no longer has them.
+
+History is untouched: no rewrite, no LFS prune. The decision notes and
+screenshots of the old male stay.

@@ -18,18 +18,12 @@
     lod: (near: 8.0, far: 25.0, margin: 1.5),
     // One body and hands set per sex, tinted to each head (`skin_tint`).
     // The key is also the fit a character takes of things made per body
-    // (garments here, worn packs in `items/backpacks.ron`). "male_old" is
-    // the MetaHuman male that `char_male_01` replaces; it goes with him.
+    // (garments here, worn packs in `items/backpacks.ron`).
     bodies: {
         "male": (
             near: "models/characters/char_male_01/body.near.glb",
             far: "models/characters/char_male_01/body.far.glb",
             textures: "textures/characters/char_male_01",
-        ),
-        "male_old": (
-            near: "models/character/pilot_male/body.near.glb",
-            far: "models/character/pilot_male/body.far.glb",
-            textures: "textures/character/pilot_male",
         ),
         "female": (
             near: "models/character/pilot_female/body.near.glb",
@@ -49,17 +43,12 @@
     garments: {
         "underlayer": (
             slot: "body",
-            hides: ["Arms_under", "Feet_under", "Legs_under", "Torso_under"],
+            hides: ["Arms_under", "Legs_under", "Torso_under"],
             colours: {
                 "outfit_shirt": (0.2, 0.22, 0.2),
                 "outfit_shorts": (0.05, 0.055, 0.07),
             },
             fits: {
-                "male_old": (
-                    near: "models/character/pilot_male/garment.near.glb",
-                    far: "models/character/pilot_male/garment.far.glb",
-                    textures: "textures/character/pilot_male",
-                ),
                 "female": (
                     near: "models/character/pilot_female/garment.near.glb",
                     far: "models/character/pilot_female/garment.far.glb",
@@ -213,53 +202,6 @@
             garments: ["r4_sweater", "r4_trousers", "r4_boots"],
             skin_tint: (1.0, 1.0, 1.0),
             morphs: Some("arkit"),
-        ),
-        "pilot_male": (
-            body: "male_old",
-            head: (
-                near: "models/character/pilot_male/head.near.glb",
-                far: "models/character/pilot_male/head.far.glb",
-                textures: "textures/character/pilot_male",
-            ),
-            hair: Some((
-                files: (
-                    near: "models/character/pilot_male/hair.near.glb",
-                    far: "models/character/pilot_male/hair.far.glb",
-                    textures: "textures/character/pilot_male",
-                ),
-                colour: (0.09906, 0.04712, 0.01188),
-            )),
-            brows: Some((
-                files: (
-                    near: "models/character/pilot_male/brows.near.glb",
-                    far: "models/character/pilot_male/brows.far.glb",
-                    textures: "textures/character/pilot_male",
-                ),
-                colour: (0.09075, 0.04221, 0.01023),
-            )),
-            beard: Some((
-                files: (
-                    near: "models/character/pilot_male/beard.near.glb",
-                    far: "models/character/pilot_male/beard.far.glb",
-                    textures: "textures/character/pilot_male",
-                ),
-                colour: (0.10221, 0.04857, 0.01215),
-            )),
-            moustache: Some((
-                files: (
-                    near: "models/character/pilot_male/moustache.near.glb",
-                    far: "models/character/pilot_male/moustache.far.glb",
-                    textures: "textures/character/pilot_male",
-                ),
-                colour: (0.10221, 0.04857, 0.01215),
-            )),
-            garments: ["underlayer"],
-            // Hair colours and iris: manifest.
-            skin_tint: (1.0, 1.0, 1.0),
-            eyes: Some((
-                iris_inner: (0.8507, 1.1086, 1.0407),
-                iris_outer: (0.8649, 1.1042, 1.0309),
-            )),
         ),
         "pilot_female": (
             body: "female",
