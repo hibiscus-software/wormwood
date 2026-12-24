@@ -59,7 +59,7 @@ OUT_DIR = "assets/animations/character"
 # The body the pelvis's travel is written for, then the others, which are
 # only checked.
 BODIES = (
-    ("male", "assets/models/character/pilot_male/body.near.glb"),
+    ("male", "assets/models/characters/char_male_01/body.near.glb"),
     ("female", "assets/models/character/pilot_female/body.near.glb"),
 )
 # A looping clip whose ends differ by more than this is not closed but
