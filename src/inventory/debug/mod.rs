@@ -4,7 +4,8 @@
  * root directory of this project.
  */
 
-//! The spawn panel (F8): a list of every definition and finish. Up and
+//! The spawn panel (F8): a list of every definition and finish, and of
+//! the weapons that come put together (`fitting::Builds`). Up and
 //! down choose, Enter puts one on the ground in front of the first holder.
 //! It shares the arrow keys with the other debug panels, so only one is
 //! open at a time.
@@ -18,8 +19,9 @@ use crate::input::{Actions, OpenPanel};
 use super::{
     defs::{Category, Fluid},
     defs::{DefId, Definitions},
-    instance::{Contents, Items},
-    world::{HolderPose, Rules, WorldItemSystems, WorldItems, spawn_in_world},
+    fitting::{Builds, assemble},
+    instance::{Contents, Items, Location},
+    world::{HolderPose, Rules, WorldItemSystems, WorldItems, lay_in_world, spawn_in_world},
 };
 
 /// Held arrows repeat after this delay, at this interval (seconds).
@@ -46,10 +48,18 @@ enum Made {
 const FLAT: f32 = 0.05;
 const WORN: f32 = 40.0;
 
-/// What can be spawned: a definition, one of its finishes and the state
-/// it comes in.
+/// One thing that can be spawned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Row {
+    /// A definition, one of its finishes and the state it comes in.
+    Item(DefId, u8, Made),
+    /// A weapon put together, by its place among the builds.
+    Build(usize),
+}
+
+/// What can be spawned.
 #[derive(Resource, Default)]
-struct SpawnList(Vec<(DefId, u8, Made)>);
+struct SpawnList(Vec<Row>);
 
 #[derive(Resource, Default)]
 struct PanelCursor {
@@ -74,20 +84,20 @@ pub(super) fn build(app: &mut App) {
 }
 
 /// Every definition, once for each finish whose files are there.
-fn list(defs: Res<Definitions>, mut rows: ResMut<SpawnList>) {
+fn list(defs: Res<Definitions>, builds: Res<Builds>, mut rows: ResMut<SpawnList>) {
     for (id, def) in defs.iter() {
         if def.finishes.is_empty() {
-            rows.0.push((id, 0, Made::New));
+            rows.0.push(Row::Item(id, 0, Made::New));
         }
         // A container: empty, and full of each thing it takes.
         for (fluid, _) in def.holds.iter().flat_map(|holds| &holds.fluids) {
-            rows.0.push((id, 0, Made::Full(*fluid)));
+            rows.0.push(Row::Item(id, 0, Made::Full(*fluid)));
         }
         if def.charged {
-            rows.0.push((id, 0, Made::Flat));
+            rows.0.push(Row::Item(id, 0, Made::Flat));
         }
         if def.category == Category::Part {
-            rows.0.push((id, 0, Made::Worn));
+            rows.0.push(Row::Item(id, 0, Made::Worn));
         }
         for (finish, _) in def
             .finishes
@@ -95,9 +105,10 @@ fn list(defs: Res<Definitions>, mut rows: ResMut<SpawnList>) {
             .enumerate()
             .filter(|(_, finish)| finish.present)
         {
-            rows.0.push((id, finish as u8, Made::New));
+            rows.0.push(Row::Item(id, finish as u8, Made::New));
         }
     }
+    rows.0.extend((0..builds.0.len()).map(Row::Build));
 }
 
 fn spawn_panel(mut commands: Commands) {
@@ -177,7 +188,7 @@ fn steer(
     actions: Res<Actions>,
     open: Res<OpenPanel>,
     rows: Res<SpawnList>,
-    defs: Res<Definitions>,
+    (defs, builds): (Res<Definitions>, Res<Builds>),
     rules: Res<Rules>,
     mut cursor: ResMut<PanelCursor>,
     mut items: ResMut<Items>,
@@ -197,17 +208,21 @@ fn steer(
     let Some(pose) = holders.iter().next() else {
         return;
     };
-    let (def, finish, made) = rows.0[cursor.row];
     let facing = Quat::from_rotation_y(pose.yaw);
     let at = pose.chest + facing * Vec3::NEG_Z * rules.drop_ahead - Vec3::Y * rules.drop_below;
-    let id = spawn_in_world(
-        &mut items,
-        &mut world,
-        &defs,
-        def,
-        finish,
-        Transform::from_translation(at).with_rotation(facing),
-    );
+    let at = Transform::from_translation(at).with_rotation(facing);
+    let (def, finish, made) = match rows.0[cursor.row] {
+        Row::Item(def, finish, made) => (def, finish, made),
+        Row::Build(build) => {
+            let build = &builds.0[build];
+            let root = assemble(&mut items, &defs, build, Location::World);
+            lay_in_world(&mut world, root, at);
+            cursor.spawned += 1;
+            info!("inventory: spawned {}", build.name);
+            return;
+        }
+    };
+    let id = spawn_in_world(&mut items, &mut world, &defs, def, finish, at);
     match (made, &defs.get(def).holds) {
         (Made::Full(fluid), Some(holds)) => {
             let litres = holds.litres;
@@ -226,7 +241,7 @@ fn steer(
 fn show_panel(
     open: Res<OpenPanel>,
     rows: Res<SpawnList>,
-    defs: Res<Definitions>,
+    (defs, builds): (Res<Definitions>, Res<Builds>),
     cursor: Res<PanelCursor>,
     items: Res<Items>,
     panel: Single<&Children, With<SpawnPanel>>,
@@ -239,9 +254,17 @@ fn show_panel(
         return;
     };
     let mut out = String::from("Spawn item (F8)   Up/Down choose   Enter spawn\n");
-    for (at, (def, finish, made)) in rows.0.iter().enumerate() {
-        let def = defs.get(*def);
+    for (at, row) in rows.0.iter().enumerate() {
         let mark = if at == cursor.row { '>' } else { ' ' };
+        let (def, finish, made) = match row {
+            Row::Item(def, finish, made) => (defs.get(*def), finish, made),
+            Row::Build(build) => {
+                let build = &builds.0[*build];
+                let parts = build.parts.len() + 1;
+                let _ = writeln!(out, "{mark} {:<24} {parts} parts, put together", build.name);
+                continue;
+            }
+        };
         let _ = write!(out, "{mark} {:<24} {}", def.id, def.name);
         if let Some(finish) = def.finish_name(*finish) {
             let _ = write!(out, " / {finish}");

@@ -14,11 +14,12 @@ use bevy::prelude::*;
 
 use super::{
     defs::{Charges, DefId, Definitions, Fluid},
+    fitting,
     storage::Grid,
 };
 
 /// The identity of one instance. Never reused in a session.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Deserialize)]
 pub struct ItemId(pub u32);
 
 /// Whoever carries things: the player, later anyone. On a character.
@@ -61,6 +62,10 @@ pub enum Location {
     Cell(Grid, u8, u8),
     /// Lying in the world.
     World,
+    /// Fitted to a slot of another instance (a part on a weapon, handoff
+    /// W1): it is wherever that one is. `slot` counts the slots of the
+    /// parent's definition.
+    Fitted { parent: ItemId, slot: u8 },
 }
 
 #[derive(Clone, Debug)]
@@ -81,10 +86,13 @@ pub struct Instance {
     pub contents: Option<Contents>,
     /// A battery's charge, 0 to 1.
     pub power: Option<f32>,
+    /// The value of each of its definition's states (a stock folded, a
+    /// sight raised), in their order; 0 is the model's rest pose.
+    pub states: Vec<u8>,
 }
 
 /// Every instance there is.
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Clone, Debug)]
 pub struct Items {
     items: BTreeMap<ItemId, Instance>,
     next: u32,
@@ -96,6 +104,10 @@ pub struct Items {
     /// Instances a holder has just put down out of their hands: stood on
     /// the ground in front of them.
     pub placed: Vec<(ItemId, Holder)>,
+    /// States that have just been changed: the instance, which of its
+    /// states and the value it has now. For whoever tells the rest of
+    /// the game (`weapon::WeaponPartMoved`).
+    pub moved: Vec<(ItemId, u8, u8)>,
 }
 
 impl Items {
@@ -121,6 +133,7 @@ impl Items {
                 loc,
                 contents: None,
                 power: defs.get(def).charged.then_some(1.0),
+                states: vec![0; defs.get(def).states().len()],
             },
         );
         id
@@ -128,14 +141,20 @@ impl Items {
 
     /// Takes an instance out of the game as it is: for something that
     /// takes it into itself whole (a part fitted to a vehicle) and gives
-    /// it back with [`Items::restore`]. Nothing with things inside it.
+    /// it back with [`Items::restore`]. Nothing with things inside it or
+    /// fitted to it.
     pub fn take(&mut self, id: ItemId) -> Option<Instance> {
-        if self.inside(id).next().is_some() {
+        if self.inside(id).next().is_some() || self.fitted_to(id).next().is_some() {
             return None;
         }
         let taken = self.items.remove(&id)?;
         self.quick.retain(|_, linked| *linked != id);
         Some(taken)
+    }
+
+    /// Unmakes an instance that was only just made and is nowhere yet.
+    pub(super) fn discard(&mut self, id: ItemId) {
+        self.items.remove(&id);
     }
 
     /// Puts back an instance that [`Items::take`] took, where `loc` says,
@@ -263,9 +282,40 @@ impl Items {
         }
     }
 
-    /// The instance itself, or the container it is inside.
+    /// The instance itself, or what it is part of, or the container that
+    /// is inside: the one thing that has a place of its own.
     pub fn root(&self, id: ItemId) -> ItemId {
-        self.parent(id).unwrap_or(id)
+        let whole = self.whole(id);
+        self.parent(whole).unwrap_or(whole)
+    }
+
+    /// The instance and the slot of it that an instance is fitted to.
+    pub fn fitted(&self, id: ItemId) -> Option<(ItemId, u8)> {
+        match self.get(id)?.loc {
+            Location::Fitted { parent, slot } => Some((parent, slot)),
+            _ => None,
+        }
+    }
+
+    /// The instance itself, or the one at the root of the tree of parts
+    /// it is fitted into.
+    pub fn whole(&self, id: ItemId) -> ItemId {
+        let mut at = id;
+        // A tree is never deeper than there are instances.
+        for _ in 0..self.items.len() {
+            match self.fitted(at) {
+                Some((parent, _)) => at = parent,
+                None => break,
+            }
+        }
+        at
+    }
+
+    /// What is fitted to an instance, in no order.
+    pub fn fitted_to(&self, parent: ItemId) -> impl Iterator<Item = &Instance> {
+        self.iter().filter(
+            move |item| matches!(item.loc, Location::Fitted { parent: to, .. } if to == parent),
+        )
     }
 
     /// What a container holds.
@@ -290,13 +340,14 @@ impl Items {
         }
     }
 
-    /// An instance's weight with all it holds.
+    /// An instance's weight with all it holds and all that is fitted to
+    /// it.
     pub fn loaded_weight(&self, defs: &Definitions, id: ItemId) -> f32 {
-        let own = self.get(id).map_or(0.0, |item| Self::weight(defs, item));
-        own + self
-            .inside(id)
-            .map(|item| Self::weight(defs, item))
-            .sum::<f32>()
+        fitting::weight(self, defs, id)
+            + self
+                .inside(id)
+                .map(|item| fitting::weight(self, defs, item.id))
+                .sum::<f32>()
     }
 
     /// Everything a holder has on them, in kilograms.
@@ -308,11 +359,23 @@ impl Items {
             .fold(0.0, |total, kg| total + kg)
     }
 
+    /// The cells an instance takes as it is posed, before it is turned:
+    /// for what is put together from parts, the cells of the whole.
+    pub fn size(&self, defs: &Definitions, id: ItemId) -> (u8, u8) {
+        self.get(id).map_or((1, 1), |item| {
+            let def = defs.get(item.def);
+            if def.assembles() {
+                fitting::footprint(self, defs, id)
+            } else {
+                def.size_in(item.pose)
+            }
+        })
+    }
+
     /// The cells an instance takes as it is posed and turned.
     pub fn footprint(&self, defs: &Definitions, id: ItemId) -> (u8, u8) {
-        self.get(id).map_or((1, 1), |item| {
-            turned(defs.get(item.def).size_in(item.pose), item.turns)
-        })
+        let turns = self.get(id).map_or(0, |item| item.turns);
+        turned(self.size(defs, id), turns)
     }
 }
 

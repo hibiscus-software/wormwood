@@ -20,6 +20,7 @@ use crate::{
     inventory::{
         Definitions, Items,
         instance::{Holder, ItemId},
+        model::{Spec, assembly},
         scene::item_scene,
         world::Rules,
     },
@@ -131,12 +132,22 @@ pub(super) fn follow(
     for (old, _) in &models {
         commands.entity(old).despawn();
     }
-    if let Some(model) = wanted {
-        commands.spawn((
-            item_scene(&model.scene, Transform::default()),
-            model,
-            ChildOf(*body),
-        ));
+    if let (Some(model), Some(item)) = (wanted, held) {
+        // What is put together from parts is shown as it is, and kept so.
+        if defs.get(item.def).assembles() {
+            let spec = Spec::of(&items, &defs, item.id);
+            commands.spawn((
+                assembly(spec, Some(item.id), Transform::default()),
+                model,
+                ChildOf(*body),
+            ));
+        } else {
+            commands.spawn((
+                item_scene(&model.scene, Transform::default()),
+                model,
+                ChildOf(*body),
+            ));
+        }
     }
 }
 
@@ -194,11 +205,14 @@ pub(super) fn hold(
             }
             let models = defs.get(item.def).models(item.finish, item.pose);
             let scene = models.world.as_ref().unwrap_or(&models.inventory);
-            let (centre, size) = defs
-                .bounds(scene)
-                .map_or((Vec3::ZERO, Vec3::splat(0.3)), |bounds| {
-                    (bounds.centre(), bounds.size())
-                });
+            let bounds = if defs.get(item.def).assembles() {
+                Spec::of(&items, &defs, item.id).bounds(&defs)
+            } else {
+                defs.bounds(scene)
+            };
+            let (centre, size) = bounds.map_or((Vec3::ZERO, Vec3::splat(0.3)), |bounds| {
+                (bounds.centre(), bounds.size())
+            });
             let side = Vec3::X * 0.5 * size.x;
             let (a, b) = (
                 place.transform_point(centre + side),

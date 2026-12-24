@@ -8,15 +8,27 @@
 //! every definition, finish and pose) is drawn once in the studio
 //! (`render::studio`) and kept. They are made one at a time, starting when
 //! the game does, so the Gear screen opens with its pictures there.
+//!
+//! What is put together from parts (a weapon, a loose part, a group) is
+//! drawn from its tree as it is (`inventory::model`), side-on with its
+//! muzzle to the left, and drawn again when a part goes on or comes off
+//! or one of its states changes. Those pictures are kept by a key made
+//! of the parts and their states, so two rifles built alike share one.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 
 use crate::{
     app::AppState,
     character::materials::BoundTextures,
-    inventory::{Definitions, defs::Bounds, scene::item_scene},
+    inventory::{
+        Definitions, Items,
+        defs::Bounds,
+        instance::{Instance, ItemId, Location},
+        model::{Spec, assembly},
+        scene::item_scene,
+    },
     render::studio,
 };
 
@@ -56,20 +68,41 @@ pub struct Thumb {
     ready: bool,
 }
 
+/// What a picture is of.
+enum Subject {
+    /// A scene, by its path.
+    Scene(String),
+    /// A thing put together from parts.
+    Parts(Spec),
+}
+
+/// What the key of a picture of parts begins with: no scene path does.
+const PARTS: &str = "parts:";
+
+fn parts_key(spec: &Spec, defs: &Definitions) -> String {
+    format!("{PARTS}{}", spec.key(defs))
+}
+
 struct Job {
     scene: String,
+    /// How many scenes the subject is made of.
+    scenes: usize,
     subject: Entity,
     camera: Entity,
     settled: u32,
     waited: u32,
 }
 
-/// The pictures made and being made, by scene path.
+/// The pictures made and being made, by scene path, or by the key of
+/// what they are put together from.
 #[derive(Resource, Default)]
 pub struct Thumbs {
     made: HashMap<String, Thumb>,
-    /// Scenes to draw, each with the cells its item takes.
-    queue: VecDeque<(String, (u8, u8))>,
+    /// What to draw: its key, what it is and the cells its item takes.
+    queue: VecDeque<(String, Subject, (u8, u8))>,
+    /// The last finished picture of each thing put together from parts:
+    /// it is shown until the one of how it is now is made.
+    last: HashMap<ItemId, String>,
     job: Option<Job>,
     lamps: Vec<Entity>,
     /// Pictures finished so far.
@@ -81,6 +114,16 @@ impl Thumbs {
     pub fn of(&self, scene: &str) -> Option<&Thumb> {
         self.made.get(scene).filter(|thumb| thumb.ready)
     }
+
+    /// The picture of an instance as it is now.
+    pub fn of_item(&self, items: &Items, defs: &Definitions, item: &Instance) -> Option<&Thumb> {
+        let def = defs.get(item.def);
+        if !def.assembles() {
+            return self.of(&def.models(item.finish, item.pose).inventory);
+        }
+        let key = parts_key(&Spec::of(items, defs, item.id), defs);
+        self.of(&key).or_else(|| self.of(self.last.get(&item.id)?))
+    }
 }
 
 pub(super) fn build(app: &mut App) {
@@ -88,13 +131,94 @@ pub(super) fn build(app: &mut App) {
         .add_systems(OnEnter(AppState::InGame), queue_all)
         .add_systems(
             Update,
-            make.run_if(|thumbs: Res<Thumbs>| thumbs.job.is_some() || !thumbs.queue.is_empty()),
+            (
+                queue_parts.run_if(
+                    in_state(AppState::InGame)
+                        .and_then(resource_changed::<Items>.or_eager(resource_changed::<Thumbs>)),
+                ),
+                make.run_if(|thumbs: Res<Thumbs>| thumbs.job.is_some() || !thumbs.queue.is_empty()),
+            )
+                .chain(),
         );
 }
 
+/// Asks for the picture of everything put together from parts that has
+/// none as it is now, and lets go of the pictures nothing looks like any
+/// more.
+fn queue_parts(
+    items: Res<Items>,
+    defs: Res<Definitions>,
+    mut thumbs: ResMut<Thumbs>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let mut wanted: HashSet<String> = HashSet::new();
+    let mut ask: Vec<(String, Spec, (u8, u8))> = Vec::new();
+    let mut ready: Vec<(ItemId, String)> = Vec::new();
+    let loose = items.iter().filter(|item| {
+        defs.get(item.def).assembles() && !matches!(item.loc, Location::Fitted { .. })
+    });
+    for item in loose {
+        let spec = Spec::of(&items, &defs, item.id);
+        let key = parts_key(&spec, &defs);
+        match thumbs.made.get(&key) {
+            Some(thumb) if thumb.ready => {
+                if thumbs.last.get(&item.id) != Some(&key) {
+                    ready.push((item.id, key.clone()));
+                }
+            }
+            Some(_) => {}
+            None if wanted.contains(&key) => {}
+            None => ask.push((key.clone(), spec, items.size(&defs, item.id))),
+        }
+        wanted.insert(key);
+    }
+    let queued =
+        |thumbs: &Thumbs, key: &String| thumbs.queue.iter().any(|(other, ..)| other == key);
+    let ask: Vec<_> = ask
+        .into_iter()
+        .filter(|(key, ..)| !queued(&thumbs, key))
+        .collect();
+    let stale: Vec<String> = thumbs
+        .made
+        .keys()
+        .filter(|key| key.starts_with(PARTS) && !wanted.contains(*key))
+        .filter(|key| thumbs.job.as_ref().is_none_or(|job| job.scene != **key))
+        .filter(|key| !thumbs.last.values().any(|last| last == *key) || !ready.is_empty())
+        .cloned()
+        .collect();
+    let gone = thumbs.last.keys().any(|id| items.get(*id).is_none());
+    let unasked = thumbs
+        .queue
+        .iter()
+        .any(|(key, subject, _)| matches!(subject, Subject::Parts(_)) && !wanted.contains(key));
+    if ask.is_empty() && ready.is_empty() && stale.is_empty() && !gone && !unasked {
+        return;
+    }
+    let thumbs = &mut *thumbs;
+    thumbs.last.retain(|id, _| items.get(*id).is_some());
+    thumbs.last.extend(ready);
+    thumbs
+        .queue
+        .retain(|(key, subject, _)| matches!(subject, Subject::Scene(_)) || wanted.contains(key));
+    for (key, spec, cells) in ask {
+        thumbs.queue.push_back((key, Subject::Parts(spec), cells));
+    }
+    for key in stale {
+        if thumbs.last.values().any(|last| *last == key) {
+            continue;
+        }
+        if let Some(thumb) = thumbs.made.remove(&key) {
+            images.remove(&thumb.image);
+        }
+    }
+}
+
 fn queue_all(defs: Res<Definitions>, mut thumbs: ResMut<Thumbs>) {
+    // What is put together from parts is drawn as it is, when there is
+    // one of it (`queue_parts`).
     let mut scenes: Vec<(&str, (u8, u8))> = defs
         .iter()
+        .filter(|(_, def)| !def.assembles())
         .flat_map(|(_, def)| {
             let finishes = def.finishes.len().max(1) as u8;
             let poses = def.poses.len() as u8;
@@ -114,9 +238,18 @@ fn queue_all(defs: Res<Definitions>, mut thumbs: ResMut<Thumbs>) {
     for (scene, cells) in scenes {
         if !thumbs.made.contains_key(scene) && !thumbs.queue.iter().any(|queued| queued.0 == scene)
         {
-            thumbs.queue.push_back((scene.to_owned(), cells));
+            let subject = Subject::Scene(scene.to_owned());
+            thumbs.queue.push_back((scene.to_owned(), subject, cells));
         }
     }
+}
+
+/// How a thing put together from parts is turned for its picture: seen
+/// from its left side, so its muzzle (the model's -Z) points to the left
+/// of its cells, its stock to the right and its grip down. It is turned,
+/// never mirrored: what is engraved on it reads the right way round.
+pub fn side_on() -> Quat {
+    Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)
 }
 
 /// How a thing is turned for its picture: its broadest side to the
@@ -195,10 +328,17 @@ fn make(
 ) {
     let thumbs = &mut *thumbs;
     let Some(job) = &mut thumbs.job else {
-        let Some((scene, cells)) = thumbs.queue.pop_front() else {
+        let Some((scene, what, cells)) = thumbs.queue.pop_front() else {
             return;
         };
-        let Some(bounds) = defs.bounds(&scene) else {
+        let (bounds, turn) = match &what {
+            Subject::Scene(path) => {
+                let bounds = defs.bounds(path);
+                (bounds, bounds.map(|bounds| pose(&bounds, cells)))
+            }
+            Subject::Parts(spec) => (spec.bounds(&defs), Some(side_on())),
+        };
+        let (Some(bounds), Some(turn)) = (bounds, turn) else {
             error!("gear: no bounds for {scene}; it has no picture");
             return;
         };
@@ -208,12 +348,18 @@ fn make(
                 .map(|lamp| commands.spawn(lamp).id())
                 .collect();
         }
-        let at = studio::turned(STAND, bounds.centre(), pose(&bounds, cells));
+        let at = studio::turned(STAND, bounds.centre(), turn);
         let seen = seen_size(&bounds, at.rotation).max(Vec2::splat(1e-3)) / FILL;
         let long_side = PIXELS_PER_CELL * f32::from(cells.0.max(cells.1));
         let pixels = (seen / seen.max_element() * long_side).round().as_uvec2();
         let image = images.add(studio::picture(pixels));
-        let subject = commands.spawn(item_scene(&scene, at)).id();
+        let (subject, scenes) = match what {
+            Subject::Scene(path) => (commands.spawn(item_scene(&path, at)).id(), 1),
+            Subject::Parts(spec) => {
+                let scenes = spec.parts.len();
+                (commands.spawn(assembly(spec, None, at)).id(), scenes)
+            }
+        };
         let camera = commands
             .spawn(studio::camera(STAND, image.clone(), seen.x, seen.y))
             .id();
@@ -227,6 +373,7 @@ fn make(
         );
         thumbs.job = Some(Job {
             scene,
+            scenes,
             subject,
             camera,
             settled: 0,
@@ -243,12 +390,18 @@ fn make(
         }
         any |= drawn.contains(entity);
     }
-    let loaded = bound.get(job.subject).is_ok_and(|bound| {
-        bound
-            .0
-            .iter()
-            .all(|map| asset_server.is_loaded_with_dependencies(map))
-    });
+    // Every scene of the subject has its maps, and they have arrived.
+    let scenes: Vec<&BoundTextures> = std::iter::once(job.subject)
+        .chain(children.iter_descendants(job.subject))
+        .filter_map(|entity| bound.get(entity).ok())
+        .collect();
+    let loaded = scenes.len() >= job.scenes
+        && scenes.iter().all(|bound| {
+            bound
+                .0
+                .iter()
+                .all(|map| asset_server.is_loaded_with_dependencies(map))
+        });
     job.waited += 1;
     job.settled = if any && loaded { job.settled + 1 } else { 0 };
     let settle = if thumbs.finished == 0 {

@@ -20,6 +20,7 @@ use super::{
 };
 use crate::inventory::{
     actions::ActionId,
+    fitting,
     instance::ItemId,
     storage::{GROUND_SIZE, Grid, POCKET_SIZE, POCKETS, SPECIAL_SLOTS, View, quick::QUICK_SLOTS},
 };
@@ -29,6 +30,8 @@ pub const BONE: Color = hex(0xd6d6cc);
 pub const GREY: Color = hex(0xa3aaa9);
 pub const LINE: Color = hex(0x424847);
 pub const GOLD: Color = hex(0xcfab5c);
+/// Something required that is missing.
+pub const WARNING: Color = hex(0xcfaa5a);
 pub const DARK: Color = hex(0x101314);
 /// The frame round a scrolling grid and the fixed rows.
 const SEAM: Color = hex(0x363e3d);
@@ -823,8 +826,7 @@ pub fn tile(p: &mut Painter, view: &View, thumbs: &Thumbs, tile: &Tile, look: Ti
     } else {
         0
     };
-    let scene = &def.models(item.finish, item.pose).inventory;
-    if let Some(thumb) = thumbs.of(scene) {
+    if let Some(thumb) = thumbs.of_item(view.items, view.defs, item) {
         let odd = turns % 2 == 1;
         let (box_w, box_h) = if odd { (art_h, art_w) } else { (art_w, art_h) };
         let pic_w = box_w.min(box_h * thumb.aspect);
@@ -857,6 +859,14 @@ pub fn tile(p: &mut Painter, view: &View, thumbs: &Thumbs, tile: &Tile, look: Ti
         } else {
             p.label(x + w - 5.0, y + 13.0, name, SMALL_NAME, hex(0xf1efe6));
         }
+    }
+    // A weapon that lacks something it needs says so.
+    if tile.kind == TileKind::Cell
+        && look != TileLook::Lifted
+        && fitting::incomplete(view.items, view.defs, item.id)
+    {
+        let size = if named { 13.0 } else { SMALL_NAME };
+        p.label(x + w - 5.0, y + h - 7.0, "INCOMPLETE", size, WARNING);
     }
     if bag && look != TileLook::Lifted {
         let held: u32 = view

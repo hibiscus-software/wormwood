@@ -31,6 +31,7 @@ use crate::{
     sky::SkyPlugin,
     ui::GameUiPlugin,
     vehicle::VehiclePlugin,
+    weapon::WeaponPlugin,
     weather::WeatherPlugin,
     world::WorldPlugin,
 };
@@ -60,6 +61,7 @@ impl Plugin for AppPlugin {
             CharacterPlugin,
             InventoryPlugin,
             VehiclePlugin,
+            WeaponPlugin,
             PlayerPlugin,
             SkyPlugin,
             RenderSetupPlugin,

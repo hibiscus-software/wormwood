@@ -225,7 +225,7 @@ impl View<'_> {
         match self.items.get(id)?.loc {
             Location::Cell(grid, x, y) => Some((grid, x, y)),
             Location::World => self.ground.cell(id).map(|(x, y)| (Grid::Ground, x, y)),
-            Location::Worn(_) | Location::Hands(_) => None,
+            Location::Worn(_) | Location::Hands(_) | Location::Fitted { .. } => None,
         }
     }
 

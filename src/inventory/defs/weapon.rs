@@ -1,0 +1,275 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! What makes an item a weapon, a part of one, or something parts fit
+//! (handoff W1). A weapon is a tree of part items: the base item has
+//! slots, a part fits a slot by its interface tag and may have slots of
+//! its own. Everything about a particular model (its nodes, its clips,
+//! where it sits) is named here, in data, and nowhere in the code.
+
+use bevy::prelude::*;
+use serde::Deserialize;
+
+/// The classes of weapon, as Escape from Tarkov sorts them.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WeaponClass {
+    AssaultRifle,
+    AssaultCarbine,
+    LightMachineGun,
+    SubmachineGun,
+    Shotgun,
+    MarksmanRifle,
+    SniperRifle,
+    GrenadeLauncher,
+    Pistol,
+    Revolver,
+}
+
+impl WeaponClass {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AssaultRifle => "Assault rifle",
+            Self::AssaultCarbine => "Assault carbine",
+            Self::LightMachineGun => "Light machine gun",
+            Self::SubmachineGun => "Submachine gun",
+            Self::Shotgun => "Shotgun",
+            Self::MarksmanRifle => "Marksman rifle",
+            Self::SniperRifle => "Sniper rifle",
+            Self::GrenadeLauncher => "Grenade launcher",
+            Self::Pistol => "Pistol",
+            Self::Revolver => "Revolver",
+        }
+    }
+}
+
+/// A position of the selector.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FireMode {
+    Safe,
+    Semi,
+    Burst,
+    Auto,
+}
+
+impl FireMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Safe => "Safe",
+            Self::Semi => "Semi",
+            Self::Burst => "Burst",
+            Self::Auto => "Auto",
+        }
+    }
+}
+
+/// How something that moves on a part gets from one of its values to
+/// another.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub enum Motion {
+    /// Two values and a clip of the part's model each way: `to_moved`
+    /// from value 0 (the model's rest pose) to value 1, `to_rest` back.
+    Clips {
+        to_moved: String,
+        to_rest: String,
+        /// Seconds the part's own clip waits before it starts, on the
+        /// way to value 1 and on the way back.
+        #[serde(default)]
+        delay: (f32, f32),
+        /// Clips of the part this one is fitted to, played with it from
+        /// the start (a magazine's release button), on the way to value 1
+        /// and on the way back.
+        #[serde(default)]
+        with: Option<(String, String)>,
+    },
+    /// Two values: at value 1 each node is `travel` (metres, in its
+    /// parent's space) from where it rests, reached in `seconds`.
+    Slide {
+        nodes: Vec<String>,
+        travel: (f32, f32, f32),
+        seconds: f32,
+    },
+    /// Any number of values: the node is turned from its rest pose about
+    /// `axis` (its own space) by the value's `degrees`, eased over
+    /// `seconds`.
+    Turn {
+        node: String,
+        axis: (f32, f32, f32),
+        degrees: Vec<f32>,
+        seconds: f32,
+    },
+}
+
+/// Something on a part that stays where it is put: a hinge, a slide, a
+/// leaf, a lever. Its value is kept on the instance.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct StateDef {
+    pub id: String,
+    pub label: String,
+    /// What each value is called; the first is the model's rest pose.
+    pub values: Vec<String>,
+    pub motion: Motion,
+    /// What the item menu calls the action that brings it to each value
+    /// ("Unfold stock", "Fold stock"). Without it the menu does not offer
+    /// the state.
+    #[serde(default)]
+    pub menu: Option<Vec<String>>,
+}
+
+/// A clip played once that is not a move between two values of one state
+/// (the bolt drawn back and let go, the trigger pulled with the hammer).
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct CycleDef {
+    pub id: String,
+    pub label: String,
+    pub clip: String,
+    /// States of this part, by id, that must have these values first.
+    #[serde(default)]
+    pub needs: Vec<(String, u8)>,
+    /// States of this part that have these values once it has played.
+    #[serde(default)]
+    pub sets: Vec<(String, u8)>,
+}
+
+/// Which hand a contact point is for.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hand {
+    Right,
+    Left,
+    Either,
+}
+
+/// A place on a part where a hand goes (handoff W1, step 4b; used by the
+/// IK of W3). The frame is the palm's, or for a control the fingertip
+/// pad's: its origin lies on the part's surface, +Y points out of that
+/// surface (through the back of the hand), +Z the way the fingers point
+/// and +X to the thumb's side of a right hand (the little finger's of a
+/// left one). See `docs/decisions/0033-weapon-parts.md`.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct Contact {
+    pub name: String,
+    pub hand: Hand,
+    /// The node of the part's model it rides on; the part's root without.
+    #[serde(default)]
+    pub node: Option<String>,
+    /// Metres, in that node's space.
+    pub position: (f32, f32, f32),
+    /// Degrees about X, Y and Z, in that order, in that node's space.
+    #[serde(default)]
+    pub rotation: (f32, f32, f32),
+}
+
+impl Contact {
+    /// The contact's frame in the space of the node it rides on.
+    pub fn frame(&self) -> Transform {
+        let (x, y, z) = self.rotation;
+        Transform {
+            translation: Vec3::from(self.position),
+            rotation: Quat::from_euler(
+                EulerRot::XYZ,
+                x.to_radians(),
+                y.to_radians(),
+                z.to_radians(),
+            ),
+            scale: Vec3::ONE,
+        }
+    }
+}
+
+/// On the base item of a weapon.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct WeaponDef {
+    pub class: WeaponClass,
+    pub calibre: String,
+    /// The calibre as it is written out; `calibre` itself without.
+    #[serde(default)]
+    pub calibre_name: Option<String>,
+    pub fire_modes: Vec<FireMode>,
+    /// The state, by id, whose value is the place in `fire_modes` the
+    /// selector is at.
+    #[serde(default)]
+    pub selector: Option<String>,
+    #[serde(default)]
+    pub states: Vec<StateDef>,
+    #[serde(default)]
+    pub cycles: Vec<CycleDef>,
+    #[serde(default)]
+    pub contacts: Vec<Contact>,
+}
+
+/// A place parts fit.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct SlotDef {
+    pub id: String,
+    pub label: String,
+    /// The interface tags it takes.
+    pub accepts: Vec<String>,
+    #[serde(default)]
+    pub required: bool,
+    /// How long fitting takes, and the tool it needs. Not used yet:
+    /// fitting is instant until the Modding screen of W2.
+    #[serde(default)]
+    pub seconds: f32,
+    #[serde(default)]
+    pub needs_tool: Option<String>,
+}
+
+/// Where a fitted part's model sits.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub enum Placement {
+    /// At this translation (metres) from the origin of the weapon's base
+    /// item, not turned and at unit scale.
+    OnRoot((f32, f32, f32)),
+    /// On this node of the part it is fitted to, not moved from it.
+    OnSocket(String),
+}
+
+/// What a fitted part adds to the cells its weapon takes.
+#[derive(Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct Extends {
+    #[serde(default)]
+    pub columns: u8,
+    /// Rows do not add up: the weapon is as many rows taller as the most
+    /// any one part adds.
+    #[serde(default)]
+    pub rows: u8,
+    /// It adds nothing while this state, of the part or of the nearest
+    /// part above it in the tree that has one of that id, is off its
+    /// rest value (a stock folded on its hinge).
+    #[serde(default)]
+    pub unless: Option<String>,
+}
+
+/// How the cells of a group are worked out when this part is its root,
+/// loose (`docs/ui/gear/modding/README.md`).
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Detached {
+    /// The largest size among its parts on each axis.
+    #[default]
+    Largest,
+    /// As a weapon's: its own size and what its parts add.
+    Sum,
+}
+
+/// On anything that fits a slot.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct PartDef {
+    /// The one interface tag it fits.
+    pub fits: String,
+    pub placement: Placement,
+    #[serde(default)]
+    pub extends: Extends,
+    #[serde(default)]
+    pub detached: Detached,
+    /// Nodes of the part it is fitted to that are hidden while it is.
+    #[serde(default)]
+    pub hides: Vec<String>,
+    #[serde(default)]
+    pub states: Vec<StateDef>,
+    #[serde(default)]
+    pub cycles: Vec<CycleDef>,
+    #[serde(default)]
+    pub contacts: Vec<Contact>,
+}

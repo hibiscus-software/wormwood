@@ -28,6 +28,30 @@ impl Bounds {
         self.max - self.min
     }
 
+    /// The box that holds this one and another.
+    pub fn with(&self, other: &Self) -> Self {
+        Self {
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+        }
+    }
+
+    /// The box that holds this one once it is moved and turned.
+    pub fn moved(&self, by: &bevy::math::Affine3A) -> Self {
+        let mut out: Option<Self> = None;
+        for corner in 0..8 {
+            let pick = |bit: u8, low: f32, high: f32| if corner & bit == 0 { low } else { high };
+            let at = by.transform_point3(Vec3::new(
+                pick(1, self.min.x, self.max.x),
+                pick(2, self.min.y, self.max.y),
+                pick(4, self.min.z, self.max.z),
+            ));
+            let here = Self { min: at, max: at };
+            out = Some(out.map_or(here, |so_far| so_far.with(&here)));
+        }
+        out.unwrap_or(*self)
+    }
+
     /// Reads the bounds of a scene (`<file>.gltf#Scene0`) from disk.
     pub fn read(scene: &str) -> Option<Self> {
         let file = on_disk(scene.split('#').next().unwrap_or(scene));

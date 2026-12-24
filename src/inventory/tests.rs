@@ -43,6 +43,9 @@ fn def(id: &str, category: Category, size: (u8, u8), weight_kg: f32) -> ItemDef 
         hold: None,
         holds: None,
         charged: false,
+        weapon: None,
+        part: None,
+        slots: Vec::new(),
     }
 }
 

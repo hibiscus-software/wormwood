@@ -11,7 +11,7 @@ use std::path::Path;
 
 use crate::core::tiered_textures::on_disk;
 
-use super::{Bounds, Definitions, ItemDef, Models};
+use super::{Bounds, Definitions, ItemDef, Models, Motion, Placement, Rig, StateDef};
 
 /// The folder of definition files, under `assets/`.
 const ITEMS_FOLDER: &str = "data/items";
@@ -47,7 +47,110 @@ impl Definitions {
                 definitions.bounds.insert(scene, bounds);
             }
         }
+        definitions.read_rigs();
+        for problem in definitions.rig_problems() {
+            bevy::log::error!("{ITEMS_FOLDER}: {problem}");
+        }
         definitions
+    }
+
+    /// Reads the nodes and clips of the models that are put together
+    /// from parts, where their files are there.
+    fn read_rigs(&mut self) {
+        let scenes: Vec<String> = self
+            .iter()
+            .filter(|(_, def)| def.assembles())
+            .map(|(_, def)| def.models.inventory.clone())
+            .collect();
+        for scene in scenes {
+            if let Some(rig) = Rig::read(&scene) {
+                self.rigs.insert(scene, rig);
+            }
+        }
+    }
+
+    /// Every node and clip the data names that its model does not have,
+    /// among the models that were there to be read.
+    pub fn rig_problems(&self) -> Vec<String> {
+        fn node(out: &mut Vec<String>, id: &str, of: &ItemDef, rig: &Rig, name: &str, what: &str) {
+            if rig.node(name).is_none() {
+                out.push(format!(
+                    "{id}: {what} node {name} is not in the model of {}",
+                    of.id
+                ));
+            }
+        }
+        fn clip(out: &mut Vec<String>, id: &str, of: &ItemDef, rig: &Rig, name: &str) {
+            if rig.clip(name).is_none() {
+                out.push(format!(
+                    "{id}: clip {name} is not in the model of {}",
+                    of.id
+                ));
+            }
+        }
+        let mut out = Vec::new();
+        for (_, def) in self.iter().filter(|(_, def)| def.assembles()) {
+            let id = &def.id;
+            let Some(rig) = self.rig_of(def) else {
+                continue;
+            };
+            let mut with = Vec::new();
+            for state in def.states() {
+                match &state.motion {
+                    Motion::Clips {
+                        to_moved,
+                        to_rest,
+                        with: partner,
+                        ..
+                    } => {
+                        clip(&mut out, id, def, rig, to_moved);
+                        clip(&mut out, id, def, rig, to_rest);
+                        if let Some((moved, rest)) = partner {
+                            with.extend([moved, rest]);
+                        }
+                    }
+                    Motion::Slide { nodes, .. } => {
+                        for name in nodes {
+                            node(&mut out, id, def, rig, name, "slide");
+                        }
+                    }
+                    Motion::Turn { node: name, .. } => node(&mut out, id, def, rig, name, "turn"),
+                }
+            }
+            for contact in def.contacts() {
+                if let Some(name) = &contact.node {
+                    node(&mut out, id, def, rig, name, "contact");
+                }
+            }
+            for cycle in def.cycles() {
+                clip(&mut out, id, def, rig, &cycle.clip);
+            }
+            // What it names on the part it is fitted to is looked for on
+            // everything that could be that part.
+            let Some(part) = &def.part else {
+                continue;
+            };
+            let hosts = self.iter().filter(|(_, host)| {
+                host.slots
+                    .iter()
+                    .any(|slot| slot.accepts.contains(&part.fits))
+            });
+            for (_, host) in hosts {
+                let Some(host_rig) = self.rig_of(host) else {
+                    continue;
+                };
+                for name in &part.hides {
+                    node(&mut out, id, host, host_rig, name, "hidden");
+                }
+                if let Placement::OnSocket(name) = &part.placement {
+                    node(&mut out, id, host, host_rig, name, "socket");
+                }
+                for name in &with {
+                    clip(&mut out, id, host, host_rig, name);
+                }
+            }
+        }
+        out
     }
 }
 
@@ -85,14 +188,16 @@ fn base_colour_stem(gltf: &str) -> Option<String> {
     quoted.next().map(str::to_owned)
 }
 
-/// Where the textures of a scene under `models/items/<ID>/` are kept.
+/// Where the textures of a scene are kept: the folder of its file, under
+/// `textures/` where the file is under `models/`
+/// (`models/items/<ID>/` has its maps in `textures/items/<ID>/`).
 pub fn textures_folder(scene: &str) -> String {
-    let id = Path::new(file_of(scene))
+    let folder = Path::new(file_of(scene))
         .parent()
-        .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned())
+        .map(|folder| folder.to_string_lossy().replace('\\', "/"))
         .unwrap_or_default();
-    format!("textures/items/{id}")
+    let under = folder.strip_prefix("models/").unwrap_or(&folder);
+    format!("textures/{under}")
 }
 
 fn parse(text: &str, from: &str) -> Vec<ItemDef> {
@@ -144,7 +249,95 @@ fn check(defs: &[ItemDef]) {
                 "{ITEMS_FOLDER}: {id} is used in no time or to no effect"
             );
         }
+        check_parts(def);
     }
+}
+
+/// What a weapon or a part must have right for the rules to hold.
+fn check_parts(def: &ItemDef) {
+    let id = &def.id;
+    assert!(
+        def.weapon.is_none() || def.part.is_none(),
+        "{ITEMS_FOLDER}: {id} is a weapon and a part of one"
+    );
+    assert!(
+        !def.assembles() || (def.poses.is_empty() && def.finishes.is_empty() && !def.is_pack()),
+        "{ITEMS_FOLDER}: {id} is put together from parts: it has no poses, finishes or storage"
+    );
+    for (at, slot) in def.slots.iter().enumerate() {
+        assert!(
+            !slot.accepts.is_empty() && def.slots[..at].iter().all(|other| other.id != slot.id),
+            "{ITEMS_FOLDER}: {id} slot {} takes nothing, or is there twice",
+            slot.id
+        );
+    }
+    assert!(
+        def.slots.len() < usize::from(u8::MAX) && def.states().len() < usize::from(u8::MAX),
+        "{ITEMS_FOLDER}: {id} has too many slots or states"
+    );
+    if let Some(part) = &def.part {
+        assert!(
+            !part.fits.is_empty(),
+            "{ITEMS_FOLDER}: {id} fits no interface"
+        );
+    }
+    let states = def.states();
+    for (at, state) in states.iter().enumerate() {
+        assert!(
+            states[..at].iter().all(|other| other.id != state.id),
+            "{ITEMS_FOLDER}: {id} has the state {} twice",
+            state.id
+        );
+        check_state(id, state);
+    }
+    let known = |state: &String| def.state(state).is_some();
+    for cycle in def.cycles() {
+        assert!(
+            cycle
+                .needs
+                .iter()
+                .chain(&cycle.sets)
+                .all(|(state, _)| known(state)),
+            "{ITEMS_FOLDER}: {id} cycle {} names a state it has not got",
+            cycle.id
+        );
+    }
+    if let Some(weapon) = &def.weapon {
+        assert!(
+            !weapon.fire_modes.is_empty() && !weapon.calibre.is_empty(),
+            "{ITEMS_FOLDER}: {id} needs a calibre and a fire mode"
+        );
+        if let Some(selector) = &weapon.selector {
+            let values = def
+                .state(selector)
+                .map(|state| states[usize::from(state)].values.len());
+            assert!(
+                values == Some(weapon.fire_modes.len()),
+                "{ITEMS_FOLDER}: {id} selector needs a value for each fire mode"
+            );
+        }
+    }
+}
+
+fn check_state(id: &str, state: &StateDef) {
+    let values = state.values.len();
+    let right = match &state.motion {
+        Motion::Clips { .. } => values == 2,
+        Motion::Slide { nodes, seconds, .. } => values == 2 && !nodes.is_empty() && *seconds > 0.0,
+        Motion::Turn {
+            degrees, seconds, ..
+        } => values >= 2 && degrees.len() == values && *seconds > 0.0,
+    };
+    assert!(
+        right && values < usize::from(u8::MAX),
+        "{ITEMS_FOLDER}: {id} state {} has the wrong number of values for how it moves",
+        state.id
+    );
+    assert!(
+        state.menu.as_ref().is_none_or(|menu| menu.len() == values),
+        "{ITEMS_FOLDER}: {id} state {} needs a menu label for each value",
+        state.id
+    );
 }
 
 #[cfg(test)]
@@ -165,11 +358,19 @@ impl Definitions {
                 "vehicle.ron",
                 include_str!("../../../assets/data/items/vehicle.ron"),
             ),
+            (
+                "weapons.ron",
+                include_str!("../../../assets/data/items/weapons.ron"),
+            ),
         ] {
             defs.extend(parse(text, name));
         }
         check(&defs);
-        Self::new(defs)
+        let mut definitions = Self::new(defs);
+        // The models are large files kept in LFS: where they are there,
+        // the tests that need them run.
+        definitions.read_rigs();
+        definitions
     }
 }
 
@@ -205,6 +406,10 @@ mod tests {
         assert_eq!(
             textures_folder("models/items/GEAR_PACK_BB102/GEAR_PACK_BB102_INV.gltf#Scene0"),
             "textures/items/GEAR_PACK_BB102"
+        );
+        assert_eq!(
+            textures_folder("models/weapons/brn180/WPN_AR_BRN180.gltf#Scene0"),
+            "textures/weapons/brn180"
         );
     }
 }

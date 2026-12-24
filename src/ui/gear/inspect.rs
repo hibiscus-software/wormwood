@@ -27,7 +27,9 @@ use crate::{
     inventory::{
         Definitions, Items,
         actions::{ActionId, actions},
+        fitting,
         instance::{Charge, ItemId},
+        model::{Spec, assembly},
         scene::item_scene,
         storage::View,
     },
@@ -37,6 +39,12 @@ use crate::{
 const WIDTH: f32 = 656.0;
 const TITLE: f32 = 46.0;
 const VIEW: f32 = 410.0;
+/// The viewer of a thing put together from parts is lower: the list of
+/// its parts is under it.
+const PARTS_VIEW: f32 = 300.0;
+/// A line of that list, and how far each level of it is set in.
+const PART_LINE: f32 = 19.0;
+const PART_INDENT: f32 = 16.0;
 const READOUTS: f32 = 76.0;
 const BUTTON: f32 = 35.0;
 const LINE: f32 = 22.0;
@@ -88,6 +96,40 @@ struct Rects {
     lines: Vec<String>,
     bar: f32,
     buttons: Vec<(ActionId, String, [f32; 4], bool)>,
+    /// Where the list of parts begins, and its lines.
+    parts: f32,
+    tree: Vec<PartLine>,
+}
+
+/// A slot in the list of parts: how deep it is, what it is called and
+/// what is in it.
+struct PartLine {
+    depth: u8,
+    slot: String,
+    part: Option<String>,
+    required: bool,
+}
+
+/// The slots of a thing put together from parts, in the tree's order.
+fn part_lines(view: &View, id: ItemId) -> Vec<PartLine> {
+    let label = |id: ItemId| {
+        view.items
+            .get(id)
+            .map(|item| view.defs.get(item.def).label.clone())
+    };
+    fitting::slots(view.items, view.defs, id)
+        .into_iter()
+        .filter_map(|slot| {
+            let owner = view.defs.get(view.items.get(slot.owner)?.def);
+            let def = owner.slots.get(usize::from(slot.slot))?;
+            Some(PartLine {
+                depth: slot.depth,
+                slot: def.label.clone(),
+                part: slot.part.and_then(label),
+                required: def.required,
+            })
+        })
+        .collect()
 }
 
 impl Inspector {
@@ -111,7 +153,11 @@ impl Inspector {
         let mut placed = Vec::new();
         let (mut left, mut row) = (15.0, 0.0);
         for action in actions(view, self.id) {
-            if action.id == ActionId::Inspect {
+            // The parts that can come off are in the menu's own list.
+            if matches!(
+                action.id,
+                ActionId::Inspect | ActionId::Parts | ActionId::RemovePart(_)
+            ) {
                 continue;
             }
             let w = menu::button_width(&action.label, true);
@@ -136,20 +182,30 @@ impl Inspector {
             0.0
         };
 
-        let h = TITLE + VIEW + READOUTS + text + bar;
+        let tree = part_lines(view, self.id);
+        let view_h = if tree.is_empty() { VIEW } else { PARTS_VIEW };
+        let list = if tree.is_empty() {
+            0.0
+        } else {
+            12.0 + tree.len() as f32 * PART_LINE + 8.0
+        };
+        let h = TITLE + view_h + list + READOUTS + text + bar;
         let x = ((1920.0 - WIDTH) * 0.5).round();
-        let y = ((1080.0 - h) * 0.5).round().max(70.0);
-        let viewer = [x + 1.0, y + TITLE, WIDTH - 2.0, VIEW];
-        let readouts = y + TITLE + VIEW;
+        let y = ((1080.0 - h) * 0.5).round().max(24.0);
+        let viewer = [x + 1.0, y + TITLE, WIDTH - 2.0, view_h];
+        let parts = y + TITLE + view_h;
+        let readouts = parts + list;
         let bar_y = readouts + READOUTS + text;
         Some(Rects {
             window: [x, y, WIDTH, h],
             close: [x + WIDTH - 45.0, y + 1.0, 44.0, TITLE - 1.0],
             viewer,
-            reset: [x + WIDTH - 118.0, y + TITLE + VIEW - 34.0, 110.0, 28.0],
+            reset: [x + WIDTH - 118.0, y + TITLE + view_h - 34.0, 110.0, 28.0],
             readouts,
             text: readouts + READOUTS,
             lines,
+            parts,
+            tree,
             bar: bar_y,
             buttons: placed
                 .into_iter()
@@ -294,11 +350,47 @@ impl Inspector {
         }
         p.text(rects.reset[0] + 23.0, hint, "RESET VIEW", 12.0, ink);
 
+        // The parts, each slot under what it is on: what is in it, or
+        // that it is empty, or that something must go there.
+        for (index, line) in rects.tree.iter().enumerate() {
+            let base = rects.parts + 12.0 + index as f32 * PART_LINE + 14.0;
+            let left = x + PAD + f32::from(line.depth) * PART_INDENT;
+            p.light(left, base, line.slot.clone(), 14.0, layout::GREY);
+            let value = x + PAD + 250.0;
+            match (&line.part, line.required) {
+                (Some(part), _) => p.text(value, base, part.clone(), 14.0, layout::WHITE),
+                (None, true) => p.text(value, base, "Required", 14.0, layout::WARNING),
+                (None, false) => p.light(value, base, "empty", 14.0, hex(0x7b8281)),
+            }
+        }
+        if !rects.tree.is_empty() {
+            p.rect(
+                x + PAD,
+                rects.readouts,
+                w - PAD * 2.0,
+                1.0,
+                hex(0x363d3c),
+                1.0,
+            );
+        }
+
         // Four figures.
         let pack = def.is_pack();
         let weight = view.items.loaded_weight(view.defs, self.id);
-        let (cols, rows) = def.size_in(item.pose);
-        let third = if pack {
+        let (cols, rows) = view.items.size(view.defs, self.id);
+        let third = if let Some(weapon) = &def.weapon {
+            let _ = weapon;
+            (
+                "STATUS".to_owned(),
+                if fitting::is_complete(view.items, view.defs, self.id) {
+                    "Complete"
+                } else {
+                    "Incomplete"
+                }
+                .to_owned(),
+                String::new(),
+            )
+        } else if pack {
             let held: u32 = view
                 .zones(Some(self.id))
                 .into_iter()
@@ -378,7 +470,12 @@ impl Inspector {
             }
             p.text(left, top + 30.0, label, 12.0, layout::GREY);
             let after = left + text_width(&value, 18.0) * 0.95 + 6.0;
-            p.text(left, top + 55.0, value, 18.0, layout::WHITE);
+            let ink = if value == "Incomplete" {
+                layout::WARNING
+            } else {
+                layout::WHITE
+            };
+            p.text(left, top + 55.0, value, 18.0, ink);
             if !unit.is_empty() {
                 p.light(after, top + 55.0, unit, 14.0, layout::GREY);
             }
@@ -403,7 +500,22 @@ impl Inspector {
             (Some(finish), true) => format!("{finish}   /   {:.2} kg empty", def.weight_kg),
             (Some(finish), false) => finish.to_owned(),
             (None, true) => format!("{:.2} kg empty", def.weight_kg),
-            (None, false) => def.label.clone(),
+            (None, false) => match &def.weapon {
+                // A weapon: its class, its calibre and how it fires.
+                Some(weapon) => {
+                    let modes: Vec<&str> =
+                        weapon.fire_modes.iter().map(|mode| mode.label()).collect();
+                    let at = fitting::fire_mode(view.items, view.defs, self.id)
+                        .map_or(String::new(), |mode| format!(" (at {})", mode.label()));
+                    format!(
+                        "{}   /   {}   /   {}{at}",
+                        weapon.class.label(),
+                        weapon.calibre_name.as_ref().unwrap_or(&weapon.calibre),
+                        modes.join(", ")
+                    )
+                }
+                None => def.label.clone(),
+            },
         };
         p.text(
             x + PAD,
@@ -496,10 +608,18 @@ fn show(
         .filter(|_| gear.open)
         .and_then(|inspector| Some((inspector, items.get(inspector.id)?)))
         .and_then(|(inspector, item)| {
-            let scene = &defs.get(item.def).models(item.finish, item.pose).inventory;
-            Some((inspector, scene, defs.bounds(scene)?))
+            let def = defs.get(item.def);
+            let scene = &def.models(item.finish, item.pose).inventory;
+            // What is put together from parts is shown as it is, and
+            // framed by the whole of it.
+            let spec = def.assembles().then(|| Spec::of(&items, &defs, item.id));
+            let bounds = match &spec {
+                Some(spec) => spec.bounds(&defs),
+                None => defs.bounds(scene),
+            };
+            Some((inspector, scene, bounds?, spec))
         });
-    let Some((inspector, scene, bounds)) = wanted else {
+    let Some((inspector, scene, bounds, spec)) = wanted else {
         if let Some(shown) = viewer.shown.take() {
             commands.entity(shown.subject).despawn();
         }
@@ -516,9 +636,14 @@ fn show(
     let size = bounds.size();
     let height = size.length().max(1e-3) / FILL / inspector.zoom;
     let width = height * PICTURE.x as f32 / PICTURE.y as f32;
-    let rotation = Quat::from_rotation_x(inspector.pitch)
-        * Quat::from_rotation_y(inspector.yaw)
-        * thumbs::facing(size);
+    // A weapon starts as it lies in its cells: its muzzle to the left.
+    let facing = if spec.is_some() {
+        thumbs::side_on()
+    } else {
+        thumbs::facing(size)
+    };
+    let rotation =
+        Quat::from_rotation_x(inspector.pitch) * Quat::from_rotation_y(inspector.yaw) * facing;
     let at = studio::turned(STAND, bounds.centre(), rotation);
 
     if viewer.lamps.is_empty() {
@@ -548,7 +673,12 @@ fn show(
     }
     let shown = viewer.shown.get_or_insert_with(|| Shown {
         scene: scene.clone(),
-        subject: commands.spawn(item_scene(scene, at)).id(),
+        subject: match spec {
+            // It follows the instance: a part taken off while it is
+            // looked at goes from the stand as well.
+            Some(spec) => commands.spawn(assembly(spec, Some(inspector.id), at)).id(),
+            None => commands.spawn(item_scene(scene, at)).id(),
+        },
         drawn: 0,
     });
     if let Ok(mut place) = places.get_mut(shown.subject) {

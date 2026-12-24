@@ -507,7 +507,7 @@ fn drop_or_do(
     );
     if let Err(reject) = done {
         let why = match action {
-            ActionId::Carry => reject.text(),
+            ActionId::Carry | ActionId::RemovePart(_) | ActionId::State(..) => reject.text(),
             _ => "No free space",
         };
         gear.hand.tell(why, now);
@@ -546,7 +546,20 @@ fn drop_or_do(
             Some(slot) => format!("Assigned to {}", quick::key_label(slot)),
             None => "Shortcut removed".to_owned(),
         },
-        ActionId::Pose | ActionId::Inspect | ActionId::Open | ActionId::Use => return,
+        ActionId::RemovePart(part) => {
+            let label = reach
+                .items
+                .get(part)
+                .map_or("", |item| reach.defs.get(item.def).label.as_str());
+            gear.hand.tell(format!("Removed   /   {label}"), now);
+            return;
+        }
+        ActionId::Pose
+        | ActionId::Inspect
+        | ActionId::Open
+        | ActionId::Use
+        | ActionId::Parts
+        | ActionId::State(..) => return,
     };
     gear.hand.tell(format!("{said}   /   {name}"), now);
 }

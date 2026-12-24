@@ -23,6 +23,7 @@ use crate::{core::tiered_textures::on_disk, physics::GameLayer};
 use super::{
     defs::{Bounds, DefId, Definitions},
     instance::{Holder, Instance, ItemId, Items, Location},
+    model::{ModelSystems, Spec, assembly},
     scene::item_scene,
     storage::Ground,
 };
@@ -81,6 +82,14 @@ impl Rules {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorldItem(pub ItemId);
 
+/// The model of a body that is put together from parts, and the box it
+/// was last given: a weapon's box changes as parts go on and come off.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Assembled {
+    model: Entity,
+    bounds: Option<Bounds>,
+}
+
 /// Where a holder's eyes and chest are and which way it faces, for reach
 /// and for putting things down. Whoever moves the holder keeps it.
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -122,6 +131,20 @@ pub fn spawn_in_world(
     id
 }
 
+/// Lays an instance that is nowhere yet (a weapon just put together) in
+/// the world at `at`, on its side.
+pub fn lay_in_world(world: &mut WorldItems, id: ItemId, at: Transform) {
+    world
+        .places
+        .insert(id, at.with_rotation(at.rotation * on_its_side()));
+}
+
+/// The turn that lays what is put together from parts on its right side:
+/// a rifle let go of does not stand on its magazine.
+fn on_its_side() -> Quat {
+    Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2)
+}
+
 /// When the bodies are brought in step with [`Items`].
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WorldItemSystems;
@@ -140,13 +163,30 @@ fn systems() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::Schedule
     )
         .chain()
         .in_set(WorldItemSystems)
+        .before(ModelSystems)
 }
 
-/// The scene an instance lies in the world as, and its bounds.
-fn lying(defs: &Definitions, item: &Instance) -> (String, Option<Bounds>) {
-    let models = defs.get(item.def).models(item.finish, item.pose);
+/// The scene an instance lies in the world as, and its bounds: for what
+/// is put together from parts, the bounds of the whole.
+fn lying(items: &Items, defs: &Definitions, item: &Instance) -> (String, Option<Bounds>) {
+    let def = defs.get(item.def);
+    let models = def.models(item.finish, item.pose);
     let scene = models.world.as_ref().unwrap_or(&models.inventory);
-    (scene.clone(), defs.bounds(scene))
+    let bounds = if def.assembles() {
+        Spec::of(items, defs, item.id).bounds(defs)
+    } else {
+        defs.bounds(scene)
+    };
+    (scene.clone(), bounds)
+}
+
+/// The box collider of a model with these bounds, and its middle.
+fn boxed(rules: &Rules, bounds: Option<Bounds>) -> (Vec3, Collider) {
+    let (centre, size) = bounds.map_or((Vec3::ZERO, Vec3::splat(UNKNOWN_SIZE)), |bounds| {
+        (bounds.centre(), bounds.size())
+    });
+    let size = size.max(Vec3::splat(rules.thinnest_collider));
+    (centre, Collider::cuboid(size.x, size.y, size.z))
 }
 
 /// Gives what holders have just let go of a place in front of them:
@@ -172,7 +212,7 @@ fn place_drops(
         let facing = Quat::from_rotation_y(pose.yaw);
         // The body is the middle of the model's box: half its height
         // above where its base stands.
-        let half = lying(&defs, item)
+        let half = lying(&items, &defs, item)
             .1
             .map_or(0.5 * UNKNOWN_SIZE, |bounds| 0.5 * bounds.size().y);
         let at =
@@ -186,7 +226,13 @@ fn place_drops(
         let Some((_, pose)) = holders.iter().find(|(holder, _)| **holder == by) else {
             continue;
         };
-        let facing = Quat::from_rotation_y(pose.yaw);
+        let mut facing = Quat::from_rotation_y(pose.yaw);
+        if items
+            .get(id)
+            .is_some_and(|item| defs.get(item.def).assembles())
+        {
+            facing *= on_its_side();
+        }
         let at = pose.chest + facing * Vec3::NEG_Z * rules.drop_ahead - Vec3::Y * rules.drop_below;
         world
             .places
@@ -197,6 +243,7 @@ fn place_drops(
 /// Spawns a body for every instance in the world that has none, removes
 /// the body of every instance that has left it, and keeps a pack's mass
 /// that of what it holds.
+#[allow(clippy::too_many_arguments)]
 fn sync(
     mut commands: Commands,
     items: Res<Items>,
@@ -204,6 +251,8 @@ fn sync(
     rules: Res<Rules>,
     mut world: ResMut<WorldItems>,
     masses: Query<&Mass>,
+    mut assembled: Query<(&mut Assembled, &mut Transform)>,
+    mut models: Query<&mut Transform, Without<Assembled>>,
 ) {
     let world = &mut *world;
     world.entities.retain(|id, entity| {
@@ -221,31 +270,53 @@ fn sync(
             if masses.get(*entity).is_ok_and(|now| *now != mass) {
                 commands.entity(*entity).insert(mass);
             }
+            // A part went on or came off, or something on it moved: the
+            // box is the whole's again, about the same place.
+            if let Ok((mut shape, mut body)) = assembled.get_mut(*entity) {
+                let (_, bounds) = lying(&items, &defs, item);
+                if shape.bounds != bounds {
+                    let (old, _) = boxed(&rules, shape.bounds);
+                    let (centre, collider) = boxed(&rules, bounds);
+                    let shift = body.rotation * (centre - old);
+                    body.translation += shift;
+                    if let Ok(mut model) = models.get_mut(shape.model) {
+                        model.translation = -centre;
+                    }
+                    shape.bounds = bounds;
+                    commands.entity(*entity).insert(collider);
+                }
+            }
             continue;
         }
         let Some(at) = world.places.remove(&item.id) else {
             continue;
         };
-        let (scene, bounds) = lying(&defs, item);
-        let (centre, size) = bounds.map_or((Vec3::ZERO, Vec3::splat(UNKNOWN_SIZE)), |bounds| {
-            (bounds.centre(), bounds.size())
-        });
-        let size = size.max(Vec3::splat(rules.thinnest_collider));
-        let entity = commands
-            .spawn((
-                WorldItem(item.id),
-                Name::new(format!("Item {}", defs.get(item.def).id)),
-                RigidBody::Dynamic,
-                Collider::cuboid(size.x, size.y, size.z),
-                mass,
-                GameLayer::item(),
-                TransformInterpolation,
-                at,
-                Visibility::default(),
-            ))
-            // The body is the middle of the model's box.
-            .with_child(item_scene(&scene, Transform::from_translation(-centre)))
-            .id();
+        let (scene, bounds) = lying(&items, &defs, item);
+        let (centre, collider) = boxed(&rules, bounds);
+        let mut body = commands.spawn((
+            WorldItem(item.id),
+            Name::new(format!("Item {}", defs.get(item.def).id)),
+            RigidBody::Dynamic,
+            collider,
+            mass,
+            GameLayer::item(),
+            TransformInterpolation,
+            at,
+            Visibility::default(),
+        ));
+        let entity = body.id();
+        // The body is the middle of the model's box.
+        let seat = Transform::from_translation(-centre);
+        if defs.get(item.def).assembles() {
+            let spec = Spec::of(&items, &defs, item.id);
+            let model = body
+                .commands()
+                .spawn((assembly(spec, Some(item.id), seat), ChildOf(entity)))
+                .id();
+            body.insert(Assembled { model, bounds });
+        } else {
+            body.with_child(item_scene(&scene, seat));
+        }
         world.entities.insert(item.id, entity);
     }
     world.places.retain(|id, _| items.get(*id).is_some());

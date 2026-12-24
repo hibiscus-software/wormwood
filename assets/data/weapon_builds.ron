@@ -1,0 +1,45 @@
+// Weapons put together ready, for the item spawn panel (F8) and for tests
+// (`src/inventory/fitting.rs`). `root` is the base item; each of `parts`
+// is fitted, in this order, to the first empty slot in the tree that
+// takes it.
+[
+    (
+        name: "BRN-180 default",
+        root: "WPN_AR_BRN180",
+        parts: [
+            "MOD_UPPER_BRN180_GEN3",
+            "MOD_BARREL_BRN180_556_13P9IN",
+            "MOD_HGUARD_BRN180_MED",
+            "MOD_MUZZLE_PWS_FRC_TRIAD",
+            "MOD_PGRIP_MAGPUL_MOE_BLK",
+            "MAG_MAGPUL_PMAG_30_AR_M4_GEN_M3_BLK",
+            "MOD_STOCKADPT_SIG_1913_LPT",
+            "MOD_STOCK_MAGPUL_CTR",
+            "MOD_BUTTPAD_MAGPUL_CTR",
+            // The front sight first: it takes the first free rail in the
+            // tree, the handguard's, and leaves the upper's to the rear
+            // one.
+            "MOD_SIGHT_MAGPUL_MBUS_PRO_FRONT",
+            "MOD_SIGHT_MAGPUL_MBUS_PRO_LR_REAR",
+        ],
+    ),
+    (
+        name: "BRN-180 full",
+        root: "WPN_AR_BRN180",
+        parts: [
+            "MOD_UPPER_BRN180_GEN3",
+            "MOD_BARREL_BRN180_556_13P9IN",
+            "MOD_HGUARD_BRN180_MED",
+            "MOD_MUZZLE_PWS_FRC_TRIAD",
+            "MOD_SUPP_OCL_POLONIUM",
+            "MOD_PGRIP_MAGPUL_MOE_BLK",
+            "MAG_MAGPUL_PMAG_30_AR_M4_GEN_M3_BLK",
+            "MOD_STOCKADPT_SIG_1913_LPT",
+            "MOD_STOCK_MAGPUL_CTR",
+            "MOD_BUTTPAD_MAGPUL_CTR",
+            "MOD_SIGHT_MAGPUL_MBUS_PRO_FRONT",
+            "MOD_SIGHT_MAGPUL_MBUS_PRO_LR_REAR",
+            "MOD_FGRIP_BCM_MOD_3_MLOK_BLK",
+        ],
+    ),
+]

@@ -17,6 +17,7 @@ mod render;
 mod sky;
 mod ui;
 mod vehicle;
+mod weapon;
 mod weather;
 mod world;
 

@@ -9,7 +9,9 @@
 //! question the screen asks before doing something: whether to drop a
 //! pack with things in it.
 //!
-//! What cannot be done now is still listed, greyed, with the reason. Drop
+//! What cannot be done now is still listed, greyed, with the reason. The
+//! parts that can be taken off a weapon are a list of their own, behind
+//! "Remove part". Drop
 //! is set apart at the bottom, in rust red. Up, Down and Enter work the
 //! list; a click outside puts it away.
 
@@ -65,7 +67,9 @@ pub fn icon_of(action: ActionId) -> &'static str {
         ActionId::Use => "use",
         ActionId::Shortcut => "bind",
         ActionId::Drop | ActionId::PutDown => "drop",
-        ActionId::Carry => "take",
+        ActionId::Carry | ActionId::RemovePart(_) => "take",
+        ActionId::Parts => "open",
+        ActionId::State(..) => "pose",
     }
 }
 
@@ -78,6 +82,22 @@ pub struct Menu {
     /// The row the keys or the pointer are on, among those that can be
     /// chosen.
     lit: Option<usize>,
+    /// It shows the parts that can be taken off, not the actions.
+    parts: bool,
+}
+
+/// The rows of a menu. W2: replaced by the Modding screen; until then
+/// the parts that can come off are a second list behind their heading,
+/// which leads to it and back.
+fn listed(view: &View, id: ItemId, parts: bool) -> Vec<Action> {
+    actions(view, id)
+        .into_iter()
+        .filter(|action| match action.id {
+            ActionId::RemovePart(_) => parts,
+            ActionId::Parts => true,
+            _ => !parts,
+        })
+        .collect()
 }
 
 /// The question before a pack with things in it is dropped.
@@ -130,7 +150,7 @@ fn rows(menu: &Menu, list: &[Action]) -> Vec<[f32; 4]> {
 impl Menu {
     /// Opens by the pointer, turned inward near an edge of the screen.
     pub fn open(view: &View, id: ItemId, pointer: Vec2) -> Option<Self> {
-        let list = actions(view, id);
+        let list = listed(view, id, false);
         if list.is_empty() {
             return None;
         }
@@ -147,12 +167,13 @@ impl Menu {
                 (pointer.y - 7.0).clamp(12.0, (1068.0 - h).max(12.0)),
             ),
             lit: None,
+            parts: false,
         })
     }
 
     /// Works the menu for a frame.
     pub fn act(&mut self, view: &View, input: &GearInput) -> (Chosen, bool) {
-        let list = actions(view, self.id);
+        let list = listed(view, self.id, self.parts);
         if list.is_empty() {
             return (Chosen::Nothing, false);
         }
@@ -178,6 +199,14 @@ impl Menu {
             }
         }
         let lit = self.lit.and_then(|lit| open.get(lit).copied());
+        let pressed = under.filter(|index| input.left_pressed && list[*index].blocked.is_none());
+        let chosen = lit.filter(|_| input.accept).or(pressed);
+        if chosen.is_some_and(|index| list[index].id == ActionId::Parts) {
+            // Into the list of parts, or back out of it.
+            self.parts = !self.parts;
+            self.lit = None;
+            return (Chosen::Swallowed, true);
+        }
         if input.accept
             && let Some(index) = lit
         {
@@ -195,7 +224,7 @@ impl Menu {
     }
 
     pub fn paint(&self, p: &mut Painter, view: &View, icons: &Icons) {
-        let list = actions(view, self.id);
+        let list = listed(view, self.id, self.parts);
         let open: Vec<usize> = (0..list.len())
             .filter(|index| list[*index].blocked.is_none())
             .collect();
@@ -246,6 +275,10 @@ impl Menu {
             p.text(x + 40.0, base, action.label.clone(), 15.0, ink);
             if let Some(reason) = action.blocked {
                 p.light_end(x + w - 12.0, base, reason, 13.0, MUTED);
+            }
+            if action.id == ActionId::Parts {
+                let way = if self.parts { "<" } else { ">" };
+                p.light_end(x + w - 12.0, base, way, 15.0, MUTED);
             }
         }
     }

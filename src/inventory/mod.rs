@@ -11,7 +11,9 @@
 pub mod actions;
 mod debug;
 pub mod defs;
+pub mod fitting;
 pub mod instance;
+pub mod model;
 pub mod placement;
 pub mod scene;
 pub mod storage;
@@ -29,9 +31,12 @@ pub struct InventoryPlugin;
 
 impl Plugin for InventoryPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Definitions::load())
+        let defs = Definitions::load();
+        app.insert_resource(fitting::Builds::load(&defs))
+            .insert_resource(defs)
             .init_resource::<Items>();
         scene::build(app);
+        model::build(app);
         world::build(app);
         debug::build(app);
     }

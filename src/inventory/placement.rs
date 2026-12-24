@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 
 use super::{
     defs::Definitions,
+    fitting,
     instance::{Holder, ItemId, Items, Location, turned},
     storage::{Grid, Ground, View, overlap},
 };
@@ -47,6 +48,21 @@ pub enum Reject {
     HandsFull,
     /// Not something storage does (inspecting, opening, using).
     NotAMove,
+    /// It is fitted to something: it is taken off first.
+    Fitted,
+    /// It fits no slot of anything.
+    NotAPart,
+    /// Nothing on the weapon takes it, or what would is taken.
+    NoFreeSlot,
+    SlotTaken,
+    /// The slot takes another interface.
+    WrongInterface,
+    /// A thing cannot be fitted to itself or to what is fitted to it.
+    OwnPart,
+    /// The weapon would take more cells than are free where it lies.
+    NoRoomToGrow,
+    /// Something that must be otherwise first (the hammer cocked).
+    NotReady,
 }
 
 impl Reject {
@@ -71,6 +87,14 @@ impl Reject {
             Self::CarryOnly => "Carry only",
             Self::HandsFull => "Hands full",
             Self::NotAMove => "Not a move",
+            Self::Fitted => "Fitted to a weapon",
+            Self::NotAPart => "Not a weapon part",
+            Self::NoFreeSlot => "No free slot for it",
+            Self::SlotTaken => "Slot occupied",
+            Self::WrongInterface => "Does not fit that slot",
+            Self::OwnPart => "Part of itself",
+            Self::NoRoomToGrow => "No room for the longer weapon",
+            Self::NotReady => "Not ready",
         }
     }
 }
@@ -113,7 +137,10 @@ pub fn validate(view: &View, moves: &[Move]) -> Result<(), Reject> {
             return Err(Reject::OutOfReach);
         }
         let def = view.defs.get(item.def);
-        let (w, h) = turned(def.size_in(item.pose), m.turns);
+        if matches!(item.loc, Location::Fitted { .. }) {
+            return Err(Reject::Fitted);
+        }
+        let (w, h) = turned(view.items.size(view.defs, m.id), m.turns);
         match m.to {
             Dest::Worn => {
                 if !def.is_pack() {
@@ -333,6 +360,8 @@ pub enum Target {
     /// middle.
     Pockets,
     Grid(Grid),
+    /// An item that takes parts: a weapon, or a part with slots.
+    Onto(ItemId),
     /// A slot that takes nothing yet.
     Reserved,
     Nothing,
@@ -348,6 +377,12 @@ pub enum Plan {
     Bind {
         slot: u8,
         id: ItemId,
+    },
+    /// Fit a part to a slot of something.
+    Fit {
+        parent: ItemId,
+        slot: u8,
+        part: ItemId,
     },
 }
 
@@ -403,6 +438,31 @@ pub fn plan_at(
                 return Err(Reject::ShortcutOccupied);
             }
             return Ok(Plan::Bind { slot, id: part.id });
+        }
+        Target::Onto(onto) => {
+            // W2: replaced by the Modding screen. Until then a part let
+            // go of over a weapon goes on the first empty slot of its
+            // tree, in the tree's order, that takes it.
+            let Some(part) = single else {
+                return Err(Reject::NotAPart);
+            };
+            let (parent, slot) = fitting::first_slot(view.items, view.defs, onto, part.id)?;
+            // Tried on a copy: the weapon may not have room to grow.
+            let (mut items, mut ground) = (view.items.clone(), view.ground.clone());
+            fitting::fit_in_place(
+                &mut items,
+                view.defs,
+                &mut ground,
+                view.holder,
+                parent,
+                slot,
+                part.id,
+            )?;
+            return Ok(Plan::Fit {
+                parent,
+                slot,
+                part: part.id,
+            });
         }
         Target::Reserved => return Err(Reject::WrongSlot),
         Target::Nothing => return Err(Reject::OutsideGrid),
@@ -490,6 +550,9 @@ pub fn apply_plan(
             }
             items.link(holder, *slot, *id);
             Ok(())
+        }
+        Plan::Fit { parent, slot, part } => {
+            fitting::fit_in_place(items, defs, ground, holder, *parent, *slot, *part)
         }
     }
 }

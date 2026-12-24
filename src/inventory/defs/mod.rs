@@ -15,8 +15,15 @@ use serde::Deserialize;
 
 pub mod bounds;
 pub mod load;
+pub mod rig;
+pub mod weapon;
 
 pub use bounds::Bounds;
+pub use rig::Rig;
+pub use weapon::{
+    Contact, CycleDef, Detached, FireMode, Hand, Motion, PartDef, Placement, SlotDef, StateDef,
+    WeaponDef,
+};
 
 /// The place of a definition in [`Definitions`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -43,6 +50,12 @@ pub enum Category {
     Container,
     /// What a repair uses up (handoff V7).
     Repair,
+    /// The base item of a weapon: what its parts are fitted to (handoff
+    /// W1).
+    Weapon,
+    /// A part of a weapon.
+    WeaponPart,
+    Magazine,
 }
 
 impl Category {
@@ -62,6 +75,9 @@ impl Category {
             Self::Part => "Vehicle part",
             Self::Container => "Container",
             Self::Repair => "Repair",
+            Self::Weapon => "Weapon",
+            Self::WeaponPart => "Weapon part",
+            Self::Magazine => "Magazine",
         }
     }
 
@@ -75,6 +91,9 @@ impl Category {
                 | Self::Part
                 | Self::Container
                 | Self::Repair
+                | Self::Weapon
+                | Self::WeaponPart
+                | Self::Magazine
         )
     }
 }
@@ -316,6 +335,15 @@ pub struct ItemDef {
     /// It has a charge, 0 to 1 (a battery).
     #[serde(default)]
     pub charged: bool,
+    /// It is the base item of a weapon.
+    #[serde(default)]
+    pub weapon: Option<WeaponDef>,
+    /// It fits a slot of a weapon or of another part.
+    #[serde(default)]
+    pub part: Option<PartDef>,
+    /// The places parts fit on it.
+    #[serde(default)]
+    pub slots: Vec<SlotDef>,
 }
 
 impl ItemDef {
@@ -332,6 +360,56 @@ impl ItemDef {
 
     pub fn is_pack(&self) -> bool {
         self.fits == Some(Mount::Backpack)
+    }
+
+    /// It is a weapon, a part of one or something parts fit: its model
+    /// is put together from the tree of what is fitted to it.
+    pub fn assembles(&self) -> bool {
+        self.weapon.is_some() || self.part.is_some() || !self.slots.is_empty()
+    }
+
+    /// What moves on it and stays where it is put.
+    pub fn states(&self) -> &[StateDef] {
+        match (&self.weapon, &self.part) {
+            (Some(weapon), _) => &weapon.states,
+            (None, Some(part)) => &part.states,
+            (None, None) => &[],
+        }
+    }
+
+    /// The clips of it that are played once.
+    pub fn cycles(&self) -> &[CycleDef] {
+        match (&self.weapon, &self.part) {
+            (Some(weapon), _) => &weapon.cycles,
+            (None, Some(part)) => &part.cycles,
+            (None, None) => &[],
+        }
+    }
+
+    /// Where hands go on it.
+    pub fn contacts(&self) -> &[Contact] {
+        match (&self.weapon, &self.part) {
+            (Some(weapon), _) => &weapon.contacts,
+            (None, Some(part)) => &part.contacts,
+            (None, None) => &[],
+        }
+    }
+
+    /// The place of a state among [`ItemDef::states`], by its id.
+    pub fn state(&self, id: &str) -> Option<u8> {
+        self.states()
+            .iter()
+            .position(|state| state.id == id)
+            .map(|at| at as u8)
+    }
+
+    /// The place of a slot, by its id.
+    #[cfg(test)]
+    pub fn slot(&self, id: &str) -> Option<u8> {
+        self.slots
+            .iter()
+            .position(|slot| slot.id == id)
+            .map(|at| at as u8)
     }
 
     /// The compartments in row order, each `(columns, rows)`.
@@ -390,6 +468,9 @@ pub struct Definitions {
     by_id: HashMap<String, DefId>,
     /// The bounds of each scene a definition names, by its path.
     bounds: HashMap<String, Bounds>,
+    /// The nodes and clips of the scenes of what is assembled from parts,
+    /// by their paths.
+    rigs: HashMap<String, Rig>,
 }
 
 impl Definitions {
@@ -403,6 +484,7 @@ impl Definitions {
             defs,
             by_id,
             bounds: HashMap::new(),
+            rigs: HashMap::new(),
         }
     }
 
@@ -413,6 +495,17 @@ impl Definitions {
     /// The bounds of a scene, where its file was there to be read.
     pub fn bounds(&self, scene: &str) -> Option<Bounds> {
         self.bounds.get(scene).copied()
+    }
+
+    /// The nodes and clips of a scene, where it is one of a weapon or a
+    /// part and its file was there to be read.
+    pub fn rig(&self, scene: &str) -> Option<&Rig> {
+        self.rigs.get(scene)
+    }
+
+    /// The nodes and clips of a definition's own model.
+    pub fn rig_of(&self, def: &ItemDef) -> Option<&Rig> {
+        self.rig(&def.models.inventory)
     }
 
     /// Every scene the definitions name.

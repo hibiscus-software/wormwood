@@ -1,0 +1,402 @@
+// Weapons and their parts (`src/inventory/defs/weapon.rs`, handoff W1). A
+// weapon is a tree of items: the base item has `slots`, a part `fits` one
+// interface tag and may have slots of its own. Slots match by tag, never
+// by item, so a later part drops in without touching what is here.
+//
+// Everything about a model is named here and nowhere in the code: its
+// scene, the nodes that move, its clips, where it sits and what it hides.
+//
+// `placement`: `OnRoot` is metres from the origin of the weapon's base
+// item (fixed places: a sight or a grip cannot yet be moved along its
+// rail, and these are only right on the BRN-180); `OnSocket` is a node of
+// the part it is fitted to. `extends`: the columns and rows it adds to the
+// cells of the weapon it is on; rows do not add up. `states`: the first
+// value is the model's rest pose. `contacts`: where a hand goes, in the
+// space of `node` (the part's root without one): the origin on the
+// surface, +Y out of it, +Z the way the fingers point, +X to the thumb's
+// side of a right hand; `rotation` in degrees about X, Y and Z.
+// Sizes and weights are estimates, not measured from the real parts.
+[
+    (
+        id: "WPN_AR_BRN180",
+        name: "Brownells BRN-180 lower receiver",
+        label: "BRN-180",
+        category: Weapon,
+        description: "A forged AR-pattern lower cut for select fire, with its trigger group, selector and bolt catch in place and a strip of rail at the back where a buffer tube would be. On its own it is a receiver; with an upper and a grip it is a rifle.",
+        size: (2, 1),
+        weight_kg: 0.55,
+        models: (inventory: "models/weapons/brn180/WPN_AR_BRN180.gltf#Scene0"),
+        carry: Either,
+        hold: Some((offset: (0.0, -0.32, -0.42), rotation: (0.0, 90.0, 0.0))),
+        weapon: Some((
+            class: AssaultRifle,
+            calibre: "556x45",
+            calibre_name: Some("5.56x45 mm"),
+            fire_modes: [Safe, Semi, Auto],
+            selector: Some("selector"),
+            states: [
+                (
+                    id: "selector",
+                    label: "Selector",
+                    values: ["Safe", "Semi", "Auto"],
+                    // Safe is the rest pose, Semi the end of the model's own
+                    // selector clip, Auto the same turn carried on to the
+                    // third engraving.
+                    motion: Turn(node: "selector_011", axis: (0.0, -1.0, 0.0), degrees: [0.0, 90.0, 180.0], seconds: 0.18),
+                ),
+                (
+                    id: "hammer",
+                    label: "Hammer",
+                    values: ["Cocked", "Fallen"],
+                    motion: Clips(to_moved: "Hammer_Fall", to_rest: "Hammer_Cock"),
+                ),
+                (
+                    id: "bolt_catch",
+                    label: "Bolt catch",
+                    values: ["Released", "Locked"],
+                    motion: Clips(to_moved: "Bolt_Catch", to_rest: "Bolt_Release"),
+                ),
+                (
+                    id: "trigger",
+                    label: "Trigger",
+                    values: ["Forward", "Pulled"],
+                    motion: Clips(to_moved: "Trigger_Pull", to_rest: "Trigger_Reset"),
+                ),
+            ],
+            cycles: [
+                (
+                    id: "trigger_cycle",
+                    label: "Pull and let go",
+                    clip: "Trigger_Cycle",
+                    needs: [("hammer", 0), ("trigger", 0)],
+                    sets: [("hammer", 1)],
+                ),
+            ],
+            contacts: [
+                (name: "trigger", hand: Right, node: Some("trigger_02"), position: (-0.0015, 0.0220, 0.0000), rotation: (-180.0, 0.0, 95.7)),
+                (name: "selector", hand: Right, node: Some("selector_011"), position: (-0.0016, 0.0421, 0.0121), rotation: (-180.0, 0.0, 180.0)),
+                (name: "magazine_release", hand: Right, node: Some("mag.release_010"), position: (0.0000, -0.0049, -0.0003), rotation: (-180.0, 0.0, 0.0)),
+                (name: "bolt_catch", hand: Left, node: Some("bolt.release_013"), position: (0.0005, 0.0037, 0.0067), rotation: (-102.7, 0.0, -180.0)),
+                (name: "magwell", hand: Left, position: (0.0000, 0.0350, -0.1080), rotation: (-90.0, 90.0, 0.0)),
+            ],
+        )),
+        slots: [
+            (id: "upper", label: "Upper receiver", accepts: ["brn180_upper"], required: true),
+            (id: "pistol_grip", label: "Pistol grip", accepts: ["ar15_grip"], required: true),
+            (id: "magazine", label: "Magazine", accepts: ["stanag_well"]),
+            (id: "stock", label: "Stock", accepts: ["rail_1913_rear"]),
+        ],
+    ),
+    (
+        id: "MOD_UPPER_BRN180_GEN3",
+        name: "BRN-180 Gen 3 upper receiver",
+        label: "Gen 3 upper",
+        category: WeaponPart,
+        description: "The upper half of a BRN-180: an extruded receiver with its bolt carrier, twin recoil springs and a charging handle on the left side, all of it ahead of the hinge pin, so the rifle needs no buffer tube.",
+        size: (2, 1),
+        weight_kg: 0.75,
+        models: (inventory: "models/weapons/brn180/MOD_UPPER_BRN180_GEN3.gltf#Scene0"),
+        part: Some((
+            fits: "brn180_upper",
+            placement: OnRoot((-0.00540491, 0.05892301, -0.01238071)),
+            extends: (columns: 1),
+            detached: Sum,
+            states: [
+                (
+                    id: "bolt",
+                    label: "Bolt",
+                    values: ["Forward", "Back"],
+                    motion: Slide(nodes: ["BCG", "Charging_handle"], travel: (0.0, 0.0, 0.073), seconds: 0.2),
+                ),
+            ],
+            cycles: [
+                (id: "charge", label: "Charge", clip: "Charge", needs: [("bolt", 0)]),
+            ],
+            contacts: [
+                (name: "charging_handle", hand: Left, node: Some("Charging_handle"), position: (-0.0370, 0.0440, -0.0620), rotation: (-90.0, 90.0, 0.0)),
+                (name: "ejection_port", hand: Either, position: (0.0240, 0.0320, -0.0400), rotation: (180.0, 0.0, -90.0)),
+            ],
+        )),
+        slots: [
+            (id: "barrel", label: "Barrel", accepts: ["brn180_barrel"], required: true),
+            (id: "handguard", label: "Handguard", accepts: ["brn180_handguard"], required: true),
+            (id: "rear_sight", label: "Rear sight", accepts: ["rail_1913"]),
+        ],
+    ),
+    (
+        id: "MOD_BARREL_BRN180_556_13P9IN",
+        name: "BRN-180 barrel, 5.56x45, 13.9 in",
+        label: "13.9\" barrel",
+        category: WeaponPart,
+        description: "A nitrided barrel of thirteen and nine tenths inches with its gas block and short-stroke piston fitted, threaded half an inch by twenty-eight at the muzzle. The longest thing in the rifle.",
+        size: (3, 1),
+        weight_kg: 0.75,
+        models: (inventory: "models/weapons/brn180/MOD_BARREL_BRN180_556_13P9IN.gltf#Scene0"),
+        detail: Some(("Length", "353 mm")),
+        part: Some((
+            fits: "brn180_barrel",
+            placement: OnRoot((0.00107052, 0.0715863, -0.26152281)),
+            extends: (columns: 1),
+        )),
+        slots: [
+            (id: "muzzle", label: "Muzzle device", accepts: ["thread_1_2x28"]),
+        ],
+    ),
+    (
+        id: "MOD_HGUARD_BRN180_MED",
+        name: "BRN-180 handguard, medium, M-LOK",
+        label: "Handguard",
+        category: WeaponPart,
+        description: "A slim aluminium handguard that slides over the barrel and gas system, slotted for M-LOK on its sides and belly with a full rail along the top.",
+        size: (3, 1),
+        weight_kg: 0.30,
+        models: (inventory: "models/weapons/brn180/MOD_HGUARD_BRN180_MED.gltf#Scene0"),
+        part: Some((
+            fits: "brn180_handguard",
+            placement: OnRoot((0.00107054, 0.064391, -0.26310288)),
+            contacts: [
+                (name: "support", hand: Left, position: (0.0000, 0.0000, -0.0200), rotation: (180.0, 90.0, 0.0)),
+                (name: "support_forward", hand: Left, position: (0.0000, 0.0000, -0.1100), rotation: (180.0, 90.0, 0.0)),
+            ],
+        )),
+        slots: [
+            (id: "front_sight", label: "Front sight", accepts: ["rail_1913"]),
+            (id: "foregrip", label: "Foregrip", accepts: ["mlok"]),
+        ],
+    ),
+    (
+        id: "MOD_MUZZLE_PWS_FRC_TRIAD",
+        name: "PWS FRC Triad compensator",
+        label: "FRC Triad",
+        category: WeaponPart,
+        description: "A three-port compensator that turns some of the blast upward to hold the muzzle down. Its outside is cut as a mount for a suppressor.",
+        size: (1, 1),
+        weight_kg: 0.10,
+        models: (inventory: "models/weapons/brn180/MOD_MUZZLE_PWS_FRC_TRIAD.gltf#Scene0"),
+        part: Some((
+            fits: "thread_1_2x28",
+            placement: OnRoot((0.00107052, 0.07570898, -0.4713827)),
+            // The bare thread's protector comes off for it.
+            hides: ["Thread_relief"],
+            contacts: [
+                (name: "muzzle", hand: Either, position: (0.0000, 0.0105, -0.0330), rotation: (180.0, 0.0, 180.0)),
+            ],
+        )),
+        slots: [
+            (id: "suppressor", label: "Suppressor", accepts: ["pws_frc_mount"]),
+        ],
+    ),
+    (
+        id: "MOD_SUPP_OCL_POLONIUM",
+        name: "Otter Creek Labs Polonium suppressor",
+        label: "Polonium",
+        category: WeaponPart,
+        description: "A welded steel suppressor a little over six inches long. It goes on over a compensator made to take it, and on nothing else.",
+        size: (2, 1),
+        weight_kg: 0.39,
+        models: (inventory: "models/weapons/brn180/MOD_SUPP_OCL_POLONIUM.gltf#Scene0"),
+        part: Some((
+            fits: "pws_frc_mount",
+            placement: OnRoot((0.00107053, 0.06639501, -0.54120977)),
+            contacts: [
+                (name: "muzzle", hand: Either, position: (0.0000, 0.0200, -0.0790), rotation: (180.0, 0.0, 180.0)),
+            ],
+        )),
+    ),
+    (
+        id: "MOD_PGRIP_MAGPUL_MOE_BLK",
+        name: "Magpul MOE grip, black",
+        label: "MOE grip",
+        category: WeaponPart,
+        description: "A one-piece polymer pistol grip with a stippled back and a hollow closed by a snap-in cap. Held on by a single screw up into the receiver.",
+        size: (1, 1),
+        weight_kg: 0.08,
+        models: (inventory: "models/weapons/brn180/MOD_PGRIP_MAGPUL_MOE_BLK.gltf#Scene0"),
+        part: Some((
+            fits: "ar15_grip",
+            placement: OnRoot((0.00107041, -0.06862462, 0.07782978)),
+            extends: (rows: 1),
+            contacts: [
+                (name: "grip", hand: Right, position: (0.0150, 0.0600, 0.0050), rotation: (180.0, 0.0, -90.0)),
+            ],
+        )),
+    ),
+    (
+        id: "MAG_MAGPUL_PMAG_30_AR_M4_GEN_M3_BLK",
+        name: "Magpul PMAG 30 GEN M3, black",
+        label: "PMAG 30",
+        category: Magazine,
+        description: "A thirty-round polymer magazine for 5.56x45 with a ribbed body and a dot matrix on the side for marking with paint. Empty.",
+        size: (1, 2),
+        weight_kg: 0.14,
+        models: (inventory: "models/weapons/brn180/MAG_MAGPUL_PMAG_30_AR_M4_GEN_M3_BLK.gltf#Scene0"),
+        detail: Some(("Holds", "30 rounds")),
+        part: Some((
+            fits: "stanag_well",
+            placement: OnRoot((0.00106519, -0.10944907, -0.07114864)),
+            extends: (rows: 1),
+            states: [
+                (
+                    id: "seat",
+                    label: "Magazine",
+                    values: ["Seated", "Out"],
+                    // The release button of the receiver moves with it: it
+                    // is pressed from the start, and the magazine leaves a
+                    // little after.
+                    motion: Clips(
+                        to_moved: "PMAG_Remove",
+                        to_rest: "PMAG_Insert",
+                        delay: (0.08, 0.0),
+                        with: Some(("Mag_Release", "Mag_Seat")),
+                    ),
+                ),
+            ],
+            contacts: [
+                (name: "magazine_body", hand: Left, node: Some("PMAG_Travel"), position: (-0.0140, 0.0700, 0.0000), rotation: (180.0, 0.0, 90.0)),
+                (name: "magazine_base", hand: Left, node: Some("PMAG_Travel"), position: (0.0000, 0.0000, 0.0000), rotation: (180.0, 90.0, 0.0)),
+            ],
+        )),
+    ),
+    (
+        id: "MOD_FGRIP_BCM_MOD_3_MLOK_BLK",
+        name: "BCM vertical grip Mod 3, M-LOK, black",
+        label: "BCM grip",
+        category: WeaponPart,
+        description: "A short polymer vertical grip, raked a little forward, that bolts straight into an M-LOK slot under the handguard.",
+        size: (1, 1),
+        weight_kg: 0.05,
+        models: (inventory: "models/weapons/brn180/MOD_FGRIP_BCM_MOD_3_MLOK_BLK.gltf#Scene0"),
+        part: Some((
+            fits: "mlok",
+            placement: OnRoot((0.00107054, 0.00181043, -0.2512987)),
+            contacts: [
+                (name: "support", hand: Left, position: (-0.0150, 0.0350, 0.0000), rotation: (180.0, 0.0, 90.0)),
+            ],
+        )),
+    ),
+    (
+        id: "MOD_STOCKADPT_SIG_1913_LPT",
+        name: "SIG folding stock adapter, 1913, with tube",
+        label: "Folding adapter",
+        category: WeaponPart,
+        description: "A steel knuckle that clamps to the rail at the back of a receiver and carries a carbine buffer tube on a hinge. It folds to the left and locks at either end of its swing.",
+        size: (2, 1),
+        weight_kg: 0.30,
+        models: (inventory: "models/weapons/brn180/MOD_STOCKADPT_SIG_1913_LPT.gltf#Scene0"),
+        part: Some((
+            fits: "rail_1913_rear",
+            placement: OnRoot((-0.00177958, 0.05330583, 0.20653287)),
+            states: [
+                (
+                    id: "hinge",
+                    label: "Stock hinge",
+                    values: ["Unfolded", "Folded"],
+                    motion: Clips(to_moved: "SIG_Fold", to_rest: "SIG_Unfold"),
+                    menu: Some(["Unfold stock", "Fold stock"]),
+                ),
+            ],
+            contacts: [
+                (name: "stock_latch", hand: Left, node: Some("SIG_Hinge"), position: (-0.0067, 0.0007, 0.0060), rotation: (180.0, 0.0, 90.0)),
+            ],
+        )),
+        slots: [
+            (id: "stock", label: "Stock", accepts: ["buffer_tube_carbine"]),
+        ],
+    ),
+    (
+        id: "MOD_STOCK_MAGPUL_CTR",
+        name: "Magpul CTR carbine stock",
+        label: "CTR stock",
+        category: WeaponPart,
+        description: "A polymer stock that slides on a carbine buffer tube and locks in its notches, with a second latch to take up the rattle. The butt takes a rubber pad.",
+        size: (2, 1),
+        weight_kg: 0.25,
+        models: (inventory: "models/weapons/brn180/MOD_STOCK_MAGPUL_CTR.gltf#Scene0"),
+        part: Some((
+            fits: "buffer_tube_carbine",
+            placement: OnSocket("socket_stock"),
+            // Folded alongside the receiver it adds no length.
+            extends: (columns: 1, unless: Some("hinge")),
+            states: [
+                (
+                    id: "length",
+                    label: "Stock length",
+                    values: ["Retracted", "Extended"],
+                    motion: Clips(to_moved: "CTR_Extend", to_rest: "CTR_Retract"),
+                ),
+            ],
+            contacts: [
+                (name: "cheek", hand: Either, node: Some("CTR_Slide"), position: (0.0000, 0.1330, -0.0200), rotation: (180.0, 0.0, 180.0)),
+                (name: "shoulder", hand: Either, node: Some("CTR_Slide"), position: (0.0000, 0.0700, 0.0840), rotation: (-90.0, 0.0, 180.0)),
+                (name: "length_lever", hand: Either, node: Some("CTR_Slide"), position: (0.0000, 0.0200, -0.0300), rotation: (180.0, 0.0, 0.0)),
+            ],
+        )),
+        slots: [
+            (id: "buttpad", label: "Butt pad", accepts: ["magpul_ctr_pad"]),
+        ],
+    ),
+    (
+        id: "MOD_BUTTPAD_MAGPUL_CTR",
+        name: "Magpul CTR rubber butt pad",
+        label: "Butt pad",
+        category: WeaponPart,
+        description: "A ribbed rubber pad that snaps onto the butt of a CTR stock and keeps it from slipping off a shoulder.",
+        size: (1, 1),
+        weight_kg: 0.03,
+        models: (inventory: "models/weapons/brn180/MOD_BUTTPAD_MAGPUL_CTR.gltf#Scene0"),
+        part: Some((
+            fits: "magpul_ctr_pad",
+            placement: OnSocket("socket_buttpad"),
+        )),
+    ),
+    (
+        id: "MOD_SIGHT_MAGPUL_MBUS_PRO_FRONT",
+        name: "Magpul MBUS Pro front sight",
+        label: "MBUS front",
+        category: WeaponPart,
+        description: "A folding steel front sight that clamps to a rail and lies under a centimetre high when down. The post is adjusted by a wheel, without tools.",
+        size: (1, 1),
+        weight_kg: 0.04,
+        models: (inventory: "models/weapons/brn180/MOD_SIGHT_MAGPUL_MBUS_PRO_FRONT.gltf#Scene0"),
+        part: Some((
+            fits: "rail_1913",
+            placement: OnRoot((0.00045344, 0.11884994, -0.40260672)),
+            states: [
+                (
+                    id: "leaf",
+                    label: "Front sight",
+                    values: ["Folded", "Raised"],
+                    motion: Clips(to_moved: "Front_FlipUp", to_rest: "Front_FlipDown"),
+                ),
+            ],
+            contacts: [
+                (name: "leaf", hand: Either, node: Some("Front_Leaf"), position: (0.0000, 0.0051, 0.0278), rotation: (180.0, 0.0, 180.0)),
+            ],
+        )),
+    ),
+    (
+        id: "MOD_SIGHT_MAGPUL_MBUS_PRO_LR_REAR",
+        name: "Magpul MBUS Pro LR rear sight",
+        label: "MBUS rear",
+        category: WeaponPart,
+        description: "A folding steel rear sight with an aperture that is raised for range by a knob on its side, marked from two to six hundred metres.",
+        size: (1, 1),
+        weight_kg: 0.06,
+        models: (inventory: "models/weapons/brn180/MOD_SIGHT_MAGPUL_MBUS_PRO_LR_REAR.gltf#Scene0"),
+        part: Some((
+            fits: "rail_1913",
+            placement: OnRoot((0.00215169, 0.11885, 0.02593503)),
+            states: [
+                (
+                    id: "leaf",
+                    label: "Rear sight",
+                    values: ["Folded", "Raised"],
+                    motion: Clips(to_moved: "Rear_FlipUp", to_rest: "Rear_FlipDown"),
+                ),
+            ],
+            contacts: [
+                (name: "leaf", hand: Either, node: Some("Rear_Leaf"), position: (0.0000, 0.0069, 0.0301), rotation: (180.0, 0.0, 180.0)),
+            ],
+        )),
+    ),
+]

@@ -66,6 +66,7 @@ pub struct KeyBindings {
     pub toggle_spawn_panel: KeyCode,
     pub toggle_vitals_panel: KeyCode,
     pub toggle_vehicle_panel: KeyCode,
+    pub toggle_weapon_panel: KeyCode,
     /// The keys of whoever drives a vehicle (handoff V5): they act only
     /// while [`Driving`] is set, from the driving seat or by the vehicle
     /// panel's debug drive, and then the keys they share with the player
@@ -135,6 +136,7 @@ impl Default for KeyBindings {
             toggle_spawn_panel: KeyCode::F8,
             toggle_vitals_panel: KeyCode::F9,
             toggle_vehicle_panel: KeyCode::F10,
+            toggle_weapon_panel: KeyCode::F11,
             vehicle: VehicleKeys::default(),
             map: KeyCode::KeyM,
             view: KeyCode::KeyV,
@@ -183,6 +185,8 @@ pub enum OpenPanel {
     Vitals,
     /// `vehicle::debug` (F10).
     Vehicle,
+    /// `weapon::debug` (F11).
+    Weapon,
 }
 
 /// Set while the keys drive a vehicle (`vehicle::controls`): from its
@@ -281,6 +285,7 @@ pub struct Actions {
     pub toggle_spawn_panel: bool,
     pub toggle_vitals_panel: bool,
     pub toggle_vehicle_panel: bool,
+    pub toggle_weapon_panel: bool,
     /// The vehicle keys, while a vehicle is driven ([`Driving`]).
     pub vehicle: VehicleActions,
     /// Scroll wheel notches turned while the map key is held: up is
@@ -324,6 +329,7 @@ impl KeyBindings {
             self.toggle_spawn_panel,
             self.toggle_vitals_panel,
             self.toggle_vehicle_panel,
+            self.toggle_weapon_panel,
             // The vehicle keys are left out: they act only at the wheel,
             // and there the keys on foot do not.
             self.map,
@@ -511,6 +517,7 @@ pub(super) fn collect_actions(
     actions.toggle_spawn_panel = keys.just_pressed(bindings.toggle_spawn_panel);
     actions.toggle_vitals_panel = keys.just_pressed(bindings.toggle_vitals_panel);
     actions.toggle_vehicle_panel = keys.just_pressed(bindings.toggle_vehicle_panel);
+    actions.toggle_weapon_panel = keys.just_pressed(bindings.toggle_weapon_panel);
     actions.map_held = keys.pressed(bindings.map);
     actions.map_zoom = if keys.pressed(bindings.map) {
         notches
