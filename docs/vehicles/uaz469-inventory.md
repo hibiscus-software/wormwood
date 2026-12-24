@@ -253,3 +253,18 @@ agree. These points differ or are not in its table:
 Not a difference, for the record: "about 400 MB per finish uncompressed"
 in the handoff; the PNGs are 109 to 162 MB per finish on disk and about
 700 MB decoded.
+
+## Hull R1 (handoff V6)
+
+`VEH_UAZ469_Final_R1.zip` replaced the drivable hull on 2026-12-23. The
+tables above describe the first archive; as imported, R1 has:
+
+| Level | Nodes | Meshes | Triangles |
+| --- | ---: | ---: | ---: |
+| 0 | 196 | 141 | 198,950 |
+| 1 | 28 | 23 | 61,431 |
+| 2 | 30 | 21 | 15,988 |
+| 3 | 7 | 2 | 3,200 |
+
+What changed in it and how it was checked is in
+`docs/decisions/0031-carry-parts.md`.

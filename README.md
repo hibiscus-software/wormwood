@@ -30,7 +30,7 @@ without them, using procedural stand-ins).
 | Caps Lock         | Slow walk on / off                  |
 | Ctrl              | Free-fly: down                      |
 | M held + wheel    | Zoom the minimap (40 to 320 m)      |
-| F                 | Use what you are looking at: pick it up (a pack is put on if none is worn), open or close a vehicle's door, hood, tailgate, spare wheel or fuel cap, get in a seat. In a seat: a tap uses what is looked at (another seat, a door), a hold of 0.4 s gets out |
+| F                 | Use what you are looking at: pick it up or carry it in both hands (a pack is put on if none is worn), open or close a vehicle's door, hood, tailgate, spare wheel or fuel cap, get in a seat, fit or remove a part at its place, work the jack, pour or siphon (held). With something carried and nothing under the crosshair: put it down. In a seat: a tap uses what is looked at (another seat, a door), a hold of 0.4 s gets out |
 | Wheel             | With more than one thing F could do: move the highlight in the small panel by the crosshair. In the view round a vehicle: the camera's distance (3 to 9 m) |
 | V                 | In a seat: the view from the eyes, or round the vehicle (the mouse turns the camera about it). Nothing on foot |
 | Tab               | Open or close the Gear screen; Esc also closes it. The world keeps running |
@@ -96,7 +96,7 @@ settings file under `controls.vehicle_keys`:
 | S                 | Brake (never reverse)                                    |
 | A / D             | Steer; let go, the wheel centres on the move             |
 | Left Shift        | Clutch pedal: a foot on it takes the clutch from the helper |
-| Left Alt held     | The shifter: the mouse moves the gear lever along its gate, the clutch works itself. Let go and the gear stays |
+| Left Alt held     | The shifter: drag the mouse roughly towards the gear wanted (about 4 cm of mouse for a full throw); the lever finds its own way through the gate and the clutch works itself. Let go and the gear stays |
 | Space             | Handbrake on or off                                      |
 | I                 | The key: a tap turns the ignition on or off; held with it on, the starter |
 | H                 | Horn                                                     |
@@ -107,6 +107,32 @@ settings file under `controls.vehicle_keys`:
 | T                 | Low or high range (low needs the front axle and under 5 km/h) |
 | V                 | The view: from the eyes, or round the vehicle            |
 | F                 | A tap works the dashboard control looked at (ignition, lights, wipers, hazards, fuel tap, choke, hand throttle); a hold gets out |
+
+The speed, the gear and the lamps for lights, handbrake, front axle and
+low range show at the foot of the screen from the driver's eyes and from
+the view round the vehicle. Settings, Controls, Assists has the automatic
+clutch, an automatic gearbox (off by default: it changes up near 3,000 rpm
+and down near 1,300 while the lever is let alone) and the shifter's
+sensitivity.
+
+### Parts and carrying
+
+Heavy things (a wheel, a radiator, a full jerrycan) are carried in both
+hands: look at one, choose Carry with the wheel and press F. Carrying,
+there is no sprint, no jump and no lying down, and the walk slows with
+the weight; everything carried counts toward the load (free to 20 kg, no
+sprint past 40 kg, no moving at 60 kg). On the Gear screen what is carried
+shows under HANDS; drag it into a pack to stow it if it fits, and
+right-click a stowed thing for Carry.
+
+The jeep's battery, radiator, spark plugs and wheels are fitted and taken
+off by hand with F at their place, with the tool in the pockets, the pack,
+the hands or lying within 2 m: the wrench set under the hood, the wheel
+wrench and the jack for a wheel (handbrake on or in gear; place the jack,
+change the wheel, lower the jack). Water goes in at the radiator, oil at
+the engine's filler, petrol at either fuel cap from a jerrycan, with F
+held; the siphon hose takes petrol back out. With the hood up a list to
+the left shows what is fitted and how much of each fluid is in.
 
 ### Vehicles (temporary debug controls)
 
@@ -133,7 +159,12 @@ start with I held, take first with E, and pull away on the throttle (the
 automatic clutch is off until U turns it on; without it, Left Shift is the
 pedal and the engine can be stalled). The panel shows the engine's speed
 against its torque curve, the gear, the clutch, the torque at each stage
-and each wheel, fuel, temperature and battery. The checks of the
+and each wheel, fuel, temperature and battery. For the parts it has a
+preset to make the jeep (`complete`, `bare`), each slot to fit or empty,
+the litres of each fluid, whether tools are needed, and a row that puts
+a kit on the ground to the vehicle's right (tools, cans, a battery, a
+radiator, plugs and two wheels); `WORMWOOD_VEHICLES` takes the preset as
+a fifth field (`uaz469:weathered:6,-6,0:-:bare`). The checks of the
 suspension and tyres and of the engine and gears run on the test course
 (`docs/decisions/0027-suspension-tyres.md`,
 `docs/decisions/0028-engine-gears.md`).
@@ -237,7 +268,9 @@ scripts in `tools/film/scripts/` say, in first person and from a free
 camera, and encodes each as an MP4 (needs Blender: `--blender`, `BLENDER`
 or `blender` on the path). The clock is stepped a frame at a time, so the
 films come out the same on any machine. The films of stage 11 are in
-`docs/screenshots/11/`.
+`docs/screenshots/11/`. `tools/vehicles/drive_films.py` and
+`tools/vehicles/parts_films.py` write and run the films of the driving
+and of the parts work (`docs/screenshots/30/`, `docs/screenshots/31/`).
 
 ## Layout
 
