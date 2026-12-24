@@ -1,0 +1,29 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/ui/u1_films.py; change it there.
+0.2 gear give GEAR_PACK_RD54
+1.5 near MED_DRESS_GAUZE
+2.0 near MED_DRESS_GAUZE
+3.0 look 0 20 0.4
+4.0 gear give MED_DRESS_IPP1
+4.5 gear shortcut MED_DRESS_IPP1
+5.0 look 90 -15 0.4
+5.8 vitals
+6.1 panel down
+6.3 panel down
+6.5 panel enter
+6.8 vitals
+7.2 quick 4
+13.3 quick 4
+15.9 vitals
+16.2 panel enter
+16.5 vitals
+16.9 quick 4
+18.3 sprint 1
+18.3 move 0 1
+19.0 sprint 0
+19.0 move 0 0
+22.1 end

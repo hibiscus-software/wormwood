@@ -1,0 +1,50 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/ui/u1_films.py; change it there.
+0.2 kit
+0.2 tools 1
+0.2 gear give GEAR_PACK_RD54
+1.5 stand -1.25 -1.3
+2.0 aim col_hood
+2.3 aim col_hood
+3.1 interact
+4.7 stand -1.3 -1.7
+5.2 aim socket_battery
+5.5 aim socket_battery
+6.3 hud 0.1
+10.9 hud 2.5
+14.4 look 270 0 0.4
+15.5 stand 5.7 0
+15.9 near VEH_PART_BATTERY_LIGHT
+16.4 near VEH_PART_BATTERY_LIGHT
+16.9 wheel -1
+17.2 interact
+18.8 stand -1.3 -1.7
+19.3 aim socket_battery
+19.6 aim socket_battery
+20.4 interact
+23.3 stand -3.5 -4.0
+23.8 look 300 -60 0.3
+24.4 interact
+25.3 stand 5.7 0
+25.7 near VEH_TOOL_WRENCH_SET
+26.2 near VEH_TOOL_WRENCH_SET
+26.7 interact
+28.3 stand 5.7 0
+28.7 near VEH_PART_BATTERY_LIGHT
+29.2 near VEH_PART_BATTERY_LIGHT
+29.7 wheel -1
+30.0 interact
+31.6 stand -1.3 -1.7
+32.1 aim socket_battery
+32.4 aim socket_battery
+33.0 interact
+39.5 look 270 5 0
+42.4 stand -1.3 -1.7
+42.9 aim socket_battery
+43.2 aim socket_battery
+44.0 hud 0.1
+45.3 end

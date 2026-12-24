@@ -1,0 +1,43 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/ui/u1_films.py; change it there.
+0.2 clutch_always 0
+0.2 seat driver
+0.2 course 20 40 0
+2.2 tap ignition
+3.0 hold ignition 1
+5.5 hold ignition 0
+7.0 tap handbrake
+7.5 hold shifter 1
+8.3 hold shifter 0
+8.6 view
+9.4 look 20 -12 0.5
+10.6 keys 0 0 0 1
+11.0 drag 1
+12.7 keys 0 1 0 1
+13.05 keys 0 1 0 0
+16.05 keys 0 0 0 1
+16.35 drag 2
+17.65 keys 0 1 0 0
+21.15 tap lights
+21.95 tap lights
+22.75 keys 0 0 0 1
+23.05 drag n
+24.05 keys 0 0 0 0
+24.45 drag 1
+26.9 drag 3
+29.35 keys 0 0 0 1
+29.65 drag n
+30.65 keys 0 0 0 0
+31.05 tap front
+32.05 view
+32.85 drag 1
+35.3 drag 3
+37.75 keys 0 0 1 1
+41.75 view
+42.55 tap handbrake
+43.35 keys 0 0 0 0
+44.35 end
