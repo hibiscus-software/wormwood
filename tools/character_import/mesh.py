@@ -191,6 +191,78 @@ def read_primitive(glb, node_index, primitive, joint_of=None, target_names=None)
     return mesh
 
 
+def clip(mesh, point, normal, limit=4):
+    """The part of a mesh on the side of a plane its `normal` points to,
+    cut exactly along the plane: a triangle that crosses it is cut and the
+    new corners take what lies between the old ones. Morph targets are
+    not carried."""
+    point, normal = np.asarray(point, dtype=np.float64), np.asarray(normal, dtype=np.float64)
+    side = (mesh.positions.astype(np.float64) - point) @ normal
+    inside = side >= 0.0
+    tri = mesh.triangles.astype(np.int64)
+    count = inside[tri].sum(axis=1)
+    made = {}
+    ends, shares = [], []
+
+    def between(a, b):
+        """The vertex where the edge from `a` (inside) to `b` crosses."""
+        key = (a, b)
+        if key not in made:
+            made[key] = len(mesh) + len(ends)
+            ends.append(key)
+            shares.append(side[a] / (side[a] - side[b]))
+        return made[key]
+
+    triangles = [tri[count == 3]]
+    extra = []
+    for corners in tri[(count == 1) | (count == 2)].tolist():
+        # Start at the inside corner that follows an outside one.
+        start = next(k for k in range(3) if inside[corners[k]] and not inside[corners[k - 1]])
+        a, b, c = corners[start], corners[(start + 1) % 3], corners[(start + 2) % 3]
+        if inside[b]:
+            # a and b inside, c outside: a four-sided piece.
+            bc, ca = between(b, c), between(a, c)
+            extra += [(a, b, bc), (a, bc, ca)]
+        else:
+            extra.append((a, between(a, b), between(a, c)))
+    if extra:
+        triangles.append(np.array(extra, dtype=np.int64))
+    triangles = np.concatenate(triangles)
+    out = Mesh(mesh.positions, triangles)
+    for key in ("normals", "tangents", "uv", "colour", "joints", "weights"):
+        setattr(out, key, getattr(mesh, key))
+    if ends:
+        first, second = np.array(ends, dtype=np.int64).T
+        share = np.array(shares)[:, None]
+
+        def blend(values):
+            mixed = values[first].astype(np.float64) * (1.0 - share) + values[second].astype(np.float64) * share
+            return np.concatenate([values, mixed.astype(values.dtype)])
+
+        out.positions = blend(mesh.positions)
+        if mesh.normals is not None:
+            out.normals = blend(mesh.normals)
+            out.normals /= np.maximum(np.linalg.norm(out.normals, axis=1, keepdims=True), 1e-12)
+        if mesh.uv is not None:
+            out.uv = blend(mesh.uv)
+        if mesh.colour is not None:
+            out.colour = blend(mesh.colour)
+        if mesh.tangents is not None:
+            out.tangents = np.concatenate([mesh.tangents, mesh.tangents[first]])
+        if mesh.joints is not None:
+            joints = np.concatenate([mesh.joints[first], mesh.joints[second]], axis=1)
+            weights = np.concatenate(
+                [mesh.weights[first] * (1.0 - share), mesh.weights[second] * share], axis=1
+            )
+            joints, weights = merge_weights(joints, weights, limit)
+            out.joints = np.concatenate([mesh.joints, joints])
+            out.weights = np.concatenate([mesh.weights, weights])
+    used = np.unique(out.triangles)
+    new_row = np.full(len(out.positions), -1, dtype=np.int64)
+    new_row[used] = np.arange(len(used))
+    return out.take_vertices(used, new_row[out.triangles])
+
+
 def merge_weights(joints, weights, limit):
     """Adds up the weights a vertex has on one joint more than once, keeps
     the `limit` largest and makes them add up to one."""

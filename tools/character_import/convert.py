@@ -38,6 +38,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "metahuman", "blender"))
 
+import briefs  # noqa: E402
 import contract  # noqa: E402
 import glb as gltf  # noqa: E402
 import mesh as meshes  # noqa: E402
@@ -333,6 +334,11 @@ def build_materials(spec, look, texture_dir, report):
     for part, node in list(spec["face"].items()) + [("Brows", spec["brows"])]:
         material = source_material(look, node)
         materials[part.lower()] = {**factors(material), "maps": pbr(material, part.lower())}
+    materials["briefs"] = {
+        "roughness": spec["briefs"]["roughness"],
+        "colour": spec["briefs"]["colour"],
+        "maps": {},
+    }
     report["maps"] = sorted(maps)
     log(f"maps: {len(maps)} written to {texture_dir}")
     return materials
@@ -373,11 +379,14 @@ def build_levels(spec, skeleton, body, eyes, face, floor, report):  # noqa: C901
 
     levels = []
     report["levels"] = []
+    waist, leg = briefs.lines(skeleton, body, spec["briefs"])
+    report["briefs"] = {"waist_m": round(waist, 4), "leg_m": round(leg, 4)}
     for lod in range(3):
         skin = reduced("skin", body, budget["skin"][lod], lod)
         found = split_body(skin, skeleton, spec, floor, report if lod == 0 else {})
         files = {"head": [("Head", [("skin_head", found.pop(parts.HEAD))])], "brows": []}
         files["body"] = [(part, [("skin_body", mesh)]) for part, mesh in found.items()]
+        files["body"].append(("Briefs", [("briefs", briefs.build(skin, skeleton, waist, leg, spec["briefs"]))]))
         pair = [
             (f"eye_{side}", reduced(f"eye_{side}", eyes[side], budget["Eyes"][lod] and budget["Eyes"][lod] // 2, lod))
             for side in ("l", "r")
