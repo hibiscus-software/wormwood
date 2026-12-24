@@ -1,0 +1,20 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/parts_films.py; change it there.
+0.2 seat driver
+0.2 cab -0.05 1.22 0.05 -0.10 1.02 -0.75
+1.5 part battery 0
+2.0 tap ignition
+2.8 hold ignition 1
+5.5 hold ignition 0
+6.0 part battery 1
+6.5 part plugs 0
+7.0 hold ignition 1
+10.7 hold ignition 0
+11.2 part plugs 1
+11.7 hold ignition 1
+14.2 hold ignition 0
+15.7 end

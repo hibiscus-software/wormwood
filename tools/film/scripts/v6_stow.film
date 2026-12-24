@@ -1,0 +1,24 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/parts_films.py; change it there.
+0.2 kit
+0.2 gear give GEAR_PACK_RD54
+1.5 stand 5.7 0
+1.9 near VEH_PART_BATTERY_LIGHT
+2.4 near VEH_PART_BATTERY_LIGHT
+2.9 wheel -1
+3.2 interact
+4.8 gear open
+6.0 gear at VEH_PART_BATTERY_LIGHT carried 0.4
+7.0 gear rclick
+7.8 gear at VEH_PART_BATTERY_LIGHT carried 0.4 53 39
+8.6 gear click
+9.6 gear at VEH_PART_BATTERY_LIGHT carried 0.4
+10.4 gear rclick
+11.2 gear at VEH_PART_BATTERY_LIGHT carried 0.4 53 39
+12.2 gear click
+13.2 gear close
+14.7 end

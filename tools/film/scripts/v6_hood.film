@@ -1,0 +1,31 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/parts_films.py; change it there.
+0.2 kit
+0.2 tools 1
+0.2 gear give GEAR_PACK_RD54
+1.5 stand 5.7 0
+1.9 near VEH_TOOL_WRENCH_SET
+2.4 near VEH_TOOL_WRENCH_SET
+2.9 interact
+4.5 stand -1.25 -1.3
+5.0 aim col_hood
+5.3 aim col_hood
+6.1 interact
+7.8 stand 5.7 0
+8.2 near VEH_PART_BATTERY_LIGHT
+8.7 near VEH_PART_BATTERY_LIGHT
+9.2 wheel -1
+9.5 interact
+11.1 look 180 -50 0.2
+11.7 stand -1.3 -1.7
+12.2 aim socket_battery
+12.5 aim socket_battery
+13.3 interact
+20.6 stand -1.3 -1.7
+21.1 aim socket_battery
+21.4 aim socket_battery
+22.7 end

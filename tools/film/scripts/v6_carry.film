@@ -1,0 +1,78 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/parts_films.py; change it there.
+0.2 kit
+1.5 stand 5.7 0
+1.9 near VEH_PART_BATTERY_LIGHT
+2.4 near VEH_PART_BATTERY_LIGHT
+3.1 wheel -1
+3.6 interact
+5.4 look 90 -20 0.4
+5.9 move 0 1
+9.1 sprint 1
+10.1 jump
+10.7 sprint 0
+10.9 move 0 0
+11.3 seat driver
+11.9 look 90 -75 0.3
+12.4 interact
+13.6 stand 5.7 0
+14.0 near VEH_PART_RADIATOR_LIGHT
+14.5 near VEH_PART_RADIATOR_LIGHT
+15.2 wheel -1
+15.7 interact
+17.5 look 90 -20 0.4
+18.0 move 0 1
+21.2 sprint 1
+22.2 jump
+22.8 sprint 0
+23.0 move 0 0
+23.4 seat driver
+24.0 look 90 -75 0.3
+24.5 interact
+25.7 stand 5.7 0
+26.1 near VEH_PART_WHEEL_UAZ469
+26.6 near VEH_PART_WHEEL_UAZ469
+27.3 wheel -1
+27.8 interact
+29.6 look 90 -20 0.4
+30.1 move 0 1
+33.3 sprint 1
+34.3 jump
+34.9 sprint 0
+35.1 move 0 0
+35.5 seat driver
+36.1 look 90 -75 0.3
+36.6 interact
+37.8 stand 5.7 0
+38.2 near VEH_FLUID_JERRYCAN
+38.7 near VEH_FLUID_JERRYCAN
+39.4 wheel -1
+39.9 interact
+41.7 look 90 -20 0.4
+42.2 move 0 1
+45.4 sprint 1
+46.4 jump
+47.0 sprint 0
+47.2 move 0 0
+47.6 seat driver
+48.2 look 90 -75 0.3
+48.7 interact
+49.9 stand 5.7 0
+50.3 near VEH_TOOL_JACK
+50.8 near VEH_TOOL_JACK
+51.5 wheel -1
+52.0 interact
+53.8 look 90 -20 0.4
+54.3 move 0 1
+57.5 sprint 1
+58.5 jump
+59.1 sprint 0
+59.3 move 0 0
+59.7 seat driver
+60.3 look 90 -75 0.3
+60.8 interact
+62.5 end

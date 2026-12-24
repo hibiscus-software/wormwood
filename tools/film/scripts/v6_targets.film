@@ -1,0 +1,14 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/parts_films.py; change it there.
+0.2 vehicles
+1.0 stand 2.6 2.6
+1.5 aim 0.72 0.6 1.19
+2.5 stand 3.0 1.19
+3.0 aim 0.72 0.6 1.19
+4.0 stand -0.3 -3.6
+4.5 aim 0 0.9 -1.2
+6.0 end

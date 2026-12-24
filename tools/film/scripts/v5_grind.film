@@ -1,0 +1,49 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/parts_films.py; change it there.
+0.2 clutch_always 0
+0.2 seat driver
+0.2 course 20 40 0
+0.2 cab 0.38 1.30 0.12 -0.04 0.80 -0.16
+2.0 tap ignition
+2.8 hold ignition 1
+5.3 hold ignition 0
+6.8 tap handbrake
+7.3 keys 0 0 0 1
+7.7 shift 1
+9.0 keys 0 1 0 1
+9.35 keys 0 1 0 0
+12.35 keys 0 0 0 1
+12.65 shift 2
+13.95 keys 0 1 0 0
+16.45 keys 0 0 0 1
+16.7 shift 3
+17.06 keys 0 0 0 0
+19.06 keys 0 0 0 1
+19.36 shift 3
+20.66 keys 0 1 0 0
+22.66 keys 0 0 0 1
+22.91 shift 2
+23.31 keys 0 0 0 0
+25.31 keys 0 0 0 1
+25.61 shift 2
+26.91 keys 0 1 0 0
+28.91 keys 0 0 0 1
+29.16 shift 3
+29.6 keys 0 0 0 0
+31.6 keys 0 0 0 1
+31.9 shift 3
+33.2 keys 0 1 0 0
+35.2 keys 0 0 0 1
+35.45 shift 2
+35.83 keys 0 0 0 0
+37.83 keys 0 0 0 1
+38.13 shift 2
+39.43 keys 0 1 0 0
+41.43 keys 0 0 1 1
+46.43 shift n
+47.63 keys 0 0 0 0
+49.13 end

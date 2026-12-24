@@ -1,0 +1,18 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/parts_films.py; change it there.
+0.2 seat driver
+0.2 watch 0 2.2 7.5
+1.5 part wheel_rr 0
+3.7 tap ignition
+4.5 hold ignition 1
+7.0 hold ignition 0
+8.5 shift 1
+10.1 tap handbrake
+10.6 keys 0 1
+18.8 keys 0 0
+19.8 keys 0 0 1
+22.3 end

@@ -1,0 +1,176 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/parts_films.py; change it there.
+0.2 kit
+0.2 tools 1
+0.2 gear give GEAR_PACK_RD54
+1.7 stand 5.7 0
+2.1 near VEH_TOOL_WRENCH_SET
+2.6 near VEH_TOOL_WRENCH_SET
+3.1 interact
+4.7 stand 5.7 0
+5.1 near VEH_TOOL_LUG_WRENCH
+5.6 near VEH_TOOL_LUG_WRENCH
+6.1 interact
+7.7 stand -1.25 -1.3
+8.2 aim col_hood
+8.5 aim col_hood
+9.1 interact
+10.7 stand -1.3 -1.7
+11.2 aim socket_battery
+11.5 aim socket_battery
+12.3 stand 5.7 0
+12.7 near VEH_PART_BATTERY_LIGHT
+13.2 near VEH_PART_BATTERY_LIGHT
+13.7 wheel -1
+14.0 interact
+15.6 stand -1.3 -1.7
+16.1 aim socket_battery
+16.4 aim socket_battery
+17.2 interact
+24.2 stand 5.7 0
+24.6 near VEH_PART_RADIATOR_LIGHT
+25.1 near VEH_PART_RADIATOR_LIGHT
+25.6 interact
+27.2 stand 0.3 -2.45
+27.7 aim socket_radiator
+28.0 aim socket_radiator
+28.8 interact
+41.8 stand 5.7 0
+42.2 near VEH_PART_PLUG_SPARK
+42.7 near VEH_PART_PLUG_SPARK
+43.2 interact
+44.8 stand -0.3 -2.4
+45.3 aim socket_plug_2
+45.6 aim socket_plug_2
+46.4 interact
+55.4 stand 2.8 3.0
+55.8 near VEH_FLUID_JERRYCAN
+56.3 near VEH_FLUID_JERRYCAN
+56.8 wheel -1
+57.1 interact
+58.7 stand 0.3 -2.45
+59.2 aim socket_radiator
+59.5 aim socket_radiator
+60.1 wheel -1
+60.6 hold_interact 19.0
+80.8 stand -3.5 -4.0
+81.3 look 300 -60 0.3
+81.9 interact
+82.8 stand 5.7 0
+83.2 near VEH_FLUID_OIL_CAN
+83.7 near VEH_FLUID_OIL_CAN
+84.2 wheel -1
+84.5 interact
+86.1 stand 0.2 -2.4
+86.6 aim oil_filler_cap
+86.9 aim oil_filler_cap
+87.7 hold_interact 26.0
+114.9 stand -4.4 -4.0
+115.4 look 300 -60 0.3
+116.0 interact
+116.9 stand -1.3 -1.7
+117.4 aim socket_battery
+117.7 aim socket_battery
+118.5 stand -1.25 -1.3
+119.0 aim col_hood
+119.3 aim col_hood
+119.9 interact
+121.5 stand 5.7 0
+121.9 near VEH_TOOL_JACK
+122.4 near VEH_TOOL_JACK
+122.9 wheel -1
+123.2 interact
+124.8 stand -1.75 -1.19
+125.3 aim wheel_fl
+125.6 aim wheel_fl
+126.2 wheel -1
+126.7 interact
+130.7 stand 5.7 0
+131.1 near VEH_PART_WHEEL_UAZ469
+131.6 near VEH_PART_WHEEL_UAZ469
+132.1 interact
+133.7 stand -1.75 -1.19
+134.2 aim wheel_fl
+134.5 aim wheel_fl
+135.3 interact
+150.3 stand -1.75 -1.19
+150.8 aim wheel_fl
+151.1 aim wheel_fl
+151.7 wheel -1
+152.2 interact
+156.2 stand -5.3 -4.0
+156.7 look 300 -60 0.3
+157.3 interact
+158.2 stand 5.7 0
+158.6 near VEH_TOOL_JACK
+159.1 near VEH_TOOL_JACK
+159.6 wheel -1
+159.9 interact
+161.5 stand 2.4 1.19
+162.0 aim wheel_rr
+162.3 aim wheel_rr
+162.9 wheel -1
+163.4 interact
+167.4 stand 5.7 0
+167.8 near VEH_PART_WHEEL_UAZ469
+168.3 near VEH_PART_WHEEL_UAZ469
+168.8 interact
+170.4 stand 2.4 1.19
+170.9 aim wheel_rr
+171.2 aim wheel_rr
+172.0 interact
+187.0 stand 2.4 1.19
+187.5 aim wheel_rr
+187.8 aim wheel_rr
+188.4 wheel -1
+188.9 interact
+192.9 stand -6.2 -4.0
+193.4 look 300 -60 0.3
+194.0 interact
+194.9 stand 1.9 1.05
+195.3 near VEH_FLUID_JERRYCAN
+195.8 near VEH_FLUID_JERRYCAN
+196.3 wheel -1
+196.6 interact
+198.2 stand -1.75 1.12
+198.7 aim socket_fuel_l
+199.0 aim socket_fuel_l
+199.6 interact
+201.2 stand -1.75 1.12
+201.7 aim socket_fuel_l
+202.0 aim socket_fuel_l
+202.6 wheel -1
+203.1 hold_interact 20.5
+224.8 stand -3.5 -4.9
+225.3 look 300 -60 0.3
+225.9 interact
+226.8 stand -1.25 -1.3
+227.3 aim col_hood
+227.6 aim col_hood
+228.2 interact
+229.8 stand -1.3 -1.7
+230.3 aim socket_battery
+230.6 aim socket_battery
+231.4 stand -1.25 -1.3
+231.9 aim col_hood
+232.2 aim col_hood
+232.8 interact
+234.4 seat driver
+235.4 look 0 -8 0.3
+236.0 tap ignition
+236.8 hold ignition 1
+239.3 hold ignition 0
+240.8 tap handbrake
+241.3 shift 1
+242.9 keys 0 1
+244.9 keys 0.6 1
+247.1 keys 0 0
+247.25 shift 2
+248.85 keys 0.3 1
+250.85 keys 0 1
+253.85 keys 0 0
+255.55 end

@@ -1,0 +1,36 @@
+# /*
+#  * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+#  * licensed under the terms of the MIT license which can be found in the
+#  * root directory of this project.
+#  */
+# Written by tools/vehicles/parts_films.py; change it there.
+0.2 tools 1
+0.2 gear give GEAR_PACK_RD54
+0.2 fluid left 30
+0.2 fluid right 5
+1.1 give VEH_TOOL_SIPHON_HOSE
+1.7 give VEH_FLUID_JERRYCAN
+2.7 stand -1.75 1.12
+3.2 aim socket_fuel_l
+3.5 aim socket_fuel_l
+4.1 interact
+5.7 stand -1.75 1.12
+6.2 aim socket_fuel_l
+6.5 aim socket_fuel_l
+7.1 wheel -2
+7.6 hold_interact 20.0
+28.8 stand -1.75 1.12
+29.3 aim socket_fuel_l
+29.6 aim socket_fuel_l
+30.0 wheel 2
+30.3 interact
+31.9 stand 1.75 1.12
+32.4 aim socket_fuel_r
+32.7 aim socket_fuel_r
+33.3 interact
+34.9 stand 1.75 1.12
+35.4 aim socket_fuel_r
+35.7 aim socket_fuel_r
+36.3 wheel -1
+36.8 hold_interact 10.5
+49.0 end
