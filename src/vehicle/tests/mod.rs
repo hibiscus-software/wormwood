@@ -8,6 +8,7 @@
 //! handoff V2, on the test course, are in `course`; those of handoff V3
 //! (engine and gears) in `engine`.
 
+mod auto;
 mod course;
 mod engine;
 mod pull;

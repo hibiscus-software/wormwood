@@ -246,6 +246,50 @@ reach. Stored poses (degrees, or millimetres for pulled knobs):
 - The view zoom Cody asked about: waiting on his choice of key.
 - The flat-battery film sets the charge rather than waiting three hours.
 
+## Driving by the keys, after W1 (Cody, 2026-12-24)
+
+Cody: the automatic gearbox did weird things, and the jeep could not be
+steered while braking nor given throttle and brake together. Driven
+headless by the keys (`vehicle::tests::auto`, through `controls::drive`
+itself), three causes:
+
+- **The brake key locked the front wheels.** A held key took the pedal
+  to the floor in 0.2 s; from 45 km/h the front wheels locked and the
+  jeep turned at 0.00 rad/s whatever the wheel did. A key is down or up
+  and a foot is not: the foot on the brake key (`hands::BrakeFoot`) now
+  comes up when a front wheel locks above 2 m/s, goes straight back to
+  85 % of where it locked once the wheel turns, and feels its way down
+  from there (`pedals.brake_ease`, `brake_find`, `brake_least`,
+  `brake_lock_speed`). Braking with a steering key held from 50 km/h the
+  jeep turns at 0.4 rad/s; from 60 km/h it stops in 25.8 m by the key
+  against 23.2 m with the pedal put flat at once (1.7 m of that is the
+  0.2 s the key's pedal takes to go down). The pedal itself, written by
+  anything else, is as it was.
+- **Throttle and brake together, standing, did nothing.** The automatic
+  clutch bit against the brakes and held the engine at 1,150 rpm with
+  the clutch slipping. Standing in gear with the brake on, the helper
+  now keeps the clutch out, as a driver's foot does: the throttle revs
+  the engine, and the brake let go, the clutch bites and the jeep goes
+  (`helper::Seen::braking`). On the move both pedals work against each
+  other as before.
+- **The automatic gearbox followed the engine's speed.** It changed up
+  at 3,000 rpm whatever the throttle (fourth by 51 km/h with the foot
+  down), never changed down for a floored throttle, and did nothing in
+  neutral. It is now `controls::auto`: it goes by what the engine would
+  turn at in each gear at the road speed (the engine's own speed flares
+  whenever the clutch slips), and by the throttle as it has been over
+  the last 0.4 s (a tapped key is a light foot). Up at 2,500 rpm with a
+  light foot and 3,700 with it down (`auto_up_easy_rpm`, `auto_up_rpm`);
+  down below 1,150 (`auto_down_rpm`), or with the foot down when the
+  gear below would turn slower than 2,700 (`auto_kick_rpm`); second to
+  first only at a crawl; 0.8 s after a change has gone in at the
+  soonest. The throttle takes first out of neutral (rolling, the gear
+  that fits the speed). Reverse is still the lever's. Measured: foot
+  down from rest, second at 25, third at 39 and fourth at 65 km/h,
+  80 km/h in 19.8 s; braked from 70 km/h it comes down 3, 2, 1 without
+  stalling; feathered at 50 km/h for 20 s it stays in fourth; floored at
+  40 km/h in fourth it takes third.
+
 ## For V6, V7, V9
 
 - V6: parts that are controls keep their `Switch` entry; a removed part

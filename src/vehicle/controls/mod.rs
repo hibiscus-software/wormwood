@@ -23,6 +23,7 @@
 //! drives when nobody does (`AtTheWheel::debug`). What comes out, for the
 //! handoffs that follow, is [`Cab`] and the messages below.
 
+pub mod auto;
 pub mod cab;
 mod drive;
 pub mod gate;
@@ -190,6 +191,19 @@ pub(super) fn build(app: &mut App) {
             ),
         );
     lamps::build(app);
+}
+
+/// The driver's keys alone, for tests that drive by them: no lamps, no
+/// cab.
+#[cfg(test)]
+pub(crate) fn build_keys(app: &mut App) {
+    app.init_resource::<AtTheWheel>()
+        .init_resource::<crate::input::Driving>()
+        .add_message::<SwitchClicked>()
+        .add_message::<HandbrakeSet>()
+        .add_message::<HandbrakeReleased>()
+        .add_message::<TransferShifted>()
+        .add_systems(Update, drive::drive.in_set(DriveSystems));
 }
 
 /// The stalk's way for a turn: 1 left, -1 right.

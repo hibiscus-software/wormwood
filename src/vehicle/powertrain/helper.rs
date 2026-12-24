@@ -17,6 +17,9 @@
 //!   `bite_rpm`, home at `home_rpm`), so the engine is never pulled down
 //!   and cannot stall.
 //! - Braked to a stop in gear: it lets go below `release_rpm`.
+//! - Standing in gear with the brake on: it stays let go, as a driver's
+//!   foot does, so the throttle revs the engine and does not drag it
+//!   against the brakes; it bites when the brake comes off.
 
 use crate::vehicle::definition::powertrain::Clutch;
 
@@ -53,6 +56,8 @@ pub struct Seen {
     pub shifting: bool,
     /// A gear is in.
     pub in_gear: bool,
+    /// The brake pedal is down.
+    pub braking: bool,
 }
 
 impl Helper {
@@ -94,6 +99,10 @@ impl Helper {
             }
             return (engaged, engaged);
         }
+        if seen.braking {
+            // Standing on the brake: nothing to pull away against.
+            return ((seen.clutch - dt / LET_GO).max(0.0), 1.0);
+        }
         // Pulling away: as far as the engine's speed allows.
         let allowed = ((seen.engine_rpm - clutch.bite_rpm) / (clutch.home_rpm - clutch.bite_rpm))
             .clamp(0.0, 1.0);
@@ -126,6 +135,7 @@ mod tests {
             idle_rpm: 700.0,
             shifting: false,
             in_gear: true,
+            braking: false,
         }
     }
 

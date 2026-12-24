@@ -12,7 +12,7 @@
 use crate::vehicle::{
     definition::{
         chassis::Steering,
-        controls::{Indicators, KeySteering},
+        controls::{Indicators, KeySteering, Pedals},
     },
     dynamics::{Turn, steering},
 };
@@ -27,6 +27,63 @@ pub fn pedal(value: f32, held: bool, press: f32, release: f32, dt: f32) -> f32 {
         (value + dt / press).min(1.0)
     } else {
         (value - dt / release).max(0.0)
+    }
+}
+
+/// The foot on the brake under a key. A key is down or up; a foot presses
+/// as far as the wheels still turn, because locked front wheels do not
+/// steer and stop the vehicle no sooner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrakeFoot {
+    /// As far as the pedal goes for now, 0 to 1.
+    most: f32,
+    /// Where the pedal was when a wheel last locked.
+    edge: f32,
+    locking: bool,
+}
+
+/// Once the wheel turns again the foot goes straight back to this share
+/// of where it locked, and feels its way on from there.
+const BACK_TO: f32 = 0.85;
+
+impl Default for BrakeFoot {
+    fn default() -> Self {
+        Self {
+            most: 1.0,
+            edge: 1.0,
+            locking: false,
+        }
+    }
+}
+
+impl BrakeFoot {
+    /// The pedal after `dt`. `locking`: a front wheel is held still by
+    /// its brake while the vehicle is on the move.
+    pub fn step(&mut self, pedals: &Pedals, value: f32, held: bool, locking: bool, dt: f32) -> f32 {
+        if !held {
+            *self = Self::default();
+            return pedal(value, false, pedals.brake_press, pedals.brake_release, dt);
+        }
+        if locking {
+            if !self.locking {
+                self.edge = value;
+            }
+            // Too much: up from where it is.
+            self.most = (value.min(self.most) - dt / pedals.brake_ease).max(pedals.brake_least);
+        } else {
+            let back = BACK_TO * self.edge;
+            self.most = if self.most < back {
+                (self.most + dt / pedals.brake_press).min(back)
+            } else {
+                (self.most + dt / pedals.brake_find).min(1.0)
+            };
+        }
+        self.locking = locking;
+        if value > self.most {
+            (value - dt / pedals.brake_ease).max(self.most)
+        } else {
+            (value + dt / pedals.brake_press).min(self.most)
+        }
     }
 }
 

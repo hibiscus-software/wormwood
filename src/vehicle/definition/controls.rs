@@ -23,6 +23,15 @@ pub struct Pedals {
     pub brake_release: f32,
     pub clutch_press: f32,
     pub clutch_release: f32,
+    /// A key is down or up and a foot is not: the foot on the brake key
+    /// presses only as far as the front wheels still turn. When one
+    /// locks above `brake_lock_speed` m/s it comes up at `brake_ease`
+    /// (seconds for the whole travel) to no less than `brake_least`, and
+    /// feels its way down again at `brake_find`.
+    pub brake_ease: f32,
+    pub brake_find: f32,
+    pub brake_least: f32,
+    pub brake_lock_speed: f32,
 }
 
 /// Steering by keys. The rate the wheel turns at is the steering's own
@@ -79,12 +88,18 @@ pub struct Gate {
     /// What the refusal line says of a gear without synchromesh on the
     /// move.
     pub too_fast: String,
-    /// With the setting `automatic_gearbox` on: a forward gear gives way
-    /// to the next up above `auto_up_rpm` and to the next down below
-    /// `auto_down_rpm`, no sooner than `auto_dwell_s` after the last
-    /// change.
+    /// With the setting `automatic_gearbox` on (`controls::auto`), by
+    /// what the engine turns at in a gear at the road speed: a forward
+    /// gear gives way to the next up above `auto_up_rpm` with the
+    /// throttle well down and above `auto_up_easy_rpm` with a light
+    /// foot, and to the next down below `auto_down_rpm`, or with the
+    /// throttle well down when the engine would turn slower than
+    /// `auto_kick_rpm` in it; no sooner than `auto_dwell_s` after the
+    /// last change went in.
     pub auto_up_rpm: f32,
+    pub auto_up_easy_rpm: f32,
     pub auto_down_rpm: f32,
+    pub auto_kick_rpm: f32,
     pub auto_dwell_s: f32,
 }
 

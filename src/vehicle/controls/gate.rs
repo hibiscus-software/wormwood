@@ -188,21 +188,6 @@ impl Shape {
         (hand, knob, stopped)
     }
 
-    /// The gear a gearbox that changes by itself takes next, from the
-    /// engine's speed with `gear` in: the next up above `up_rpm`, the
-    /// next down below `down_rpm`, among the forward gears only. First
-    /// has no synchromesh, so it is gone down to only when `slow`.
-    pub fn automatic(gate: &Gate, gear: Gear, rpm: f32, slow: bool) -> Gear {
-        match gear {
-            Gear::Reverse | Gear::Neutral => gear,
-            _ if rpm > gate.auto_up_rpm => gear.stepped(1),
-            Gear::Second if !slow => gear,
-            Gear::First => gear,
-            _ if rpm < gate.auto_down_rpm => gear.stepped(-1),
-            _ => gear,
-        }
-    }
-
     /// Degrees the knob moves for one count of the mouse, at a shifter
     /// sensitivity of 1.
     pub fn per_count(&self, gate: &Gate) -> f32 {
@@ -364,26 +349,5 @@ mod tests {
         let (shape, gate) = gate();
         let counts = 2.0 * shape.throw / shape.per_count(&gate);
         assert!((counts / gate.counts_per_cm - 4.0).abs() < 1e-3);
-    }
-
-    /// The automatic gearbox changes among the forward gears only, and
-    /// goes down to first only when all but stopped.
-    #[test]
-    fn the_automatic_gearbox_follows_the_engine() {
-        let (_, gate) = gate();
-        let (up, down) = (gate.auto_up_rpm + 100.0, gate.auto_down_rpm - 100.0);
-        let auto = |gear, rpm, slow| Shape::automatic(&gate, gear, rpm, slow);
-        assert_eq!(auto(Gear::First, up, false), Gear::Second);
-        assert_eq!(auto(Gear::Third, up, false), Gear::Fourth);
-        assert_eq!(auto(Gear::Fourth, up, false), Gear::Fourth);
-        assert_eq!(auto(Gear::Fourth, down, false), Gear::Third);
-        assert_eq!(auto(Gear::Second, down, false), Gear::Second);
-        assert_eq!(auto(Gear::Second, down, true), Gear::First);
-        assert_eq!(auto(Gear::First, down, true), Gear::First);
-        assert_eq!(auto(Gear::Third, 2000.0, false), Gear::Third);
-        for gear in [Gear::Reverse, Gear::Neutral] {
-            assert_eq!(auto(gear, up, true), gear);
-            assert_eq!(auto(gear, down, true), gear);
-        }
     }
 }

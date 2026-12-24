@@ -205,6 +205,8 @@ whether it was done or given up), `PartFitted`, `PartRemoved`,
   3,000 rpm and down at 1,300 rpm, no sooner than 1.2 s after the last
   change (`auto_up_rpm`, `auto_down_rpm`, `auto_dwell_s`). The lever
   still chooses reverse, neutral and the gear to pull away in.
+  **Changed 2026-12-24** (Cody: "doing weird things"); see "Driving by
+  the keys, after W1" in `0030-driving-controls.md`.
 - **Settings, Controls** has a third page, Assists (automatic clutch,
   automatic gearbox, shifter sensitivity): the Driving page was full.
 

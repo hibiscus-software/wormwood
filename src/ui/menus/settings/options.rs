@@ -263,8 +263,8 @@ impl Choice {
                  the shifter is held: pulling away and stopping are yours."
             }
             Self::AutomaticGearbox => {
-                "The forward gears change by themselves. The lever still chooses reverse, \
-                 neutral and the gear to pull away in."
+                "The forward gears change by themselves, and the throttle takes first out \
+                 of neutral. The lever still chooses reverse."
             }
             Self::ShifterSensitivity => {
                 "How far the gear lever goes for the mouse's travel while the shifter is held."

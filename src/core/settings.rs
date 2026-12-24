@@ -287,9 +287,10 @@ pub struct ControlSettings {
     /// the driver's foot is off the clutch, not only while the shifter is
     /// held. Off, the clutch is the driver's but for the shifter.
     pub automatic_clutch_always: bool,
-    /// The forward gears change by themselves with the engine's speed;
-    /// the lever still chooses reverse, neutral and the gear to pull
-    /// away in. Off by default (Cody, after handoff V6).
+    /// The forward gears change by themselves, by the road speed and
+    /// the throttle, and the throttle takes first out of neutral
+    /// (`vehicle::controls::auto`); the lever still chooses reverse. Off
+    /// by default (Cody, after handoff V6).
     pub automatic_gearbox: bool,
     /// How far the gear lever goes for the mouse's travel while the
     /// shifter is held, 1.0 is the default rate.

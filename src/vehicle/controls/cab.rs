@@ -17,7 +17,7 @@ use bevy::prelude::*;
 
 use super::{
     HornStarted, HornStopped, IgnitionTurned, IndicatorTick, WiperPass,
-    hands::{self, Canceller, Key, KeyHand, Line},
+    hands::{self, BrakeFoot, Canceller, Key, KeyHand, Line},
     stalk_way,
 };
 use crate::vehicle::{
@@ -60,6 +60,12 @@ pub struct Cab {
     pub(super) canceller: Canceller,
     /// The line the hands keep with no key held.
     pub(super) line: Line,
+    /// The foot on the brake key.
+    pub(super) foot: BrakeFoot,
+    /// The throttle as the automatic gearbox takes it: where the pedal
+    /// has been lately, so that a tapped key is a light foot and not a
+    /// foot down and up again.
+    pub(super) throttle_lately: f32,
     /// Seconds the indicators have flashed.
     flashing_for: Option<f32>,
     /// The indicator lamps that are lit now: left, right.

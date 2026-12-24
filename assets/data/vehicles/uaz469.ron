@@ -1166,6 +1166,16 @@
                 brake_release: 0.10,
                 clutch_press: 0.10,
                 clutch_release: 0.20,
+                // The foot on the brake key stops short of locking the
+                // front wheels, so that the jeep can still be steered:
+                // when one locks above `brake_lock_speed` m/s the pedal
+                // comes up at `brake_ease` (seconds for the whole
+                // travel), to no less than `brake_least`, and goes down
+                // again at `brake_find`.
+                brake_ease: 0.25,
+                brake_find: 2.5,
+                brake_least: 0.15,
+                brake_lock_speed: 2.0,
             ),
             // A held key asks for the lock that corners at `limit_g` on
             // dry tarmac, never less than `least_angle` at the road
@@ -1210,9 +1220,13 @@
             // `select` of the way down its slot and let go at `release`;
             // one that is refused stops the knob at `mouth`. `snap` is
             // only the film scripts' walk along the gate. With the
-            // automatic gearbox on, a forward gear gives way to the next
-            // up above `auto_up_rpm` and the next down below
-            // `auto_down_rpm`, `auto_dwell_s` apart at the least.
+            // automatic gearbox on, by what the engine turns at in a
+            // gear at the road speed: up above `auto_up_rpm` with the
+            // throttle well down and above `auto_up_easy_rpm` with a
+            // light foot; down below `auto_down_rpm`, or with the
+            // throttle well down when the engine would turn slower than
+            // `auto_kick_rpm` in the gear below; `auto_dwell_s` apart at
+            // the least.
             gate: (
                 throw_cm: 4.0,
                 counts_per_cm: 315.0,
@@ -1221,9 +1235,11 @@
                 mouth: 0.3,
                 snap: 0.45,
                 too_fast: "Too fast: no synchromesh",
-                auto_up_rpm: 3000.0,
-                auto_down_rpm: 1300.0,
-                auto_dwell_s: 1.2,
+                auto_up_rpm: 3700.0,
+                auto_up_easy_rpm: 2500.0,
+                auto_down_rpm: 1150.0,
+                auto_kick_rpm: 2700.0,
+                auto_dwell_s: 0.8,
             ),
             ignition: (
                 // The key held this long turns the starter.

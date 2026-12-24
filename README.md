@@ -126,9 +126,13 @@ settings file under `controls.vehicle_keys`:
 The speed, the gear and the lamps for lights, handbrake, front axle and
 low range show at the foot of the screen from the driver's eyes and from
 the view round the vehicle. Settings, Controls, Assists has the automatic
-clutch, an automatic gearbox (off by default: it changes up near 3,000 rpm
-and down near 1,300 while the lever is let alone) and the shifter's
-sensitivity.
+clutch, an automatic gearbox (off by default: with the lever let alone it
+takes first when the throttle is pressed, changes up early on a light
+throttle and near 3,700 rpm with it held down, changes down before the
+engine lugs and when the throttle is floored in too high a gear; reverse
+is still the lever's) and the shifter's sensitivity. A held brake key
+presses the pedal only as far as the front wheels still turn, so the
+vehicle can be steered while it brakes.
 
 ### Parts and carrying
 

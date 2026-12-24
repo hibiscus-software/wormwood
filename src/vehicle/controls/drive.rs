@@ -16,7 +16,7 @@ use bevy::prelude::*;
 
 use super::{
     AtTheWheel, Cab, HandbrakeReleased, HandbrakeSet, Operate, Said, SwitchClicked,
-    TransferShifted, gate, hands,
+    TransferShifted, auto, gate, hands,
     operate::{Seen, operate},
 };
 use crate::{
@@ -27,6 +27,7 @@ use crate::{
         debug::checks::CheckRun,
         definition::{Definitions, powertrain::Gear},
         dynamics::{Turn, steering, wheel_shares},
+        powertrain::engine,
     },
 };
 
@@ -87,6 +88,8 @@ pub(super) fn drive(
             cab.grip = None;
             cab.hand = default();
             cab.line = default();
+            cab.foot = default();
+            cab.throttle_lately = 0.0;
         }
         *had = driven;
     }
@@ -113,13 +116,18 @@ pub(super) fn drive(
         pedals.throttle_release,
         dt,
     );
-    next.brake = hands::pedal(
-        next.brake,
-        keys.brake,
-        pedals.brake_press,
-        pedals.brake_release,
-        dt,
-    );
+    // The foot on the brake stops short of locking the front wheels.
+    let front_axle = &chassis.axles[0];
+    let locking = gear.speed.abs() > pedals.brake_lock_speed
+        && [front_axle.left, front_axle.right].into_iter().any(|at| {
+            let wheel = &gear.wheels[at];
+            wheel.fitted && wheel.grounded && wheel.locked
+        });
+    let mut foot = cab.foot;
+    next.brake = foot.step(pedals, next.brake, keys.brake, locking, dt);
+    if cab.foot != foot {
+        cab.foot = foot;
+    }
     next.clutch = hands::pedal(
         next.clutch,
         keys.clutch,
@@ -254,17 +262,37 @@ pub(super) fn drive(
             next.gear = state.gear;
         }
     }
-    // The automatic gearbox, if the setting has it: with a forward gear
-    // in and the lever let go, it changes up and down with the engine's
-    // speed, the helper working the clutch.
+    // The automatic gearbox, if the setting has it: with the lever let
+    // go it changes up and down by the road speed and the throttle
+    // (`auto`), and takes first out of neutral when the throttle is
+    // pressed; the helper works the clutch. Reverse is the lever's.
     let automatic = settings
         .as_ref()
         .is_some_and(|settings| settings.controls.automatic_gearbox);
     cab.change_in = (cab.change_in - dt).max(0.0);
-    if automatic && !keys.shifter && next.clutch == 0.0 && state.gear == next.gear {
-        let slow = gear.speed.abs() <= chassis.powertrain.gearbox.crash_speed;
-        let wanted = gate::Shape::automatic(&data.gate, next.gear, state.rpm, slow);
-        if wanted != next.gear && cab.change_in == 0.0 && state.running {
+    cab.throttle_lately +=
+        (next.throttle - cab.throttle_lately) * (1.0 - (-dt / auto::FOOT_TIME).exp());
+    if state.gear != next.gear {
+        // The wait is from when a change has gone in.
+        cab.change_in = data.gate.auto_dwell_s;
+    } else if automatic && !keys.shifter && next.clutch == 0.0 && state.running {
+        let train = &chassis.powertrain;
+        let range = if state.low_range {
+            train.transfer.low
+        } else {
+            train.transfer.high
+        };
+        let turns = range * train.transfer.final_drive * gear.speed / def.wheels.radius;
+        let seen = auto::Seen {
+            lever: next.gear,
+            throttle: cab.throttle_lately,
+            speed: gear.speed,
+            crash_speed: train.gearbox.crash_speed,
+        };
+        let wanted = auto::choose(&data.gate, &seen, |gear| {
+            engine::rpm(train.gearbox.ratio(gear) * turns)
+        });
+        if wanted != next.gear && cab.change_in == 0.0 {
             next.gear = wanted;
             cab.change_in = data.gate.auto_dwell_s;
         }

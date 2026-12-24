@@ -48,6 +48,9 @@ const CATCH_GRACE: f32 = 0.5;
 const GRIND_EVERY: f32 = 0.3;
 /// The clutch counts as let go below this, for a gear to go in.
 const CLUTCH_OPEN: f32 = 0.1;
+/// The brake pedal from which the helper counts the vehicle as held on
+/// its brakes.
+const HELD_ON_THE_BRAKE: f32 = 0.3;
 /// The bowl's fuel reaches every turn of the engine above this share of
 /// it; below, turns miss.
 const BOWL_LOW: f32 = 0.3;
@@ -321,6 +324,7 @@ impl Drivetrain {
                 idle_rpm: motor.idle_rpm,
                 shifting,
                 in_gear: self.gear != Gear::Neutral,
+                braking: controls.brake > HELD_ON_THE_BRAKE,
             };
             let (clutch, share) = self.helper.step(&train.clutch, &seen, dt);
             self.clutch = clutch;
