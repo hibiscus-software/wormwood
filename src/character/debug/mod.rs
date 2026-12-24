@@ -253,8 +253,9 @@ fn steer(
             match row {
                 Row::Skin(channel) => colours.skin_tint[channel] = entry.skin_tint[channel],
                 Row::Iris(channel) => {
-                    colours.iris_inner[channel] = entry.eyes.iris_inner[channel];
-                    colours.iris_outer[channel] = entry.eyes.iris_outer[channel];
+                    let eyes = entry.eyes;
+                    colours.iris_inner[channel] = eyes.map_or(1.0, |eyes| eyes.iris_inner[channel]);
+                    colours.iris_outer[channel] = eyes.map_or(1.0, |eyes| eyes.iris_outer[channel]);
                 }
                 _ => {}
             }

@@ -10,7 +10,8 @@
 //!
 //! - skin tint: on the material that names a `tint_mask` (the body and
 //!   hands; the mask keeps palms, soles and nails out of it),
-//! - iris: on the material that names `iris_pupil` and `iris_edge`,
+//! - iris: on the material that names `iris_pupil` and `iris_edge` (an eye
+//!   whose map has its iris painted names neither and keeps its colour),
 //! - hair: the base colour of the hair, brow, beard and moustache cards.
 //!
 //! Skin and eyes are Bevy's standard material with one extension
@@ -136,10 +137,14 @@ fn colours_from_library(
     .into_iter()
     .filter_map(|(kind, hair)| Some((kind, Vec3::from(hair.as_ref()?.colour))))
     .collect();
+    // An eye with its iris painted has no iris material to colour.
+    let (iris_inner, iris_outer) = entry.eyes.map_or((Vec3::ONE, Vec3::ONE), |eyes| {
+        (eyes.iris_inner.into(), eyes.iris_outer.into())
+    });
     commands.entity(chosen.entity).insert(CharacterColours {
         skin_tint: entry.skin_tint.into(),
-        iris_inner: entry.eyes.iris_inner.into(),
-        iris_outer: entry.eyes.iris_outer.into(),
+        iris_inner,
+        iris_outer,
         hair,
     });
 }

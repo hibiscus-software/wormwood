@@ -43,7 +43,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            player_character: "pilot_male".to_owned(),
+            player_character: "char_male_01".to_owned(),
             video: default(),
             graphics: default(),
             audio: default(),

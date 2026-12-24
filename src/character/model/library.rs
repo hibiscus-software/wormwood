@@ -68,7 +68,8 @@ pub struct HairEntry {
 }
 
 /// Iris colour: linear RGB factors on the shared grey iris, at the pupil's
-/// edge and at the rim.
+/// edge and at the rim. For eyes whose map has a grey iris only; an eye
+/// that comes with its iris painted has no entry and keeps its colour.
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct EyeEntry {
     pub iris_inner: [f32; 3],
@@ -102,7 +103,8 @@ pub struct CharacterEntry {
     /// Linear RGB factor on the body's skin (not the palms, soles and
     /// nails), which brings a shared body to this head's skin tone.
     pub skin_tint: [f32; 3],
-    pub eyes: EyeEntry,
+    #[serde(default)]
+    pub eyes: Option<EyeEntry>,
     /// Key into [`CharacterLibrary::garments`]: what it wears to start with.
     #[serde(default)]
     pub garment: Option<String>,
@@ -223,6 +225,198 @@ mod tests {
             assert_eq!(parts[0].0, PartKind::Body);
         }
         assert!(library.lod.near < library.lod.far);
+    }
+
+    /// The JSON of a .glb, or `None` where the file is only a Git LFS
+    /// pointer (a checkout without the models).
+    fn glb_json(path: &str) -> Option<serde_json::Value> {
+        let bytes = std::fs::read(on_disk(path)).unwrap_or_else(|error| panic!("{path}: {error}"));
+        if bytes.starts_with(b"version https://git-lfs") {
+            return None;
+        }
+        assert_eq!(&bytes[..4], b"glTF", "{path} is not a .glb");
+        let length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        Some(serde_json::from_slice(&bytes[20..20 + length]).unwrap())
+    }
+
+    fn names(value: &serde_json::Value, pointer: &str) -> Vec<String> {
+        value
+            .pointer(pointer)
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// The joints of a part file's skin, by name.
+    fn joints(file: &serde_json::Value) -> Vec<String> {
+        let nodes = file["nodes"].as_array().unwrap();
+        file["skins"][0]["joints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|joint| {
+                nodes[joint.as_u64().unwrap() as usize]["name"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// Every character's files keep the contract the engine reads them
+    /// by: the same joints in every part as in its body, mesh nodes named
+    /// `<Part>_LOD<n>`, every map a material names there at every tier,
+    /// and, where a morph map is named, every one of the engine's morph
+    /// names present on the first level of the head.
+    #[test]
+    fn part_files_keep_the_contract() {
+        let library = CharacterLibrary::load();
+        for (id, entry) in &library.characters {
+            let mut body_joints: Option<Vec<String>> = None;
+            let mut head_targets: Vec<String> = Vec::new();
+            for (kind, part) in library.parts(id).unwrap() {
+                for (path, levels) in [(&part.near, &[0][..]), (&part.far, &[1, 2][..])] {
+                    let Some(file) = glb_json(path) else {
+                        return;
+                    };
+                    let mut found = joints(&file);
+                    found.sort();
+                    match &body_joints {
+                        None => body_joints = Some(found),
+                        Some(body) => {
+                            assert_eq!(&found, body, "{path}: joints differ from the body's")
+                        }
+                    }
+                    for node in file["nodes"].as_array().unwrap() {
+                        let Some(mesh) = node.get("mesh").and_then(serde_json::Value::as_u64)
+                        else {
+                            continue;
+                        };
+                        let name = node["name"].as_str().unwrap();
+                        let level = name
+                            .rsplit_once("_LOD")
+                            .and_then(|(_, level)| level.parse::<u8>().ok());
+                        assert!(
+                            level.is_some_and(|level| levels.contains(&level)),
+                            "{path}: node {name} is not a level of this file"
+                        );
+                        if kind == PartKind::Head && level == Some(0) {
+                            let mesh = &file["meshes"][mesh as usize];
+                            head_targets.extend(names(mesh, "/extras/targetNames"));
+                        }
+                    }
+                    for material in file["materials"].as_array().into_iter().flatten() {
+                        let Some(maps) = material
+                            .get("extras")
+                            .and_then(serde_json::Value::as_object)
+                        else {
+                            continue;
+                        };
+                        for (key, stem) in maps {
+                            if key.starts_with("iris_") {
+                                continue;
+                            }
+                            let stem = stem.as_str().unwrap();
+                            for tier in ["low", "medium", "high", "ultra"] {
+                                let there = [&part.textures, &library.shared_textures].iter().any(
+                                    |folder| {
+                                        on_disk(&format!("{folder}/{stem}.{tier}.ktx2")).exists()
+                                    },
+                                );
+                                assert!(there, "{path}: {key} map {stem}.{tier}.ktx2 is missing");
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(body_joints.map(|joints| joints.len()), Some(101), "{id}");
+            if let Some(map) = library.morph_map_of(id) {
+                for (name, parts) in map {
+                    assert!(
+                        parts
+                            .iter()
+                            .any(|(target, _)| head_targets.contains(target)),
+                        "{id}: no target of {name} is in the head"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Bevy's own loader takes every part file: a headless app loads each
+    /// one whole, as the game does.
+    #[test]
+    fn the_loader_reads_every_part_file() {
+        use bevy::{
+            animation::AnimationClip,
+            asset::LoadState,
+            gltf::{Gltf, GltfPlugin},
+            image::ImagePlugin,
+            mesh::{MeshPlugin, skinning::SkinnedMeshInverseBindposes},
+            world_serialization::WorldSerializationPlugin,
+        };
+
+        let library = CharacterLibrary::load();
+        let mut paths = Vec::new();
+        for id in library.characters.keys() {
+            for (_, part) in library.parts(id).unwrap() {
+                for path in [&part.near, &part.far] {
+                    if glb_json(path).is_none() {
+                        return;
+                    }
+                    if !paths.contains(path) {
+                        paths.push(path.clone());
+                    }
+                }
+            }
+        }
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            MeshPlugin,
+            ImagePlugin::default(),
+            WorldSerializationPlugin,
+            GltfPlugin::default(),
+        ))
+        .init_asset::<StandardMaterial>()
+        .init_asset::<AnimationClip>()
+        .init_asset::<SkinnedMeshInverseBindposes>();
+        app.finish();
+        app.cleanup();
+        let server = app.world().resource::<AssetServer>().clone();
+        let files: Vec<(String, Handle<Gltf>)> = paths
+            .into_iter()
+            .map(|path| (path.clone(), server.load(path)))
+            .collect();
+        let started = std::time::Instant::now();
+        loop {
+            app.update();
+            let mut waiting = false;
+            for (path, file) in &files {
+                match server.load_state(file) {
+                    LoadState::Loaded => {}
+                    LoadState::Failed(error) => panic!("{path}: {error}"),
+                    _ => waiting = true,
+                }
+            }
+            if !waiting {
+                break;
+            }
+            assert!(
+                started.elapsed().as_secs() < 120,
+                "the part files did not load"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let files_loaded = app.world().resource::<Assets<Gltf>>();
+        for (path, file) in &files {
+            let file = files_loaded.get(file).unwrap();
+            assert_eq!(file.scenes.len(), 1, "{path}");
+            assert!(!file.meshes.is_empty(), "{path}");
+        }
     }
 
     /// A morph map names every one of the engine's targets (the list the
