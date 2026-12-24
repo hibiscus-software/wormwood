@@ -1,0 +1,74 @@
+.sample .dot{left:638px;top:358px;width:4px;height:4px;border:1px solid #08090a98;background:#f2f0e8}
+.sample .cross{width:20px;height:20px;left:630px;top:350px;filter:drop-shadow(0 1px 1px black)}
+.sample .focus{top:384px;left:50%;transform:translateX(-50%);width:max-content}
+.sample .above .focus{top:auto;bottom:384px}
+.sample .panel{background:rgba(8,9,10,.66);border:1px solid #8e969988}
+.sample .single{display:flex;gap:8px;align-items:center}
+.sample kbd{min-width:22px;padding:0 4px;display:inline-grid;place-items:center;height:22px;border:1px solid #f2f0e8c9;background:#08090a70;font:600 13px R;color:#f2f0e8}
+.sample .choices{min-width:132px;padding:4px 0}
+.sample .choice{display:flex;gap:8px;align-items:center;height:26px;padding:0 14px 0 10px;color:#d4d2c8}
+.sample .choice:not(.active) kbd{visibility:hidden}
+.sample .choice.active{box-shadow:inset 2px 0 #c9a24a;color:#f2f0e8}
+.sample .checklist{left:24px;top:143px;min-width:254px;font-size:14px;padding:0 10px 8px;background:#08090ab8}
+.sample .group{color:#c3c9c8;letter-spacing:.7px;font-size:12px;display:flex;align-items:center;gap:10px;margin:11px 0 4px}
+.sample .group:after{content:"";height:1px;background:#8e969971;flex:1}
+.sample .part{display:flex;align-items:center;justify-content:space-between;height:22px;gap:30px}
+.sample .part i{font-style:normal;color:#e4785b}
+.sample .part span{font-weight:400;color:#d4d2c8}
+.sample .part b{font-weight:600}
+.sample .work{display:grid;place-items:center;gap:8px}
+.sample .work div{padding:3px 7px;background:#08090a8f}
+.sample .plate{top:0;left:0;height:100%;width:100%;background:#08090a60}
+.sample .strip{bottom:64px;left:50%;transform:translateX(-50%);height:38px;display:flex;align-items:center;gap:14px;padding:0 12px}
+.sample .strip b{font-size:22px;min-width:39px;text-align:right;font-weight:600}
+.sample .strip small{font-size:12px;color:#d4d2c8;margin-left:-9px}
+.sample .strip i{font-style:normal;font-size:13px;color:#a1a9a7}
+.sample .strip .on{color:#f2f0e8}
+.sample .strip em{font-style:normal;font-size:22px;min-width:14px}
+.sample .shift{right:274px;bottom:25px;width:326px;height:168px;display:flex;align-items:center;padding:0 14px;gap:16px}
+.sample .shift svg{flex:none}
+.sample .rpm{width:8px;height:120px;background:#22282a;border:1px solid #8e9699;position:relative;flex:none}
+.sample .rpm:after{content:"";position:absolute;left:-4px;right:-4px;top:12px;background:#e4785b;height:2px}
+.sample .rpm i{position:absolute;bottom:0;width:100%;background:#d4d2c8;height:62%}
+.sample .shift .keys{display:grid;gap:8px;font-size:13px}
+.sample .shift kbd{margin-right:8px}
+.sample .shift strong{font-size:34px;font-weight:600}
+.sample .request{font-size:13px;color:#e0b860;font-weight:600;margin-left:9px}
+.sample .refusal{right:274px;bottom:201px;padding:3px 8px;background:#08090aab;font-size:15px}
+
+
+.sample{position:absolute;width:0;height:0;transform:scale(var(--sf));color:#f2f0e8;font:600 16px R;text-shadow:1px 1px 2px #08090a,-1px 0 1px #08090a96}
+.sample>*{position:absolute}
+.sample.anchor{top:50%;left:50%}
+.sample .dot{top:-2px;left:-2px}
+.sample .cross{top:-10px;left:-10px}
+.sample .focus{top:24px;left:0;white-space:nowrap}
+.sample.above .focus{bottom:24px;top:auto}
+.sample.offset .focus{left:17px;top:14px;transform:none}
+.sample.offset .choices{left:30px;top:24px}
+.sample.offset .work{left:0;top:24px;transform:translateX(-50%)}
+.sample .work svg{display:block}
+.sample.service{left:26px;top:25px}
+.sample .checklist{top:117px;left:0;width:254px}
+.sample.transmission{right:26px;bottom:25px}
+.sample .shift{right:248px;bottom:0}
+.sample .refusal{right:248px;bottom:176px;white-space:nowrap}
+.sample.dash{bottom:0;left:50%}
+.sample .strip{width:max-content;white-space:nowrap}
+.sample .strip em{width:24px;text-align:center}
+.sample .strip i{display:inline-block;text-align:center}
+.sample .strip i:nth-of-type(1){width:50px}
+.sample .strip i:nth-of-type(2){width:72px}
+.sample .strip i:nth-of-type(3){width:32px}
+.sample .strip i:nth-of-type(4){width:38px}
+.sample .strip b{font-variant-numeric:tabular-nums;width:40px}
+.sample .shift .keys{white-space:nowrap}
+.sample .shift .keys>div{display:flex;align-items:baseline}
+.sample kbd{font-family:R}
+.hud.hc .sample .panel{background:#08090aeb;border-color:#d4d2c8}
+.hud.hc .sample .choice{color:#f2f0e8}
+.hud.hc .sample .choice.active{background:#2b3033}
+
+.sample.above .work svg{order:2}
+.sample .work>div{white-space:nowrap}
+.sample .choices .choice{font-size:16px}

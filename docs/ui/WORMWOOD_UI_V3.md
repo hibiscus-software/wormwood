@@ -2,6 +2,10 @@
 
 **Design reference for Rust and Bevy · 1920 × 1080 at 100% scale**
 
+[Gameplay and settings](v3/preview/index.html) · [Screenshot comparison](v3/interaction/Wormwood_HUD_Review.html) · [Gear B Modding](gear/modding/Wormwood_Gear_Modding.html) · [Handoff and verification](v3/HANDOFF.md)
+
+The current interaction default is **Below**. Press **3** in the gameplay preview to see it, or **5** to try a scrollable list. Open **Settings → Interface** to change placement. The measurements below describe the intended UI. The included browser studies illustrate the design independently of Bevy.
+
 Keep navigation along the top edge. Show weather and local time on the left, the compass above the camera centre and a circular heading-up minimap on the right. Leave the centre clear for aiming and interaction. Show the weapon panel in the lower right when the player uses or checks a weapon.
 
 ![Default gameplay view with the three navigation groups visible](v3/img/idle.png)
@@ -13,16 +17,22 @@ Keep navigation along the top edge. Show weather and local time on the left, the
 | [Idle](v3/img/idle.png) | Circular minimap, clear sightline and no persistent weapon panel |
 | [Weapon](v3/img/weapon.png) | Six rounds remaining, selected mode and reserve against foliage |
 | [Interaction](v3/img/interaction.png) | A short prompt on wet bark and an empty magazine |
+| [Door](v3/img/door-actions.png) | Centred group, reserved key column and active row |
+| [Item use](v3/img/item-use.png) | Single progress owner below aim |
+| [Vehicle condition](v3/img/vehicle-condition.png) | Compact engine, fluids and wheel check |
+| [Driving](v3/img/drive.png) | Fixed fields in external view |
+| [Shifting](v3/img/shift.png) and [refusal](v3/img/shift-refused.png) | Actual and requested gears stay distinct |
+| [Floating slots](gear/modding/previews/1920x1080/03-three-quarter.png) | Each cell follows the projected model point |
 | [Weapon states](v3/img/weapon-states.png) | Normal, low and empty counts at the same scale |
 | [Pause](v3/img/pause.png) | Initial focus and contrast against the frozen world |
 | [Interface](v3/img/interface.png) | Four independent visibility controls and display defaults |
 | [Graphics](v3/img/graphics.png) | Two-column settings layout with fixed footer |
 
-The frames use [Wormwood gameplay captures](https://github.com/hibiscus-software/wormwood/tree/9c21ecf716527c978e8bd485cb48140673a6da9d/docs/screenshots/08) with proposed UI overlays. The map tile, weather, heading and weapon values are examples. To try the controls, open [the offline preview](v3/preview/index.html) from a local checkout. See [Preview controls](#8-preview-controls) for shortcuts.
+The original V3 gameplay frames use [Wormwood gameplay captures](https://github.com/hibiscus-software/wormwood/tree/9c21ecf716527c978e8bd485cb48140673a6da9d/docs/screenshots/08) with proposed UI overlays. The door and hood studies use supplied game images with existing prompts cleaned away. Driving and shifting use a sample landscape. The map tile, weather, heading and weapon values are examples. To try the controls, open [the offline preview](v3/preview/index.html) from a local checkout. See [Preview controls](#8-preview-controls) for shortcuts.
 
 ## 2. Visibility and input
 
-Each group supports **Always**, **Contextual** and **Off**. Configure them independently under **Settings → Interface**. Keep anchors fixed when another group disappears.
+Each of the four navigation and weapon groups supports **Always**, **Contextual** and **Off**. Configure them independently under **Settings → Interface**. Keep anchors fixed when another group disappears.
 
 | HUD group | Default | When Contextual is selected |
 |---|---|---|
@@ -33,7 +43,7 @@ Each group supports **Always**, **Contextual** and **Off**. Configure them indep
 
 Apply these rules in order.
 
-1. Hide the entire gameplay HUD during loading, pause or full-screen menus, and whenever **Show HUD** is unchecked. Preserve individual preferences.
+1. Hide the entire gameplay HUD during loading, pause, Gear and other full-screen menus. In gameplay, turning **Show HUD** off clears every group by default. The only opt-in exception is **Shifter with HUD off**, which permits only the held driver control. Preserve all preferences.
 2. Hide groups set to **Off** or without valid data. An empty magazine is valid data. An unequipped weapon has no panel.
 3. Display **Always** groups. Display **Contextual** groups while their trigger, timer or manual check is active. A missing map sheet still provides heading and grid data. A check must never override Off.
 4. Update values immediately. Fade out over 150–200 ms when a timer expires. Clear stale prompts immediately when their target becomes invalid.
@@ -42,7 +52,9 @@ Apply these rules in order.
 
 - Bind **Check HUD** to **F1** by default. Show enabled contextual groups and the exact compass bearing on press. If released in under 300 ms, keep the check visible for three seconds after release. Otherwise end the check on release. Preserve independent event timers.
 - Ignore key repeat. Clear held input on focus loss, pause and level transition. Keep **C** for crouch.
-- The [reviewed input code](https://github.com/hibiscus-software/wormwood/blob/9c21ecf716527c978e8bd485cb48140673a6da9d/src/input/actions.rs) assigns F1 to free-fly. Move that developer action to **Shift+F1** in development builds and handle the chord before F1. A HUD check must leave the camera unchanged. Keep **F3** for debug data. Update binding help, saved bindings, conflict checks and tests together.
+- Preserve the [existing input chord](https://github.com/hibiscus-software/wormwood/blob/cff3c65797c69ad2ae241711d49cec6fb1435141/src/input/actions.rs). Handle Shift+F1 for the development camera before F1. A HUD check leaves the camera unchanged. Keep F3 for debug data. Respect remapping and conflict checks.
+- While inspecting a vehicle, a check also expands the condition panel if enabled. A check cannot bring back an old use prompt or a hidden diagnostic panel.
+
 
 ## 3. Visual language
 
@@ -131,9 +143,111 @@ Anchor the 232 × 100 px panel 26 px from the right and 25 px above the bottom. 
 
 Show name and loaded / capacity on the first row, supported fire modes and reserve on the second, and two throwable counts plus cartridge on the third. Brighten the selected mode and dim inactive modes and zero counts. Use 20% of capacity as the initial low-ammo threshold. The three examples pair independent weapon states. Emptying a magazine must never change fire mode by itself. Show the actual equipped item, count compatible rounds outside the loaded magazine once and suppress the panel when unarmed.
 
-### Interaction prompts
+### Contextual crosshair
 
-When a valid target is in reach, place a compact outlined keycap and a short verb beside the aim point. Start 17 px right and 14 px down. Leave the object visible. Examples include **[F] Take gauze**, **[F] Open**, **[F] Search** and **[F] Drink**. Resolve the real binding dynamically. Use the wheel to change actions only when there is a choice. Clear immediately on lost range or sight. The tree prompt illustrates placement only.
+Leave the centre empty until the player looks at something usable within reach. Anchor the mark at the centre of the active camera viewport. Respect split render areas, UI scale and any letterboxing. Changing a binding, scrolling the list or hiding the weapon readout must never move the mark.
+
+| Style | Appearance |
+|---|---|
+| Off | No aim mark. Actions may still appear. |
+| **Dot** | Default. A 2 px HOT square with a 1 px dark edge. |
+| Cross | Four 6 px ticks with a 4 px gap from the centre. |
+| Dot and cross | Draw both at the same centre. |
+
+Determine visibility from a **live, actionable target**. A delayed result, refusal or old prompt string cannot create a mark. Clear the offer and mark as soon as sight, range or permission is lost. Hide the mark during a timed job. Allow the mark to work with Interaction prompts disabled.
+
+### Interaction placement
+
+**Default to Below.** Centre the entire group, including the keycap, label, padding and any list border. Keep the aim point clear. Use the same anchor for a door, a ground item, a vehicle part and a container. Width comes from the measured group. A longer key name must expand the group evenly about its centre.
+
+![The Close hood key and text sit below the dot. The vehicle check lines up with weather.](v3/img/vehicle-condition.png)
+
+In **Settings → Interface → Interaction placement**, expose three choices in this order. Store the choice in the player profile. Use Below for new profiles, missing fields and Reset tab. Respect an explicit saved value. Changing crosshair style, Show HUD or prompt visibility preserves the placement.
+
+| Choice | Anchor at 100% | At 1920 × 1080 |
+|---|---|---|
+| **Below** | Centre X. Top edge 24 px below centre Y. Lists grow down. | Top centre (960, 564) |
+| Above | Centre X. Bottom edge 24 px above centre Y. Lists grow up. | Bottom centre (960, 516) |
+| Offset | Legacy single action at (+17, +14), multiple actions at (+30, +24). Keep progress and results centred below. | Top left (977, 554) or (990, 564) |
+
+Measure in logical pixels, then apply UI and HUD scaling once each. Recalculate on viewport, localisation or binding changes. Snap to the physical pixel grid at the end. Use a full-width centred parent in Bevy and align the group in the first layout pass. Never auto-flip as actions come and go. For unusually long labels, wrap at the safe area before reducing text size. Preserve row order in both vertical placements.
+
+### Single offer and action selector
+
+| Part | Construction |
+|---|---|
+| One action | Outlined 22 px high keycap, at least 22 px wide, 8 px gap, 16 px SemiBold verb. No surrounding panel. |
+| Two or more | One panel at least 132 px wide. Use a 1 px STEEL hairline, 66% VOID fill, 4 px vertical padding and 26 px rows. Keep up to five rows visible. |
+| Active row | Move the keycap with the wheel selection. Use HOT and a 2 px AMBER stroke on the left. |
+| Other usable rows | Use BONE and reserve the same key column. In high contrast use HOT over a darker fill. Keep unavailable choices distinct and supply a reason if the game offers one. |
+| Text | Resolve the actual binding. Use short sentence-case phrases such as **Open**, **Get in**, **Take gauze** and **Close hood**. Keep proper names intact. |
+
+Keep rows left-aligned inside the centred panel. Measure the widest binding and action in the offer set so wheel input cannot shift the panel. Give the wheel to the selector only while multiple usable choices are present. Retain explicit map zoom while its modifier is held. The selected row owns the action. Do not show a second key or navigation arrows.
+
+[Door actions](v3/img/door-actions.png) · [Try Below, Above and Offset against the supplied captures](v3/interaction/Wormwood_HUD_Review.html)
+
+### Item use, progress and results
+
+Give the interaction area one owner per frame. Keep **Interaction prompts** independent from progress so a player who hides offers still knows a job has started. The master visibility rules apply to all three states.
+
+1. **Work in progress.** Replace the prompt and mark with the existing 24-segment ring and one action label. Draw 2 × 2 px marks on an 11 px radius. For Below, place the ring centre 36 px below aim, then start the label 56 px below aim. Mirror the group for Above so the ring stays nearest the aim point. Read real job progress, including vehicle work. Release selector wheel capture.
+2. **Refused action.** Display a short, relevant reason in sentence case without a keycap. A refusal must not extend the lifetime of the previous offer. Clear it on a new target or valid action.
+3. **Live offer.** Display either a single action or the list. A new offer takes priority over an old result.
+4. **Completion or interruption.** If the area is free, display a short result for at most two seconds. A new job, a relevant target change or dismissal clears it immediately. Avoid stale rings after pause, interruption or lost focus.
+
+[Use progress reference](v3/img/item-use.png)
+
+### Vehicle condition
+
+Show this check only while the player is inspecting a relevant vehicle. Align it with the left edge of weather. Reserve the weather anchor even if that group is hidden. Start 48 px below its normal lower edge and allow a minimum of 16 px in a constrained layout. Keep the panel clear of the target and out of routine driving. At 100% the reference inset is 26 px and the nominal top is 142 px.
+
+Use a 254 px starting width, a 1 px STEEL hairline, a 72% VOID fill, 10 px side padding, 12 px uppercase headings, 14 px labels and 22 px rows. Align values on the right using tabular digits. Separate groups with fine rules. Use **Missing** in `#E4785B` and **Fitted** in HOT. A zero level must remain visibly distinct from a missing component.
+
+| Group | Compact example | Full check |
+|---|---|---|
+| Engine | Missing battery, radiator and spark plugs | All fitted and missing engine components |
+| Fluids | Oil 0.0 / 5.8 L, left tank 0.0 / 39 L and right tank 0.0 / 39 L | All levels and individual capacities |
+| Wheels | Front left and rear right missing | Four road positions plus the spare, each with its own status |
+
+**Contextual** shows faults and fluid levels. Hide empty fault groups. F1 expands to the full check while inspecting, following the tap and hold timing in section 2. **Full** shows all supported entries throughout inspection. **Off** suppresses the check, including F1. Derive components and capacities from the vehicle. A fitted spare cannot satisfy an empty road-wheel position. The eleven rows describe the supplied UAZ example.
+
+### Driving readout
+
+Use the strip for the driver in the external camera with **Driving readout** enabled. In the cockpit, keep the instrument panel primary. Hide the strip for passengers, on foot and whenever the shift gate is visible. Centre it 64 px above the bottom edge. Keep its baseline and total width stable.
+
+Use a 38 px high strip, 12 px horizontal inset and 14 px main gaps. Set speed and engaged gear in 22 px type. Reserve 40 px for three speed digits, 24 px for gear and 12 px type for the unit. Give LIGHTS / MAIN, HANDBRAKE, 4WD and LOW fixed fields of 50, 72, 32 and 38 px in the English example. Increase these widths for longer localisations. Use 13 px indicators. Brighten active functions and keep inactive ones readable. HANDBRAKE tracks the parking brake, independently of the brake pedal.
+
+[Driving readout](v3/img/drive.png)
+
+### Shifter and refused shifts
+
+Show the held shift control for the driver while its binding is down. The default binding is Left Alt. Position the lower-right panel 16 px left of the **reserved** weapon rectangle, with their bottom edges aligned. Its position must remain fixed when that panel fades. At 100%, the example panel is 326 × 168 px, right inset 274 px and bottom inset 25 px.
+
+| Part | Construction |
+|---|---|
+| Gate | Use vehicle data for each position, the channel and neutral. Reference drawing 120 × 96 px with 20 px padding. Use a 9 px square knob. |
+| UAZ example | Reverse at upper left, 1 above 2 in the centre and 3 above 4 on the right. |
+| Engine speed | 8 × 120 px vertical bar and a short limit tick. Read the actual engine state. |
+| Engaged gear | Always show the actual gear in 34 px HOT, including N and R. |
+| Pending or rejected gear | While the two differ, show a 13 px amber request such as **REQ 3** beside the engaged gear. A refused change from neutral leaves **N** large and bright. |
+| Feedback | Place a brief 15 px sentence above the gate with an 8 px gap. Show a specific reason only when the drivetrain supplies it. Clear the request on release or engagement. |
+| Auxiliary controls | Resolve the real front-axle and range bindings, G and T by default. Use the same outlined keycaps as interaction prompts. |
+
+[Engaged shift](v3/img/shift.png) · [Refused shift](v3/img/shift-refused.png)
+
+### Gear B · floating Modding slots
+
+Right-click a weapon and select **Modding**, or use the same action from Inspect. Retain the Gear B title bar, left readouts and footer. Give the right side one continuous **978 × 652 px** model view. Float square 62 px cells around the projected attachment points. Keep the labels horizontal and close to their own cells. Use one thin leader per slot. Highlight only the line for the hovered, focused or open slot.
+
+![Floating Gear B slots following a three-quarter view of the BRN-180](gear/modding/previews/1280x720/03-three-quarter.png)
+
+- Project the model's live attachment positions through the preview camera after rotation, zoom, part changes and pose changes. Reposition the cells around the silhouette. Separate overlapping targets and keep them within the window.
+- Pin the open list and slot positions while the player compares parts. Reproject leaders for the proposed assembly. Do not move the click target under the pointer. Restore the current assembly on dismissal.
+- Keep each 5 px square endpoint attached to the visible projection. Dim far-side lines. If a point is offscreen at high zoom, use a dashed line to the edge and omit the endpoint. Keep the cell clickable.
+- Preserve selection and keyboard traversal by slot identity, independently of its screen coordinates. Hide children of empty parents. Required empty cells use an amber edge and **Required**. Optional cells remain empty.
+- In the static fallback, keep the parts editable in the side view. Omit live projection. Use the full [Gear B Modding specification](gear/modding/README.md) for geometry, interactions, item ownership, captures and checks.
+
+[Open the standalone prototype](gear/modding/Wormwood_Gear_Modding.html) · [End-on](gear/modding/previews/1920x1080/20-end-on.png) · [Opposite side](gear/modding/previews/1920x1080/21-reverse.png) · [Steep angle](gear/modding/previews/1920x1080/22-steep.png)
 
 ## 5. Pause
 
@@ -149,7 +263,7 @@ Esc resumes from pause and steps back from settings. During rebinding, Esc cance
 
 ![Interface settings with default visibility and scale](v3/img/interface.png)
 
-Use a centred graphite panel around 900 × 535 px at 1080p with a thin edge, approximately 24 px side padding, two 406 px columns and a 38 px gutter. Use 40–41 px rows, 192 px controls, a single aligned value edge and a stable footer. Give the world a moderate dim layer. Keep an active tab underline, two section captions and one short help line that updates on hover or focus.
+Use a centred graphite panel around 900 × 535 px, expanding to 900 × 556 px on Interface when needed at 1080p with a thin edge, approximately 24 px side padding, two 406 px columns and a 38 px gutter. Use 40–41 px rows, 192 px controls, a single aligned value edge and a stable footer. Give the world a moderate dim layer. Keep an active tab underline, two section captions and one short help line that updates on hover or focus.
 
 | Tab | Controls |
 |---|---|
@@ -157,9 +271,23 @@ Use a centred graphite panel around 900 × 535 px at 1080p with a thin edge, app
 | Graphics | Quality preset and tier steppers for textures, shadows, grass, fog and sky, clouds and rain. Checkboxes for temporal AA, bloom, film grain, vignette and lightning flashes. Sliders for render scale and brightness. |
 | Audio | Master, ambience, weather and effects sliders with percentages |
 | Controls | Click-to-bind rows, mouse sensitivity slider with a numeric entry option, invert Y checkbox |
-| Interface | Visibility for each group, Show HUD, scale, opacity, exact bearing, interaction prompts, crosshair and high contrast icons |
+| Interface | Visibility, HUD scale and opacity, interaction placement, crosshair, vehicle controls and accessibility as listed below |
 
-Start with the defaults in section 2. Enable Show HUD and interaction prompts. Set scale and opacity to 100%. Leave exact bearing and high contrast icons off. The crosshair starts as a dot and is contextual: it is drawn only while something usable is under the aim point and within reach, never as a permanent mark (styles: off, dot, cross, dot and cross). Start with 80–130% scale and 50–100% opacity. Store preferences independently of the master toggle.
+### Interface defaults
+
+Keep these settings independent. Disable irrelevant inputs temporarily while retaining their last values. The section 2 group preferences remain unchanged.
+
+| Control | Default | Choices and behaviour |
+|---|---|---|
+| Show HUD | On | Master visibility. Preserve saved group and interaction preferences. |
+| Interaction prompts | On | Show current offers and the action selector. Respect the mark and work states independently. |
+| Interaction placement | **Below** | Below, Above, Offset. Commit with Apply. Never switch on target change. |
+| Crosshair | Dot | Off, Dot, Cross, Dot and cross. Contextual on usable targets. |
+| Vehicle condition | Contextual | Contextual, Full, Off. Active while inspecting a vehicle. |
+| Driving readout | On | Driver in external view. Suppressed while shifting. |
+| Shifter with HUD off | Off | Permit only the held shift control when the master is off. Never bypass a menu. |
+| HUD scale / HUD opacity | 100% / 100% | 80–130% scale and 50–100% opacity. Apply each once to the group. |
+| Exact bearing / High contrast icons | Off / Off | Preserve manual bearing checks. Raise contrast on icons and available actions. |
 
 Reserve arrows for short lists. Use a checkbox for a binary choice, a dropdown for many choices and a direct slider for a range. Preserve the game's supported limits and increments. Allow arrow fine adjustment and pointer dragging. Prevent resolution edits in borderless mode and explain why. A single quality override should update the preset to Custom when levels differ.
 
@@ -175,8 +303,14 @@ Reserve arrows for short lists. Use a checkbox for a binary choice, a dropdown f
 |---|---|---|
 | Palette and controls | `src/ui/theme.rs`, `src/ui/widgets/` | Share text styles, colours, keycaps, sliders and focus states. |
 | HUD | `src/ui/hud/mod.rs`, `feed.rs`, `status.rs`, `compass.rs`, `minimap.rs`, `map_sheet.rs` | Read the simulation once, reuse the same heading for compass and map, and apply visibility from `AppState` and `PauseState`. |
+| Aim and prompts | `src/ui/hud/aim.rs`, `selector.rs`, `body.rs`, `visibility.rs` | Share the viewport anchor and choose one active message before layout. Keep target validity separate from transient text. |
+| Vehicle | `src/ui/hud/drive.rs`, `feed.rs`, `assets/data/vehicles/uaz469.ron` | Keep gear, request and reason separate. Build the gate from vehicle data. Drive the check from actual components. |
+| Preferences | `src/core/settings.rs` and `src/ui/menus/settings/` | Add defaulted placement and condition enums and the shifter exception. Preserve existing driving and crosshair settings on migration. |
+| Gear | [Prototype source](gear/modding/src/) and [handoff](gear/modding/README.md) | Project after world transforms are current. Only the inventory can commit an assembly change. |
 | Input | `src/input/actions.rs` | Resolve actions and their bindings before drawing prompts. Dispatch one action per key or chord. |
 | Menus | `src/ui/menus/pause.rs`, `src/ui/menus/settings/` | Give the topmost screen input priority. Keep staged and committed settings separate. |
+
+The [source review](v3/interaction/Wormwood_HUD_Review.md) records findings against the pinned revision, including the unconfirmed source path for the hood checklist. Use this guide for the target behaviour.
 
 ### Acceptance checks
 
@@ -186,6 +320,11 @@ Reserve arrows for short lists. Use a checkbox for a binary choice, a dropdown f
 - [ ] Turn through 359° to 000°. Confirm the arrow stays up and N stays upright. Check both zoom limits, coordinates, sheet edges and the missing-sheet state.
 - [ ] Fire down to 20%, empty the magazine, reload and unequip. Check the active mode, reserve count and timer. Verify that an empty magazine respects Off.
 - [ ] Lose sight of an interaction target while the prompt is visible. Confirm it clears. Pause and verify that Esc dismisses only one layer at a time.
+- [ ] Start from an existing profile without a placement value. Verify Below, then Apply Above and restart. Check legacy Offset, Revert and Reset tab with a long rebound interaction key.
+- [ ] Cycle one, two and six actions. Check the five-row limit, key alignment, readable alternatives, lost target and a refusal. Start, complete and interrupt work. No stacked key, dot and ring.
+- [ ] Inspect the UAZ with missing parts, empty fluids and a fitted spare. Exercise compact and full checks, F1 tap and hold, Off and loss of focus. Verify the strip does not move at 99 to 100 km/h or when switching lights.
+- [ ] In both vehicle cameras, engage and refuse third from neutral. Test passengers and both master-off states. Verify the shifter position when the weapon panel disappears.
+- [ ] Rotate the rifle through side, end, reverse and steep views at 0.5×, 1× and 3×. Verify cell access, projected endpoints, focus and stable previews. Confirm an interrupted edit leaves ownership unchanged.
 - [ ] Test Reset tab, Revert, Apply, a failed save, key conflicts and the 15-second display rollback. Compare new in-engine captures with the reference frames before changing the guide.
 
 ## 8. Preview controls
@@ -196,6 +335,10 @@ Open `docs/ui/v3/preview/index.html` locally with its adjacent files intact. No 
 |---|---|
 | F1 or H | Tap to reveal for three seconds or hold until release. H is a browser fallback. |
 | 1 / 2 / 3 | Switch between normal, low and empty weapon examples. |
+| 4 | Compact vehicle condition and Close hood. Check with F1. F returns to idle. |
+| 5 | Door selector. Use the wheel to change options and F to act. Get in changes to the driving example. |
+| 6 | Item use. F plays progress and its result again. |
+| 7 / 8 / 9 | External driving strip, held gate and refused shift examples. These keys select preview states only. |
 | R | Trigger the weapon panel timer. |
 | Left / Right | Turn the heading. The map rotates beneath the fixed arrow. |
 | Hold M and scroll | Zoom the minimap. Scroll up to get closer and down to widen the view. |
@@ -203,6 +346,8 @@ Open `docs/ui/v3/preview/index.html` locally with its adjacent files intact. No 
 | B | Cycle through three backgrounds and trigger the weather panel timer. |
 | F on scene 3 | Inspect the tree when prompts are enabled. |
 | Esc or click the scene | Open pause. Use Up, Down and Enter or the pointer to select a pause action. |
+
+The [screenshot comparison](v3/interaction/Wormwood_HUD_Review.html) uses the actual door and engine bay backgrounds. Select Original, Below, Above or Offset. Test the wheel in Door, F1 in Hood and F in Item use. Its local comparison controls are separate from the main settings preview. The [Modding prototype](gear/modding/Wormwood_Gear_Modding.html) starts in Gear. Right-click the rifle on Ground and choose Modding.
 
 The preview simulates visibility, input and settings on still images. It does not connect to Bevy. Graphics and audio changes are illustrative. Changes last until reload. Main menu and Exit return to the opening view after confirmation.
 

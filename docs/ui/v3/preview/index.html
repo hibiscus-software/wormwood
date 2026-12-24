@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wormwood · Configurable HUD</title>
-<style>
+<link rel="stylesheet" href="interaction.css"><style>
 @font-face{font-family:R;src:url(data/RobotoCondensed-Regular.ttf);font-weight:400}
 @font-face{font-family:R;src:url(data/RobotoCondensed-SemiBold.ttf);font-weight:600}
 *{box-sizing:border-box}body{margin:0;background:#08090a;color:#d4d2c8;overflow:hidden;font:600 16px R,sans-serif;user-select:none}
@@ -54,11 +54,11 @@ footer button:nth-child(2){margin-right:auto;min-width:134px}
 .question{position:absolute;inset:0;background:#040505a8;display:grid;place-items:center}
 .ask{background:#121516;border:1px solid #515758;width:408px;padding:24px}
 .ask p{font:400 16px/1.45 R;margin:14px 0 25px}.ask div{display:flex;gap:10px;justify-content:end}.ask button{padding:0 15px}.ask button:hover{border-color:#d4d2c8}.ask button:last-child{color:#de8b72}
-.hud svg text{font-family:R,sans-serif}</style>
+.hud svg text{font-family:R,sans-serif}.sample kbd{padding:0 4px;display:inline-grid;place-items:center;color:#f2f0e8;min-width:22px;font:600 13px R;line-height:20px}.sample .keys kbd{margin-right:8px}.page{padding-bottom:10px}.settings .row{height:40px}.settings{max-height:780px}.sample .focus,.sample .choice{font-size:max(16px,calc(14px * var(--floor)))}.sample kbd{font-size:max(13px,calc(12px * var(--floor)))}</style>
 <body><main id="screen"><img id="world" alt=""><div id="overlay"></div></main>
-<script src="hud.js"></script><script>
+<script src="hud.js"></script><script src="interaction.js"></script><script>
 const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s)),screenEl=$('#screen'),overlay=$('#overlay');
-function fit(){screenEl.style.transform='translate(-50%,-50%) scale('+Math.min(innerWidth/1920,innerHeight/1080)+')'}fit();window.onresize=fit
+function fit(){screenEl.style.setProperty('--floor',1/Math.min(innerWidth/1920,innerHeight/1080));screenEl.style.transform='translate(-50%,-50%) scale('+Math.min(innerWidth/1920,innerHeight/1080)+')'}fit();window.onresize=fit
 const scenes=['distance_1_treeline_300m.png','distance_2_copse.png','weather_2_wet.png']
 let scene=0,mode='hud',held=false,tab='Interface',selection=0,binding=null,modal=false,opts={},applied={},defaults={},timer,tip='',angle=278
 function world(){let url='data/'+scenes[scene];if($('#world').getAttribute('src')!==url)$('#world').src=url}
@@ -80,10 +80,11 @@ function hud(){
  clearTimeout(expiry)
  if(next!==Infinity)expiry=setTimeout(()=>{if(mode==='hud')hud()},Math.max(next-time+20,25))
  let svg=WWHUD.view({...v,range:mapRange},scene,profile,angle,held||revealUntil>time,events)
- if(scene===2&&v.enabled&&v.prompts)svg+=WWHUD.r(978,555,23,23,'#101415',.65)+WWHUD.shad(WWHUD.mid(989,572,'F',13)+WWHUD.txt(1010,572,'Inspect tree',16))
- overlay.innerHTML='<div class="hud" style="text-shadow:none;'+(v.contrast?'filter:drop-shadow(0px 0px 2px black);':'')+'"><svg viewBox="0 0 1920 1080" width="1920" height="1080" style="font-family:R">'+svg+'</svg></div>'
+
+ overlay.innerHTML='<div class="hud '+(v.contrast?'hc':'')+'" style="text-shadow:none;'+(v.contrast?'filter:drop-shadow(0px 0px 2px black);':'')+'"><svg viewBox="0 0 1920 1080" width="1920" height="1080" style="font-family:R">'+svg+'</svg>'+fieldHUD(v,held||revealUntil>time)+'</div>'
 }
 function pause(){
+ clearInterval(workClock);if(example===6)workStep=15
  mode='pause';mapHeld=false;until={};held=false;revealUntil=0;navKey=false;world();selection=0
  overlay.innerHTML='<div class="shade"></div><div class="pause"><h1>WORMWOOD</h1>'+['RESUME','SETTINGS','MAIN MENU','EXIT TO DESKTOP'].map(t=>'<button>'+t+'</button>').join('')+'</div>'
  $$('.pause button').forEach((b,i)=>{b.onmouseenter=b.onfocus=()=>highlight(i);b.onclick=()=>[hud,()=>settings('Interface'),()=>ask('MAIN MENU','This preview covers gameplay, pause and settings. Return to the exploration view?', 'Resume',()=>switchState(0,false)),()=>ask('EXIT TO DESKTOP','End this preview and return to the opening view?', 'End preview',()=>switchState(0,false))][i]()});highlight(0)
@@ -109,13 +110,17 @@ const groups={
    ["compass","Compass","step","Always",["Always","Contextual","Off"],"Contextual shows the compass while checking your heading or navigating."],
    ["map","Minimap","step","Always",["Always","Contextual","Off"],"Contextual shows the map when navigating or checking the HUD."],
    ["gun","Weapon","step","Contextual",["Always","Contextual","Off"],"Show on draw, shot, reload or mode change. Keep an empty magazine visible."],
-   ["enabled","Show HUD","check",true,null,"Hide all HUD elements without changing individual preferences."]],
+   ["enabled","Show HUD","check",true,null,"Keep individual preferences when hiding the HUD."],
+   ["condition","Vehicle condition","step","Contextual",["Contextual","Full","Off"],"Show faults and fluid levels while inspecting. Hold F1 to see fitted parts."],
+   ["driving","Driving readout","check",true,null,"Show speed and indicators in the external driver camera."],
+   ["showGate","Shifter with HUD off","check",false,null,"Allow the held shifter alone when Show HUD is off."]],
   ["Display",
    ["scale","HUD scale","range",100,[80,130,5,"%"],"Scale the HUD around its screen anchors."],
    ["opacity","HUD opacity","range",100,[50,100,5,"%"],"Set overall HUD opacity."],
    ["bearing","Exact bearing","check",false,null,"Keep the numeric bearing under the compass."],
    ["prompts","Interaction prompts","check",true,null,"Show actions on usable objects."],
-   ["crosshair","Crosshair","check",false,null,"Show a small central dot."],
+   ["placement","Interaction placement","step","Below",["Below","Above","Offset"],"Position actions relative to the crosshair. Below keeps the target visible."],
+   ["crosshair","Crosshair","step","Dot",["Off","Dot","Cross","Dot and cross"],"Mark only a usable target in reach. Prompts are controlled separately."],
    ["contrast","High contrast icons","check",false,null,"Add extra contrast to the HUD."]]
  ]
 }
@@ -168,6 +173,7 @@ function settings(name){
  refresh();$('.tip').textContent=cols[0][1][5]
 }
 function switchState(n, showWeapon=true) {
+ clearInterval(workClock);example=0
  revealUntil=0
  profile=scene=n
  angle=[278,47,162][n]
@@ -187,10 +193,17 @@ window.onkeydown=e=>{
  if(e.key==='Escape'){e.preventDefault();if(e.repeat)return;if(mode==='settings')leave();else if(mode==='pause')hud();else pause();return}
  if(mode==='pause'&&['ArrowUp','ArrowDown','Enter'].includes(e.key)){e.preventDefault();if(e.key==='Enter')$$('.pause button')[selection].click();else {highlight(selection+(e.key==='ArrowUp'?-1:1));$$('.pause button')[selection].focus()}return}
  if(mode!=='hud')return
- if(['1','2','3'].includes(e.key))switchState(+e.key-1)
+ if(['1','2','3'].includes(e.key))return switchState(+e.key-1)
+ if(/^[4-9]$/.test(e.key))return sampleScene(+e.key)
+ if(e.code==='KeyF'&&!e.repeat&&example){
+  if(example===4)return switchState(0,false)
+  if(example===5){if(choice===1)return sampleScene(7);doorOpen=!doorOpen;hud()}
+  if(example===6)workStart()
+  return
+ }
 
  if(e.code==='KeyF'&&scene===2&&applied.prompts&&applied.enabled&&!e.repeat){ask('TREE','Wet bark. This is a sample interaction on a still image.','Back',hud);return}
- if(e.code==='KeyB'){scene=(scene+1)%3;flash(['clock'],5000)}
+ if(e.code==='KeyB'){example=0;clearInterval(workClock);scene=(scene+1)%3;flash(['clock'],5000)}
 
  if(e.code==='KeyM'&&!e.repeat){mapHeld=true;hud()}
  if(e.code==='KeyN'&&!e.repeat){navKey=true;hud()}
@@ -199,6 +212,9 @@ window.onkeydown=e=>{
  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){angle=(angle+(e.key==='ArrowLeft'?359:1))%360;flash(['compass'],2500)}
 }
 window.onwheel=e=>{
+ if(example===5&&mode==='hud'&&!modal&&!mapHeld&&applied.prompts&&applied.enabled&&e.deltaY){
+  e.preventDefault();choice=e.deltaY>0?1:0;hud();return
+ }
  if(!mapHeld||modal||mode!=='hud'||!applied.enabled||applied.map==='Off'||!e.deltaY)return
  e.preventDefault()
  mapRange=Math.max(40,Math.min(320,mapRange*Math.pow(1.2,Math.sign(e.deltaY))))

@@ -83,7 +83,6 @@ function view(v,scene,k,h,held=false,events={}){
  if(show('compass'))add(960,25,0,0,tape(h,held||v.bearing))
  if(show('map'))add(1904,16,176,0,mini(h,v.range))
  if(show('gun') || (v.gun==='Contextual' && k===2))add(1894,1055,232,100,weapon(k))
- if(v.crosshair)s+=r(959,539,3,3,white)
  return g(0,0,s,'',v.opacity/100)
 }
 return {g,r,p,txt,mid,weapon,view,mini,clock,shad}

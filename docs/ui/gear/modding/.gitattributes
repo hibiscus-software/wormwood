@@ -1,0 +1,2 @@
+# Keep this standalone, asset-heavy prototype out of Git's text history.
+Wormwood_Gear_Modding.html filter=lfs diff=lfs merge=lfs -text
