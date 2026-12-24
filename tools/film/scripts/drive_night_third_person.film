@@ -5,7 +5,7 @@
 #  */
 # Written by tools/vehicles/drive_films.py; change it there.
 0.2 seat driver
-0.2 course 0 40 0
+0.2 course 20 40 0
 0.5 view
 1.0 look 0 -10 1
 3.5 tap ignition
@@ -26,20 +26,20 @@
 29.89 tap lights
 30.19 tap lights
 32.19 tap left
-32.69 keys -1 1
-34.29 keys 0 1
-38.29 tap right
-38.79 keys 1 1
-40.39 keys 0 1
-44.39 keys 0 0 1
-45.39 keys 0 0
-46.39 keys 0 0 1
-49.39 keys 0 0
-49.54 shift n
-51.14 keys 0 0
-51.34 aim ctrl_hazard
-51.94 interact
-55.94 interact
-57.44 hold horn 1
-58.44 hold horn 0
-59.44 end
+32.69 keys -1 0
+33.29 keys 0 0
+35.29 tap right
+35.79 keys 1 0
+36.69 keys 0 0
+38.69 keys 0 0 1
+39.69 keys 0 0
+40.69 keys 0 0 1
+43.69 keys 0 0
+43.84 shift n
+45.44 keys 0 0
+45.64 aim ctrl_hazard
+46.24 interact
+50.24 interact
+51.74 hold horn 1
+52.74 hold horn 0
+53.74 end

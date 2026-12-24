@@ -352,7 +352,12 @@ impl Drivetrain {
                     self.gear = Gear::Neutral;
                     told.changed.write(self.changed(vehicle));
                 }
-                refused = Some(wanted);
+                // The helper is still letting go: the gear waits for it
+                // and does not grind.
+                let too_fast = crash && speed.abs() > gearbox.crash_speed;
+                if !auto.0 || too_fast {
+                    refused = Some(wanted);
+                }
             }
         }
         self.grind_in = (self.grind_in - dt).max(0.0);

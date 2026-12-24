@@ -964,7 +964,11 @@
             // tyres' load; not at all standing.
             steering: (
                 limit_g: 0.6,
-                least_angle: 4.0,
+                // The handoff's 4 degrees are more than 0.6 g from
+                // 51 km/h up (1.5 g asked for at 80), and a key held at
+                // 80 km/h spun the jeep; 1 degree leaves the 0.6 g rule
+                // in charge up to its top speed.
+                least_angle: 1.0,
                 centre_rate: 1.2,
                 centre_speed: 10.0,
                 centre_most: 2.0,
@@ -1006,7 +1010,10 @@
                 // Tungsten, about 2,900 K.
                 head_colour: (1.0, 0.72, 0.42),
                 head_lens: [(node: "body", material: "UAZ / Glass", near: Some("light_head_l"))],
-                head_glow: ((6.0, 4.3, 2.5), (22.0, 16.0, 9.0)),
+                // What the lenses glow with, dipped and on main beam:
+                // far above white at a night exposure, so that the
+                // bloom makes lamps of them from in front.
+                head_glow: ((400.0, 290.0, 170.0), (3000.0, 2150.0, 1250.0)),
                 tail: ["light_tail_l", "light_tail_r"],
                 tail_lumens: 60.0,
                 brake_lumens: 500.0,

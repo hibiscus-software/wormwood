@@ -219,7 +219,7 @@ mod tests {
     }
 
     /// Full lock standing; the lock for 0.6 g on the move; never less
-    /// than 4 degrees at the wheels.
+    /// than `least_angle` at the wheels.
     #[test]
     fn the_steering_limit_follows_the_speed() {
         let (steering, keys) = data();
@@ -227,19 +227,18 @@ mod tests {
         assert_eq!(limit(0.0), 1.0);
         assert_eq!(limit(15.0), 1.0);
         let tightest = steering::curvature(steering, 1.0, WHEELBASE, TRACK);
-        for kmh in [25.0, 40.0, 50.0_f32] {
+        for kmh in [25.0, 40.0, 50.0, 60.0, 80.0, 100.0_f32] {
             let speed = kmh / 3.6;
             let g = limit(kmh) * tightest * speed * speed / GRAVITY;
             assert!((g - 0.6).abs() < 1e-3, "{kmh} km/h: {g} g");
         }
         assert!(limit(25.0) > limit(40.0) && limit(40.0) > limit(50.0));
-        // From a little over 50 km/h the 4 degrees are more than 0.6 g
-        // asks for, and they are what the wheels still turn: 0.83 g at
-        // 60 km/h and more than the tyres have at 80.
-        for kmh in [60.0, 80.0, 300.0_f32] {
-            let angle = (limit(kmh) * tightest * WHEELBASE).atan().to_degrees();
-            assert!((angle - 4.0).abs() < 0.05, "{kmh} km/h: {angle}");
-        }
+        // The least angle is below what 0.6 g asks for at any speed the
+        // jeep reaches (the handoff's 4 degrees were 0.83 g at 60 km/h
+        // and more than the tyres have at 80: a held key spun it).
+        let angle = (limit(300.0) * tightest * WHEELBASE).atan().to_degrees();
+        assert!((angle - keys.least_angle).abs() < 0.05, "300 km/h: {angle}");
+        assert!(keys.least_angle <= 1.0);
     }
 
     /// A held key stays inside the limit; lock to lock takes 1.0 s

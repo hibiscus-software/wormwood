@@ -5,7 +5,7 @@
 #  */
 # Written by tools/vehicles/drive_films.py; change it there.
 0.2 seat driver
-0.2 course 0 40 0
+0.2 course 20 40 0
 0.2 watch 0 2.2 7.5
 2.0 tap ignition
 2.8 hold ignition 1

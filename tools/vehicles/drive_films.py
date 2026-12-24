@@ -46,7 +46,10 @@ JEEP = {"WORMWOOD_VEHICLES": "uaz469:weathered:6,-6,0"}
 NIGHT = {"WORMWOOD_CAPTURE_TIME": "23", "WORMWOOD_CAPTURE_WEATHER": "clear"}
 RAIN = {"WORMWOOD_CAPTURE_WEATHER": "rain"}
 # The pad's near end, facing along it.
-PAD = "course 0 40 0"
+# To the right of the pad's middle, clear of the kerb: with a driver
+# alone the jeep pulls gently to the left (decision 0030), and half a
+# kilometre of that is 30 m.
+PAD = "course 20 40 0"
 STRIP = "course -44 40 0"
 
 # Cameras fixed to the vehicle (its own frame: +X right, +Y up, -Z ahead).
@@ -196,10 +199,15 @@ def slalom(kmh, swing, camera=BEHIND):
     let go: it centres by itself."""
     script = Script("seat driver", PAD, camera)
     script.wait(1.0).start()
-    away(script, kmh)
-    for _ in range(3):
-        script.go(swing, -1).go(swing, 1)
-    script.go(swing, -1)
+    # The keys are all or nothing: the speed climbs through the slalom,
+    # so it is begun below the speed it is named for.
+    away(script, kmh - 10)
+    # Half a swing first and last, so that the weave is about the line
+    # the jeep came in on and it leaves along it.
+    script.go(0.5 * swing, -1)
+    for _ in range(2):
+        script.go(swing, 1).go(swing, -1)
+    script.go(swing, 1).go(0.5 * swing, -1)
     # Hands off: the wheel comes back.
     script.go(3.0).brake(5.0).shift("n")
     return script.end()
@@ -207,10 +215,13 @@ def slalom(kmh, swing, camera=BEHIND):
 
 def hold_80(camera=BEHIND):
     """A steering key held at 80 km/h, then let go."""
-    script = Script("seat driver", "course -12 40 0", camera)
+    script = Script("seat driver", PAD, camera)
     script.wait(1.0).start()
-    away(script, 80)
-    script.go(2.0, 1).go(3.0).go(2.0, -1).go(3.0).brake(7.0).shift("n")
+    away(script, 78)
+    # Getting to 80 km/h takes most of the pad, and by then the jeep has
+    # pulled to its left side: one key, to the right, let go, and the
+    # brakes.
+    script.go(1.2, 1).go(1.5).brake(7.0).shift("n")
     return script.end()
 
 
@@ -225,21 +236,34 @@ def night(camera=None, view=False):
     script.do("tap lights", 1.5).do("tap lights", 1.5)
     away(script, 35)
     script.do("tap lights", 3.0).do("tap lights", 0.3).do("tap lights", 2.0)
-    script.do("tap left", 0.5).go(1.6, -1).go(4.0)
-    script.do("tap right", 0.5).go(1.6, 1).go(4.0)
+    # Short turns off the throttle: at this speed a second of key is
+    # most of a right angle, and the pad is 60 m wide.
+    script.do("tap left", 0.5).coast(0.6, -1).coast(2.0)
+    script.do("tap right", 0.5).coast(0.9, 1).coast(2.0)
     script.brake(1.0).coast(1.0).brake(3.0).shift("n")
     script.do("keys 0 0", 0.2).do("aim ctrl_hazard", 0.6).do("interact", 4.0).do("interact", 1.5)
     script.do("hold horn 1", 1.0).do("hold horn 0", 0.5)
     return script.end()
 
 
+def night_front():
+    """The lamps from in front of the jeep: off, dipped, main."""
+    script = Script("seat driver", PAD, AHEAD)
+    script.wait(1.5).do("tap ignition", 1.5)
+    script.do("tap lights", 2.5).still("night_dim_front")
+    script.do("tap lights", 2.5).still("night_bright_front")
+    script.do("tap lights", 1.5)
+    return script.end()
+
+
 def passing():
-    """From a tripod on the pad: the jeep comes from 250 m off on dipped
-    beams, goes to main beam at about 100 m and passes."""
-    script = Script("seat driver", "course 4 -260 180", "tripod 0 1.6 0")
+    """From a tripod on the pad: the jeep comes from 420 m off on dipped
+    beams, goes to main beam at about 200 m and passes, braking: the pad
+    ends 60 m behind the tripod."""
+    script = Script("seat driver", "course 4 -420 180", "tripod 0 1.6 0")
     script.wait(1.0).start().do("tap lights", 1.0)
     away(script, 60)
-    script.go(2.0).do("tap lights", 0.1).go(6.0).brake(6.0).shift("n")
+    script.go(2.0).do("tap lights", 0.1).go(8.5).brake(6.0).shift("n")
     return script.end()
 
 
@@ -274,6 +298,17 @@ def wipers(folded=False):
 CONTROLS = ("ctrl_ignition", "ctrl_lights", "ctrl_wiper", "ctrl_hazard", "ctrl_fuel_sel", "ctrl_choke", "ctrl_throttle")
 
 
+CLOSE_USE = {
+    "ctrl_ignition": ["ignition"],
+    "ctrl_lights": ["lights"],
+    "ctrl_wiper": ["wipers"],
+    "ctrl_hazard": ["hazard"],
+    "ctrl_fuel_sel": ["tank_r", "tank_l"],
+    "ctrl_choke": ["choke"],
+    "ctrl_throttle": ["throttle"],
+}
+
+
 def dash_controls(camera=None):
     """Every dashboard control with F from the driver's seat, the lights
     from the passenger's, and the passenger pressing the driving keys."""
@@ -281,13 +316,17 @@ def dash_controls(camera=None):
     script.wait(2.0)
     for control in CONTROLS:
         presses = 3 if control == "ctrl_lights" else 2
-        script.do(f"aim {control}", 0.8)
         if not camera:
+            script.do(f"aim {control}", 0.8)
             script.still(f"control_{control}")
         for press in range(presses):
-            script.do("interact", 1.2)
             if camera:
+                # F cannot be aimed from a camera that is not the eyes.
+                use = CLOSE_USE[control]
+                script.do(f"use {use[press % len(use)]}", 1.2)
                 script.still(f"control_{control}_{press + 1}")
+            else:
+                script.do("interact", 1.2)
     # Back off, and the key and starter by F and by the key.
     script.do("aim ctrl_ignition", 0.6).do("interact", 1.0)
     script.do("seat passenger", 1.5)
@@ -343,6 +382,7 @@ FILMS = {
     "drive_hold_80": (hold_80(), JEEP),
     "drive_night": (night(), dict(JEEP, **NIGHT)),
     "drive_night_outside": (night(BEHIND), dict(JEEP, **NIGHT)),
+    "drive_night_front": (night_front(), dict(JEEP, **NIGHT)),
     "drive_night_third_person": (night(view=True), dict(JEEP, **NIGHT)),
     "drive_night_passing": (passing(), dict(JEEP, **NIGHT)),
     "drive_flat_battery": (flat_battery(), dict(JEEP, **NIGHT)),

@@ -5,7 +5,7 @@
 #  */
 # Written by tools/vehicles/drive_films.py; change it there.
 0.2 seat driver
-0.2 course 4 -260 180
+0.2 course 4 -420 180
 0.2 tripod 0 1.6 0
 1.5 tap ignition
 2.3 hold ignition 1
@@ -24,7 +24,7 @@
 24.45 keys 0 1
 26.45 tap lights
 26.55 keys 0 1
-32.55 keys 0 0 1
-38.55 keys 0 0
-38.7 shift n
-40.8 end
+35.05 keys 0 0 1
+41.05 keys 0 0
+41.2 shift n
+43.3 end

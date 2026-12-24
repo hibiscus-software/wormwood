@@ -80,6 +80,9 @@
 //! - `shift <r|n|1 to 4>`: hold the shifter key and move the mouse to walk
 //!   the knob along the gate to that gear, then let the key go
 //! - `clutch_always <0|1>`: the setting `automatic_clutch_always`
+//! - `use <ignition|lights|wipers|hazard|tank_l|tank_r|choke|throttle>`:
+//!   works that control of the first vehicle as F on it would (for a
+//!   camera that F cannot be aimed from)
 //! - `battery <percent>`: the charge of the first vehicle's battery
 //! - `open <panel> <0|1>`: a door, lid or the windshield of the nearest
 //!   vehicle open or closed, whatever it needs (as the F10 panel does)
@@ -126,7 +129,10 @@ use crate::{
         AtTheWheel, AutoClutch, Cab, Definitions, EngineState, EngineSupplies, Panels, RunningGear,
         Vehicle, VehicleControls, VehiclePose,
         access::seat_frame,
-        controls::{HornStarted, IgnitionTurned, SwitchClicked, TransferShifted, gate},
+        controls::{
+            HornStarted, IgnitionTurned, Operate, SwitchClicked, TransferShifted, gate,
+            operate_in_world,
+        },
         dash::DashTest,
         debug::{
             checks::{Check, CheckRun, Staged, StartCheck, put_on_course},
@@ -238,6 +244,7 @@ enum Command {
     Hold(Hold, bool),
     Shift(Gear),
     ClutchAlways(bool),
+    Use(Operate),
     Battery(f32),
     Open(&'static str, bool),
     Dash(DashTest),
@@ -473,6 +480,17 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                     .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: no such gear in {line:?}")),
             ),
             Some("clutch_always") => Command::ClutchAlways(number(words.next(), line) != 0.0),
+            Some("use") => Command::Use(match words.next() {
+                Some("ignition") => Operate::Ignition,
+                Some("lights") => Operate::Lights,
+                Some("wipers") => Operate::Wipers,
+                Some("hazard") => Operate::Hazard,
+                Some("tank_l") => Operate::Tank(0),
+                Some("tank_r") => Operate::Tank(1),
+                Some("choke") => Operate::Choke,
+                Some("throttle") => Operate::HandThrottle,
+                _ => panic!("{SCRIPT_ENV_VAR}: no such control in {line:?}"),
+            }),
             Some("battery") => Command::Battery(number(words.next(), line) / 100.0),
             Some("open") => Command::Open(
                 words
@@ -912,6 +930,14 @@ pub(super) fn act(
                     .controls
                     .automatic_clutch_always = on;
             }),
+            Command::Use(what) => vehicles.commands.queue(move |world: &mut World| {
+                let mut found = world.query_filtered::<Entity, With<EngineSupplies>>();
+                if let Some(vehicle) = found.iter(world).next()
+                    && let Err(why) = operate_in_world(world, vehicle, what)
+                {
+                    info!("film: refused: {why}");
+                }
+            }),
             Command::Battery(charge) => vehicles.commands.queue(move |world: &mut World| {
                 let mut supplies = world.query::<&mut EngineSupplies>();
                 if let Some(mut supplies) = supplies.iter_mut(world).next() {
@@ -1036,15 +1062,17 @@ pub(super) fn act(
     // What the driven vehicle is doing, four times a second, for the
     // film's log: the measurements are read from it.
     if (at / LOG_EVERY_S).floor() != ((at - film.step) / LOG_EVERY_S).floor()
-        && let Some((controls, auto, engine, _, cab, gear)) = vehicles
-            .wheel
-            .vehicle()
-            .and_then(|vehicle| vehicles.driven.get(vehicle).ok())
+        && let Some(vehicle) = vehicles.wheel.vehicle()
+        && let Ok((controls, auto, engine, _, cab, gear)) = vehicles.driven.get(vehicle)
     {
+        let place = vehicles
+            .places
+            .get(vehicle)
+            .map_or(Vec3::ZERO, |place| place.translation);
         info!(
             "film: drive {at:.2} s  {:.1} km/h  gear {} (lever {})  {:.0} rpm  clutch {:.2}  \
              throttle {:.2}  brake {:.2}  steer {:.2} of {:.2}  side {:.2} g  helper {}  key {:?}  \
-             lights {}  battery {:.0} %",
+             lights {}  battery {:.0} %  at {:.0} {:.0} {:.0}",
             gear.speed * 3.6,
             engine.gear.name(),
             controls.gear.name(),
@@ -1059,6 +1087,9 @@ pub(super) fn act(
             cab.key,
             cab.head,
             engine.battery * 100.0,
+            place.x,
+            place.y,
+            place.z,
         );
     }
     // A script that holds the controls has them to itself.

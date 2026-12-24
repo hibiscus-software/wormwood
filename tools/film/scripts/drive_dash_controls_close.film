@@ -6,44 +6,37 @@
 # Written by tools/vehicles/drive_films.py; change it there.
 0.2 seat driver
 0.2 cab -0.05 1.22 0.05 -0.10 1.02 -0.75
-2.5 aim ctrl_ignition
-3.3 interact
-4.7 interact
-6.1 aim ctrl_lights
-6.9 interact
-8.3 interact
-9.7 interact
-11.1 aim ctrl_wiper
-11.9 interact
-13.3 interact
-14.7 aim ctrl_hazard
-15.5 interact
-16.9 interact
-18.3 aim ctrl_fuel_sel
-19.1 interact
-20.5 interact
-21.9 aim ctrl_choke
-22.7 interact
+2.5 use ignition
+3.9 use ignition
+5.3 use lights
+6.7 use lights
+8.1 use lights
+9.5 use wipers
+10.9 use wipers
+12.3 use hazard
+13.7 use hazard
+15.1 use tank_r
+16.5 use tank_l
+17.9 use choke
+19.3 use choke
+20.7 use throttle
+22.1 use throttle
+23.5 aim ctrl_ignition
 24.1 interact
-25.5 aim ctrl_throttle
-26.3 interact
-27.7 interact
-29.1 aim ctrl_ignition
-29.7 interact
-30.7 seat passenger
-32.2 aim ctrl_lights
-33.0 interact
-34.2 aim ctrl_lights
-35.0 interact
-36.2 aim ctrl_lights
-37.0 interact
-38.2 aim ctrl_ignition
-40.0 look 0 0 0.5
-40.8 keys 1 1
-42.3 tap handbrake
-42.8 tap lights
-43.3 hold ignition 1
-44.8 hold ignition 0
-45.3 shift 1
-47.3 keys 0 0
-48.8 end
+25.1 seat passenger
+26.6 aim ctrl_lights
+27.4 interact
+28.6 aim ctrl_lights
+29.4 interact
+30.6 aim ctrl_lights
+31.4 interact
+32.6 aim ctrl_ignition
+34.4 look 0 0 0.5
+35.2 keys 1 1
+36.7 tap handbrake
+37.2 tap lights
+37.7 hold ignition 1
+39.2 hold ignition 0
+39.7 shift 1
+41.7 keys 0 0
+43.2 end
