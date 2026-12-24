@@ -142,17 +142,18 @@ impl std::fmt::Display for BodyMeasurements {
 
 #[cfg(test)]
 impl BodyMeasurements {
-    /// The two bodies of stage 10 as measured (`0020-character-body.md`),
-    /// for tests that have no files to load.
+    /// The male of handoff 11b (`0035-character-swap.md`) and the female
+    /// of stage 10 (`0020-character-body.md`) as measured, for tests that
+    /// have no files to load.
     pub const TEST_MALE: Self = Self {
-        height: 1.803,
-        eye: Vec3::new(0.0, 1.688, 0.103),
-        neck_pivot: Vec3::new(0.0, 1.512, -0.009),
-        shoulder_width: 0.378,
-        hip_height: 0.927,
-        knee_height: 0.495,
-        leg_length: 0.841,
-        pelvis: Vec3::new(0.0, 0.927, 0.025),
+        height: 1.805,
+        eye: Vec3::new(0.0, 1.692, 0.100),
+        neck_pivot: Vec3::new(0.0, 1.521, -0.010),
+        shoulder_width: 0.402,
+        hip_height: 0.939,
+        knee_height: 0.496,
+        leg_length: 0.855,
+        pelvis: Vec3::new(0.0, 0.943, 0.025),
     };
     pub const TEST_FEMALE: Self = Self {
         height: 1.640,
