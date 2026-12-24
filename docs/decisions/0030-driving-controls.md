@@ -290,6 +290,31 @@ itself), three causes:
   stalling; feathered at 50 km/h for 20 s it stays in fourth; floored at
   40 km/h in fourth it takes third.
 
+## The automatic gearbox: reverse and no stalling
+
+Cody: with the automatic gearbox on the engine should not stall, and S
+still held at a standstill should take reverse.
+
+- **Reverse by the brake key.** `auto::turn_round`: the brake key held
+  alone for 0.3 s below 0.3 m/s takes reverse (a stop is a stop first),
+  and from then on the feet change keys (`auto::Keys::feet`): S is the
+  throttle and W the brake. W held alone at a standstill in reverse
+  takes first again. Both keys together turn nothing round. The lever
+  can still be put in reverse by hand. This replaces "reverse is still
+  the lever's" above.
+- **No stalling.** With the setting on the clutch helper never lets go
+  (`AutoClutch` stays on; a foot on the clutch pedal only holds the
+  clutch further out). And while the helper works the clutch, an engine
+  with fuel that is dragged below its stalling speed (locked wheels in
+  gear stop the gearbox within a step, sooner than the helper's foot)
+  has its clutch thrown out and is left turning at that speed instead
+  of stopping (`Drivetrain::finish`). This holds for the helper
+  wherever it works, so also with the shifter held or the automatic
+  clutch on. An engine out of fuel or switched off still stops.
+- Checked in `vehicle/tests/auto.rs`: S held from 30 km/h stops, takes
+  reverse and backs up, W then stops it and drives off in first; the
+  handbrake pulled at 40 km/h in gear does not stall it.
+
 ## For V6, V7, V9
 
 - V6: parts that are controls keep their `Switch` entry; a removed part

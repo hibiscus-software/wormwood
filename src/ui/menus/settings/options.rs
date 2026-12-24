@@ -264,7 +264,8 @@ impl Choice {
             }
             Self::AutomaticGearbox => {
                 "The forward gears change by themselves, and the throttle takes first out \
-                 of neutral. The lever still chooses reverse."
+                 of neutral. Hold the brake key at a standstill for reverse. \
+                 The engine cannot be stalled."
             }
             Self::ShifterSensitivity => {
                 "How far the gear lever goes for the mouse's travel while the shifter is held."

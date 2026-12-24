@@ -60,7 +60,9 @@ const LIFT: f32 = 0.5;
 const LIFT_TIME: f32 = 0.15;
 
 /// Whether the automatic clutch helper works the clutch. Off, the clutch
-/// follows the pedal exactly and the engine can be stalled.
+/// follows the pedal exactly and the engine can be stalled. On, it cannot
+/// be: an engine with fuel that is dragged below its stalling speed has
+/// its clutch thrown out and keeps turning ([`Drivetrain::finish`]).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AutoClutch(pub bool);
 
@@ -157,6 +159,8 @@ pub struct Drivetrain {
     /// turn as one.
     pub clutch_locked: bool,
     pub helper: Helper,
+    /// The helper worked the clutch this step.
+    helped: bool,
     /// Seconds until a refused gear grinds again.
     grind_in: f32,
     /// The throttle a moment ago, to see a sharp lift.
@@ -193,6 +197,7 @@ impl Drivetrain {
             clutch: 1.0,
             clutch_locked: false,
             helper: Helper::Home,
+            helped: false,
             grind_in: 0.0,
             throttle_was: 0.0,
             lifted: false,
@@ -316,6 +321,7 @@ impl Drivetrain {
             .max(controls.hand_throttle)
             .clamp(0.0, 1.0);
         let shifting = controls.gear != self.gear;
+        self.helped = auto.0;
         if auto.0 {
             let seen = Seen {
                 clutch: self.clutch,
@@ -327,7 +333,8 @@ impl Drivetrain {
                 braking: controls.brake > HELD_ON_THE_BRAKE,
             };
             let (clutch, share) = self.helper.step(&train.clutch, &seen, dt);
-            self.clutch = clutch;
+            // A foot on the pedal as well only holds it further out.
+            self.clutch = clutch.min(1.0 - controls.clutch.clamp(0.0, 1.0));
             throttle *= share;
         } else {
             self.clutch = 1.0 - controls.clutch.clamp(0.0, 1.0);
@@ -425,8 +432,19 @@ impl Drivetrain {
         self.since_catch += dt;
         if self.running && rpm < motor.stall_rpm && !self.cranking && self.since_catch > CATCH_GRACE
         {
-            self.running = false;
-            told.stalled.write(EngineStalled { vehicle });
+            if self.helped && self.bowl > 0.0 {
+                // The helper's foot is quicker than this: wheels that
+                // lock, or a wall, stop the gearbox within a step. The
+                // clutch goes out, the engine is left turning at the
+                // least it runs at, and the clutch is taken up again as
+                // the engine's speed allows.
+                self.clutch = 0.0;
+                self.helper = Helper::TakeUp(0.0);
+                self.crank.speed = self.crank.speed.max(engine::rad_s(motor.stall_rpm));
+            } else {
+                self.running = false;
+                told.stalled.write(EngineStalled { vehicle });
+            }
         }
         self.clutch_locked = ran.clutch_locked;
         self.throttle = ran.throttle;

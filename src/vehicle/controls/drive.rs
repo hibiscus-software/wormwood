@@ -90,6 +90,7 @@ pub(super) fn drive(
             cab.line = default();
             cab.foot = default();
             cab.throttle_lately = 0.0;
+            cab.turning_round = 0.0;
         }
         *had = driven;
     }
@@ -106,12 +107,25 @@ pub(super) fn drive(
     let data = &chassis.controls;
     let keys = actions.vehicle;
     let mut next = *controls;
+    let automatic = settings
+        .as_ref()
+        .is_some_and(|settings| settings.controls.automatic_gearbox);
 
-    // The pedals.
+    // The pedals. With the automatic gearbox in reverse the brake key is
+    // the way the vehicle goes: the feet change keys (`auto::Keys`).
+    let go_stop = auto::Keys {
+        throttle: keys.throttle,
+        brake: keys.brake,
+    };
+    let (throttle_key, brake_key) = if automatic {
+        go_stop.feet(next.gear)
+    } else {
+        (keys.throttle, keys.brake)
+    };
     let pedals = &data.pedals;
     next.throttle = hands::pedal(
         next.throttle,
-        keys.throttle,
+        throttle_key,
         pedals.throttle_press,
         pedals.throttle_release,
         dt,
@@ -124,7 +138,7 @@ pub(super) fn drive(
             wheel.fitted && wheel.grounded && wheel.locked
         });
     let mut foot = cab.foot;
-    next.brake = foot.step(pedals, next.brake, keys.brake, locking, dt);
+    next.brake = foot.step(pedals, next.brake, brake_key, locking, dt);
     if cab.foot != foot {
         cab.foot = foot;
     }
@@ -265,18 +279,29 @@ pub(super) fn drive(
     // The automatic gearbox, if the setting has it: with the lever let
     // go it changes up and down by the road speed and the throttle
     // (`auto`), and takes first out of neutral when the throttle is
-    // pressed; the helper works the clutch. Reverse is the lever's.
-    let automatic = settings
-        .as_ref()
-        .is_some_and(|settings| settings.controls.automatic_gearbox);
+    // pressed; the helper works the clutch. The brake key held at a
+    // standstill takes reverse, and the throttle key held at a standstill
+    // in reverse takes first again (`auto::turn_round`).
     cab.change_in = (cab.change_in - dt).max(0.0);
     cab.throttle_lately +=
         (next.throttle - cab.throttle_lately) * (1.0 - (-dt / auto::FOOT_TIME).exp());
     if state.gear != next.gear {
         // The wait is from when a change has gone in.
         cab.change_in = data.gate.auto_dwell_s;
+        cab.turning_round = 0.0;
     } else if automatic && !keys.shifter && next.clutch == 0.0 && state.running {
         let train = &chassis.powertrain;
+        let round = auto::turn_round(next.gear, gear.speed, go_stop);
+        cab.turning_round = if round.is_some() {
+            cab.turning_round + dt
+        } else {
+            0.0
+        };
+        if let Some(round) = round.filter(|_| cab.turning_round >= auto::TURN_ROUND) {
+            next.gear = round;
+            cab.turning_round = 0.0;
+            cab.change_in = data.gate.auto_dwell_s;
+        }
         let range = if state.low_range {
             train.transfer.low
         } else {
@@ -298,8 +323,10 @@ pub(super) fn drive(
         }
     }
     // The helper works the clutch while the shifter is held, and always
-    // if the setting says so; a foot on the pedal takes it over.
-    let helped = (keys.shifter || always || automatic) && next.clutch == 0.0;
+    // if the setting says so; a foot on the pedal takes it over. With
+    // the automatic gearbox the helper never lets go, so that the engine
+    // cannot be stalled: the pedal only holds the clutch further out.
+    let helped = automatic || ((keys.shifter || always) && next.clutch == 0.0);
     if auto.0 != helped {
         auto.0 = helped;
     }

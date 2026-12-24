@@ -15,6 +15,11 @@
 //! by the foot: with the throttle well down a gear is held until the
 //! engine is near its power, with a light foot it is changed early, and
 //! a foot put down in too high a gear takes the next one down.
+//!
+//! It also turns the vehicle round ([`turn_round`]): the brake key held
+//! at a standstill takes reverse, and from then on that key is the
+//! throttle and the throttle key the brake ([`Keys::feet`]), until the
+//! throttle key held at a standstill takes first again.
 
 use crate::vehicle::definition::{controls::Gate, powertrain::Gear};
 
@@ -27,6 +32,48 @@ const HEAVY_FOOT: f32 = 0.85;
 pub const FOOT_TIME: f32 = 0.4;
 /// The throttle that takes a gear out of neutral.
 const ASKED_TO_GO: f32 = 0.05;
+
+/// The speed, m/s, below which the vehicle counts as standing, and the
+/// seconds a key is held there before the gearbox turns it round: a stop
+/// is a stop first.
+pub const STANDING: f32 = 0.3;
+pub const TURN_ROUND: f32 = 0.3;
+
+/// The two keys that go and stop, as they are held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Keys {
+    pub throttle: bool,
+    pub brake: bool,
+}
+
+impl Keys {
+    /// What the feet do for the keys with that gear in: the throttle
+    /// pedal, then the brake pedal. In reverse the brake key is the way
+    /// the vehicle goes, so it is the throttle, and the throttle key
+    /// stops it.
+    pub fn feet(self, lever: Gear) -> (bool, bool) {
+        if lever == Gear::Reverse {
+            (self.brake, self.throttle)
+        } else {
+            (self.throttle, self.brake)
+        }
+    }
+}
+
+/// The gear that turns the vehicle round, if the keys ask for it now:
+/// reverse for the brake key held alone at a standstill, first for the
+/// throttle key held alone at a standstill in reverse.
+pub fn turn_round(lever: Gear, speed: f32, keys: Keys) -> Option<Gear> {
+    if speed.abs() > STANDING || keys.throttle == keys.brake {
+        return None;
+    }
+    match (lever, keys.brake) {
+        (Gear::Reverse, false) => Some(Gear::First),
+        (Gear::Reverse, true) => None,
+        (_, true) => Some(Gear::Reverse),
+        (_, false) => None,
+    }
+}
 
 /// What the gearbox looks at.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,8 +96,9 @@ pub fn up_rpm(gate: &Gate, throttle: f32) -> f32 {
 }
 
 /// The gear to have the lever in. `rpm_in` is what the engine turns at in
-/// a gear at this road speed. Reverse is the driver's own business, and
-/// so is neutral until the throttle is pressed.
+/// a gear at this road speed. Reverse is left as it is (it is taken and
+/// left by [`turn_round`], or by the lever), and so is neutral until the
+/// throttle is pressed.
 pub fn choose(gate: &Gate, seen: &Seen, rpm_in: impl Fn(Gear) -> f32) -> Gear {
     let slow = seen.speed.abs() <= seen.crash_speed;
     let up = up_rpm(gate, seen.throttle);
@@ -225,6 +273,40 @@ mod tests {
             choose(&gate, &seen(Gear::First, 0.0, 0.0), rpm_at(0.0)),
             Gear::First
         );
+    }
+
+    /// The brake key held alone at a standstill takes reverse, the
+    /// throttle key held alone at a standstill in reverse takes first,
+    /// and in reverse the two keys change feet.
+    #[test]
+    fn the_keys_turn_it_round_at_a_standstill() {
+        let back = Keys {
+            throttle: false,
+            brake: true,
+        };
+        let ahead = Keys {
+            throttle: true,
+            brake: false,
+        };
+        let both = Keys {
+            throttle: true,
+            brake: true,
+        };
+        for lever in [Gear::Neutral, Gear::First, Gear::Second] {
+            assert_eq!(turn_round(lever, 0.0, back), Some(Gear::Reverse));
+            assert_eq!(turn_round(lever, 0.2, back), Some(Gear::Reverse));
+            assert_eq!(turn_round(lever, 2.0, back), None, "still rolling");
+            assert_eq!(turn_round(lever, 0.0, ahead), None);
+            assert_eq!(turn_round(lever, 0.0, both), None);
+            assert_eq!(turn_round(lever, 0.0, Keys::default()), None);
+            assert_eq!(ahead.feet(lever), (true, false));
+        }
+        assert_eq!(turn_round(Gear::Reverse, 0.0, ahead), Some(Gear::First));
+        assert_eq!(turn_round(Gear::Reverse, -2.0, ahead), None, "braking");
+        assert_eq!(turn_round(Gear::Reverse, 0.0, back), None);
+        assert_eq!(turn_round(Gear::Reverse, 0.0, both), None);
+        assert_eq!(back.feet(Gear::Reverse), (true, false));
+        assert_eq!(ahead.feet(Gear::Reverse), (false, true));
     }
 
     #[test]

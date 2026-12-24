@@ -289,7 +289,8 @@ pub struct ControlSettings {
     pub automatic_clutch_always: bool,
     /// The forward gears change by themselves, by the road speed and
     /// the throttle, and the throttle takes first out of neutral
-    /// (`vehicle::controls::auto`); the lever still chooses reverse. Off
+    /// (`vehicle::controls::auto`); the brake key held at a standstill takes reverse,
+    /// where it is the throttle, and the engine cannot be stalled. Off
     /// by default (Cody, after handoff V6).
     pub automatic_gearbox: bool,
     /// How far the gear lever goes for the mouse's travel while the

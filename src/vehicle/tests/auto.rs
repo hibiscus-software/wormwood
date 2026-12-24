@@ -207,13 +207,82 @@ fn the_automatic_gearbox_comes_down_and_pulls_away_again() {
     rig.hold_until(GO, |rig| rig.kmh() >= 70.0);
     let before = rig.gears.len();
     rig.hold_until(STOP, |rig| rig.kmh().abs() < 0.5);
-    rig.hold(STOP, 2.0);
+    // The brake key let go at the stop: held on, it would take reverse.
+    rig.hold(Keys::default(), 2.0);
     let down: Vec<Gear> = rig.changes()[before..].to_vec();
     assert_eq!(down, [Gear::Third, Gear::Second, Gear::First]);
     assert!(rig.state().running, "it stalled");
     rig.hold(GO, 4.0);
     assert!(rig.kmh() > 15.0, "{} km/h four seconds on", rig.kmh());
     assert!(rig.state().running);
+}
+
+/// The brake key held on through a stop takes reverse and backs the jeep
+/// up; the throttle key then stops it, takes first and drives it off
+/// forwards. The engine runs throughout.
+#[test]
+fn the_brake_key_held_at_a_standstill_reverses() {
+    let mut rig = Rig::new(true);
+    rig.hold_until(GO, |rig| rig.kmh() >= 30.0);
+    rig.hold_until(STOP, |rig| rig.kmh() <= -5.0);
+    println!("backing at {:.1} km/h after {:.1} s", rig.kmh(), rig.time);
+    assert_eq!(rig.state().gear, Gear::Reverse);
+    assert!(rig.state().running, "it stalled going into reverse");
+    // In reverse the brake key is the throttle and the throttle key the
+    // brake.
+    let controls = rig.controls();
+    assert!(controls.throttle > 0.9 && controls.brake == 0.0);
+    rig.hold_until(GO, |rig| rig.kmh() >= -0.5);
+    assert_eq!(rig.state().gear, Gear::Reverse, "first before it stood");
+    rig.hold_until(GO, |rig| rig.kmh() >= 10.0);
+    assert_eq!(rig.state().gear, Gear::First);
+    assert!(rig.state().running);
+    // From rest in neutral the brake key alone backs it up too.
+    let mut parked = Rig::new(true);
+    parked.hold(STOP, 3.0);
+    assert_eq!(parked.state().gear, Gear::Reverse);
+    assert!(parked.kmh() < -5.0, "{} km/h", parked.kmh());
+    // Without the setting the brake key is only the brake.
+    let mut manual = Rig::new(false);
+    manual.hold(STOP, 3.0);
+    assert_eq!(manual.controls().gear, Gear::Neutral);
+    assert!(manual.kmh().abs() < 0.5);
+}
+
+/// With the clutch helper at work the engine is not stalled by a
+/// gearbox that stops dead under it: the handbrake pulled on at speed in
+/// gear with the brake key held.
+#[test]
+fn the_helped_engine_does_not_stall() {
+    let mut rig = Rig::new(true);
+    rig.hold_until(GO, |rig| rig.kmh() >= 40.0);
+    rig.app
+        .world_mut()
+        .resource_mut::<Actions>()
+        .vehicle
+        .handbrake = true;
+    rig.step(STOP);
+    rig.app
+        .world_mut()
+        .resource_mut::<Actions>()
+        .vehicle
+        .handbrake = false;
+    assert!(rig.controls().handbrake, "the handbrake is not on");
+    let mut least: f32 = f32::MAX;
+    for _ in 0..(8.0 * FIXED_HZ as f32) as usize {
+        // The key is let go at the stop: held on, it would take reverse.
+        let keys = if rig.kmh() > 1.0 {
+            STOP
+        } else {
+            Keys::default()
+        };
+        rig.step(keys);
+        least = least.min(rig.state().rpm);
+        assert!(rig.state().running, "stalled at {:.1} s", rig.time);
+    }
+    println!("handbrake at 40 km/h in gear: least {least:.0} rpm");
+    assert!(rig.kmh().abs() < 1.0, "{} km/h", rig.kmh());
+    assert!(rig.state().rpm > 500.0, "{} rpm at rest", rig.state().rpm);
 }
 
 /// Holding a steady 50 km/h on a light throttle it does not hunt, and
@@ -320,7 +389,6 @@ fn the_jeep_steers_while_the_brake_key_is_held() {
 #[test]
 fn both_pedals_rev_the_engine_and_the_brake_let_go_launches() {
     let mut rig = Rig::new(true);
-    rig.hold(STOP, 0.5);
     rig.hold(BOTH, 2.5);
     let (rpm, clutch) = (rig.state().rpm, rig.state().clutch);
     println!(

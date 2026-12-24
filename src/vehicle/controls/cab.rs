@@ -53,6 +53,9 @@ pub struct Cab {
     pub stopped: Option<Gear>,
     /// Seconds until the automatic gearbox may change again.
     pub(super) change_in: f32,
+    /// Seconds a key has been held at a standstill that asks the
+    /// automatic gearbox to turn the vehicle round.
+    pub(super) turning_round: f32,
     /// The hand on the key.
     pub(super) hand: KeyHand,
     /// Where the ignition switch is.
