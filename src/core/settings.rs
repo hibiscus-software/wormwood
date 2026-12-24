@@ -364,6 +364,56 @@ impl Crosshair {
     }
 }
 
+/// Where the interaction prompt sits about the aim point (handoff U1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InteractionPlacement {
+    /// Centred, its top edge under the aim point.
+    #[default]
+    Below,
+    /// Centred, its bottom edge over the aim point.
+    Above,
+    /// Right of and below the aim point, where it was before U1. What
+    /// is being done and what came of it stay centred below.
+    Offset,
+}
+
+impl InteractionPlacement {
+    pub const ALL: [Self; 3] = [Self::Below, Self::Above, Self::Offset];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Below => "Below",
+            Self::Above => "Above",
+            Self::Offset => "Offset",
+        }
+    }
+}
+
+/// How much the vehicle condition panel says while a vehicle is
+/// inspected (handoff U1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VehicleCondition {
+    /// What is missing and the fluid levels; a HUD check shows it all.
+    #[default]
+    Contextual,
+    /// Every part and level.
+    Full,
+    /// Never, not on a HUD check either.
+    Off,
+}
+
+impl VehicleCondition {
+    pub const ALL: [Self; 3] = [Self::Contextual, Self::Full, Self::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Contextual => "Contextual",
+            Self::Full => "Full",
+            Self::Off => "Off",
+        }
+    }
+}
+
 /// The HUD (the menu's Interface tab; `docs/ui/WORMWOOD_UI_V3.md`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -393,6 +443,10 @@ pub struct InterfaceSettings {
     /// The strip with speed, gear and tell-tales shown while a vehicle is
     /// driven.
     pub driving_readout: bool,
+    pub interaction_placement: InteractionPlacement,
+    pub vehicle_condition: VehicleCondition,
+    /// With Show HUD off, the shifter still shows while its key is held.
+    pub shifter_with_hud_off: bool,
 }
 
 impl Default for InterfaceSettings {
@@ -411,6 +465,9 @@ impl Default for InterfaceSettings {
             high_contrast_icons: false,
             discord_presence: true,
             driving_readout: true,
+            interaction_placement: InteractionPlacement::Below,
+            vehicle_condition: VehicleCondition::Contextual,
+            shifter_with_hud_off: false,
         }
     }
 }
@@ -695,6 +752,21 @@ mod tests {
         let text =
             ron::ser::to_string_pretty(&settings, ron::ser::PrettyConfig::default()).unwrap();
         assert_eq!(ron::from_str::<Settings>(&text).unwrap(), settings);
+    }
+
+    /// A file written before handoff U1 has none of its three fields.
+    #[test]
+    fn a_file_without_the_u1_fields_takes_their_defaults() {
+        let settings: Settings =
+            ron::from_str("(interface: (show_hud: true, aim_mark: Cross, driving_readout: false))")
+                .unwrap();
+        let interface = &settings.interface;
+        assert_eq!(interface.interaction_placement, InteractionPlacement::Below);
+        assert_eq!(interface.vehicle_condition, VehicleCondition::Contextual);
+        assert!(!interface.shifter_with_hud_off);
+        // What the file did say is kept.
+        assert_eq!(interface.aim_mark, Crosshair::Cross);
+        assert!(!interface.driving_readout);
     }
 
     #[test]

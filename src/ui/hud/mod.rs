@@ -6,9 +6,11 @@
 
 //! In-game HUD (`docs/ui/WORMWOOD_UI_V3.md`): weather and clock (top
 //! left), the compass (top centre), the minimap (top right), the weapon
-//! (bottom right), the interaction prompt and crosshair at the aim
-//! point, under it the ring of an item being used, and low in the middle
-//! the shifter and the driving readout of a vehicle being driven.
+//! (bottom right), the crosshair at the aim point and under it one of an
+//! offer, a list of them, work in progress, a refusal or a result
+//! ([`aim`]), the condition of a vehicle being inspected under the
+//! weather block, and low down the shifter and the driving readout of a
+//! vehicle being driven.
 //!
 //! Each group reads one resource; [`feed`] is the only place that looks
 //! at the camera, the clock and the weather to keep those current.
@@ -19,11 +21,11 @@
 pub mod aim;
 pub mod body;
 pub mod compass;
+pub mod condition;
 pub mod drive;
 mod feed;
 mod map_sheet;
 pub mod minimap;
-pub mod parts;
 pub mod selector;
 pub mod status;
 pub mod visibility;
@@ -32,7 +34,7 @@ pub mod weapon;
 use bevy::prelude::*;
 
 use crate::{
-    core::Settings,
+    core::{InteractionPlacement, Settings},
     ui::theme::{color, metric},
 };
 use visibility::{HudGroup, HudShown};
@@ -62,17 +64,29 @@ pub enum HudSystems {
 #[derive(Component)]
 pub struct HudRoot(pub HudGroup);
 
+/// A root that is always there, for the parts under it to hang off: the
+/// centre of the view. It is taken down and built again with the groups.
+#[derive(Component)]
+pub struct HudAnchor;
+
+/// A part under a [`HudAnchor`] that shows with its group.
+#[derive(Component)]
+pub struct HudPart(pub HudGroup);
+
 /// Set while something covers the whole view (the Gear screen): no group
 /// of the HUD is drawn.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct HudHidden(pub bool);
 
-/// How the HUD is built: its scale, and whether its panels and dim marks
-/// are drawn stronger (the high contrast setting).
+/// How the HUD is built: its scale, whether its panels and dim marks
+/// are drawn stronger (the high contrast setting), and where the
+/// interaction prompt sits. A change of any builds the groups again, so
+/// nothing is ever moved after it was laid out.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct HudLayout {
     pub scale: f32,
     pub contrast: bool,
+    pub placement: InteractionPlacement,
 }
 
 impl Default for HudLayout {
@@ -80,6 +94,7 @@ impl Default for HudLayout {
         Self {
             scale: 1.0,
             contrast: false,
+            placement: InteractionPlacement::Below,
         }
     }
 }
@@ -153,8 +168,7 @@ impl Plugin for HudPlugin {
                 minimap::MinimapPlugin,
                 weapon::WeaponPlugin,
                 aim::AimPlugin,
-                selector::SelectorPlugin,
-                parts::PartsPlugin,
+                condition::ConditionPlugin,
                 body::BodyPlugin,
                 drive::DrivePlugin,
             ));
@@ -169,16 +183,21 @@ pub fn rebuild(layout: Res<HudLayout>) -> bool {
     layout.is_changed()
 }
 
+/// Everything the groups are built of at the top: their roots and the
+/// anchor.
+type Built = Or<(With<HudRoot>, With<HudAnchor>)>;
+
 /// Follows the settings; a new layout takes the old groups down.
 fn lay_out(
     settings: Res<Settings>,
     mut layout: ResMut<HudLayout>,
-    roots: Query<Entity, With<HudRoot>>,
+    roots: Query<Entity, Built>,
     mut commands: Commands,
 ) {
     let wanted = HudLayout {
         scale: settings.interface.hud_scale.clamp(0.5, 2.0),
         contrast: settings.interface.high_contrast_icons,
+        placement: settings.interface.interaction_placement,
     };
     if *layout == wanted {
         return;
@@ -194,10 +213,19 @@ fn lay_out(
 fn show_roots(
     shown: Res<HudShown>,
     hidden: Res<HudHidden>,
-    mut roots: Query<(&HudRoot, &mut Visibility)>,
+    mut roots: Query<(&HudRoot, &mut Visibility), Without<HudPart>>,
+    mut parts: Query<(&HudPart, &mut Visibility), Without<HudRoot>>,
 ) {
-    for (root, mut visibility) in &mut roots {
-        visibility.set_if_neq(if shown.of(root.0) > 0.0 && !hidden.0 {
+    let groups = roots
+        .iter_mut()
+        .map(|(root, visibility)| (root.0, visibility))
+        .chain(
+            parts
+                .iter_mut()
+                .map(|(part, visibility)| (part.0, visibility)),
+        );
+    for (group, mut visibility) in groups {
+        visibility.set_if_neq(if shown.of(group) > 0.0 && !hidden.0 {
             Visibility::Inherited
         } else {
             Visibility::Hidden

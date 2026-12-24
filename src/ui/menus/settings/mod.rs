@@ -66,6 +66,8 @@ use options::{Choice, Control, Resolutions};
 
 const PANEL_WIDTH: f32 = 900.0;
 const PANEL_HEIGHT: f32 = 535.0;
+/// The Interface tab has a row more than the others hold (handoff U1).
+const PANEL_HEIGHT_INTERFACE: f32 = 556.0;
 const HEADER_HEIGHT: f32 = 58.0;
 const FOOTER_HEIGHT: f32 = 64.0;
 /// Space between the panel's edge and its content.
@@ -295,7 +297,9 @@ impl SettingsTab {
                         C::HudMinimap,
                         C::HudWeapon,
                         C::ShowHud,
-                        C::DiscordPresence,
+                        C::VehicleCondition,
+                        C::DrivingReadout,
+                        C::ShifterWithHudOff,
                     ]),
                 ),
                 (
@@ -305,9 +309,11 @@ impl SettingsTab {
                         C::HudOpacity,
                         C::ExactBearing,
                         C::InteractionPrompts,
+                        C::InteractionPlacement,
                         C::Crosshair,
-                        C::DrivingReadout,
                         C::HighContrastIcons,
+                        // Not the guide's: it has no row for it.
+                        C::DiscordPresence,
                     ]),
                 ),
             ],
@@ -418,6 +424,10 @@ struct FieldBox;
 /// Everything spawned for the open list.
 #[derive(Component)]
 struct ListPart;
+/// The panel itself, whose height follows the tab.
+#[derive(Component)]
+struct Panel;
+
 /// Footer buttons that only act when something is staged.
 #[derive(Component)]
 struct NeedsChanges;
@@ -458,6 +468,7 @@ impl Plugin for SettingsMenuPlugin {
                         handle_actions,
                         handle_answers,
                         switch_tabs,
+                        size_panel,
                         fill_page,
                         show_list,
                     )
@@ -865,6 +876,7 @@ fn spawn_settings_menu(mut commands: Commands, ui: Res<UiAssets>) {
         .id();
     let panel = commands
         .spawn((
+            Panel,
             Node {
                 width: px(PANEL_WIDTH),
                 height: px(PANEL_HEIGHT),
@@ -968,6 +980,25 @@ fn binding(column: &mut ChildSpawnerCommands, ui: &UiAssets, action: BindAction,
             }),
         ))
         .with_child(field(ui, false, (action, FieldBox), (action, ValueText)));
+}
+
+/// The panel's height for a tab.
+fn panel_height(tab: SettingsTab) -> f32 {
+    if tab.bar() == SettingsTab::Interface {
+        PANEL_HEIGHT_INTERFACE
+    } else {
+        PANEL_HEIGHT
+    }
+}
+
+/// Gives the panel the height of the tab that is showing.
+fn size_panel(active: Res<ActiveSettingsTab>, mut panel: Query<&mut Node, With<Panel>>) {
+    let height = px(panel_height(active.0));
+    for mut node in &mut panel {
+        if node.height != height {
+            node.height = height;
+        }
+    }
 }
 
 /// Fills the body with the rows of the tab that is showing.
@@ -1336,6 +1367,29 @@ mod tests {
             assert!(seen.contains(&Row::Key(action)), "{action:?}");
         }
         assert!(seen.contains(&Row::Option(Choice::HudWeapon)));
+        // The Interface tab's rows, in the guide's order.
+        let [(_, left), (_, right)] = SettingsTab::Interface.columns();
+        let named = |rows: &[Row]| -> Vec<&str> {
+            rows.iter()
+                .map(|row| match row {
+                    Row::Option(choice) => choice.label(),
+                    Row::Key(_) => "",
+                })
+                .collect()
+        };
+        assert_eq!(
+            named(&left)[4..],
+            [
+                "Show HUD",
+                "Vehicle condition",
+                "Driving readout",
+                "Shifter with HUD off"
+            ]
+        );
+        assert_eq!(
+            named(&right)[3..6],
+            ["Interaction prompts", "Interaction placement", "Crosshair"]
+        );
         assert!(seen.contains(&Row::Option(Choice::HeadMotion)));
     }
 
@@ -1343,6 +1397,9 @@ mod tests {
     fn reset_touches_only_its_page() {
         let mut settings = Settings::default();
         settings.interface.aim_mark = crate::core::Crosshair::Cross;
+        settings.interface.interaction_placement = crate::core::InteractionPlacement::Offset;
+        settings.interface.vehicle_condition = crate::core::VehicleCondition::Off;
+        settings.interface.shifter_with_hud_off = true;
         settings.audio.master = 0.2;
         SettingsTab::Interface.reset(&mut settings);
         assert_eq!(settings.interface, InterfaceSettings::default());

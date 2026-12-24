@@ -9,14 +9,19 @@
 //! it centred low), and the driving readout, centred low.
 //!
 //! The overlay shows while the shifter key is held: the gear lever's
-//! gate as lines with the knob on it, the gear that is in lit, the
+//! gate as lines with the knob on it, the gear that is in, large, and
+//! beside it in amber the gear asked for while that is another one, the
 //! engine's speed as a bar with the limit marked, and the marks of the
-//! transfer case with their keys. It is under a fifth of the screen's
-//! height.
+//! transfer case with their keys. Above it, when the drivetrain gave a
+//! reason for refusing, that reason. It is under a fifth of the screen's
+//! height, and its place is fixed by where the weapon panel would be,
+//! shown or not.
 //!
 //! The readout is a strip with the speed, the gear and the tell-tales
-//! (lights, handbrake, front axle, low range). It shows in the view from
-//! outside only; from the seat the dashboard says it all.
+//! (lights, handbrake, front axle, low range), each in a field of a
+//! fixed width so that nothing moves as a value changes. It shows in the
+//! view from outside only; from the seat the dashboard says it all. The
+//! two never show together.
 //!
 //! Lines are nodes a pixel wide, text is live and upper case, and only
 //! the limit's mark is coloured (`HUD_STYLE.md`). The game writes
@@ -43,7 +48,33 @@ const KNOB: f32 = 9.0;
 /// The engine speed's bar.
 const BAR: Vec2 = Vec2::new(8.0, 120.0);
 /// The whole overlay: under a fifth of the 1080 canvas.
-const PANEL_HEIGHT: f32 = 168.0;
+const PANEL: Vec2 = Vec2::new(326.0, 168.0);
+const PANEL_HEIGHT: f32 = PANEL.y;
+/// The reason above the overlay: its gap, its type and its backing.
+const REASON_GAP: f32 = 8.0;
+const REASON_TEXT: f32 = 15.0;
+const REASON_BACKING: f32 = 0.67;
+/// The gear that is in, and the one asked for beside it.
+const GEAR_TEXT: f32 = 34.0;
+const REQUEST_TEXT: f32 = 13.0;
+/// A key of the transfer case, as the interaction prompt's.
+const KEYCAP: f32 = 22.0;
+/// The readout: its height, the room at its ends and between its
+/// fields.
+const STRIP_HEIGHT: f32 = 38.0;
+const STRIP_INSET: f32 = 12.0;
+const STRIP_GAP: f32 = 14.0;
+/// The fields of the readout: three digits of speed, the gear, and the
+/// four tell-tales (lights or main beam, handbrake, front axle, low
+/// range). English; a longer language needs wider ones.
+const SPEED_FIELD: f32 = 40.0;
+const GEAR_FIELD: f32 = 24.0;
+const TELL_FIELDS: [f32; 4] = [50.0, 72.0, 32.0, 38.0];
+/// The unit sits this close after the speed.
+const UNIT_GAP: f32 = 5.0;
+const STRIP_FIGURE: f32 = 22.0;
+const STRIP_UNIT: f32 = 12.0;
+const STRIP_TELL: f32 = 13.0;
 /// How far above the bottom of the screen both sit.
 const BOTTOM: f32 = 64.0;
 /// The gap between the overlay and the weapon panel.
@@ -100,12 +131,6 @@ pub struct HudDrive {
     pub strip: Option<Strip>,
 }
 
-impl HudDrive {
-    pub fn shows(&self) -> bool {
-        self.shifter.is_some() || self.strip.is_some()
-    }
-}
-
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Overlay,
@@ -118,6 +143,10 @@ enum Part {
     Rpm,
     Limit,
     Gear,
+    /// The gear asked for, while it is not the one that is in.
+    Request,
+    /// The reason's backing and its words.
+    Reason,
     Front,
     FrontKey,
     Range,
@@ -169,18 +198,24 @@ fn spawn(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) {
                 bottom: px(metric::HUD_MARGIN_Y),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::End,
-                row_gap: layout.px(6.0),
+                row_gap: layout.px(REASON_GAP),
                 ..default()
             },
         ))
         .id();
     commands.spawn((
+        Part::Reason,
         ChildOf(root),
-        caption(Part::Refusal, "", color::HOT),
         Node {
-            min_height: layout.px(18.0),
+            padding: UiRect::axes(layout.px(8.0), layout.px(3.0)),
+            display: Display::None,
             ..default()
         },
+        Ink::new(group, color::VOID.with_alpha(REASON_BACKING)),
+        children![(
+            Part::Refusal,
+            hud_text(group, "", ui.semibold(layout.len(REASON_TEXT)), color::HOT),
+        )],
     ));
 
     // The overlay: the gate, the bar, the marks.
@@ -189,6 +224,7 @@ fn spawn(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) {
             Part::Overlay,
             ChildOf(root),
             Node {
+                width: layout.px(PANEL.x),
                 height: layout.px(PANEL_HEIGHT),
                 padding: UiRect::axes(layout.px(14.0), layout.px(10.0)),
                 column_gap: layout.px(16.0),
@@ -280,23 +316,18 @@ fn spawn(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) {
     let keycap = |part: Part| {
         (
             Node {
-                min_width: layout.px(20.0),
-                height: layout.px(20.0),
+                min_width: layout.px(KEYCAP),
+                height: layout.px(KEYCAP),
                 border: UiRect::all(px(metric::HAIRLINE)),
-                padding: UiRect::horizontal(layout.px(5.0)),
+                padding: UiRect::horizontal(layout.px(4.0)),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            Ink::edge(group, color::BONE.with_alpha(0.6)),
+            Ink::edge(group, color::HOT.with_alpha(0.85)),
             children![(
                 part,
-                hud_text(
-                    group,
-                    "",
-                    ui.semibold(layout.len(metric::TEXT_KEYCAP)),
-                    color::BONE
-                ),
+                hud_text(group, "", ui.semibold(layout.len(13.0)), color::HOT),
             )],
         )
     };
@@ -314,14 +345,27 @@ fn spawn(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) {
         ChildOf(overlay),
         Node {
             flex_direction: FlexDirection::Column,
-            row_gap: layout.px(10.0),
-            min_width: layout.px(96.0),
+            row_gap: layout.px(8.0),
+            flex_grow: 1.0,
             ..default()
         },
         children![
             (
-                Part::Gear,
-                hud_text(group, "N", ui.semibold(layout.len(34.0)), color::HOT),
+                Node {
+                    column_gap: layout.px(9.0),
+                    align_items: AlignItems::Baseline,
+                    ..default()
+                },
+                children![
+                    (
+                        Part::Gear,
+                        hud_text(group, "N", ui.semibold(layout.len(GEAR_TEXT)), color::HOT),
+                    ),
+                    (
+                        Part::Request,
+                        hud_text(group, "", ui.semibold(layout.len(REQUEST_TEXT)), color::LOW),
+                    ),
+                ],
             ),
             mark(Part::Front, Part::FrontKey, "4WD"),
             mark(Part::Range, Part::RangeKey, "LOW"),
@@ -344,38 +388,110 @@ fn spawn(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout>) {
             },
         ))
         .id();
+    // Every value sits in a field of its own width, so the strip is as
+    // wide at 9 km/h as at 100 and with LIGHTS as with MAIN.
+    let field = |width: f32, justify: JustifyContent| Node {
+        width: layout.px(width),
+        height: percent(100),
+        flex_shrink: 0.0,
+        align_items: AlignItems::Center,
+        justify_content: justify,
+        ..default()
+    };
+    let figure = |part: Part, text: &'static str| {
+        (
+            part,
+            hud_text(
+                group,
+                text,
+                ui.semibold(layout.len(STRIP_FIGURE)),
+                color::HOT,
+            ),
+        )
+    };
+    let tell = |index: usize| {
+        (
+            field(TELL_FIELDS[index], JustifyContent::Center),
+            children![(
+                Part::Tell(index),
+                hud_text(
+                    group,
+                    TELLS[index],
+                    ui.semibold(layout.len(STRIP_TELL)),
+                    color::BONE
+                ),
+            )],
+        )
+    };
     commands.spawn((
         Part::Strip,
         ChildOf(root),
         Node {
-            column_gap: layout.px(14.0),
-            align_items: AlignItems::Baseline,
-            padding: UiRect::axes(layout.px(12.0), layout.px(5.0)),
+            height: layout.px(STRIP_HEIGHT),
+            column_gap: layout.px(STRIP_GAP),
+            align_items: AlignItems::Center,
+            padding: UiRect::horizontal(layout.px(STRIP_INSET)),
             display: Display::None,
             ..default()
         },
         Ink::new(group, layout.fill()),
         children![
             (
-                Part::Speed,
-                hud_text(group, "0", ui.semibold(layout.len(22.0)), color::HOT),
-            ),
-            hud_text(
-                group,
-                "KM/H",
-                ui.semibold(layout.len(metric::TEXT_KEYCAP)),
-                color::BONE
+                Node {
+                    column_gap: layout.px(UNIT_GAP),
+                    align_items: AlignItems::Center,
+                    height: percent(100),
+                    ..default()
+                },
+                children![
+                    (
+                        field(SPEED_FIELD, JustifyContent::FlexEnd),
+                        children![figure(Part::Speed, "0")],
+                    ),
+                    hud_text(
+                        group,
+                        "KM/H",
+                        ui.semibold(layout.len(STRIP_UNIT)),
+                        color::BONE
+                    ),
+                ],
             ),
             (
-                Part::StripGear,
-                hud_text(group, "N", ui.semibold(layout.len(22.0)), color::HOT),
+                field(GEAR_FIELD, JustifyContent::Center),
+                children![figure(Part::StripGear, "N")],
             ),
-            caption(Part::Tell(0), "LIGHTS", color::BONE),
-            caption(Part::Tell(1), "BRAKE", color::BONE),
-            caption(Part::Tell(2), "4WD", color::BONE),
-            caption(Part::Tell(3), "LOW", color::BONE),
+            tell(0),
+            tell(1),
+            tell(2),
+            tell(3),
         ],
     ));
+}
+
+/// The tell-tales' words: the lights' while they are dipped or out.
+const TELLS: [&str; 4] = ["LIGHTS", "HANDBRAKE", "4WD", "LOW"];
+/// The lights' word on main beam.
+const MAIN_BEAM: &str = "MAIN";
+
+/// What a tell-tale says and whether it is lit.
+fn tell_tale(strip: &Strip, tell: usize) -> (&'static str, bool) {
+    match tell {
+        0 if strip.lights == 2 => (MAIN_BEAM, true),
+        0 => (TELLS[0], strip.lights > 0),
+        1 => (TELLS[1], strip.handbrake),
+        2 => (TELLS[2], strip.four_wheel_drive),
+        _ => (TELLS[3], strip.low_range),
+    }
+}
+
+/// What stands beside the gear that is in: the gear the lever asks for,
+/// while that is another one.
+fn request(shifter: &Shifter) -> String {
+    if shifter.asked == shifter.engaged {
+        String::new()
+    } else {
+        format!("REQ {}", shifter.asked)
+    }
 }
 
 /// A point of the gate's box (-1 to 1 each way, y up) in the gate's
@@ -403,6 +519,12 @@ fn update(
 ) {
     let dim = color::BONE.with_alpha(layout.dim());
     let lit = |on: bool| if on { color::HOT } else { dim };
+    // What is off in the readout stays readable.
+    let quiet = if layout.contrast {
+        color::BONE
+    } else {
+        color::STEEL
+    };
     for (part, node, text, ink, parent) in &mut parts {
         let mut node = node;
         let mut show = |shown: bool| {
@@ -420,12 +542,19 @@ fn update(
         match (*part, &drive.shifter, &drive.strip) {
             (Part::Overlay, shifter, _) => show(shifter.is_some()),
             (Part::Strip, shifter, strip) => show(shifter.is_none() && strip.is_some()),
+            // Only what the drivetrain gave as its reason is said, as
+            // it gave it.
+            (Part::Reason, shifter, _) => show(
+                shifter
+                    .as_ref()
+                    .is_some_and(|shifter| shifter.refusal.is_some()),
+            ),
             (Part::Refusal, shifter, _) => {
                 let text = shifter
                     .as_ref()
                     .and_then(|shifter| shifter.refusal.as_deref())
                     .unwrap_or_default();
-                says = Some((text.to_uppercase(), color::HOT));
+                says = Some((text.to_owned(), color::HOT));
             }
             (Part::Channel, Some(shifter), _) => {
                 let (from, to) = (
@@ -495,19 +624,14 @@ fn update(
                     node.bottom = bottom;
                 }
             }
+            // The gear that is in is always the large figure, N and R
+            // too; a gear the lever asks for that has not gone in stands
+            // beside it and never in its place.
             (Part::Gear, Some(shifter), _) => {
-                // A gear the lever is held in that has not gone in is
-                // shown dim: it is grinding.
-                let waiting = shifter.asked != shifter.engaged;
-                says = Some((
-                    if waiting {
-                        shifter.asked
-                    } else {
-                        shifter.engaged
-                    }
-                    .to_owned(),
-                    lit(!waiting),
-                ));
+                says = Some((shifter.engaged.to_owned(), color::HOT));
+            }
+            (Part::Request, Some(shifter), _) => {
+                says = Some((request(shifter), color::LOW));
             }
             (Part::Front, Some(shifter), _) => {
                 says = Some(("4WD".to_owned(), lit(shifter.four_wheel_drive)));
@@ -519,24 +643,16 @@ fn update(
                 ));
             }
             (Part::FrontKey, Some(shifter), _) => {
-                says = Some((key_name(shifter.front_key), color::BONE));
+                says = Some((key_name(shifter.front_key), color::HOT));
             }
             (Part::RangeKey, Some(shifter), _) => {
-                says = Some((key_name(shifter.range_key), color::BONE));
+                says = Some((key_name(shifter.range_key), color::HOT));
             }
             (Part::Speed, _, Some(strip)) => says = Some((strip.kmh.to_string(), color::HOT)),
             (Part::StripGear, _, Some(strip)) => says = Some((strip.gear.to_owned(), color::HOT)),
             (Part::Tell(tell), _, Some(strip)) => {
-                let (label, on) = match tell {
-                    0 => (
-                        if strip.lights == 2 { "MAIN" } else { "LIGHTS" },
-                        strip.lights > 0,
-                    ),
-                    1 => ("BRAKE", strip.handbrake),
-                    2 => ("4WD", strip.four_wheel_drive),
-                    _ => ("LOW", strip.low_range),
-                };
-                says = Some((label.to_owned(), lit(on)));
+                let (label, on) = tell_tale(strip, tell);
+                says = Some((label.to_owned(), if on { color::HOT } else { quiet }));
             }
             _ => {}
         }
@@ -575,9 +691,74 @@ mod tests {
     /// The overlay with its refusal line is under a fifth of the screen.
     #[test]
     fn the_overlay_is_under_a_fifth_of_the_screen() {
-        assert!(PANEL_HEIGHT + 6.0 + 18.0 <= 1080.0 / 5.0);
+        assert!(PANEL_HEIGHT + REASON_GAP + 26.0 <= 1080.0 / 5.0);
         assert!(GATE.y + 2.0 * GATE_PAD <= PANEL_HEIGHT - 20.0);
         assert!(BAR.y <= PANEL_HEIGHT - 20.0);
+    }
+
+    fn shifter(engaged: &'static str, asked: &'static str) -> Shifter {
+        Shifter {
+            slots: Vec::new(),
+            channel: (-1.0, 1.0),
+            neutral: 0.0,
+            knob: Vec2::ZERO,
+            engaged,
+            asked,
+            rpm: 0.3,
+            limit: 0.9,
+            four_wheel_drive: false,
+            low_range: false,
+            front_key: KeyCode::KeyG,
+            range_key: KeyCode::KeyT,
+            refusal: None,
+        }
+    }
+
+    /// The gear asked for stands beside the gear that is in only while
+    /// the two differ; a third refused from neutral leaves N in and
+    /// REQ 3 beside it.
+    #[test]
+    fn a_request_is_said_apart_from_the_gear_that_is_in() {
+        assert_eq!(request(&shifter("3", "3")), "");
+        assert_eq!(request(&shifter("N", "N")), "");
+        assert_eq!(request(&shifter("N", "3")), "REQ 3");
+        assert_eq!(request(&shifter("2", "R")), "REQ R");
+    }
+
+    /// The readout's fields are the guide's, and the words that change
+    /// in them are no wider than the widest that was measured for.
+    #[test]
+    fn the_readout_keeps_its_fields() {
+        assert_eq!((SPEED_FIELD, GEAR_FIELD), (40.0, 24.0));
+        assert_eq!(TELL_FIELDS, [50.0, 72.0, 32.0, 38.0]);
+        assert_eq!((STRIP_HEIGHT, STRIP_INSET, STRIP_GAP), (38.0, 12.0, 14.0));
+        let strip = |lights| Strip {
+            kmh: 99,
+            gear: "3",
+            lights,
+            handbrake: true,
+            four_wheel_drive: false,
+            low_range: false,
+        };
+        assert_eq!(tell_tale(&strip(0), 0), ("LIGHTS", false));
+        assert_eq!(tell_tale(&strip(1), 0), ("LIGHTS", true));
+        assert_eq!(tell_tale(&strip(2), 0), ("MAIN", true));
+        // The parking brake's word, not the pedal's.
+        assert_eq!(tell_tale(&strip(0), 1), ("HANDBRAKE", true));
+        assert_eq!(tell_tale(&strip(0), 2), ("4WD", false));
+        assert_eq!(tell_tale(&strip(0), 3), ("LOW", false));
+    }
+
+    /// The overlay is the guide's size and sits a gap left of the
+    /// weapon panel's place: 274 from the right edge at 100%.
+    #[test]
+    fn the_overlay_sits_beside_the_weapon_panels_place() {
+        assert_eq!(PANEL, Vec2::new(326.0, 168.0));
+        assert_eq!(metric::HUD_MARGIN_X + weapon::WIDTH + BESIDE_WEAPON, 274.0);
+        assert_eq!(metric::HUD_MARGIN_Y, 25.0);
+        // The gate, the bar and the gear's column fit across it.
+        let inside = PANEL.x - 2.0 * 14.0 - 2.0 * 16.0;
+        assert!(GATE.x + 2.0 * GATE_PAD + BAR.x < inside);
     }
 
     #[test]

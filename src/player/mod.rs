@@ -142,6 +142,7 @@ impl Plugin for PlayerPlugin {
                     interact::pose.before(crate::inventory::world::WorldItemSystems),
                     (
                         (interact::look_for, interact::vehicles::look_at),
+                        interact::forget,
                         interact::choose,
                         interact::press,
                         interact::pick_up,

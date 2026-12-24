@@ -236,6 +236,9 @@ pub(super) fn drive(
         if stopped.is_some() {
             cab.refuse(data.gate.too_fast.clone(), now);
         }
+        if cab.stopped != stopped {
+            cab.stopped = stopped;
+        }
         next.gear = shape.asked(&data.gate, knob, next.gear);
         if cab.knob != Some(knob) {
             cab.knob = Some(knob);
@@ -246,6 +249,7 @@ pub(super) fn drive(
         // not held against it any longer.
         cab.knob = None;
         cab.grip = None;
+        cab.stopped = None;
         if next.clutch > 0.0 && state.gear != next.gear {
             next.gear = state.gear;
         }

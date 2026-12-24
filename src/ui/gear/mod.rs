@@ -446,7 +446,7 @@ fn using(
             gear.inspector = Some(inspect::Inspector::new(id));
         }
     }
-    for UseSaid(text) in said.read() {
+    for UseSaid { text, .. } in said.read() {
         if gear.open {
             gear.hand.tell(text.clone(), time.elapsed_secs());
         }

@@ -76,6 +76,20 @@ impl Job {
             Job::Pour(_) | Job::Siphon(_) | Job::Drain => Pace::Held,
         }
     }
+
+    /// What is said when the job ends, done or given up. Pouring and
+    /// siphoning say their levels as they go and nothing after.
+    pub fn ended(self, fittings: &Fittings, done: bool) -> Option<String> {
+        let name = |slot: usize| fittings.slots.get(slot).map(|slot| slot.name.as_str());
+        match self {
+            Job::Pour(_) | Job::Siphon(_) | Job::Drain => None,
+            _ if !done => Some("Stopped".to_owned()),
+            Job::Fit(slot) => Some(format!("{} fitted", name(slot)?)),
+            Job::Remove(slot) => Some(format!("{} removed", name(slot)?)),
+            Job::Jack { up: true, .. } => Some("Jack raised".to_owned()),
+            Job::Jack { up: false, .. } => Some("Jack lowered".to_owned()),
+        }
+    }
 }
 
 /// How far a job has got.
@@ -519,7 +533,7 @@ fn can(bench: &Bench) -> Option<(ItemId, String, Option<Contents>, f32)> {
 }
 
 /// A capacity as it is said: whole litres without a decimal.
-fn litres(full: f32) -> String {
+pub(super) fn litres(full: f32) -> String {
     if full.fract().abs() < 0.05 {
         format!("{full:.0}")
     } else {

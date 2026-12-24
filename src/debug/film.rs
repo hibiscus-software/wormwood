@@ -35,6 +35,8 @@
 //!   the view round a vehicle, the camera's distance)
 //! - `hold_interact <seconds>`: hold the interact key that long (in a
 //!   seat a hold gets out, where `interact` is a tap)
+//! - `hud <seconds>`: hold the check HUD key that long (a tap shows the
+//!   hidden parts for a while; a hold keeps them)
 //! - `view`: press the view key (in a seat: out of it and back)
 //! - `seat <name|out>`: put the player in that seat of the nearest
 //!   vehicle without the door, or out of the seat they are in
@@ -256,6 +258,7 @@ enum Command {
     Scroll(f32),
     Wheel(f32),
     HoldInteract(f32),
+    Hud(f32),
     View,
     /// A seat by name, or out.
     Seat(Option<&'static str>),
@@ -367,6 +370,8 @@ pub(super) struct Film {
     sprint: bool,
     /// The interact key is held until then.
     interact_until: Option<f32>,
+    /// When the check HUD key is let go.
+    hud_until: Option<f32>,
     /// A turn of the view under way: from, to (yaw, pitch), started, how
     /// long.
     turn: Option<(Vec2, Vec2, f32, f32)>,
@@ -421,6 +426,7 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
             Some("scroll") => Command::Scroll(number(words.next(), line)),
             Some("wheel") => Command::Wheel(number(words.next(), line)),
             Some("hold_interact") => Command::HoldInteract(number(words.next(), line)),
+            Some("hud") => Command::Hud(number(words.next(), line)),
             Some("view") => Command::View,
             Some("stand") => Command::Stand(Vec2::new(
                 number(words.next(), line),
@@ -705,6 +711,7 @@ pub(super) fn from_env() -> Option<Film> {
         held: Vec2::ZERO,
         sprint: false,
         interact_until: None,
+        hud_until: None,
         turn: None,
         ended: false,
         asked: 0,
@@ -937,6 +944,7 @@ pub(super) fn act(
                 actions.interact = true;
                 film.interact_until = Some(at + seconds);
             }
+            Command::Hud(seconds) => film.hud_until = Some(at + seconds),
             Command::View => actions.view = true,
             Command::Seat(name) => vehicles.commands.queue(move |world: &mut World| {
                 if let Err(why) = seat(world, name) {
@@ -1305,6 +1313,12 @@ pub(super) fn act(
     }
     actions.movement = film.held;
     actions.sprint = film.sprint;
+    if let Some(until) = film.hud_until {
+        actions.check_hud = at < until;
+        if at >= until {
+            film.hud_until = None;
+        }
+    }
     if let Some(until) = film.interact_until {
         actions.interact_held = at < until;
         if at >= until {

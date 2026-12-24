@@ -14,7 +14,8 @@ use bevy::{
 
 use crate::{
     core::{
-        Crosshair, DisplayMode, FlashLevel, GraphicsQuality, HudVisibility, QualityLevels, Settings,
+        Crosshair, DisplayMode, FlashLevel, GraphicsQuality, HudVisibility, InteractionPlacement,
+        QualityLevels, Settings, VehicleCondition,
     },
     render::scale::MIN_RENDER_SCALE,
 };
@@ -94,6 +95,9 @@ pub enum Choice {
     AutomaticGearbox,
     ShifterSensitivity,
     DrivingReadout,
+    InteractionPlacement,
+    VehicleCondition,
+    ShifterWithHudOff,
 }
 
 /// The kind of control an option has.
@@ -189,6 +193,9 @@ impl Choice {
             Self::DrivingReadout => "Driving readout",
             Self::InteractionPrompts => "Interaction prompts",
             Self::Crosshair => "Crosshair",
+            Self::InteractionPlacement => "Interaction placement",
+            Self::VehicleCondition => "Vehicle condition",
+            Self::ShifterWithHudOff => "Shifter with HUD off",
             Self::HighContrastIcons => "High contrast icons",
             Self::DiscordPresence => "Discord status",
         }
@@ -237,7 +244,17 @@ impl Choice {
             Self::HudWeapon => {
                 "Contextual shows the weapon on a shot, a reload, a mode change or a HUD check."
             }
-            Self::ShowHud => "Hides the whole HUD and keeps the choices above.",
+            Self::ShowHud => "Hides the whole HUD and keeps every other choice.",
+            Self::InteractionPlacement => {
+                "Where actions sit about the aim point. Below keeps what you look at in view."
+            }
+            Self::VehicleCondition => {
+                "Contextual shows what is missing and the fluid levels while a vehicle is \
+                 inspected; a HUD check shows the fitted parts too."
+            }
+            Self::ShifterWithHudOff => {
+                "Shows the shifter while its key is held even with Show HUD off."
+            }
             Self::HudScale => "The size of the HUD.",
             Self::HudOpacity => "How solid the HUD is drawn.",
             Self::ExactBearing => "Always shows the bearing in figures under the compass.",
@@ -252,7 +269,9 @@ impl Choice {
             Self::ShifterSensitivity => {
                 "How far the gear lever goes for the mouse's travel while the shifter is held."
             }
-            Self::DrivingReadout => "Speed, gear and tell-tales while you drive a vehicle.",
+            Self::DrivingReadout => {
+                "Speed, gear and tell-tales while you drive, in the view from outside."
+            }
             Self::InteractionPrompts => "Shows the key and the action for what can be used.",
             Self::Crosshair => {
                 "The mark at the centre of the view while something there can be used: \
@@ -281,6 +300,7 @@ impl Choice {
             | Self::AutomaticClutch
             | Self::AutomaticGearbox
             | Self::DrivingReadout
+            | Self::ShifterWithHudOff
             | Self::HighContrastIcons
             | Self::DiscordPresence => Control::Check,
             Self::Fov => slider(FOV),
@@ -306,7 +326,9 @@ impl Choice {
             | Self::HudCompass
             | Self::HudMinimap
             | Self::HudWeapon
-            | Self::Crosshair => Control::Stepper,
+            | Self::Crosshair
+            | Self::InteractionPlacement
+            | Self::VehicleCondition => Control::Stepper,
         }
     }
 
@@ -345,6 +367,8 @@ impl Choice {
             Self::HudMinimap => s.interface.minimap.label().into(),
             Self::HudWeapon => s.interface.weapon.label().into(),
             Self::Crosshair => s.interface.aim_mark.label().into(),
+            Self::InteractionPlacement => s.interface.interaction_placement.label().into(),
+            Self::VehicleCondition => s.interface.vehicle_condition.label().into(),
             Self::HeadMotion
             | Self::RenderScale
             | Self::MasterVolume
@@ -375,6 +399,7 @@ impl Choice {
             Self::AutomaticClutch => &mut s.controls.automatic_clutch_always,
             Self::AutomaticGearbox => &mut s.controls.automatic_gearbox,
             Self::DrivingReadout => &mut s.interface.driving_readout,
+            Self::ShifterWithHudOff => &mut s.interface.shifter_with_hud_off,
             Self::InteractionPrompts => &mut s.interface.interaction_prompts,
             Self::HighContrastIcons => &mut s.interface.high_contrast_icons,
             Self::DiscordPresence => &mut s.interface.discord_presence,
@@ -499,6 +524,21 @@ impl Choice {
         }
         if self == Self::Crosshair {
             s.interface.aim_mark = cycle(&Crosshair::ALL, s.interface.aim_mark, delta);
+            return;
+        }
+        if self == Self::InteractionPlacement {
+            let interface = &mut s.interface;
+            interface.interaction_placement = cycle(
+                &InteractionPlacement::ALL,
+                interface.interaction_placement,
+                delta,
+            );
+            return;
+        }
+        if self == Self::VehicleCondition {
+            let interface = &mut s.interface;
+            interface.vehicle_condition =
+                cycle(&VehicleCondition::ALL, interface.vehicle_condition, delta);
             return;
         }
         let quality = &mut s.graphics.quality;
@@ -669,6 +709,23 @@ mod tests {
         assert_eq!(Choice::HudWeapon.value(&s), "Contextual");
         Choice::HudWeapon.step(&mut s, 1, &list);
         assert_eq!(s.interface.weapon, HudVisibility::Off);
+        // The U1 options, in the guide's order of choices.
+        assert_eq!(Choice::InteractionPlacement.value(&s), "Below");
+        Choice::InteractionPlacement.step(&mut s, 1, &list);
+        assert_eq!(Choice::InteractionPlacement.value(&s), "Above");
+        Choice::InteractionPlacement.step(&mut s, 1, &list);
+        assert_eq!(
+            s.interface.interaction_placement,
+            InteractionPlacement::Offset
+        );
+        assert_eq!(Choice::VehicleCondition.value(&s), "Contextual");
+        Choice::VehicleCondition.step(&mut s, 1, &list);
+        assert_eq!(Choice::VehicleCondition.value(&s), "Full");
+        Choice::VehicleCondition.step(&mut s, 1, &list);
+        assert_eq!(s.interface.vehicle_condition, VehicleCondition::Off);
+        assert!(!Choice::ShifterWithHudOff.checked(&s));
+        Choice::ShifterWithHudOff.toggle(&mut s);
+        assert!(s.interface.shifter_with_hud_off);
         // In borderless the resolution cannot be changed, and says why.
         s.video.display_mode = DisplayMode::Borderless;
         assert!(!Choice::Resolution.enabled(&s));

@@ -34,6 +34,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::{
+    app::PauseState,
     character::animation::Reach,
     core::tiered_textures::on_disk,
     input::{Actions, PointerFree},
@@ -50,7 +51,7 @@ use crate::{
 
 use super::{
     Eye, Locomotion, Player, PlayerLook, Posture, Stance, body::PlayerBody, carry::Carrying, seat,
-    seat::Seated, stance::ease,
+    seat::Seated, stance::ease, vitals::using::Using,
 };
 
 /// The data file, under `assets/`.
@@ -269,6 +270,8 @@ pub struct Interact {
     pub pick_up: Option<PickUp>,
     /// Work on a vehicle's parts that is going on.
     pub work: Option<work::Work>,
+    /// An item is being used: nothing is offered and the key waits.
+    pub using: bool,
     /// The offer last chosen for each kind of target, by its id. Not
     /// saved: it starts empty every session.
     chosen: HashMap<String, String>,
@@ -277,10 +280,17 @@ pub struct Interact {
 }
 
 impl Interact {
-    /// True while the selector is on screen, and the bare wheel is its.
+    /// Something is being done, and nothing is offered meanwhile.
+    pub fn busy(&self) -> bool {
+        self.pick_up.is_some() || self.work.is_some() || self.using
+    }
+
+    /// True while the selector is on screen with a choice in it, and the
+    /// bare wheel is its: not while something is being done, nor while a
+    /// refusal is said in its place. Otherwise the wheel is given back.
     pub fn selecting(&self) -> bool {
-        self.pick_up.is_none()
-            && self.work.is_none()
+        !self.busy()
+            && self.refused.is_none()
             && self
                 .target
                 .as_ref()
@@ -575,12 +585,51 @@ fn scrolled(highlight: usize, notches: f32, lines: usize) -> usize {
     moved.clamp(0, lines.saturating_sub(1) as i64) as usize
 }
 
+/// Whether a refusal said of `before` still belongs on screen with the
+/// look on `now`: not once it rests on something else. Looked away from
+/// everything, it runs out its time and keeps nothing else alive.
+fn refusal_stands(before: Option<&Target>, now: Option<&Target>) -> bool {
+    match (before, now) {
+        (Some(before), Some(now)) => before.subject == now.subject,
+        (None, Some(_)) => false,
+        (_, None) => true,
+    }
+}
+
+/// A pause, a menu and a window losing the focus end a refusal: none is
+/// left over to be read on coming back. (Losing it, not being without
+/// it: a film's window never has the focus.)
+pub(super) fn forget(
+    pause: Option<Res<State<PauseState>>>,
+    window: Option<Single<&Window, With<bevy::window::PrimaryWindow>>>,
+    mut focused: Local<bool>,
+    mut player: Single<&mut Interact, With<Player>>,
+) {
+    let now = window.is_none_or(|window| window.focused);
+    let lost = *focused && !now;
+    *focused = now;
+    let away = pause.is_some_and(|state| *state.get() != PauseState::Running) || lost;
+    if away && player.refused.is_some() {
+        player.refused = None;
+    }
+}
+
+type Chooser<'a> = (
+    &'a mut Candidates,
+    &'a mut Interact,
+    &'a Carrying,
+    Option<&'a Seated>,
+    Option<&'a Using>,
+);
+
 /// Makes the nearest candidate the target and keeps the highlight on the
 /// same offer.
-pub(super) fn choose(
-    player: Single<(&mut Candidates, &mut Interact, &Carrying, Option<&Seated>), With<Player>>,
-) {
-    let (mut candidates, mut interact, carrying, seated) = player.into_inner();
+pub(super) fn choose(player: Single<Chooser, With<Player>>) {
+    let (mut candidates, mut interact, carrying, seated, using) = player.into_inner();
+    let using = using.is_some_and(|using| using.0.is_some());
+    if interact.using != using {
+        interact.using = using;
+    }
     let mut target = candidates
         .0
         .drain(..)
@@ -601,6 +650,11 @@ pub(super) fn choose(
         highlight_for(before, &interact.chosen, target)
     });
     if interact.target != target {
+        // A refusal is about what was looked at when it was said.
+        if interact.refused.is_some() && !refusal_stands(interact.target.as_ref(), target.as_ref())
+        {
+            interact.refused = None;
+        }
         interact.target = target;
     }
     if interact.highlight != highlight {
@@ -667,7 +721,7 @@ pub(super) fn press(
             }
         }
     };
-    if !pressed || interact.pick_up.is_some() || interact.work.is_some() {
+    if !pressed || interact.busy() {
         return;
     }
     let Some((kind, offer)) = interact.target.as_ref().and_then(|target| {
@@ -850,6 +904,44 @@ mod tests {
         assert_eq!(scrolled(0, -3.0, 6), 3);
         assert_eq!(scrolled(4, -9.0, 6), 5);
         assert_eq!(scrolled(0, -1.0, 1), 0);
+    }
+
+    /// A refusal goes when the look comes to rest on something else, and
+    /// stays, for its own time, on the same thing or on nothing.
+    #[test]
+    fn a_refusal_does_not_outlive_its_target() {
+        let door = door(1, &[("toggle", "Open")]);
+        let same = door.clone();
+        let other = super::tests::door(2, &[("toggle", "Open")]);
+        assert!(refusal_stands(Some(&door), Some(&same)));
+        assert!(!refusal_stands(Some(&door), Some(&other)));
+        assert!(refusal_stands(Some(&door), None));
+        assert!(!refusal_stands(None, Some(&other)));
+        assert!(refusal_stands(None, None));
+    }
+
+    /// The wheel is the selector's only while it shows a choice: not
+    /// with one line, not while something is done, not under a refusal.
+    #[test]
+    fn the_wheel_is_given_back_without_a_choice() {
+        let mut interact = Interact {
+            target: Some(door(1, &[("toggle", "Open"), ("sit", "Get in")])),
+            ..default()
+        };
+        assert!(interact.selecting());
+        interact.using = true;
+        assert!(!interact.selecting(), "an item is in use");
+        interact.using = false;
+        interact.refused = Some(Refusal {
+            text: "Hands full".to_owned(),
+            until: 1.0,
+        });
+        assert!(!interact.selecting(), "a refusal has the space");
+        interact.refused = None;
+        interact.target = Some(door(1, &[("toggle", "Open")]));
+        assert!(!interact.selecting(), "one line is no choice");
+        interact.target = None;
+        assert!(!interact.selecting());
     }
 
     /// The highlight stays on its offer while the target is looked at,

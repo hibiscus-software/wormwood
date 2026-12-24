@@ -35,7 +35,12 @@ pub struct UseItem(pub ItemId);
 
 /// What came of a use, in a few words, for whoever shows such things.
 #[derive(Message, Clone, Debug, PartialEq, Eq)]
-pub struct UseSaid(pub String);
+pub struct UseSaid {
+    /// Short and in sentence case: "Gauze used", "Hands full".
+    pub text: String,
+    /// The use never began or came to nothing, and this is why.
+    pub refused: bool,
+}
 
 /// What a use is aimed at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,9 +279,10 @@ pub(in crate::player) fn treat(
     mut player: Single<User, With<Player>>,
 ) {
     let (holder, locomotion, using, health, vitals, effects) = &mut *player;
-    let mut say = |text: &str, name: &str| {
-        said.write(UseSaid(format!("{text}   /   {name}")));
+    let mut tell = |text: String, refused: bool| {
+        said.write(UseSaid { text, refused });
     };
+    let mut refuse = |why: &str| tell(why.to_owned(), true);
 
     for UseItem(id) in asked.read().copied() {
         let Some(item) = items.get(id).cloned() else {
@@ -290,13 +296,13 @@ pub(in crate::player) fn treat(
             continue;
         }
         if using.0.is_some() {
-            say("Busy", &def.label);
+            refuse("Busy");
         } else if locomotion.sprinting {
-            say("Not while sprinting", &def.label);
+            refuse("Not while sprinting");
         } else if items.in_hands(**holder).is_some() {
-            say("Hands full", &def.label);
+            refuse("Hands full");
         } else if aim(usage, health, &rules).is_none() {
-            say("Nothing to treat", &def.label);
+            refuse("Nothing to treat");
         } else {
             using.0 = Some(InUse {
                 item: id,
@@ -324,7 +330,7 @@ pub(in crate::player) fn treat(
     let label = &defs.get(item.def).label;
     if locomotion.sprinting || health.dead() {
         using.0 = None;
-        say("Cancelled", label);
+        tell("Cancelled".to_owned(), false);
         return;
     }
     now.done += time.delta_secs();
@@ -335,7 +341,7 @@ pub(in crate::player) fn treat(
     using.0 = None;
     // What it was for may have gone meanwhile.
     let Some(aim) = aim(usage, health, &rules) else {
-        say("Nothing to treat", label);
+        refuse("Nothing to treat");
         return;
     };
     let drawn = apply(
@@ -353,7 +359,7 @@ pub(in crate::player) fn treat(
     );
     items.spend(now.item, drawn);
     items.remove_spent(now.item);
-    say("Used", label);
+    tell(format!("{label} used"), false);
 }
 
 /// Steps what is at work in the player and keeps the boosts and the

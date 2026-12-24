@@ -8,29 +8,32 @@
 //! minimap from the main camera, the status block from the world clock and
 //! the weather. The season comes from the climate, i.e. from the date. The
 //! minimap's sheet is drawn once from the world (`map_sheet`), and its
-//! range follows the scroll wheel while the map key is held. The prompt
-//! at the aim point says what the interact key would do.
+//! range follows the scroll wheel while the map key is held. The aim
+//! point is given its one owner (`aim`), the condition panel the state of
+//! the vehicle being inspected, and the driving groups the vehicle the
+//! keys drive.
 
-use bevy::{prelude::*, transform::TransformSystems};
+use bevy::{prelude::*, transform::TransformSystems, window::PrimaryWindow};
 
 use super::{
-    aim::{HudPrompt, Prompt},
+    aim::{AimExample, Claims, HudAim, Owner, owner},
     body::{HudBody, Stamina},
     compass::{CompassHeading, heading_from_forward},
+    condition::{Entry, HudCondition, Section, Tone},
     drive::{HudDrive, Shifter, Slot, Strip},
     map_sheet,
     minimap::HudMinimap,
-    parts::{self, HudParts, PartLine},
-    selector::{HudSelector, Selector},
+    selector::{Line, Offers},
     status::{HudStatus, Season, Weather},
 };
 use crate::{
-    app::AppState,
+    app::{AppState, PauseState},
     core::{Settings, time::WorldClock},
     input::{Actions, KeyBindings},
+    inventory::{Definitions as ItemDefs, Items},
     player::{
-        Player,
-        interact::Interact,
+        CameraMode, Player,
+        interact::{Interact, Offer, Subject, Target},
         seat::Seated,
         vitals::{
             VitalsRules,
@@ -41,7 +44,12 @@ use crate::{
     render::MainCamera,
     vehicle::{
         AtTheWheel, Cab, Definitions, EngineState, Panels, Parts, Vehicle, VehicleControls,
-        controls::gate, definition::powertrain::Lean, parts::status::status_lines,
+        controls::gate,
+        definition::powertrain::Lean,
+        parts::{
+            PartWorkEnded,
+            status::{Standing, condition},
+        },
     },
     weather::{
         WeatherState,
@@ -70,94 +78,226 @@ const MAP_ZOOM_STEP: f32 = 1.2;
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        (heading, status, minimap, prompt, body, drive, parts_list)
-            .after(TransformSystems::Propagate),
+        (heading, status, minimap, aim, body, drive, inspect).after(TransformSystems::Propagate),
     )
     .add_systems(Update, draw_sheet.run_if(in_state(AppState::InGame)));
 }
 
-/// The prompt beside the aim point: what the interact key would do, or
-/// why the last press did nothing; and the selector, when it could do
-/// more than one thing. Written only when what it says
-/// changes, so that nothing else's prompt is overwritten with none.
-fn prompt(
-    bindings: Res<KeyBindings>,
-    player: Option<Single<&Interact>>,
-    mut said: Local<Option<Prompt>>,
-    mut hud: ResMut<HudPrompt>,
-    mut list: ResMut<HudSelector>,
-) {
-    let interact = player.as_deref();
-    let refusal = interact.and_then(|interact| interact.refused.as_ref());
-    // Nothing is offered while a pick-up or work on a part is under way:
-    // the ring and its line say what is being done.
-    let offer = interact
-        .filter(|interact| interact.pick_up.is_none() && interact.work.is_none())
-        .and_then(|interact| {
-            let target = interact.target.as_ref()?;
-            Some((target, target.offers.get(interact.highlight)?))
-        });
-    // More than one thing to do: the selector lists them, and gives way
-    // to a refusal for as long as that is said.
-    let choices = offer
-        .filter(|(target, _)| refusal.is_none() && target.offers.len() > 1)
-        .map(|(target, _)| Selector {
-            key: bindings.interact,
-            lines: target
-                .offers
-                .iter()
-                .map(|offer| offer.verb.clone())
-                .collect(),
-            highlight: interact.map_or(0, |interact| interact.highlight),
-        });
-    if list.0 != choices {
-        list.0 = choices.clone();
-    }
-    let offer = offer.filter(|_| choices.is_none());
-    let now = match (refusal, offer) {
-        (Some(refusal), _) => Some(Prompt {
-            key: bindings.interact,
-            verb: refusal.text.clone(),
-            name: String::new(),
-            refused: true,
-        }),
-        (None, Some((target, offer))) => Some(Prompt {
-            key: bindings.interact,
-            verb: offer.verb.clone(),
-            name: target.name.clone(),
-            refused: false,
-        }),
-        (None, None) => None,
+/// How long what came of something is said, seconds: the guide's most.
+const SAID_FOR: f32 = 2.0;
+/// How long a refusal that came by message is said, seconds.
+const REFUSED_FOR: f32 = 1.5;
+
+/// What was said a moment ago and is still worth showing, and what the
+/// aim point was on, to tell when that is over.
+#[derive(Default)]
+struct Said {
+    /// What came of the last thing done, and until when it is said.
+    result: Option<(String, f32)>,
+    /// Why the last use of an item was refused, and until when.
+    refusal: Option<(String, f32)>,
+    /// Whether the window had the focus a frame ago.
+    focused: bool,
+    /// What the look last rested on.
+    subject: Option<Subject>,
+    /// Something was being done last frame.
+    working: bool,
+}
+
+/// The states the game may be in (absent in a headless test).
+type GameStates<'w> = (
+    Option<Res<'w, State<AppState>>>,
+    Option<Res<'w, State<PauseState>>>,
+);
+
+/// The items and what they are, and what vehicles are made of (absent
+/// in a headless test).
+type Catalogues<'w> = (
+    Option<Res<'w, Items>>,
+    Option<Res<'w, ItemDefs>>,
+    Option<Res<'w, Definitions>>,
+);
+
+/// What the player is doing with the interact key and with an item.
+type Doing<'a> = (&'a Interact, Option<&'a Using>);
+
+/// The view the player has, and whether it is from a seat.
+type View<'w, 's> = (
+    Option<Res<'w, CameraMode>>,
+    Query<'w, 's, (), (With<Player>, With<Seated>)>,
+);
+
+/// What the interact key would do to `target`, as one phrase: "Close
+/// hood", "Pick up Gauze". A lying thing keeps its name as it is
+/// written; a panel's is a common noun and joins the verb. Anything else
+/// already says what it is in its verb ("Fit battery", "Ignition on").
+fn phrase(target: &Target, offer: &Offer) -> String {
+    let named = match target.subject {
+        Subject::Item(_) => Some(target.name.clone()),
+        Subject::Part { .. } if offer.id == "toggle" => Some(target.name.to_lowercase()),
+        Subject::Part { .. } => None,
     };
-    if *said != now {
-        hud.0 = now.clone();
-        *said = now;
+    match named {
+        Some(name) if !name.is_empty() => format!("{} {name}", offer.verb),
+        _ => offer.verb.clone(),
     }
 }
 
-/// How long what came of a use is said, seconds.
-const SAID_FOR: f32 = 2.0;
+/// The lines the HUD shows for `target`: one phrase when the key can do
+/// one thing, the bare verbs when the selector lists several.
+fn offers(target: &Target, highlight: usize, key: KeyCode) -> Offers {
+    let lines = match target.offers.as_slice() {
+        [only] => vec![Line {
+            text: phrase(target, only),
+            blocked: only.blocked.clone(),
+        }],
+        several => several
+            .iter()
+            .map(|offer| Line {
+                text: offer.verb.clone(),
+                blocked: offer.blocked.clone(),
+            })
+            .collect(),
+    };
+    Offers {
+        key,
+        lines,
+        highlight,
+    }
+}
 
-/// The ring of the item being used, what came of the last use, and the
-/// body's stamina.
-fn body(
+/// The aim point: whether the look rests on something that can be used,
+/// and which of work, a refusal, an offer or a result has the space
+/// about it. Each has its say here and [`aim::owner`] picks one, once a
+/// frame, before anything is laid out.
+#[allow(clippy::too_many_arguments)]
+fn aim(
     time: Res<Time<Real>>,
-    rules: Option<Res<VitalsRules>>,
-    player: Option<Single<(&Using, &Vitals, &Boosts)>>,
-    interact: Option<Single<&Interact>>,
-    mut said: MessageReader<UseSaid>,
-    mut until: Local<f32>,
-    mut hud: ResMut<HudBody>,
+    (bindings, settings): (Res<KeyBindings>, Res<Settings>),
+    (app, pause): GameStates,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    (items, item_defs, defs): Catalogues,
+    vehicles: Query<&Vehicle>,
+    player: Option<Single<Doing, With<Player>>>,
+    example: Option<Res<AimExample>>,
+    (mut said, mut ended): (MessageReader<UseSaid>, MessageReader<PartWorkEnded>),
+    mut memory: Local<Said>,
+    mut hud: ResMut<HudAim>,
 ) {
     let now = time.elapsed_secs();
-    let mut next = HudBody {
-        using: player
-            .as_ref()
-            .and_then(|player| player.0.0)
-            .map(|using| using.progress()),
-        said: hud.said.clone().filter(|_| now < *until),
+    let memory = &mut *memory;
+    let (interact, using) = match player.as_deref() {
+        Some((interact, using)) => (Some(*interact), using.and_then(|using| using.0)),
+        None => (None, None),
+    };
+
+    // What is being done: work on a vehicle's parts, or an item in use.
+    let work = interact
+        .and_then(|interact| interact.work.as_ref())
+        .map(|work| (work.step.share, work.step.text.clone()))
+        .or_else(|| {
+            let using = using?;
+            let label = items
+                .as_ref()
+                .zip(item_defs.as_ref())
+                .and_then(|(items, defs)| Some(defs.get(items.get(using.item)?.def).label.clone()));
+            Some((
+                Some(using.progress()),
+                label.map_or("Using".to_owned(), |label| format!("Using {label}")),
+            ))
+        });
+    // Nothing is offered while something is being done or picked up.
+    let busy = work.is_some() || interact.is_some_and(|interact| interact.pick_up.is_some());
+    let target = interact
+        .and_then(|interact| interact.target.as_ref())
+        .filter(|_| !busy);
+    let subject = target.map(|target| target.subject);
+
+    // A new job and a new target end what was being said.
+    if (work.is_some() && !memory.working) || (subject.is_some() && subject != memory.subject) {
+        memory.result = None;
+        memory.refusal = None;
+    }
+    memory.working = work.is_some();
+    if subject.is_some() {
+        memory.subject = subject;
+    }
+    for UseSaid { text, refused } in said.read() {
+        let line = Some((text.clone(), now));
+        if *refused {
+            memory.refusal = line.map(|(text, now)| (text, now + REFUSED_FOR));
+        } else {
+            memory.result = line.map(|(text, now)| (text, now + SAID_FOR));
+        }
+    }
+    for ended in ended.read() {
+        let text = vehicles
+            .get(ended.vehicle)
+            .ok()
+            .zip(defs.as_ref())
+            .and_then(|(vehicle, defs)| defs.get(vehicle.def).fittings.as_ref())
+            .and_then(|fittings| ended.job.ended(fittings, ended.done));
+        if let Some(text) = text {
+            memory.result = Some((text, now + SAID_FOR));
+        }
+    }
+    // Nothing is carried over a pause, a menu or a window losing the
+    // focus (losing it: a film's window never has it).
+    let focused = window.is_none_or(|window| window.focused);
+    let lost = memory.focused && !focused;
+    memory.focused = focused;
+    let away = !(app.is_none_or(|state| *state.get() == AppState::InGame)
+        && pause.is_none_or(|state| *state.get() == PauseState::Running))
+        || lost;
+    for line in [&mut memory.result, &mut memory.refusal] {
+        if away || line.as_ref().is_some_and(|(_, until)| now >= *until) {
+            *line = None;
+        }
+    }
+
+    let claims = Claims {
+        work,
+        refusal: interact
+            .and_then(|interact| interact.refused.as_ref())
+            .map(|refusal| refusal.text.clone())
+            .or_else(|| memory.refusal.as_ref().map(|(text, _)| text.clone())),
+        offers: target.map(|target| {
+            offers(
+                target,
+                interact.map_or(0, |interact| interact.highlight),
+                bindings.interact,
+            )
+        }),
+        result: memory.result.as_ref().map(|(text, _)| text.clone()),
+    };
+    let mut next = HudAim {
+        // Usable: at least one thing the key could do now.
+        target: target
+            .is_some_and(|target| target.offers.iter().any(|offer| offer.blocked.is_none())),
+        owner: owner(claims, settings.interface.interaction_prompts),
+    };
+    // With nothing of the game's to show, the debug module's example.
+    if let Some(example) = example
+        && !next.target
+        && next.owner == Owner::Nothing
+    {
+        next = example.0.clone();
+        if !settings.interface.interaction_prompts && next.offers() {
+            next.owner = Owner::Nothing;
+        }
+    }
+    hud.set_if_neq(next);
+}
+
+/// The body's stamina.
+fn body(
+    rules: Option<Res<VitalsRules>>,
+    player: Option<Single<(&Vitals, &Boosts)>>,
+    mut hud: ResMut<HudBody>,
+) {
+    let next = HudBody {
         stamina: player.as_ref().zip(rules).map(|(player, rules)| {
-            let (_, vitals, boosts) = **player;
+            let (vitals, boosts) = **player;
             let pool = vitals.pool(rules.needs(), boosts);
             Stamina {
                 share: if pool > 0.0 {
@@ -169,26 +309,6 @@ fn body(
             }
         }),
     };
-    // Work on a vehicle's parts: its share on the ring, what it is under
-    // it.
-    if let Some(work) = interact
-        .as_ref()
-        .and_then(|interact| interact.work.as_ref())
-    {
-        next.using = work.step.share.or(next.using);
-        if !work.step.text.is_empty() {
-            next.said = Some(work.step.text.clone());
-            *until = now + SAID_FOR;
-        }
-    }
-    if let Some(UseSaid(text)) = said.read().last() {
-        next.said = Some(text.clone());
-        *until = now + SAID_FOR;
-    }
-    // A new use starts with nothing said.
-    if next.using.is_some() && hud.using.is_none() {
-        next.said = None;
-    }
     if *hud != next {
         *hud = next;
     }
@@ -197,15 +317,15 @@ fn body(
 /// Where the player stands, when not in a seat.
 type OnFoot<'w, 's> = Single<'w, 's, &'static GlobalTransform, (With<Player>, Without<Seated>)>;
 
-/// The list of parts: of the nearest vehicle whose hood is up, for a
-/// player on foot at its engine.
-fn parts_list(
+/// The condition of the vehicle being inspected: the nearest whose hood
+/// is up, for a player on foot at its engine.
+fn inspect(
     defs: Option<Res<Definitions>>,
     player: Option<OnFoot>,
     vehicles: Query<(&Vehicle, &GlobalTransform, &Parts, &Panels)>,
-    mut hud: ResMut<HudParts>,
+    mut hud: ResMut<HudCondition>,
 ) {
-    let lines = defs.zip(player).and_then(|(defs, player)| {
+    let sections = defs.zip(player).and_then(|(defs, player)| {
         let at = player.translation();
         vehicles
             .iter()
@@ -220,19 +340,31 @@ fn parts_list(
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, def, fitted)| {
-                status_lines(def, fitted)
+                condition(def, fitted)
                     .into_iter()
-                    .take(parts::LINES)
-                    .map(|line| PartLine {
-                        name: line.name,
-                        value: line.value,
-                        missing: line.missing,
+                    .map(|group| Section {
+                        title: group.title.to_owned(),
+                        entries: group
+                            .lines
+                            .into_iter()
+                            .map(|line| Entry {
+                                tone: match line.standing {
+                                    Standing::Fitted => Tone::Fitted,
+                                    Standing::Missing => Tone::Missing,
+                                    Standing::Flat => Tone::Poor,
+                                    Standing::Level => Tone::Level,
+                                },
+                                name: line.name,
+                                value: line.value,
+                            })
+                            .collect(),
                     })
                     .collect::<Vec<_>>()
             })
+            .filter(|sections| !sections.is_empty())
     });
-    if hud.0 != lines {
-        hud.0 = lines;
+    if hud.0 != sections {
+        hud.0 = sections;
     }
 }
 
@@ -355,6 +487,7 @@ fn status(
 #[allow(clippy::too_many_arguments)]
 fn drive(
     (actions, bindings, settings): (Res<Actions>, Res<KeyBindings>, Res<Settings>),
+    (mode, seated): View,
     at: Res<AtTheWheel>,
     defs: Res<Definitions>,
     vehicles: Query<(&Vehicle, &Cab, &EngineState, &VehicleControls)>,
@@ -371,7 +504,10 @@ fn drive(
         hud.set_if_neq(HudDrive::default());
         return;
     };
-    let shifter = cab.knob.filter(|_| actions.vehicle.shifter).map(|knob| {
+    let interface = &settings.interface;
+    // The shifter goes with the HUD unless the setting lets it through.
+    let held = actions.vehicle.shifter && (interface.show_hud || interface.shifter_with_hud_off);
+    let shifter = cab.knob.filter(|_| held).map(|knob| {
         let shape = gate::Shape::of(&chassis.dash.gear);
         // Across is positive to the left and fore negative forward: on
         // the screen x is to the right and y up.
@@ -398,20 +534,30 @@ fn drive(
             neutral: 0.0,
             knob: boxed(knob),
             engaged: state.gear.name(),
-            asked: controls.gear.name(),
+            // A gear the gate stops the knob short of is asked for too.
+            asked: cab.stopped.unwrap_or(controls.gear).name(),
             rpm: state.rpm / top,
             limit: engine.limit_rpm / top,
             four_wheel_drive: state.four_wheel_drive,
             low_range: state.low_range,
             front_key: bindings.vehicle.front_axle,
             range_key: bindings.vehicle.range,
-            refusal: cab.refused.as_ref().map(|refused| refused.text.clone()),
+            // The gate's own reason is said while the knob is held
+            // against it, not after another gear has gone in.
+            refusal: cab
+                .refused
+                .as_ref()
+                .filter(|refused| {
+                    cab.stopped.is_some() || refused.text != chassis.controls.gate.too_fast
+                })
+                .map(|refused| refused.text.clone()),
         }
     });
-    // The readout shows from the eyes as well as from outside (Cody,
-    // after handoff V6: it was the view from outside only).
-    let interface = &settings.interface;
-    let strip = (interface.show_hud && interface.driving_readout).then(|| Strip {
+    // The readout is for the view from outside: from the driver's own
+    // eyes the dashboard says it all (the guide, handoff U1; after
+    // handoff V6 it had shown from the eyes too).
+    let cockpit = !seated.is_empty() && mode.is_none_or(|mode| *mode == CameraMode::FirstPerson);
+    let strip = (interface.show_hud && interface.driving_readout && !cockpit).then(|| Strip {
         kmh: (state.speed.abs() * 3.6).round() as u32,
         gear: state.gear.name(),
         lights: cab.head,

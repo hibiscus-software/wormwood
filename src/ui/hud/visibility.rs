@@ -21,17 +21,16 @@
 use bevy::prelude::*;
 
 use super::{
-    aim::HudPrompt,
+    aim::HudAim,
     body::HudBody,
+    condition::HudCondition,
     drive::HudDrive,
-    parts::HudParts,
-    selector::HudSelector,
     status::HudStatus,
     weapon::{HudWeapon, Weapon},
 };
 use crate::{
     app::{AppState, PauseState},
-    core::{Crosshair, HudVisibility, InterfaceSettings, Settings},
+    core::{Crosshair, HudVisibility, InterfaceSettings, Settings, VehicleCondition},
     input::Actions,
     ui::theme::{color, metric},
 };
@@ -56,18 +55,20 @@ pub enum HudGroup {
     Compass,
     Minimap,
     Weapon,
-    /// The interaction prompt beside the aim point.
+    /// An offer at the aim point, or the action selector.
     Prompt,
     Crosshair,
-    /// The ring of an item being used, and what came of it.
+    /// Work in progress at the aim point, a refusal or a result.
     Use,
     /// The stamina bar.
     Stamina,
     /// The shifter overlay and the driving readout.
     Drive,
+    /// The condition of a vehicle being inspected.
+    Condition,
 }
 
-const GROUPS: usize = 9;
+const GROUPS: usize = 10;
 
 /// How strongly each group shows now, 0 to 1 (the HUD's opacity
 /// included), and what else the groups need to know.
@@ -76,6 +77,8 @@ pub struct HudShown {
     strength: [f32; GROUPS],
     /// The compass shows its bearing in figures.
     pub exact_bearing: bool,
+    /// A HUD check is showing: the vehicle condition panel says it all.
+    pub checking: bool,
 }
 
 impl HudShown {
@@ -95,13 +98,20 @@ pub struct Happened {
     /// The weapon in hand, if any: drawn, fired, reloaded or its selector
     /// moved this frame, and whether its magazine is empty.
     pub weapon: Option<(bool, bool)>,
-    pub prompt: bool,
-    /// An item is being used, or something was just said of one.
-    pub using: bool,
+    /// An offer or the selector owns the space at the aim point.
+    pub offer: bool,
+    /// The look rests on something that can be used now.
+    pub target: bool,
+    /// Work, a refusal or a result owns the space at the aim point.
+    pub said: bool,
     /// Stamina is not full.
     pub tired: bool,
-    /// A vehicle is being driven and has something to show.
-    pub driving: bool,
+    /// The readout of a vehicle being driven has something to show.
+    pub readout: bool,
+    /// The shifter is held.
+    pub shifter: bool,
+    /// A vehicle is being inspected.
+    pub inspecting: bool,
 }
 
 /// The state of the rules between frames.
@@ -195,11 +205,15 @@ impl Reveal {
             strength[index] = *fading;
         }
         let flag = |shown: bool| f32::from(u8::from(settings.show_hud && shown));
-        strength[HudGroup::Prompt as usize] = flag(settings.interaction_prompts && now.prompt);
-        // The mark is there only while there is something to use.
+        strength[HudGroup::Prompt as usize] = flag(settings.interaction_prompts && now.offer);
+        // The mark is there only while there is something to use, with
+        // prompts on or off; what is said of work never draws it.
         strength[HudGroup::Crosshair as usize] =
-            flag(settings.aim_mark != Crosshair::Off && now.prompt);
-        strength[HudGroup::Use as usize] = flag(now.using);
+            flag(settings.aim_mark != Crosshair::Off && now.target);
+        // Work and what came of it are said with prompts off too.
+        strength[HudGroup::Use as usize] = flag(now.said);
+        strength[HudGroup::Condition as usize] =
+            flag(settings.vehicle_condition != VehicleCondition::Off && now.inspecting);
         self.stamina = if !settings.show_hud {
             0.0
         } else if now.tired {
@@ -208,9 +222,12 @@ impl Reveal {
             (self.stamina - dt / FADE_OUT).max(0.0)
         };
         strength[HudGroup::Stamina as usize] = self.stamina;
-        // The shifter is a control, not a readout: it shows with the
-        // HUD switched off too. (The readout is not fed then.)
-        strength[HudGroup::Drive as usize] = f32::from(u8::from(now.driving));
+        // With the HUD switched off nothing shows, but for the shifter
+        // while it is held, and that only if the setting lets it.
+        strength[HudGroup::Drive as usize] = f32::from(u8::from(
+            (settings.show_hud && (now.readout || now.shifter))
+                || (settings.shifter_with_hud_off && now.shifter),
+        ));
         (strength, checking && settings.show_hud)
     }
 }
@@ -306,12 +323,7 @@ pub(super) fn decide(
     (settings, actions): (Res<Settings>, Res<Actions>),
     (app, pause): GameStates,
     (status, weapon, body): (Res<HudStatus>, Res<HudWeapon>, Res<HudBody>),
-    aim: (
-        Res<HudPrompt>,
-        Res<HudSelector>,
-        Res<HudDrive>,
-        Res<HudParts>,
-    ),
+    (aim, drive, condition): (Res<HudAim>, Res<HudDrive>, Res<HudCondition>),
     mut shown: ResMut<HudShown>,
     mut memory: Local<Memory>,
 ) {
@@ -339,10 +351,13 @@ pub(super) fn decide(
             .0
             .as_ref()
             .map(|weapon| (weapon_event, weapon.rounds == 0)),
-        prompt: aim.0.0.is_some() || aim.1.0.is_some() || aim.3.0.is_some(),
-        using: body.busy(),
+        offer: aim.offers(),
+        target: aim.target,
+        said: aim.says(),
         tired: body.stamina.is_some_and(|stamina| stamina.share < 1.0),
-        driving: aim.2.shows(),
+        readout: drive.strip.is_some(),
+        shifter: drive.shifter.is_some(),
+        inspecting: condition.0.is_some(),
     };
     let interface = &settings.interface;
     let (mut strength, checking) = reveal.step(time.delta_secs(), on, now, interface);
@@ -352,6 +367,7 @@ pub(super) fn decide(
     shown.set_if_neq(HudShown {
         strength,
         exact_bearing: on && interface.show_hud && (interface.exact_bearing || checking),
+        checking,
     });
 }
 
@@ -425,10 +441,13 @@ mod tests {
         weather_changed: false,
         navigating: false,
         weapon: None,
-        prompt: false,
-        using: false,
+        offer: false,
+        target: false,
+        said: false,
         tired: false,
-        driving: false,
+        readout: false,
+        shifter: false,
+        inspecting: false,
     };
     const IDLE: Happened = Happened {
         check: false,
@@ -588,7 +607,8 @@ mod tests {
         let mut settings = InterfaceSettings::default();
         let mut reveal = Reveal::default();
         let target = Happened {
-            prompt: true,
+            offer: true,
+            target: true,
             ..IDLE
         };
         let (shown, _) = run(&mut reveal, 0.1, target, &settings);
@@ -607,5 +627,90 @@ mod tests {
         settings.aim_mark = Crosshair::Off;
         let (shown, _) = run(&mut reveal, 0.1, target, &settings);
         assert_eq!(shown[HudGroup::Crosshair as usize], 0.0);
+    }
+
+    /// The mark is drawn from a live target only: work under way, a
+    /// refusal or a result at the aim point never draws it, and each is
+    /// said whether prompts are on or off.
+    #[test]
+    fn what_is_said_never_draws_the_mark() {
+        let mut settings = InterfaceSettings::default();
+        let mut reveal = Reveal::default();
+        let said = Happened { said: true, ..IDLE };
+        for prompts in [true, false] {
+            settings.interaction_prompts = prompts;
+            let (shown, _) = run(&mut reveal, 0.1, said, &settings);
+            assert_eq!(shown[HudGroup::Use as usize], 1.0);
+            assert_eq!(shown[HudGroup::Crosshair as usize], 0.0);
+            assert_eq!(shown[HudGroup::Prompt as usize], 0.0);
+        }
+        // It goes with the HUD.
+        settings.show_hud = false;
+        let (shown, _) = run(&mut reveal, 0.1, said, &settings);
+        assert_eq!(shown[HudGroup::Use as usize], 0.0);
+    }
+
+    /// The condition panel shows while a vehicle is inspected, unless it
+    /// is off; a check never brings it back, nor does it show with the
+    /// HUD off.
+    #[test]
+    fn the_condition_panel_follows_its_setting() {
+        let mut settings = InterfaceSettings::default();
+        let mut reveal = Reveal::default();
+        let panel = HudGroup::Condition as usize;
+        let hood = Happened {
+            inspecting: true,
+            ..IDLE
+        };
+        let checked = Happened {
+            check: true,
+            ..hood
+        };
+        assert_eq!(run(&mut reveal, 0.1, hood, &settings).0[panel], 1.0);
+        assert_eq!(run(&mut reveal, 0.1, IDLE, &settings).0[panel], 0.0);
+        let (shown, checking) = run(&mut reveal, 0.1, checked, &settings);
+        assert!(checking);
+        assert_eq!(shown[panel], 1.0);
+        settings.vehicle_condition = VehicleCondition::Full;
+        assert_eq!(run(&mut reveal, 0.1, hood, &settings).0[panel], 1.0);
+        settings.vehicle_condition = VehicleCondition::Off;
+        assert_eq!(run(&mut reveal, 0.1, hood, &settings).0[panel], 0.0);
+        assert_eq!(run(&mut reveal, 0.1, checked, &settings).0[panel], 0.0);
+        settings.vehicle_condition = VehicleCondition::Contextual;
+        settings.show_hud = false;
+        assert_eq!(run(&mut reveal, 0.1, checked, &settings).0[panel], 0.0);
+    }
+
+    /// Show HUD off hides the readout and the shifter; the setting lets
+    /// the held shifter through and nothing else.
+    #[test]
+    fn the_shifter_obeys_show_hud_unless_let_through() {
+        let mut settings = InterfaceSettings::default();
+        let mut reveal = Reveal::default();
+        let drive = HudGroup::Drive as usize;
+        let readout = Happened {
+            readout: true,
+            ..IDLE
+        };
+        let held = Happened {
+            shifter: true,
+            ..IDLE
+        };
+        assert_eq!(run(&mut reveal, 0.1, readout, &settings).0[drive], 1.0);
+        assert_eq!(run(&mut reveal, 0.1, held, &settings).0[drive], 1.0);
+        settings.show_hud = false;
+        assert_eq!(run(&mut reveal, 0.1, readout, &settings).0[drive], 0.0);
+        assert_eq!(run(&mut reveal, 0.1, held, &settings).0[drive], 0.0);
+        settings.shifter_with_hud_off = true;
+        assert_eq!(run(&mut reveal, 0.1, readout, &settings).0[drive], 0.0);
+        let (shown, _) = run(&mut reveal, 0.1, held, &settings);
+        assert_eq!(shown[drive], 1.0);
+        // Only the shifter: every other group stays dark.
+        assert_eq!(shown.iter().filter(|strength| **strength > 0.0).count(), 1);
+        // A menu is never bypassed.
+        assert_eq!(
+            reveal.step(DT, false, held, &settings),
+            ([0.0; GROUPS], false)
+        );
     }
 }

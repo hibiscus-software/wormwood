@@ -23,6 +23,7 @@ use super::{
 use crate::vehicle::{
     EngineState, Panels, PartsState, RunningGear, Vehicle, VehicleControls, VehiclePose,
     dash::DashTest,
+    definition::powertrain::Gear,
     definition::{Definitions, controls::Lamps, powertrain::Lean},
     dynamics::Turn,
 };
@@ -46,6 +47,10 @@ pub struct Cab {
     /// Where the hand on it has been dragged to, which the gate does not
     /// bound.
     pub grip: Option<Lean>,
+    /// The gear whose slot the knob is stopped at the mouth of: asked
+    /// for with the lever and refused by the gate, while it is held
+    /// there.
+    pub stopped: Option<Gear>,
     /// Seconds until the automatic gearbox may change again.
     pub(super) change_in: f32,
     /// The hand on the key.

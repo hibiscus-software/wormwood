@@ -539,43 +539,84 @@ fn the_parts_decide_whether_it_starts() {
     assert!(built_in.plugs && built_in.radiator && built_in.spare);
 }
 
-/// The list under the hood says what is true of the jeep at each stage.
+/// The condition panel says what is true of the jeep at each stage, in
+/// its three groups.
 #[test]
-fn the_status_list_says_what_is_there() {
-    use super::status::status_lines;
+fn the_condition_panel_says_what_is_there() {
+    use super::status::{Standing, condition};
     let def = jeep_def();
-    let read = |parts: &Parts| -> Vec<(String, String, bool)> {
-        status_lines(def, parts)
+    // (group, name, value, standing)
+    let read = |parts: &Parts| -> Vec<(&'static str, String, String, Standing)> {
+        condition(def, parts)
             .into_iter()
-            .map(|line| (line.name, line.value, line.missing))
+            .flat_map(|group| {
+                group
+                    .lines
+                    .into_iter()
+                    .map(move |line| (group.title, line.name, line.value, line.standing))
+            })
             .collect()
     };
-    let of = |lines: &[(String, String, bool)], name: &str| {
-        let line = lines.iter().find(|line| line.0 == name).unwrap();
-        (line.1.clone(), line.2)
+    type Lines = [(&'static str, String, String, Standing)];
+    let of = |lines: &Lines, group: &str, name: &str| {
+        let line = lines
+            .iter()
+            .find(|line| line.0 == group && line.1 == name)
+            .unwrap_or_else(|| panic!("no {group} / {name}"));
+        (line.2.clone(), line.3)
     };
-    let complete = read(&Parts::new(def, &Preset::Complete));
-    assert_eq!(complete.len(), 11);
-    assert!(complete.iter().all(|line| !line.2));
-    assert_eq!(of(&complete, "Battery").0, "Fitted, 100%");
-    assert_eq!(of(&complete, "Radiator").0, "Fitted, 13.0 / 13 L");
-    assert_eq!(of(&complete, "Oil").0, "5.8 / 5.8 L");
-    assert_eq!(of(&complete, "Left tank").0, "39.0 / 39 L");
+    let titles = |parts: &Parts| -> Vec<&'static str> {
+        condition(def, parts)
+            .iter()
+            .map(|group| group.title)
+            .collect()
+    };
+    let fitted = ("Fitted".to_owned(), Standing::Fitted);
+    let missing = ("Missing".to_owned(), Standing::Missing);
+
+    let complete = Parts::new(def, &Preset::Complete);
+    assert_eq!(titles(&complete), ["Engine", "Fluids", "Wheels"]);
+    let lines = read(&complete);
+    // Three of the engine, four levels, four road wheels and the spare.
+    assert_eq!(lines.len(), 12);
+    assert!(lines.iter().all(|line| line.3 != Standing::Missing));
+    assert_eq!(of(&lines, "Engine", "Battery"), fitted);
+    assert_eq!(of(&lines, "Fluids", "Oil").0, "5.8 / 5.8 L");
+    assert_eq!(of(&lines, "Fluids", "Coolant").0, "13.0 / 13 L");
+    assert_eq!(of(&lines, "Fluids", "Left tank").0, "39.0 / 39 L");
+    assert_eq!(of(&lines, "Wheels", "Spare"), fitted);
+
+    // The bare jeep is the guide's eleven lines.
     let mut parts = Parts::new(def, &Preset::Bare);
     let bare = read(&parts);
-    for name in [
-        "Battery",
-        "Radiator",
-        "Spark plugs",
-        "Front left wheel",
-        "Rear right wheel",
+    assert_eq!(bare.len(), 11);
+    for name in ["Battery", "Radiator", "Spark plugs"] {
+        assert_eq!(of(&bare, "Engine", name), missing, "{name}");
+    }
+    for name in ["Front left", "Rear right"] {
+        assert_eq!(of(&bare, "Wheels", name), missing, "{name}");
+    }
+    // The spare is on its bracket and says nothing of the bare hubs.
+    for name in ["Front right", "Rear left", "Spare"] {
+        assert_eq!(of(&bare, "Wheels", name), fitted, "{name}");
+    }
+    // No litres is a level, and reads differently from no part.
+    for (name, value) in [
+        ("Oil", "0.0 / 5.8 L"),
+        ("Left tank", "0.0 / 39 L"),
+        ("Right tank", "0.0 / 39 L"),
     ] {
-        assert_eq!(of(&bare, name), ("Missing".to_owned(), true), "{name}");
+        assert_eq!(
+            of(&bare, "Fluids", name),
+            (value.to_owned(), Standing::Level),
+            "{name}"
+        );
     }
-    for name in ["Front right wheel", "Rear left wheel", "Spare wheel"] {
-        assert_eq!(of(&bare, name), ("Fitted".to_owned(), false), "{name}");
-    }
-    assert_eq!(of(&bare, "Right tank").0, "0.0 / 39 L");
+    assert!(
+        !bare.iter().any(|line| line.1 == "Coolant"),
+        "no radiator, no coolant level"
+    );
+
     // Half way through the revival.
     let fittings = def.fittings.as_ref().unwrap();
     parts.set(fittings.slot("battery").unwrap(), true);
@@ -584,8 +625,53 @@ fn the_status_list_says_what_is_there() {
     parts.coolant = 6.5;
     parts.fuel[0] = 20.0;
     let half = read(&parts);
-    assert_eq!(of(&half, "Battery"), ("Fitted, 62%".to_owned(), false));
-    assert_eq!(of(&half, "Radiator").0, "Fitted, 6.5 / 13 L");
-    assert_eq!(of(&half, "Left tank").0, "20.0 / 39 L");
-    assert!(of(&half, "Spark plugs").1);
+    assert_eq!(of(&half, "Engine", "Battery"), fitted);
+    assert_eq!(of(&half, "Engine", "Radiator"), fitted);
+    assert_eq!(of(&half, "Fluids", "Coolant").0, "6.5 / 13 L");
+    assert_eq!(of(&half, "Fluids", "Left tank").0, "20.0 / 39 L");
+    assert_eq!(of(&half, "Engine", "Spark plugs"), missing);
+    // A battery that cannot turn the starter is a fault of its own.
+    parts.charge = 0.05;
+    let flat = condition(def, &parts);
+    let battery = &flat[0].lines[0];
+    assert_eq!(
+        (battery.value.as_str(), battery.standing),
+        ("Flat", Standing::Flat)
+    );
+
+    // With the spare taken off and every road wheel on, only the spare
+    // is missing: a position is never read from another.
+    let mut swapped = Parts::new(def, &Preset::Complete);
+    swapped.set(fittings.slot("spare").unwrap(), false);
+    let lines = read(&swapped);
+    assert_eq!(of(&lines, "Wheels", "Spare"), missing);
+    assert_eq!(of(&lines, "Wheels", "Front left"), fitted);
+
+    // A vehicle without fittings has no panel.
+    let wreck = crate::vehicle::tests::wreck_def();
+    assert!(condition(wreck, &Parts::new(wreck, &Preset::Bare)).is_empty());
+}
+
+/// What a job says when it ends.
+#[test]
+fn a_job_says_what_came_of_it() {
+    use crate::vehicle::definition::parts::Reservoir;
+    let def = jeep_def();
+    let fittings = def.fittings.as_ref().unwrap();
+    let battery = fittings.slot("battery").unwrap();
+    let said = |job: Job, done: bool| job.ended(fittings, done);
+    assert_eq!(
+        said(Job::Fit(battery), true).as_deref(),
+        Some("Battery fitted")
+    );
+    assert_eq!(
+        said(Job::Remove(battery), true).as_deref(),
+        Some("Battery removed")
+    );
+    assert_eq!(said(Job::Fit(battery), false).as_deref(), Some("Stopped"));
+    let jack = |up| Job::Jack { wheel: 0, up };
+    assert_eq!(said(jack(true), true).as_deref(), Some("Jack raised"));
+    assert_eq!(said(jack(false), true).as_deref(), Some("Jack lowered"));
+    assert_eq!(said(Job::Pour(Reservoir::Oil), true), None);
+    assert_eq!(said(Job::Siphon(0), false), None);
 }
