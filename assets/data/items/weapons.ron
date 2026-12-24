@@ -29,6 +29,7 @@
         carry: Either,
         hold: Some((offset: (0.0, -0.32, -0.42), rotation: (0.0, 90.0, 0.0))),
         weapon: Some((
+            name: Some("Brownells BRN-180"),
             class: AssaultRifle,
             calibre: "556x45",
             calibre_name: Some("5.56x45 mm"),

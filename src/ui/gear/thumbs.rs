@@ -318,7 +318,7 @@ fn seen_size(bounds: &Bounds, rotation: Quat) -> Vec2 {
 fn make(
     mut commands: Commands,
     mut thumbs: ResMut<Thumbs>,
-    defs: Res<Definitions>,
+    (defs, studio_room): (Res<Definitions>, Res<studio::Studio>),
     asset_server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     children: Query<&Children>,
@@ -361,7 +361,13 @@ fn make(
             }
         };
         let camera = commands
-            .spawn(studio::camera(STAND, image.clone(), seen.x, seen.y))
+            .spawn(studio::camera(
+                &studio_room,
+                STAND,
+                image.clone(),
+                seen.x,
+                seen.y,
+            ))
             .id();
         thumbs.made.insert(
             scene.clone(),

@@ -156,6 +156,9 @@ The readout deserves a word: showing it from the eyes was
 Cody's own request after V6, and the guide takes it back. If that was
 not meant, it is one condition in `feed.rs::drive`.
 
+**After the handoff (Cody, 2026-12-24):** it was not meant. The readout
+shows from the driver's eyes again, as well as from outside.
+
 ## Not in the guide, and left as it was
 
 - Discord status has no place in the guide's Interface picture. It is

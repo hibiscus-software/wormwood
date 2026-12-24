@@ -21,7 +21,7 @@ use super::{
     hand::text_width,
     layout::{self, inside},
     menu::{self, Icons},
-    thumbs,
+    thumbs, windows,
 };
 use crate::{
     inventory::{
@@ -76,6 +76,10 @@ pub struct Inspector {
     zoom: f32,
     /// The viewer is held, with the pointer last here.
     held: Option<Vec2>,
+    /// How far the window has been moved from the middle of the screen,
+    /// and the pointer last here while its title bar is held.
+    moved: Vec2,
+    moving: Option<Vec2>,
 }
 
 /// What a frame's input asked of the inspector.
@@ -88,6 +92,8 @@ pub enum Asked {
 
 struct Rects {
     window: [f32; 4],
+    /// The title bar, which the window is moved by.
+    title: [f32; 4],
     close: [f32; 4],
     viewer: [f32; 4],
     reset: [f32; 4],
@@ -140,6 +146,8 @@ impl Inspector {
             pitch: PITCH,
             zoom: 1.0,
             held: None,
+            moved: Vec2::ZERO,
+            moving: None,
         }
     }
 
@@ -190,14 +198,22 @@ impl Inspector {
             12.0 + tree.len() as f32 * PART_LINE + 8.0
         };
         let h = TITLE + view_h + list + READOUTS + text + bar;
-        let x = ((1920.0 - WIDTH) * 0.5).round();
-        let y = ((1080.0 - h) * 0.5).round().max(24.0);
+        // In the middle of the screen until it is moved, and on the
+        // panel wherever it is put.
+        let middle = Vec2::new((1920.0 - WIDTH) * 0.5, ((1080.0 - h) * 0.5).max(24.0));
+        let at = if self.moved == Vec2::ZERO {
+            middle.round()
+        } else {
+            windows::keep_in(middle + self.moved, Vec2::new(WIDTH, h))
+        };
+        let (x, y) = (at.x, at.y);
         let viewer = [x + 1.0, y + TITLE, WIDTH - 2.0, view_h];
         let parts = y + TITLE + view_h;
         let readouts = parts + list;
         let bar_y = readouts + READOUTS + text;
         Some(Rects {
             window: [x, y, WIDTH, h],
+            title: [x, y, WIDTH - 45.0, TITLE],
             close: [x + WIDTH - 45.0, y + 1.0, 44.0, TITLE - 1.0],
             viewer,
             reset: [x + WIDTH - 118.0, y + TITLE + view_h - 34.0, 110.0, 28.0],
@@ -224,6 +240,24 @@ impl Inspector {
             return Asked::Close;
         };
         let pointer = input.pointer;
+        if let Some(last) = self.moving {
+            match (input.left, pointer) {
+                (true, Some(at)) => {
+                    // From where the window is, so that one held against
+                    // the panel's edge comes away at once.
+                    let middle = Vec2::new(
+                        (1920.0 - WIDTH) * 0.5,
+                        ((1080.0 - rects.window[3]) * 0.5).max(24.0),
+                    );
+                    let here = Vec2::new(rects.window[0], rects.window[1]);
+                    self.moved = here + (at - last) - middle;
+                    self.moving = Some(at);
+                }
+                (true, None) => {}
+                (false, _) => self.moving = None,
+            }
+            return Asked::Nothing;
+        }
         if let Some(last) = self.held {
             match (input.left, pointer) {
                 (true, Some(at)) => {
@@ -250,7 +284,10 @@ impl Inspector {
             return Asked::Close;
         }
         if inside(rects.reset, at) {
-            *self = Self::new(self.id);
+            *self = Self {
+                moved: self.moved,
+                ..Self::new(self.id)
+            };
             return Asked::Nothing;
         }
         if let Some((id, _, _, blocked)) = rects.buttons.iter().find(|b| inside(b.2, at)) {
@@ -262,6 +299,8 @@ impl Inspector {
         }
         if inside(rects.viewer, at) {
             self.held = Some(at);
+        } else if inside(rects.title, at) {
+            self.moving = Some(at);
         }
         Asked::Nothing
     }
@@ -286,7 +325,7 @@ impl Inspector {
         p.text(
             x + 16.0,
             y + 30.0,
-            def.name.to_uppercase(),
+            fitting::name(view.items, view.defs, self.id).to_uppercase(),
             19.0,
             layout::WHITE,
         );
@@ -595,7 +634,7 @@ fn show(
     gear: Res<Gear>,
     mut viewer: ResMut<Viewer>,
     items: Res<Items>,
-    defs: Res<Definitions>,
+    (defs, room): (Res<Definitions>, Res<studio::Studio>),
     children: Query<&Children>,
     bare: Query<(), (With<Mesh3d>, Without<RenderLayers>)>,
     lit: Query<(), (With<Mesh3d>, With<RenderLayers>)>,
@@ -635,7 +674,15 @@ fn show(
     // Framed by its longest diagonal, so it fits however it is turned.
     let size = bounds.size();
     let height = size.length().max(1e-3) / FILL / inspector.zoom;
-    let width = height * PICTURE.x as f32 / PICTURE.y as f32;
+    // As wide as the place it is shown in, which is lower above a list of
+    // parts: the picture is stretched to that place, so what is drawn
+    // into it must be of that shape or it comes out squashed.
+    let shown_height = if fitting::slots(&items, &defs, inspector.id).is_empty() {
+        VIEW
+    } else {
+        PARTS_VIEW
+    };
+    let width = height * (WIDTH - 2.0) / shown_height;
     // A weapon starts as it lies in its cells: its muzzle to the left.
     let facing = if spec.is_some() {
         thumbs::side_on()
@@ -658,7 +705,7 @@ fn show(
     {
         Some(mut projection) => *projection = studio::projection(width, height),
         None if viewer.camera.is_none() => {
-            let camera = studio::camera(STAND, viewer.image.clone(), width, height);
+            let camera = studio::camera(&room, STAND, viewer.image.clone(), width, height);
             viewer.camera = Some(commands.spawn(camera).id());
         }
         None => {}

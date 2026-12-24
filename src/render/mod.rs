@@ -33,5 +33,6 @@ impl Plugin for RenderSetupPlugin {
         grading::build(app);
         scale::build(app);
         progress::build(app);
+        studio::build(app);
     }
 }

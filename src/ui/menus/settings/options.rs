@@ -269,9 +269,7 @@ impl Choice {
             Self::ShifterSensitivity => {
                 "How far the gear lever goes for the mouse's travel while the shifter is held."
             }
-            Self::DrivingReadout => {
-                "Speed, gear and tell-tales while you drive, in the view from outside."
-            }
+            Self::DrivingReadout => "Speed, gear and tell-tales while you drive.",
             Self::InteractionPrompts => "Shows the key and the action for what can be used.",
             Self::Crosshair => {
                 "The mark at the centre of the view while something there can be used: \

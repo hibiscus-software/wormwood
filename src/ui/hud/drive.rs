@@ -19,9 +19,8 @@
 //!
 //! The readout is a strip with the speed, the gear and the tell-tales
 //! (lights, handbrake, front axle, low range), each in a field of a
-//! fixed width so that nothing moves as a value changes. It shows in the
-//! view from outside only; from the seat the dashboard says it all. The
-//! two never show together.
+//! fixed width so that nothing moves as a value changes. It shows from
+//! the seat and from outside. The two never show together.
 //!
 //! Lines are nodes a pixel wide, text is live and upper case, and only
 //! the limit's mark is coloured (`HUD_STYLE.md`). The game writes

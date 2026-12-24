@@ -479,6 +479,19 @@ pub fn set_state(
     Ok(())
 }
 
+/// What an instance is called: a weapon with anything fitted to it goes by
+/// the weapon's name, not by that of the part the rest hangs on.
+pub fn name(items: &Items, defs: &Definitions, id: ItemId) -> String {
+    let Some(item) = items.get(id) else {
+        return String::new();
+    };
+    let def = defs.get(item.def);
+    match def.weapon.as_ref().and_then(|weapon| weapon.name.as_ref()) {
+        Some(name) if !fitted(items, id).is_empty() => name.clone(),
+        _ => def.full_name(item.finish),
+    }
+}
+
 /// Puts the first state of that id in a tree to a value, asking nobody
 /// for room: for what has only just been made and lies nowhere yet.
 pub fn preset(items: &mut Items, defs: &Definitions, root: ItemId, state: &str, value: u8) -> bool {
@@ -1198,6 +1211,27 @@ mod tests {
             .unwrap();
         assert_eq!(unfold.blocked, Some(Reject::NoRoomToGrow.text()));
         assert_eq!(bench.act(rifle, unfold.id), Err(Reject::NoRoomToGrow));
+    }
+
+    /// A rifle is not called by its lower receiver's name.
+    #[test]
+    fn a_weapon_put_together_has_its_own_name() {
+        let mut bench = Bench::new();
+        let rifle = bench.build("BRN-180 default");
+        let bare = bench.make("WPN_AR_BRN180");
+        let gauze = bench.make("MED_DRESS_GAUZE");
+        assert_eq!(name(&bench.items, &bench.defs, rifle), "Brownells BRN-180");
+        assert_eq!(
+            name(&bench.items, &bench.defs, bare),
+            "Brownells BRN-180 lower receiver"
+        );
+        assert_eq!(
+            name(&bench.items, &bench.defs, gauze),
+            bench
+                .defs
+                .get(bench.defs.find("MED_DRESS_GAUZE").unwrap())
+                .name
+        );
     }
 
     #[test]

@@ -181,6 +181,10 @@ impl Contact {
 /// On the base item of a weapon.
 #[derive(Deserialize, Clone, PartialEq, Debug)]
 pub struct WeaponDef {
+    /// What the weapon is called once something is fitted to it; alone,
+    /// it goes by its item's own name (a bare receiver).
+    #[serde(default)]
+    pub name: Option<String>,
     pub class: WeaponClass,
     pub calibre: String,
     /// The calibre as it is written out; `calibre` itself without.

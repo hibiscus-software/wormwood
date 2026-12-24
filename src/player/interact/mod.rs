@@ -553,7 +553,7 @@ pub(super) fn look_for(
         // Each kind of item remembers its own line: a jerrycan may be
         // carried and a wrench pocketed.
         kind: format!("item {}", defs.get(item.def).id),
-        name: defs.get(item.def).full_name(item.finish),
+        name: crate::inventory::fitting::name(view.items, &defs, id),
         offers: item_offers(&view, &tuning, id, at),
         distance,
     });

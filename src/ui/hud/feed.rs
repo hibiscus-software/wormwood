@@ -32,7 +32,7 @@ use crate::{
     input::{Actions, KeyBindings},
     inventory::{Definitions as ItemDefs, Items},
     player::{
-        CameraMode, Player,
+        Player,
         interact::{Interact, Offer, Subject, Target},
         seat::Seated,
         vitals::{
@@ -120,12 +120,6 @@ type Catalogues<'w> = (
 
 /// What the player is doing with the interact key and with an item.
 type Doing<'a> = (&'a Interact, Option<&'a Using>);
-
-/// The view the player has, and whether it is from a seat.
-type View<'w, 's> = (
-    Option<Res<'w, CameraMode>>,
-    Query<'w, 's, (), (With<Player>, With<Seated>)>,
-);
 
 /// What the interact key would do to `target`, as one phrase: "Close
 /// hood", "Pick up Gauze". A lying thing keeps its name as it is
@@ -483,11 +477,10 @@ fn status(
 }
 
 /// The vehicle the keys drive: the shifter while its key is held, and
-/// the readout in the view from outside.
+/// the readout, from the seat and from outside.
 #[allow(clippy::too_many_arguments)]
 fn drive(
     (actions, bindings, settings): (Res<Actions>, Res<KeyBindings>, Res<Settings>),
-    (mode, seated): View,
     at: Res<AtTheWheel>,
     defs: Res<Definitions>,
     vehicles: Query<(&Vehicle, &Cab, &EngineState, &VehicleControls)>,
@@ -553,11 +546,10 @@ fn drive(
                 .map(|refused| refused.text.clone()),
         }
     });
-    // The readout is for the view from outside: from the driver's own
-    // eyes the dashboard says it all (the guide, handoff U1; after
-    // handoff V6 it had shown from the eyes too).
-    let cockpit = !seated.is_empty() && mode.is_none_or(|mode| *mode == CameraMode::FirstPerson);
-    let strip = (interface.show_hud && interface.driving_readout && !cockpit).then(|| Strip {
+    // The readout shows from the driver's eyes as well as from outside
+    // (Cody, after V6 and again after U1, which had followed the guide
+    // and kept it to the view from outside).
+    let strip = (interface.show_hud && interface.driving_readout).then(|| Strip {
         kmh: (state.speed.abs() * 3.6).round() as u32,
         gear: state.gear.name(),
         lights: cab.head,

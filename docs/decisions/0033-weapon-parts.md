@@ -82,6 +82,25 @@ tree that takes it; the weapon's menu has "Remove part", a list of what
 can come off, and the fold. The inspector shows the tree with empty
 slots and marks an incomplete weapon.
 
+## After the handoff (Cody, 2026-12-24)
+
+- **A rifle is not called "lower receiver".** `weapon.name` in the data
+  is what the weapon goes by once anything is fitted to it
+  (`fitting::name`): in the inspector's title and in the prompt on the
+  ground. Bare, the lower keeps its own name.
+- **The inspector squashed what it showed** above a list of parts: the
+  picture was drawn for the 410 px view and shown in the 300 px one. The
+  camera now takes the shape of the place the picture is shown in.
+- **The studio has a room.** Three lamps and a flat ambient gave dark
+  steel nothing to reflect: black with pinpoint highlights. The studio's
+  cameras (inspector and cell pictures) now carry a small generated cube
+  map (`render::studio`): dim below, brighter overhead, a soft panel
+  where each lamp is; the flat ambient is lowered to make room for it.
+  Not yet seen in game: the levels are worked out, not judged by eye.
+- **The inspector is moved by its title bar** and stays on the panel, as
+  the contents windows do. It is still one window that takes every
+  press; "Reset view" leaves it where it was put.
+
 ## Names
 
 No name in the handoff differed from the files. Rest poses are as the
