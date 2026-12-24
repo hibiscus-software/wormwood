@@ -139,6 +139,7 @@ fn body(
     time: Res<Time<Real>>,
     rules: Option<Res<VitalsRules>>,
     player: Option<Single<(&Using, &Vitals, &Boosts)>>,
+    interact: Option<Single<&Interact>>,
     mut said: MessageReader<UseSaid>,
     mut until: Local<f32>,
     mut hud: ResMut<HudBody>,
@@ -163,6 +164,18 @@ fn body(
             }
         }),
     };
+    // Work on a vehicle's parts: its share on the ring, what it is under
+    // it.
+    if let Some(work) = interact
+        .as_ref()
+        .and_then(|interact| interact.work.as_ref())
+    {
+        next.using = work.step.share.or(next.using);
+        if !work.step.text.is_empty() {
+            next.said = Some(work.step.text.clone());
+            *until = now + SAID_FOR;
+        }
+    }
     if let Some(UseSaid(text)) = said.read().last() {
         next.said = Some(text.clone());
         *until = now + SAID_FOR;

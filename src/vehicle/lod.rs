@@ -105,6 +105,10 @@ pub struct WheelRig {
     pub rest_at: Vec3,
 }
 
+/// The two halves of a damper in one level's scene, upper and lower,
+/// each with its rest rotation.
+pub type DamperNodes = ((Entity, Quat), (Entity, Quat));
+
 /// The nodes of one spawned level that code reaches for, resolved by name
 /// once when the scene is ready. Lists follow the definition's.
 #[derive(Component, Debug, Default)]
@@ -122,6 +126,9 @@ pub struct LevelRig {
     pub nodes: HashMap<String, Entity>,
     /// The clips, at the level that has them.
     pub clips: Option<ClipRig>,
+    /// The two halves of each damper, upper and lower, with their rest
+    /// rotations, where the level has them.
+    pub dampers: Vec<Option<DamperNodes>>,
 }
 
 pub(super) fn build(app: &mut App) {
@@ -324,6 +331,16 @@ fn level_ready(
             .chain(def.sockets.iter().map(|name| (name, "socket")))
             .chain(def.lights.iter().map(|name| (name, "light")))
             .filter_map(|(name, kind)| Some((name.clone(), find(name, kind)?.0)))
+            .collect(),
+        dampers: def
+            .dampers
+            .iter()
+            .map(|damper| {
+                Some((
+                    find(&damper.upper, "damper half")?,
+                    find(&damper.lower, "damper half")?,
+                ))
+            })
             .collect(),
         clips: player.and_then(|player| clips.bind(&mut commands, def, &file.0, player)),
     };

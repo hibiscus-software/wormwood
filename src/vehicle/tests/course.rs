@@ -23,9 +23,12 @@ use crate::{
             checks::{self, Check, CheckRun, Parked},
             course,
         },
-        definition::powertrain::Gear,
+        definition::{parts::Role, powertrain::Gear},
         dynamics::{self, StepCost},
-        powertrain, vehicle,
+        parts::Parts,
+        powertrain,
+        tests::jeep_def,
+        vehicle,
     },
     world::terrain::{Surface, ground::SurfaceWater},
 };
@@ -50,6 +53,7 @@ pub(super) fn course_app(frames_a_second: f64) -> App {
     body::build(&mut app);
     dynamics::build(&mut app);
     powertrain::build(&mut app);
+    crate::vehicle::parts::build(&mut app);
     crate::vehicle::access::build(&mut app);
     checks::build(&mut app);
     for piece in course::pieces() {
@@ -481,11 +485,15 @@ fn a_corner_without_its_wheel_stands_on_its_drum() {
     let mut app = course_app(FIXED_HZ);
     let entity = jeep(&mut app, Transform::from_xyz(0.0, 0.0, 20.0));
     app.update();
+    let slot = jeep_def()
+        .fittings
+        .as_ref()
+        .and_then(|fittings| fittings.role(Role::Wheel(0)))
+        .unwrap();
     app.world_mut()
-        .get_mut::<RunningGear>(entity)
+        .get_mut::<Parts>(entity)
         .unwrap()
-        .wheels[0]
-        .fitted = false;
+        .set(slot, false);
     for _ in 0..(4.0 * FIXED_HZ) as usize {
         app.update();
     }

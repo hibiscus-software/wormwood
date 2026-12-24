@@ -38,16 +38,26 @@ use bevy::prelude::*;
 use crate::{
     core::Settings,
     input::{Actions, OpenPanel},
-    player::{Player, interact::Interact, seat},
+    inventory::{
+        Definitions as ItemDefs, Items,
+        defs::Fluid,
+        instance::Contents,
+        world::{WorldItems, spawn_in_world},
+    },
+    player::{
+        Player,
+        carry::{CarryEnded, CarryStarted},
+        interact::Interact,
+        seat,
+    },
     render::MainCamera,
     world::terrain::Heightmap,
 };
 
 use super::{
     super::{
-        AutoClutch, Cab, DefId, Definitions, Drivetrain, EngineState, EngineSupplies, LevelRig,
-        Occupants, Panels, RunningGear, Vehicle, VehicleControls, VehicleDef, VehicleLod,
-        VehiclePose,
+        AutoClutch, Cab, DefId, Definitions, Drivetrain, EngineState, LevelRig, Occupants, Panels,
+        Parts, Preset, RunningGear, Vehicle, VehicleControls, VehicleDef, VehicleLod, VehiclePose,
         controls::{
             HandbrakeReleased, HandbrakeSet, HornStarted, HornStopped, IgnitionTurned,
             IndicatorTick, Operate, SwitchClicked, TransferShifted, WiperPass, hands,
@@ -60,6 +70,10 @@ use super::{
             save,
         },
         dynamics::{StepCost, steering},
+        parts::{
+            JackLowered, JackRaised, PartFitted, PartRemoved, PartWorkEnded, PartWorkStarted,
+            PourStarted, PourStopped, SiphonStarted, SiphonStopped, ToolsWaived, WheelOnHub,
+        },
         powertrain::{
             Backfire, EngineStalled, EngineStarted, EngineStopped, GearChanged, GearGrind, engine,
         },
@@ -123,16 +137,24 @@ enum Row {
     /// The dashboard: live, its needles held along their dials, or left
     /// to be posed by hand.
     Needles,
-    /// What the engine is given: everything, or no fuel, battery or spark.
-    Supplies,
+    /// Makes the nearest vehicle complete or bare.
+    Preset,
+    /// One of the fittings' slots: its part on or off, with no tools and
+    /// no item.
+    Slot,
+    /// A fluid's level or the battery's charge: the two tanks, the
+    /// coolant, the oil, the charge.
+    Fluid(usize),
+    /// Whether work on parts asks for its tools.
+    Tools,
+    /// Puts the tools, cans and one of each part on the ground.
+    Kit,
     /// Stands the vehicle back on its wheels where it is.
     Upright,
     /// The test course, there or not.
     Course,
     /// Runs a check on the course.
     Check,
-    /// A wheel on or off its hub.
-    Fitted,
     /// Which group of the chassis's numbers the rows below tune.
     Group,
     /// One of that group's numbers, by its index in `tunables`.
@@ -156,9 +178,9 @@ pub struct Panel {
     /// Whether the debug drive has the movement keys.
     pub drive: bool,
     check: usize,
-    /// Which of `SUPPLIES` the engine was last left with.
-    supplies: usize,
-    wheel: usize,
+    /// Which preset and which slot the rows are on.
+    preset: usize,
+    slot: usize,
     group: usize,
     /// What the last save said.
     saved: String,
@@ -176,14 +198,70 @@ const NEEDLES: [(DashTest, &str); 5] = [
     (DashTest::Free, "left alone: pose the parts by hand"),
 ];
 
-/// What the engine can be left without.
-const SUPPLIES: [&str; 5] = [
-    "all there",
-    "no fuel",
-    "no battery",
-    "no spark",
-    "flat battery",
+/// The presets the row offers.
+const PRESETS: [(&str, Preset); 2] = [("complete", Preset::Complete), ("bare", Preset::Bare)];
+
+/// The fluid rows: what each is called and the step a press changes it
+/// by.
+const FLUIDS: [(&str, f32); 5] = [
+    ("Left tank", 1.0),
+    ("Right tank", 1.0),
+    ("Coolant", 1.0),
+    ("Oil", 0.5),
+    ("Battery", 0.05),
 ];
+
+/// What the kit is: the tools, a can of each fluid and one of each part.
+/// The fluid is what a can comes full of.
+const KIT: [(&str, Option<Fluid>); 11] = [
+    ("VEH_TOOL_WRENCH_SET", None),
+    ("VEH_TOOL_LUG_WRENCH", None),
+    ("VEH_TOOL_JACK", None),
+    ("VEH_TOOL_SIPHON_HOSE", None),
+    ("VEH_FLUID_JERRYCAN", Some(Fluid::Petrol)),
+    ("VEH_FLUID_JERRYCAN", Some(Fluid::Water)),
+    ("VEH_FLUID_OIL_CAN", Some(Fluid::Oil)),
+    ("VEH_PART_BATTERY_LIGHT", None),
+    ("VEH_PART_RADIATOR_LIGHT", None),
+    ("VEH_PART_PLUG_SPARK", None),
+    ("VEH_PART_WHEEL_UAZ469", None),
+];
+
+/// Puts the kit on the ground in a row beside `at`, facing as it does.
+pub fn spawn_kit(world: &mut World, at: Transform) {
+    world.resource_scope(|world, mut items: Mut<Items>| {
+        world.resource_scope(|world, mut lying: Mut<WorldItems>| {
+            let defs = world.resource::<ItemDefs>();
+            for (place, (id, fill)) in KIT.iter().enumerate() {
+                let Some(def) = defs.find(id) else {
+                    continue;
+                };
+                let (row, column) = (place / 6, place % 6);
+                let offset = Vec3::new(1.6 + row as f32 * 0.9, 0.5, column as f32 * 0.7 - 1.75);
+                let made = spawn_in_world(
+                    &mut items,
+                    &mut lying,
+                    defs,
+                    def,
+                    0,
+                    Transform::from_translation(at.transform_point(offset))
+                        .with_rotation(at.rotation),
+                );
+                if let (Some(fluid), Some(holds)) = (fill, &defs.get(def).holds) {
+                    let litres = holds.litres;
+                    items.set_contents(
+                        defs,
+                        made,
+                        Some(Contents {
+                            fluid: *fluid,
+                            litres,
+                        }),
+                    );
+                }
+            }
+        });
+    });
+}
 
 /// How many of the powertrain's messages the panel keeps, and for how
 /// long, seconds.
@@ -205,7 +283,15 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Startup, (spawn_panel, list))
         .add_systems(
             Update,
-            (toggle_panel, steer, listen, listen_to_cab, show_panel).chain(),
+            (
+                toggle_panel,
+                steer,
+                listen,
+                listen_to_cab,
+                listen_to_parts,
+                show_panel,
+            )
+                .chain(),
         );
 }
 
@@ -291,13 +377,16 @@ fn rows(def: Option<&VehicleDef>, group: usize) -> Vec<Row> {
             Row::ClutchAlways,
             Row::Lights,
             Row::Needles,
-            Row::Supplies,
             Row::Upright,
             Row::Course,
             Row::Check,
-            Row::Fitted,
-            Row::Group,
         ]);
+        if def.fittings.is_some() {
+            rows.extend([Row::Preset, Row::Slot]);
+            rows.extend((0..FLUIDS.len()).map(Row::Fluid));
+            rows.extend([Row::Tools, Row::Kit]);
+        }
+        rows.push(Row::Group);
         let list = tunables();
         let groups = groups(&list);
         let chosen = groups[group % groups.len()];
@@ -442,6 +531,116 @@ impl Said {
         let over = self.0.len().saturating_sub(SAID);
         self.0.drain(..over);
     }
+}
+
+/// The readers of the messages of the work on parts and of carrying.
+type PartsSaid<'w, 's> = (
+    MessageReader<'w, 's, PartWorkStarted>,
+    MessageReader<'w, 's, PartWorkEnded>,
+    MessageReader<'w, 's, PartFitted>,
+    MessageReader<'w, 's, PartRemoved>,
+    MessageReader<'w, 's, JackRaised>,
+    MessageReader<'w, 's, JackLowered>,
+    MessageReader<'w, 's, WheelOnHub>,
+    MessageReader<'w, 's, PourStarted>,
+    MessageReader<'w, 's, PourStopped>,
+    MessageReader<'w, 's, SiphonStarted>,
+    MessageReader<'w, 's, SiphonStopped>,
+    MessageReader<'w, 's, CarryStarted>,
+    MessageReader<'w, 's, CarryEnded>,
+);
+
+/// Keeps what the work on parts and the carrying say (handoff V6), for
+/// the sounds of handoff V9.
+fn listen_to_parts(
+    time: Res<Time>,
+    mut said: ResMut<Said>,
+    (
+        mut began,
+        mut ended,
+        mut fitted,
+        mut removed,
+        mut raised,
+        mut lowered,
+        mut on_hub,
+        mut pouring,
+        mut poured,
+        mut siphoning,
+        mut siphoned,
+        mut carried,
+        mut put_down,
+    ): PartsSaid,
+) {
+    let mut heard: Vec<String> = Vec::new();
+    heard.extend(
+        began
+            .read()
+            .map(|said| format!("{} work started: {:?}", said.vehicle, said.job)),
+    );
+    heard.extend(ended.read().map(|said| {
+        format!(
+            "{} work ended: {:?}, {}",
+            said.vehicle,
+            said.job,
+            if said.done { "done" } else { "given up" }
+        )
+    }));
+    heard.extend(
+        fitted
+            .read()
+            .map(|said| format!("{} part fitted: slot {}", said.vehicle, said.slot)),
+    );
+    heard.extend(
+        removed
+            .read()
+            .map(|said| format!("{} part removed: slot {}", said.vehicle, said.slot)),
+    );
+    heard.extend(
+        raised
+            .read()
+            .map(|said| format!("{} jack raised: wheel {}", said.vehicle, said.wheel)),
+    );
+    heard.extend(
+        lowered
+            .read()
+            .map(|said| format!("{} jack lowered: wheel {}", said.vehicle, said.wheel)),
+    );
+    heard.extend(
+        on_hub
+            .read()
+            .map(|said| format!("{} wheel on hub: {}", said.vehicle, said.wheel)),
+    );
+    heard.extend(
+        pouring
+            .read()
+            .map(|said| format!("{} pour started: {:?}", said.vehicle, said.job)),
+    );
+    heard.extend(
+        poured
+            .read()
+            .map(|said| format!("{} pour stopped: {:?}", said.vehicle, said.job)),
+    );
+    heard.extend(
+        siphoning
+            .read()
+            .map(|said| format!("{} siphon started: tank {}", said.vehicle, said.tank)),
+    );
+    heard.extend(
+        siphoned
+            .read()
+            .map(|said| format!("{} siphon stopped: tank {}", said.vehicle, said.tank)),
+    );
+    heard.extend(
+        carried
+            .read()
+            .map(|said| format!("carry started: {:?}", said.item)),
+    );
+    heard.extend(
+        put_down
+            .read()
+            .map(|said| format!("carry ended: {:?}", said.item)),
+    );
+    said.hear(time.elapsed_secs(), heard);
 }
 
 /// The readers of the cab's messages.
@@ -760,7 +959,7 @@ type Posed<'a> = (
     &'a mut VehiclePose,
     Option<&'a mut VehicleControls>,
     Option<&'a mut RunningGear>,
-    Option<&'a mut EngineSupplies>,
+    Option<&'a mut Parts>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -930,23 +1129,61 @@ fn steer(
     let Some((entity, _)) = target else {
         return;
     };
-    let Ok((_, vehicle, place, mut lod, mut pose, mut controls, mut gear, supplies)) =
+    let Ok((_, vehicle, place, mut lod, mut pose, mut controls, mut gear, parts)) =
         vehicles.get_mut(entity)
     else {
         return;
     };
-    if row == Row::Supplies
-        && press.x != 0
-        && let Some(mut supplies) = supplies
-    {
-        panel.supplies = cycle(panel.supplies, press.x, SUPPLIES.len());
-        let charge = if panel.supplies == 4 { 0.05 } else { 1.0 };
-        *supplies = EngineSupplies {
-            fuel: panel.supplies != 1,
-            battery: panel.supplies != 2,
-            ignition: panel.supplies != 3,
-            charge,
-        };
+    if let (Some(mut parts), Some(fittings)) = (parts, &defs.get(vehicle.def).fittings) {
+        let def = defs.get(vehicle.def);
+        let tank = def
+            .chassis
+            .as_ref()
+            .map_or(0.0, |chassis| chassis.powertrain.fuel.tank_l);
+        let mut changed = true;
+        match row {
+            Row::Preset if press.x != 0 => {
+                panel.preset = cycle(panel.preset, press.x, PRESETS.len());
+                changed = false;
+            }
+            Row::Preset if accept => *parts = Parts::new(def, &PRESETS[panel.preset].1),
+            Row::Slot if press.x != 0 => {
+                panel.slot = cycle(panel.slot, press.x, fittings.slots.len());
+                changed = false;
+            }
+            Row::Slot if accept => {
+                let fitted = parts.slots[panel.slot].is_some();
+                parts.set(panel.slot, !fitted);
+            }
+            Row::Fluid(which) if press.x != 0 => {
+                let (level, full) = match which {
+                    0 => (&mut parts.fuel[0], tank),
+                    1 => (&mut parts.fuel[1], tank),
+                    2 => (&mut parts.coolant, fittings.fluids.coolant_l),
+                    3 => (&mut parts.oil, fittings.fluids.oil_l),
+                    _ => (&mut parts.charge, 1.0),
+                };
+                let step = FLUIDS[which].1;
+                // Whole steps, and the ends exactly.
+                let steps = (*level / step).round() + turn;
+                *level = (steps * step).clamp(0.0, full);
+            }
+            _ => changed = false,
+        }
+        if changed {
+            commands.queue_handled(WakeBody(entity), bevy::ecs::error::ignore);
+        }
+    }
+    match row {
+        Row::Tools if accept || press.x != 0 => commands.queue(|world: &mut World| {
+            let mut waived = world.resource_mut::<ToolsWaived>();
+            waived.0 = !waived.0;
+        }),
+        Row::Kit if accept => {
+            let at = place.compute_transform();
+            commands.queue(move |world: &mut World| spawn_kit(world, at));
+        }
+        _ => {}
     }
     // The rows that change the definition itself.
     match row {
@@ -992,15 +1229,6 @@ fn steer(
                 AngularVelocity::ZERO,
             ));
             commands.queue_handled(WakeBody(entity), bevy::ecs::error::ignore);
-        }
-        Row::Fitted => {
-            let count = def.wheels.nodes.len();
-            panel.wheel = cycle(panel.wheel, press.x, count);
-            if accept && let Some(gear) = gear.as_mut() {
-                let wheel = &mut gear.wheels[panel.wheel];
-                wheel.fitted = !wheel.fitted;
-                commands.queue_handled(WakeBody(entity), bevy::ecs::error::ignore);
-            }
         }
         Row::Level if press.x != 0 => {
             // Automatic, then each level.
@@ -1082,6 +1310,7 @@ type Shown<'a> = (
     Option<&'a CheckRun>,
     Option<(&'a Drivetrain, &'a EngineState, &'a AutoClutch)>,
     Option<&'a Cab>,
+    Option<&'a Parts>,
 );
 
 /// The player's look.
@@ -1095,7 +1324,7 @@ fn show_panel(
     list: Res<SpawnList>,
     defs: Res<Definitions>,
     state: Res<Panel>,
-    (needles, said, settings): (Res<DashTest>, Res<Said>, Res<Settings>),
+    (needles, said, settings, waived): (Res<DashTest>, Res<Said>, Res<Settings>, Res<ToolsWaived>),
     mut cost: ResMut<StepCost>,
     pieces: Query<(), With<CoursePiece>>,
     cameras: Query<&GlobalTransform, With<MainCamera>>,
@@ -1180,9 +1409,38 @@ fn show_panel(
                     .map_or("", |(_, name)| name);
                 let _ = write!(out, "Dashboard       {mode}");
             }
-            (Row::Supplies, _) => {
-                let _ = write!(out, "Engine supplies {}", SUPPLIES[state.supplies]);
+            (Row::Preset, _) => {
+                let _ = write!(out, "Make it         {}", PRESETS[state.preset].0);
             }
+            (Row::Slot, Some(((.., Some(parts)), _))) => {
+                let slot = def
+                    .and_then(|def| def.fittings.as_ref())
+                    .and_then(|fittings| fittings.slots.get(state.slot));
+                let fitted = parts.slots.get(state.slot).is_some_and(Option::is_some);
+                let _ = write!(
+                    out,
+                    "Part            {} {}",
+                    slot.map_or("", |slot| slot.id.as_str()),
+                    if fitted { "fitted" } else { "off" }
+                );
+            }
+            (Row::Fluid(which), Some(((.., Some(parts)), _))) => {
+                let (name, _) = FLUIDS[which];
+                let _ = match which {
+                    0 | 1 => write!(out, "{name:<15} {:.1} L", parts.fuel[which]),
+                    2 => write!(out, "{name:<15} {:.1} L", parts.coolant),
+                    3 => write!(out, "{name:<15} {:.1} L", parts.oil),
+                    _ => write!(out, "{name:<15} {:.0}%", parts.charge * 100.0),
+                };
+            }
+            (Row::Tools, _) => {
+                let _ = write!(
+                    out,
+                    "Tools           {}",
+                    if waived.0 { "not asked for" } else { "needed" }
+                );
+            }
+            (Row::Kit, _) => out.push_str("Put the kit on the ground"),
             (Row::Upright, _) => out.push_str("Reset upright"),
             (Row::Course, _) => {
                 let _ = write!(
@@ -1197,15 +1455,6 @@ fn show_panel(
             }
             (Row::Check, _) => {
                 let _ = write!(out, "Run check       {}", Check::ALL[state.check].name());
-            }
-            (Row::Fitted, Some(((.., gear, _, _, _, _), _))) => {
-                let name = def.map_or("", |def| def.wheels.nodes[state.wheel].node.as_str());
-                let fitted = gear.is_none_or(|gear| gear.wheels[state.wheel].fitted);
-                let _ = write!(
-                    out,
-                    "Wheel           {name} {}",
-                    if fitted { "fitted" } else { "off" }
-                );
             }
             (Row::Group, _) => {
                 let groups = groups(&tuned);
@@ -1296,7 +1545,10 @@ fn show_panel(
     }
     match (target, def) {
         (
-            Some(((entity, vehicle, _, lod, _, asleep, gear, controls, run, train, cab), distance)),
+            Some((
+                (entity, vehicle, _, lod, _, asleep, gear, controls, run, train, cab, _),
+                distance,
+            )),
             Some(def),
         ) => {
             let finish = &def.finishes[vehicle.finish].name;

@@ -29,8 +29,9 @@ use super::{
     dash::DashShown,
     definition::{BodyKind, Definitions, Shape, VehicleDef},
     dynamics::{RunningGear, VehicleControls},
+    parts::{Fitout, Parts, PartsState, Preset},
     pose::VehiclePose,
-    powertrain::{AutoClutch, Drivetrain, EngineState, EngineSupplies},
+    powertrain::{AutoClutch, Drivetrain, EngineState},
 };
 
 /// A vehicle may sleep once it is slower than this (m/s and rad/s): well
@@ -71,9 +72,9 @@ fn add_body(
     add: On<Add<Vehicle>>,
     mut commands: Commands,
     defs: Res<Definitions>,
-    vehicles: Query<(&Vehicle, &VehiclePose)>,
+    vehicles: Query<(&Vehicle, &VehiclePose, Option<&Fitout>)>,
 ) {
-    let Ok((vehicle, pose)) = vehicles.get(add.entity) else {
+    let Ok((vehicle, pose, fitout)) = vehicles.get(add.entity) else {
         return;
     };
     let def = defs.get(vehicle.def);
@@ -125,11 +126,14 @@ fn add_body(
                 // The controls may have come with the vehicle: one that is
                 // spawned parked has its handbrake on from the first step.
                 body.insert_if_new(VehicleControls::default());
+                let preset = fitout.map_or(&Preset::Complete, |fitout| &fitout.0);
+                let parts = Parts::new(def, preset);
                 body.insert((
                     RunningGear::new(def),
                     Drivetrain::new(chassis, def.wheels.nodes.len()),
                     EngineState::default(),
-                    EngineSupplies::default(),
+                    PartsState::of(def, &parts, chassis.powertrain.cooling.air_c),
+                    parts,
                     AutoClutch::default(),
                     DashShown::default(),
                     Cab::default(),

@@ -19,7 +19,10 @@
 //!
 //! The lenses are found by material under a node of each spawned level,
 //! as the dashboard's lamps are (`dash`), and swapped for a copy that
-//! glows.
+//! glows. The model's lamp materials come lit, for looking at it: each is
+//! swapped for a dark copy until its lamp is on. The indicator lamps
+//! outside are one mesh for both sides; it is cut in two along the
+//! vehicle's middle ([`split_sides`]) so that each side flashes alone.
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -27,6 +30,8 @@ use bevy::{
     gltf::GltfMaterialName,
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     light::SpotLightTexture,
+    mesh::Indices,
+    platform::collections::HashMap,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
@@ -71,8 +76,14 @@ struct DashLamp;
 #[derive(Resource)]
 struct DippedMask(Handle<Image>);
 
+/// The two sides of each indicator mesh that has been cut: the driver's
+/// (-X) and the other.
+#[derive(Resource, Default)]
+struct SplitMeshes(HashMap<AssetId<Mesh>, (Handle<Mesh>, Handle<Mesh>)>);
+
 pub(super) fn build(app: &mut App) {
-    app.add_systems(Startup, make_mask)
+    app.init_resource::<SplitMeshes>()
+        .add_systems(Startup, make_mask)
         .add_observer(add_lamps)
         .add_systems(
             Update,
@@ -399,7 +410,8 @@ struct Lenses(Vec<Glass>);
 struct Glass {
     mesh: Entity,
     /// Which lamp: 0 the headlamps, 1 the tail lamps, 2 the indicators'
-    /// tell-tale, 3 the hazard switch.
+    /// tell-tale, 3 the hazard switch, 4 and 5 the indicator lamps
+    /// outside on the left and on the right.
     lamp: usize,
     dark: Handle<StandardMaterial>,
     lit: Vec<Handle<StandardMaterial>>,
@@ -462,9 +474,43 @@ fn lens_mesh(
         .collect())
 }
 
+/// The triangles of a mesh on each side of its X = 0, as two meshes with
+/// the same vertices: left (-X) and right. None if the mesh cannot be
+/// read or is not a list of indexed triangles.
+pub fn split_sides(mesh: &Mesh) -> Option<(Mesh, Mesh)> {
+    let positions = mesh
+        .try_attribute(Mesh::ATTRIBUTE_POSITION)
+        .ok()?
+        .as_float3()?;
+    let indices: Vec<u32> = mesh
+        .try_indices()
+        .ok()?
+        .iter()
+        .map(|index| index as u32)
+        .collect();
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    for triangle in indices.as_chunks::<3>().0 {
+        let across: f32 = triangle
+            .iter()
+            .map(|&index| positions.get(index as usize).map_or(0.0, |at| at[0]))
+            .sum();
+        if across < 0.0 {
+            left.extend_from_slice(triangle);
+        } else {
+            right.extend_from_slice(triangle);
+        }
+    }
+    let side = |indices: Vec<u32>| {
+        let mut side = mesh.clone();
+        side.try_insert_indices(Indices::U32(indices)).ok()?;
+        Some(side)
+    };
+    Some((side(left)?, side(right)?))
+}
+
 /// Finds the lenses in a level that has just arrived with its maps
-/// bound, and makes a glowing copy of each one's material for each of its
-/// lit states.
+/// bound, and makes a dark copy of each one's material and a glowing one
+/// for each of its lit states.
 #[allow(clippy::type_complexity)]
 #[allow(clippy::too_many_arguments)]
 fn find_lenses(
@@ -479,7 +525,10 @@ fn find_lenses(
         Option<&Aabb>,
     )>,
     places: Query<&Transform>,
+    whole: Query<(&Mesh3d, &ChildOf)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut split: ResMut<SplitMeshes>,
 ) {
     'levels: for (holder, parent, rig) in &levels {
         let Some(lamps) = vehicles
@@ -493,36 +542,87 @@ fn find_lenses(
         };
         let turn = std::slice::from_ref(&lamps.turn_lens);
         let hazard = std::slice::from_ref(&lamps.hazard_lens);
-        let wanted: [(&[Lens], &[(f32, f32, f32)]); 4] = [
+        let wanted: [(&[Lens], &[(f32, f32, f32)]); 5] = [
             (&lamps.head_lens, &lamps.head_glow),
             (&lamps.tail_lens, &lamps.tail_glow),
             (turn, std::slice::from_ref(&lamps.turn_glow)),
             (hazard, std::slice::from_ref(&lamps.hazard_glow)),
+            (&lamps.signal_lens, std::slice::from_ref(&lamps.signal_glow)),
         ];
         let mut lenses = Vec::new();
         for (lamp, (list, glows)) in wanted.into_iter().enumerate() {
             for lens in list {
-                let Ok(meshes) = lens_mesh(lens, rig, &children, &named, &places) else {
+                let Ok(found) = lens_mesh(lens, rig, &children, &named, &places) else {
                     continue 'levels;
                 };
-                for (mesh, material) in meshes {
-                    let Some(dark) = materials.get(&material).cloned() else {
+                for (mesh, material) in found {
+                    let Some(source) = materials.get(&material).cloned() else {
                         continue 'levels;
                     };
-                    let lit = glows
+                    // A material with a map of where it glows comes lit
+                    // from the file: dark is a copy that does not glow.
+                    let dark = if lens.mapped {
+                        materials.add(StandardMaterial {
+                            emissive: LinearRgba::BLACK,
+                            ..source.clone()
+                        })
+                    } else {
+                        material
+                    };
+                    let lit: Vec<_> = glows
                         .iter()
                         .map(|&(red, green, blue)| {
                             materials.add(StandardMaterial {
                                 emissive: LinearRgba::rgb(red, green, blue),
-                                emissive_texture: None,
-                                ..dark.clone()
+                                emissive_texture: source
+                                    .emissive_texture
+                                    .clone()
+                                    .filter(|_| lens.mapped),
+                                ..source.clone()
                             })
                         })
                         .collect();
+                    // The indicators outside: the mesh becomes its left
+                    // side and a new one beside it its right.
+                    let other = (lamp == 4)
+                        .then(|| {
+                            let (whole, parent) = whole.get(mesh).ok()?;
+                            let sides = match split.0.get(&whole.id()) {
+                                Some(sides) => sides.clone(),
+                                None => {
+                                    let (left, right) = split_sides(meshes.get(&whole.0)?)?;
+                                    let sides = (meshes.add(left), meshes.add(right));
+                                    split.0.insert(whole.id(), sides.clone());
+                                    sides
+                                }
+                            };
+                            commands.entity(mesh).insert(Mesh3d(sides.0));
+                            let place = places.get(mesh).copied().unwrap_or_default();
+                            Some(
+                                commands
+                                    .spawn((
+                                        Name::new("Indicators, right"),
+                                        Mesh3d(sides.1),
+                                        MeshMaterial3d(dark.clone()),
+                                        place,
+                                        ChildOf(parent.parent()),
+                                    ))
+                                    .id(),
+                            )
+                        })
+                        .flatten();
+                    if let Some(right) = other {
+                        lenses.push(Glass {
+                            mesh: right,
+                            lamp: 5,
+                            dark: dark.clone(),
+                            lit: lit.clone(),
+                        });
+                    }
                     lenses.push(Glass {
                         mesh,
                         lamp,
-                        dark: material,
+                        dark,
                         lit,
                     });
                 }
@@ -546,6 +646,8 @@ fn light_lenses(
             usize::from(cab.tail),
             usize::from(cab.turn_lit.0 || cab.turn_lit.1),
             usize::from(cab.turn_lit.0 || cab.turn_lit.1),
+            usize::from(cab.turn_lit.0),
+            usize::from(cab.turn_lit.1),
         ];
         for glass in &lenses.0 {
             let Ok(mut material) = meshes.get_mut(glass.mesh) else {
@@ -596,6 +698,26 @@ mod tests {
                 assert_eq!(data[texel], 0);
             }
         }
+    }
+
+    /// A mesh cut along its middle keeps every triangle, each on its own
+    /// side.
+    #[test]
+    fn a_mesh_is_cut_into_its_sides() {
+        use bevy::mesh::PrimitiveTopology;
+        let corner = |x: f32| [[x, 0.0, 0.0], [x + 0.1, 0.0, 0.0], [x, 0.1, 0.0]];
+        let positions: Vec<[f32; 3]> = [corner(-0.8), corner(0.7), corner(-0.6)].concat();
+        let mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_indices(Indices::U16((0..9).collect()));
+        let (left, right) = split_sides(&mesh).unwrap();
+        let list = |mesh: &Mesh| mesh.indices().unwrap().iter().collect::<Vec<_>>();
+        assert_eq!(list(&left), [0, 1, 2, 6, 7, 8]);
+        assert_eq!(list(&right), [3, 4, 5]);
+        assert_eq!(left.count_vertices(), 9);
     }
 
     #[test]

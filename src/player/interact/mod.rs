@@ -25,6 +25,7 @@
 //! on the item. With no room, the prompt says so and the item stays.
 
 pub mod vehicles;
+pub mod work;
 
 use std::{collections::HashMap, fmt, sync::Arc};
 
@@ -48,8 +49,8 @@ use crate::{
 };
 
 use super::{
-    Eye, Locomotion, Player, PlayerLook, Posture, Stance, body::PlayerBody, seat, seat::Seated,
-    stance::ease,
+    Eye, Locomotion, Player, PlayerLook, Posture, Stance, body::PlayerBody, carry::Carrying, seat,
+    seat::Seated, stance::ease,
 };
 
 /// The data file, under `assets/`.
@@ -266,6 +267,8 @@ pub struct Interact {
     pub highlight: usize,
     pub refused: Option<Refusal>,
     pub pick_up: Option<PickUp>,
+    /// Work on a vehicle's parts that is going on.
+    pub work: Option<work::Work>,
     /// The offer last chosen for each kind of target, by its id. Not
     /// saved: it starts empty every session.
     chosen: HashMap<String, String>,
@@ -277,6 +280,7 @@ impl Interact {
     /// True while the selector is on screen, and the bare wheel is its.
     pub fn selecting(&self) -> bool {
         self.pick_up.is_none()
+            && self.work.is_none()
             && self
                 .target
                 .as_ref()
@@ -332,6 +336,7 @@ pub(super) fn pose(
     **pose = HolderPose {
         eye: transform.transform_point(eye.point),
         chest: transform.transform_point(chest),
+        feet: transform.translation,
         yaw: look.yaw,
     };
 }
@@ -393,7 +398,45 @@ impl Act for OpenGearAct {
     }
 }
 
-/// What the key offers for an item on the ground, from the data's lines.
+/// Puts down what is carried in both hands.
+struct PutDownAct;
+
+impl Act for PutDownAct {
+    fn run(&self, world: &mut World, who: Entity) -> Result<(), String> {
+        put_down(world, who)
+    }
+}
+
+/// Stands what `who` carries in both hands on the ground ahead.
+pub fn put_down(world: &mut World, who: Entity) -> Result<(), String> {
+    let holder = *world.get::<Holder>(who).ok_or(String::new())?;
+    let mut ground = world.get::<Ground>(who).cloned().unwrap_or_default();
+    let done = world.resource_scope(|world, mut items: Mut<Items>| {
+        let id = items.in_hands(holder).ok_or(String::new())?;
+        let defs = world.resource::<Definitions>();
+        commit(&mut items, defs, &mut ground, holder, id, ActionId::PutDown)
+            .map_err(|reject| reject.text().to_owned())
+    });
+    if let Some(mut now) = world.get_mut::<Ground>(who) {
+        *now = ground;
+    }
+    done
+}
+
+/// The line that puts down what is carried: the last of every target's
+/// while the hands are full.
+fn put_down_offer() -> Offer {
+    Offer {
+        id: "put down".to_owned(),
+        verb: "Put down".to_owned(),
+        blocked: None,
+        act: Arc::new(PutDownAct),
+    }
+}
+
+/// What the key offers for an item on the ground, from the data's lines:
+/// those of them the item has at all (something carried only in the
+/// hands has no "Pick up", something for the pocket no "Carry").
 fn item_offers(view: &View, tuning: &InteractTuning, id: ItemId, at: Vec3) -> Vec<Offer> {
     let pack = view.is_pack(id);
     let lines = if pack {
@@ -402,14 +445,21 @@ fn item_offers(view: &View, tuning: &InteractTuning, id: ItemId, at: Vec3) -> Ve
         &tuning.item_actions
     };
     let menu = actions(view, id);
+    let full = view.items.in_hands(view.holder).is_some();
     lines
         .iter()
+        .filter(|line| {
+            let swap = pack && line.action == ActionId::Equip;
+            menu.is_empty() || swap || menu.iter().any(|offered| offered.id == line.action)
+        })
         .map(|line| {
             let swap = pack && line.action == ActionId::Equip && view.worn().is_some();
             let blocked = if swap {
                 None
             } else {
                 match menu.iter().find(|offered| offered.id == line.action) {
+                    // With both hands full nothing more is picked up.
+                    Some(_) if full => Some(Reject::HandsFull.text().to_owned()),
                     Some(offered) => offered.blocked.map(str::to_owned),
                     None => Some(Reject::OutOfReach.text().to_owned()),
                 }
@@ -490,7 +540,9 @@ pub(super) fn look_for(
         .map_or(Vec3::ZERO, |(_, at)| at.translation);
     candidates.0.push(Target {
         subject: Subject::Item(id),
-        kind: "item".to_owned(),
+        // Each kind of item remembers its own line: a jerrycan may be
+        // carried and a wrench pocketed.
+        kind: format!("item {}", defs.get(item.def).id),
         name: defs.get(item.def).full_name(item.finish),
         offers: item_offers(&view, &tuning, id, at),
         distance,
@@ -525,13 +577,22 @@ fn scrolled(highlight: usize, notches: f32, lines: usize) -> usize {
 
 /// Makes the nearest candidate the target and keeps the highlight on the
 /// same offer.
-pub(super) fn choose(player: Single<(&mut Candidates, &mut Interact), With<Player>>) {
-    let (mut candidates, mut interact) = player.into_inner();
-    let target = candidates
+pub(super) fn choose(
+    player: Single<(&mut Candidates, &mut Interact, &Carrying, Option<&Seated>), With<Player>>,
+) {
+    let (mut candidates, mut interact, carrying, seated) = player.into_inner();
+    let mut target = candidates
         .0
         .drain(..)
         .filter(|target| !target.offers.is_empty())
         .min_by(|a, b| a.distance.total_cmp(&b.distance));
+    // With both hands full the last line of anything puts it down.
+    if carrying.0.is_some()
+        && seated.is_none()
+        && let Some(target) = target.as_mut()
+    {
+        target.offers.push(put_down_offer());
+    }
     let highlight = target.as_ref().map_or(0, |target| {
         let before = interact
             .target
@@ -555,9 +616,9 @@ pub(super) fn press(
     actions_now: Res<Actions>,
     time: Res<Time>,
     tuning: Res<InteractTuning>,
-    player: Single<(Entity, &mut Interact, Option<&Seated>), With<Player>>,
+    player: Single<(Entity, &mut Interact, &Carrying, Option<&Seated>), With<Player>>,
 ) {
-    let (who, mut interact, seated) = player.into_inner();
+    let (who, mut interact, carrying, seated) = player.into_inner();
     let now = time.elapsed_secs();
     if interact
         .refused
@@ -606,7 +667,7 @@ pub(super) fn press(
             }
         }
     };
-    if !pressed || interact.pick_up.is_some() {
+    if !pressed || interact.pick_up.is_some() || interact.work.is_some() {
         return;
     }
     let Some((kind, offer)) = interact.target.as_ref().and_then(|target| {
@@ -615,6 +676,14 @@ pub(super) fn press(
             target.offers.get(interact.highlight)?.clone(),
         ))
     }) else {
+        // Nothing to work on: what is carried is put down.
+        if carrying.0.is_some() && seated.is_none() {
+            commands.queue(move |world: &mut World| {
+                if let Err(why) = put_down(world, who) {
+                    refuse(world, who, why);
+                }
+            });
+        }
         return;
     };
     interact.chosen.insert(kind, offer.id.clone());

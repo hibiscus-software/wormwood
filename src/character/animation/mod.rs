@@ -28,6 +28,7 @@
 pub mod blend;
 pub mod clips;
 mod driver;
+mod hold;
 mod reach;
 mod sit;
 
@@ -41,6 +42,7 @@ use bevy::{
 
 pub use clips::ClipSet;
 pub use driver::{AnimationDrive, AnimationReport, DrivePosture, Landing, Turning};
+pub use hold::Hold;
 pub use reach::Reach;
 pub use sit::{LegPose, SitPose};
 
@@ -105,6 +107,8 @@ struct ClipFile(Handle<Gltf>);
     driver::DriverState,
     Reach,
     reach::Reached,
+    Hold,
+    hold::Held,
     SitPose,
     sit::Sat
 )]
@@ -145,7 +149,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(PostUpdate, fit_pelvis.in_set(AnimationStages::Fit))
         .add_systems(
             PostUpdate,
-            (sit::sit, reach::reach)
+            (sit::sit, hold::hold, reach::reach)
                 .chain()
                 .in_set(AnimationStages::Procedural),
         );

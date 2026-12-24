@@ -27,7 +27,8 @@ use crate::{physics::GRAVITY, world::terrain::Surface};
 
 use super::{
     super::{
-        AutoClutch, Definitions, Drivetrain, RunningGear, Vehicle, VehicleControls, VehicleDef,
+        AutoClutch, Definitions, Drivetrain, Parts, Preset, RunningGear, Vehicle, VehicleControls,
+        VehicleDef,
         definition::{chassis::Chassis, powertrain::Gear},
         dynamics::steering,
         powertrain::{EngineStalled, EngineStarted, GearGrind, engine},
@@ -613,12 +614,13 @@ pub fn begin(
         } else {
             Drivetrain::running(chassis, wheels)
         };
+        let mut parts = Parts::new(def, &Preset::Complete);
         if check == Check::EmptyTank {
             // The left tank is dry and the bowl is nearly so.
-            drivetrain.tanks[0] = 0.0;
+            parts.fuel[0] = 0.0;
             drivetrain.bowl = 0.4 * chassis.powertrain.fuel.bowl_l;
         }
-        vehicle.insert(drivetrain);
+        vehicle.insert((drivetrain, parts));
     }
     // The parking checks watch for creep: a sleeping body would hide it.
     if matches!(check, Check::Park { .. } | Check::ParkFirst) {
@@ -700,7 +702,7 @@ type Checked<'a> = (
     (&'a LinearVelocity, &'a AngularVelocity),
     &'a mut VehicleControls,
     &'a RunningGear,
-    (&'a mut Drivetrain, &'a mut AutoClutch),
+    (&'a mut Drivetrain, &'a mut AutoClutch, &'a mut Parts),
     &'a mut CheckRun,
     Has<Sleeping>,
 );
@@ -729,7 +731,7 @@ fn run_checks(
             continue;
         }
         let (velocity, turning) = velocity;
-        let (mut drivetrain, mut auto) = powertrain;
+        let (drivetrain, mut auto, mut parts) = powertrain;
         let heard = |said: &[Entity]| said.iter().filter(|&&from| from == entity).count() as u32;
         run.grinds += heard(&grinds);
         run.stalls += heard(&stalls);
@@ -1371,9 +1373,20 @@ fn run_checks(
                     if run.tally[3] == 0.0 && speed >= 100.0 * KMH {
                         run.tally[3] = since;
                     }
+                    if run.tally[4] == 0.0 && speed >= 90.0 * KMH {
+                        run.tally[4] = since;
+                    }
                     if run.tally[3] > 0.0 || since > 90.0 {
                         run.set("to_30_kmh_s", run.first[0].unwrap_or(-1.0));
                         run.set("to_60_kmh_s", run.first[1].unwrap_or(-1.0));
+                        run.set(
+                            "to_90_kmh_s",
+                            if run.tally[4] > 0.0 {
+                                run.tally[4]
+                            } else {
+                                -1.0
+                            },
+                        );
                         run.set(
                             "to_100_kmh_s",
                             if run.tally[3] > 0.0 {
@@ -1682,8 +1695,8 @@ fn run_checks(
                         if since > 5.0 {
                             run.set("restarted", f32::from(drivetrain.running));
                             run.set("rpm", rpm);
-                            run.set("left_tank_l", drivetrain.tanks[0]);
-                            run.set("right_tank_l", drivetrain.tanks[1]);
+                            run.set("left_tank_l", parts.fuel[0]);
+                            run.set("right_tank_l", parts.fuel[1]);
                             run.done = true;
                         }
                     }
@@ -1773,8 +1786,8 @@ fn run_checks(
             info!("vehicle check {}: {}", run.check.name(), run.summary());
         }
         // Only the empty tank check lets the fuel run out.
-        if run.check != Check::EmptyTank && drivetrain.tanks[0] < 1.0 {
-            drivetrain.tanks[0] = train.fuel.tank_l;
+        if run.check != Check::EmptyTank && parts.fuel[0] < 1.0 {
+            parts.fuel[0] = train.fuel.tank_l;
         }
         if *controls != next {
             // A driver eases off when the wheels spin.

@@ -10,6 +10,7 @@
 
 mod course;
 mod engine;
+mod pull;
 
 use std::time::Duration;
 
@@ -56,8 +57,8 @@ fn definitions_load() {
     assert_eq!(def.body, BodyKind::Dynamic);
     assert_eq!(def.finishes.len(), 4);
     assert_eq!(def.levels(), 4);
-    assert_eq!(def.triangles, [198_950, 61_431, 15_948, 3_200]);
-    assert_eq!(def.model.nodes.len(), 188);
+    assert_eq!(def.triangles, [198_950, 61_431, 15_988, 3_200]);
+    assert_eq!(def.model.nodes.len(), 196);
     assert_eq!(def.collision.len(), 18);
     assert_eq!(def.sockets.len(), 20);
     assert_eq!(def.clips.len(), 4);
@@ -192,6 +193,7 @@ impl Sim {
         body::build(&mut app);
         dynamics::build(&mut app);
         powertrain::build(&mut app);
+        super::parts::build(&mut app);
         checks::build(&mut app);
         let tilt = Quat::from_rotation_x(slope.to_radians());
         // The slab's top face passes through the origin.

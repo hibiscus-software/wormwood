@@ -9,6 +9,11 @@
     // tumble out of reach.
     drop_ahead: 0.7,
     drop_below: 0.6,
+    // What is carried in both hands is put down standing, this far in
+    // front and with its base this far above the feet (it settles the
+    // rest of the way).
+    put_ahead: 0.8,
+    put_above: 0.03,
     // The chest's height as a share of the eyes'.
     chest_height: 0.78,
     // No side of an item's collider is thinner than this, so that a flat

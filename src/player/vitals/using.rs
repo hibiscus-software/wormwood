@@ -293,6 +293,8 @@ pub(in crate::player) fn treat(
             say("Busy", &def.label);
         } else if locomotion.sprinting {
             say("Not while sprinting", &def.label);
+        } else if items.in_hands(**holder).is_some() {
+            say("Hands full", &def.label);
         } else if aim(usage, health, &rules).is_none() {
             say("Nothing to treat", &def.label);
         } else {

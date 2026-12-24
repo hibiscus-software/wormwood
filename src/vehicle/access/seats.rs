@@ -15,6 +15,7 @@ use bevy::prelude::*;
 use super::super::{
     Vehicle,
     definition::{Definitions, VehicleDef},
+    parts::{Parts, part_loads},
 };
 
 /// Someone in a seat.
@@ -145,20 +146,31 @@ type Laden<'a> = (
     Entity,
     &'a Vehicle,
     &'a Occupants,
+    Option<&'a Parts>,
     &'a mut Mass,
     &'a mut CenterOfMass,
     &'a mut AngularInertia,
 );
 
-/// Gives the body the mass of whoever is aboard, when that changes.
+/// Who is aboard has changed, or what is fitted and poured in.
+type Reladen = Or<(Changed<Occupants>, Changed<Parts>)>;
+
+/// Gives the body the mass of whoever is aboard and of what is fitted
+/// to it and poured into it, when either changes.
 pub(super) fn carry(
     mut commands: Commands,
     defs: Res<Definitions>,
-    mut vehicles: Query<Laden, Changed<Occupants>>,
+    mut vehicles: Query<Laden, Reladen>,
 ) {
-    for (entity, vehicle, occupants, mut mass, mut centre, mut inertia) in &mut vehicles {
+    for (entity, vehicle, occupants, parts, mut mass, mut centre, mut inertia) in &mut vehicles {
         let def = defs.get(vehicle.def);
-        let body = loaded(def, occupant_loads(def, occupants));
+        let fitted = parts
+            .map(|parts| part_loads(def, parts))
+            .unwrap_or_default();
+        let body = loaded(
+            def,
+            occupant_loads(def, occupants).chain(fitted.iter().copied()),
+        );
         if mass.0 == body.mass && centre.0 == body.centre {
             continue;
         }

@@ -11,7 +11,8 @@
 //! shows it (`dash`), how it is got into (`access`) and how it is driven
 //! by hand (`controls`). See `docs/decisions/0026-vehicle-import.md`,
 //! `0027-suspension-tyres.md`, `0028-engine-gears.md`,
-//! `0029-interaction-seats.md` and `0030-driving-controls.md`.
+//! `0029-interaction-seats.md` and `0030-driving-controls.md`; what of it
+//! is fitted by hand and poured in (`parts`), `0031-carry-parts.md`.
 
 pub mod access;
 pub mod body;
@@ -22,6 +23,7 @@ pub mod debug;
 pub mod definition;
 pub mod dynamics;
 pub mod lod;
+pub mod parts;
 pub mod pose;
 pub mod powertrain;
 mod spawn;
@@ -36,8 +38,9 @@ pub use controls::{AtTheWheel, Cab};
 pub use definition::{DefId, Definitions, VehicleDef};
 pub use dynamics::{RunningGear, VehicleControls};
 pub use lod::{LevelRig, VehicleLod};
+pub use parts::{Fitout, Parts, PartsState, Preset};
 pub use pose::VehiclePose;
-pub use powertrain::{AutoClutch, Drivetrain, EngineState, EngineSupplies};
+pub use powertrain::{AutoClutch, Drivetrain, EngineState};
 pub use spawn::{Vehicle, spawn_vehicle, vehicle};
 
 pub struct VehiclePlugin;
@@ -52,6 +55,7 @@ impl Plugin for VehiclePlugin {
         access::build(app);
         dynamics::build(app);
         powertrain::build(app);
+        parts::build(app);
         controls::build(app);
         dash::build(app);
         debug::build(app);

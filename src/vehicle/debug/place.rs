@@ -6,10 +6,12 @@
 
 //! Scripted placement, for captures and films:
 //!
-//! `WORMWOOD_VEHICLES=<vehicle>:<finish>:<x>,<z>,<yaw>[:<level>][;...]`
+//! `WORMWOOD_VEHICLES=<vehicle>:<finish>:<x>,<z>,<yaw>[:<level>[:<made>]][;...]`
 //! puts vehicles on the terrain when play begins: world X and Z in metres,
-//! yaw in degrees (0 faces north, -Z; positive turns left), and optionally
-//! a detail level to hold. A vehicle is set square to the ground under its
+//! yaw in degrees (0 faces north, -Z; positive turns left), optionally a
+//! detail level to hold (`-` for none) and how it is made: `complete`,
+//! `bare`, or `only=<slot>+<slot>...` for those parts alone with every
+//! fluid full (handoff V6). A vehicle is set square to the ground under its
 //! wheels, and one that drives is parked with its handbrake on from its
 //! first step, so that it stays where it was put (handoff V5: set level
 //! over a slope with the handbrake put on a moment later, it slid 9 m
@@ -20,7 +22,10 @@ use bevy::prelude::*;
 
 use crate::world::terrain::Heightmap;
 
-use super::super::{Definitions, VehicleControls, VehicleLod, vehicle};
+use super::super::{
+    Definitions, Fitout, Parts, Preset, VehicleControls, VehicleDef, VehicleLod, parts::Loadout,
+    vehicle,
+};
 
 const VARIABLE: &str = "WORMWOOD_VEHICLES";
 
@@ -33,9 +38,35 @@ struct Placement {
     z: f32,
     yaw: f32,
     level: Option<usize>,
+    made: Option<Preset>,
 }
 
-fn parse(text: &str) -> Result<Vec<Placement>, String> {
+/// How a vehicle is made, as the variable says it.
+fn made(text: &str, def: Option<&VehicleDef>) -> Result<Preset, String> {
+    match text {
+        "complete" => Ok(Preset::Complete),
+        "bare" => Ok(Preset::Bare),
+        _ => {
+            let slots = text
+                .strip_prefix("only=")
+                .ok_or_else(|| format!("{text:?}: want complete, bare or only=<slot>+..."))?;
+            // Full of everything: what is too much is cut to what fits.
+            let full = def.map_or(Preset::Complete, |def| {
+                let whole = Parts::new(def, &Preset::Complete);
+                Preset::Custom(Loadout {
+                    fitted: slots.split('+').map(str::to_owned).collect(),
+                    fuel: whole.fuel,
+                    coolant: whole.coolant,
+                    oil: whole.oil,
+                    charge: 1.0,
+                })
+            });
+            Ok(full)
+        }
+    }
+}
+
+fn parse(text: &str, defs: Option<&Definitions>) -> Result<Vec<Placement>, String> {
     text.split(';')
         .filter(|entry| !entry.trim().is_empty())
         .map(|entry| {
@@ -51,15 +82,22 @@ fn parse(text: &str) -> Result<Vec<Placement>, String> {
             let [x, z, yaw] = numbers.as_slice() else {
                 return Err(format!("{entry:?}: want three numbers, x, z and yaw"));
             };
-            let level = match rest {
-                [] => None,
-                [level] => Some(
+            let (level, how) = match rest {
+                [] => (None, None),
+                [level] => (Some(*level), None),
+                [level, how] => (Some(*level), Some(*how)),
+                _ => return Err(format!("{entry:?}: too many fields")),
+            };
+            let level = match level {
+                None | Some("-") => None,
+                Some(level) => Some(
                     level
                         .parse::<usize>()
                         .map_err(|error| format!("{entry:?}: level: {error}"))?,
                 ),
-                _ => return Err(format!("{entry:?}: too many fields")),
             };
+            let def = defs.and_then(|defs| Some(defs.get(defs.find(vehicle)?)));
+            let made = how.map(|how| made(how, def)).transpose()?;
             Ok(Placement {
                 vehicle: (*vehicle).to_owned(),
                 finish: (*finish).to_owned(),
@@ -67,6 +105,7 @@ fn parse(text: &str) -> Result<Vec<Placement>, String> {
                 z: *z,
                 yaw: *yaw,
                 level,
+                made,
             })
         })
         .collect()
@@ -101,7 +140,9 @@ pub(super) fn build(app: &mut App) {
     let Ok(text) = std::env::var(VARIABLE) else {
         return;
     };
-    let placements = parse(&text).unwrap_or_else(|reason| panic!("{VARIABLE}: {reason}"));
+    // Checked now, so that a broken entry stops the game at once; read
+    // again with the definitions when the vehicles are made.
+    parse(&text, None).unwrap_or_else(|reason| panic!("{VARIABLE}: {reason}"));
     app.add_systems(
         Update,
         (move |mut commands: Commands,
@@ -111,6 +152,8 @@ pub(super) fn build(app: &mut App) {
             if std::mem::replace(&mut *done, true) {
                 return;
             }
+            let placements =
+                parse(&text, Some(&defs)).unwrap_or_else(|reason| panic!("{VARIABLE}: {reason}"));
             for placement in &placements {
                 let def = defs
                     .find(&placement.vehicle)
@@ -129,6 +172,9 @@ pub(super) fn build(app: &mut App) {
                     placement.yaw.to_radians(),
                 );
                 let mut spawned = commands.spawn(vehicle(&defs, def, finish, at));
+                if let Some(made) = &placement.made {
+                    spawned.insert(Fitout(made.clone()));
+                }
                 if let Some(level) = placement.level {
                     let mut lod = VehicleLod::new(definition.levels());
                     lod.forced = Some(level.min(definition.levels() - 1));
@@ -155,8 +201,20 @@ mod tests {
 
     #[test]
     fn entries_parse() {
-        let placements =
-            parse("uaz469:weathered:5,-8,30; uaz469_wreck:rusted:0,12.5,-90:2").unwrap();
+        let placements = parse(
+            "uaz469:weathered:5,-8,30; uaz469_wreck:rusted:0,12.5,-90:2; \
+             uaz469:weathered:1,2,3:-:bare; uaz469:weathered:1,2,3:1:only=battery+plugs",
+            None,
+        )
+        .unwrap();
+        assert_eq!(placements.len(), 4);
+        assert_eq!(
+            (placements[2].level, &placements[2].made),
+            (None, &Some(Preset::Bare))
+        );
+        assert_eq!(placements[3].level, Some(1));
+        assert!(placements[3].made.is_some());
+        let placements = &placements[..2];
         assert_eq!(placements.len(), 2);
         assert_eq!(placements[0].finish, "weathered");
         assert_eq!(
@@ -203,6 +261,8 @@ mod tests {
 
     #[test]
     fn broken_entries_say_why() {
+        let parse = |text| parse(text, None);
+        assert!(parse("uaz469:weathered:1,2,3:-:half").is_err());
         assert!(parse("uaz469:weathered").is_err());
         assert!(parse("uaz469:weathered:1,2").is_err());
         assert!(parse("uaz469:weathered:1,2,x").is_err());

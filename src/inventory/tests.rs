@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     actions::{ActionId, actions, commit},
-    defs::{Category, DefId, Definitions, ItemDef, Models, Mount, Pose},
+    defs::{Carry, Category, DefId, Definitions, ItemDef, Models, Mount, Pose},
     instance::{Holder, ItemId, Items, Location},
     placement::{Formation, Plan, Reject, Target, apply_plan, formation, plan_at, rotate},
     storage::{GROUND_SIZE, Grid, Ground, View},
@@ -39,6 +39,10 @@ fn def(id: &str, category: Category, size: (u8, u8), weight_kg: f32) -> ItemDef 
         detail: None,
         usage: None,
         poses: Vec::new(),
+        carry: Carry::Pocket,
+        hold: None,
+        holds: None,
+        charged: false,
     }
 }
 

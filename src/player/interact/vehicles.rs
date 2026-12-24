@@ -14,24 +14,32 @@ use std::sync::Arc;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use super::{Act, Candidates, InteractTuning, Offer, Subject, Target};
+use super::{Act, Candidates, InteractTuning, Offer, Subject, Target, work};
 use crate::{
     input::PointerFree,
-    inventory::world::{HolderPose, Rules},
+    inventory::{
+        Definitions as ItemDefs, Items,
+        instance::Holder,
+        world::{HolderPose, Rules, WorldItem},
+    },
     physics::GameLayer,
     player::{CameraMode, Player, PlayerLook, seat, seat::Seated},
     vehicle::{
-        Definitions, EngineState, Occupants, Panels, Vehicle, VehicleControls, VehiclePose,
+        Definitions, EngineState, Occupants, Panels, Parts, Vehicle, VehicleControls, VehiclePose,
         access::{Deed, Found, Look, offered, resolve},
         body::{VehicleBody, VehicleCollider},
         controls::operate_in_world,
         definition::access::TargetRig,
+        parts::{Handy, Job, ToolsWaived, work::lying_near},
     },
 };
 
 /// Vehicles farther off than this are not asked, metres from the eye to
 /// the vehicle's origin.
 const NEAR: f32 = 8.0;
+/// Tools lying this near count as to hand for what is offered, metres.
+/// Each vehicle's own `tool_reach` decides when the work is done.
+const TOOLS_NEAR: f32 = 2.0;
 
 /// Opens or closes a panel, gets into a seat, or works a control.
 struct PartAct {
@@ -51,9 +59,20 @@ impl Act for PartAct {
             }
             Deed::Sit(to) => seat::board(world, who, self.vehicle, to),
             Deed::Use(what) => operate_in_world(world, self.vehicle, what),
+            Deed::Work(job) => work::begin(world, who, self.vehicle, job),
         }
     }
 }
+
+/// Who looks: where from, and what they have to hand.
+type Looker<'a> = (
+    Entity,
+    &'a Holder,
+    &'a Transform,
+    &'a HolderPose,
+    &'a mut Candidates,
+    Option<&'a Seated>,
+);
 
 type Looked<'a> = (
     Entity,
@@ -64,6 +83,7 @@ type Looked<'a> = (
     &'a Occupants,
     &'a VehicleBody,
     Option<(&'a VehicleControls, &'a EngineState)>,
+    Option<&'a Parts>,
 );
 
 /// Looks at the vehicles near by. On foot the look's first hit names the
@@ -75,12 +95,14 @@ pub(in crate::player) fn look_at(
     (rules, tuning): (Res<Rules>, Res<InteractTuning>),
     (look, mode, pointer): (Res<PlayerLook>, Res<CameraMode>, Res<PointerFree>),
     defs: Res<Definitions>,
+    (items, item_defs, waived): (Res<Items>, Res<ItemDefs>, Res<ToolsWaived>),
+    lying: Query<(&WorldItem, &Transform)>,
     vehicles: Query<Looked>,
     hulls: Query<(&VehicleCollider, &ChildOf)>,
     shapes: Query<(&Collider, &Transform), With<VehicleCollider>>,
-    player: Single<(Entity, &HolderPose, &mut Candidates, Option<&Seated>), With<Player>>,
+    player: Single<Looker, With<Player>>,
 ) {
-    let (who, pose, mut candidates, seated) = player.into_inner();
+    let (who, holder, transform, pose, mut candidates, seated) = player.into_inner();
     // From a seat the look is the body's own eyes or nothing.
     if pointer.0 || (seated.is_some() && *mode != CameraMode::FirstPerson) {
         return;
@@ -101,7 +123,15 @@ pub(in crate::player) fn look_at(
         let (hull, parent) = hulls.get(hit.entity).ok()?;
         Some((parent.parent(), hull.0, hit.distance))
     });
-    for (entity, vehicle, place, parts, panels, occupants, body, controls) in &vehicles {
+    let near = lying_near(lying.iter(), transform.translation, TOOLS_NEAR);
+    let hand = Handy {
+        items: &items,
+        defs: &item_defs,
+        holder: *holder,
+        near: &near,
+        waived: waived.0,
+    };
+    for (entity, vehicle, place, pose_of, panels, occupants, body, controls, parts) in &vehicles {
         let seat = seated
             .filter(|seated| seated.vehicle == entity)
             .map(|seated| seated.seat);
@@ -153,10 +183,11 @@ pub(in crate::player) fn look_at(
         };
         let found = Found {
             def,
-            pose: parts,
+            pose: pose_of,
             panels,
             occupants,
             controls,
+            parts: parts.map(|parts| (parts, &hand)),
         };
         let Some((interaction, distance)) = resolve(&found, &look) else {
             continue;
@@ -177,6 +208,13 @@ pub(in crate::player) fn look_at(
                         Deed::Sit(_) => "sit".to_owned(),
                         // Each of a control's lines is remembered apart.
                         Deed::Use(what) => format!("use {what:?}"),
+                        // Fitting and removing are one line, as are
+                        // the jack's and each thing poured.
+                        Deed::Work(job) => match job {
+                            Job::Fit(_) | Job::Remove(_) => "part".to_owned(),
+                            Job::Jack { up, .. } => format!("jack {up}"),
+                            other => format!("{other:?}"),
+                        },
                     },
                     verb: offer.verb,
                     blocked: offer.blocked,

@@ -11,6 +11,7 @@
 //! [`super::operate`]). This is the one writer of a driven vehicle's
 //! [`VehicleControls`]; the scripted checks write their own vehicle's.
 
+use avian3d::prelude::AngularVelocity;
 use bevy::prelude::*;
 
 use super::{
@@ -25,7 +26,7 @@ use crate::{
         AutoClutch, EngineState, Panels, RunningGear, Vehicle, VehicleControls,
         debug::checks::CheckRun,
         definition::{Definitions, powertrain::Gear},
-        dynamics::{Turn, wheel_shares},
+        dynamics::{Turn, steering, wheel_shares},
     },
 };
 
@@ -40,6 +41,7 @@ type Driven<'a> = (
     &'a EngineState,
     &'a RunningGear,
     &'a Panels,
+    (&'a Transform, &'a AngularVelocity),
 );
 
 type Told<'w> = (
@@ -83,10 +85,11 @@ pub(super) fn drive(
             auto.0 = false;
             cab.knob = None;
             cab.hand = default();
+            cab.line = default();
         }
         *had = driven;
     }
-    let Some((kind, mut controls, mut auto, mut cab, state, gear, panels)) =
+    let Some((kind, mut controls, mut auto, mut cab, state, gear, panels, (place, turning))) =
         driven.and_then(|vehicle| vehicles.get_mut(vehicle).ok())
     else {
         return;
@@ -139,14 +142,23 @@ pub(super) fn drive(
     let shares = wheel_shares(def);
     let at_rest = (shares[front.left] + shares[front.right]) * GRAVITY;
     let carried = gear.wheels[front.left].load + gear.wheels[front.right].load;
-    next.steer = hands::steer_by_keys(
+    let ahead = place.forward();
+    let mut line = cab.line;
+    next.steer = line.step(
         &chassis.steering,
         &data.steering,
         (next.steer, keys.steer),
         (gear.speed, carried / at_rest.max(1.0)),
-        limit,
+        ((-ahead.x).atan2(-ahead.z), turning.y),
+        (
+            limit,
+            steering::curvature(&chassis.steering, 1.0, wheelbase, track),
+        ),
         dt,
     );
+    if cab.line != line {
+        cab.line = line;
+    }
 
     // The key and the horn.
     if keys.key && data.ignition.requires_key {

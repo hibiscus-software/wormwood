@@ -81,4 +81,15 @@
         sprint_drain: 2.0,
         walk_drain: 2.0,
     ),
+    // Something carried in both hands (handoff V6): no sprint, no jump
+    // and no lying down, and the walk slows with its weight: as fast as
+    // ever up to `light_kg`, `slowest` of itself at `heavy_kg`. Its
+    // weight counts toward the load above like everything else's.
+    carry: (
+        light_kg: 10.0,
+        heavy_kg: 60.0,
+        slowest: 0.6,
+        // The arms come onto the thing and off it in this long.
+        arms_seconds: 0.3,
+    ),
 )

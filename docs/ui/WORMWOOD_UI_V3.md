@@ -159,7 +159,7 @@ Use a centred graphite panel around 900 × 535 px at 1080p with a thin edge, app
 | Controls | Click-to-bind rows, mouse sensitivity slider with a numeric entry option, invert Y checkbox |
 | Interface | Visibility for each group, Show HUD, scale, opacity, exact bearing, interaction prompts, crosshair and high contrast icons |
 
-Start with the defaults in section 2. Enable Show HUD and interaction prompts. Set scale and opacity to 100%. Leave exact bearing, crosshair and high contrast icons off. Start with 80–130% scale and 50–100% opacity. Store preferences independently of the master toggle.
+Start with the defaults in section 2. Enable Show HUD and interaction prompts. Set scale and opacity to 100%. Leave exact bearing and high contrast icons off. The crosshair starts as a dot and is contextual: it is drawn only while something usable is under the aim point and within reach, never as a permanent mark (styles: off, dot, cross, dot and cross). Start with 80–130% scale and 50–100% opacity. Store preferences independently of the master toggle.
 
 Reserve arrows for short lists. Use a checkbox for a binary choice, a dropdown for many choices and a direct slider for a range. Preserve the game's supported limits and increments. Allow arrow fine adjustment and pointer dragging. Prevent resolution edits in borderless mode and explain why. A single quality override should update the preset to Custom when levels differ.
 

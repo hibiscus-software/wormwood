@@ -40,6 +40,10 @@ pub struct Rules {
     pub reach: f32,
     pub drop_ahead: f32,
     pub drop_below: f32,
+    /// What is put down out of the hands stands this far in front of
+    /// whoever carried it, its base this far above their feet.
+    pub put_ahead: f32,
+    pub put_above: f32,
     pub chest_height: f32,
     pub thinnest_collider: f32,
 }
@@ -83,6 +87,8 @@ pub struct WorldItem(pub ItemId);
 pub struct HolderPose {
     pub eye: Vec3,
     pub chest: Vec3,
+    /// The ground under the holder.
+    pub feet: Vec3,
     /// Radians around +Y; 0 faces -Z.
     pub yaw: f32,
 }
@@ -143,15 +149,37 @@ fn lying(defs: &Definitions, item: &Instance) -> (String, Option<Bounds>) {
     (scene.clone(), defs.bounds(scene))
 }
 
-/// Gives what holders have just let go of a place in front of them.
+/// Gives what holders have just let go of a place in front of them:
+/// dropped from the chest, or stood upright on the ground from the hands.
 fn place_drops(
     mut items: ResMut<Items>,
     mut world: ResMut<WorldItems>,
+    defs: Res<Definitions>,
     rules: Res<Rules>,
     holders: Query<(&Holder, &HolderPose)>,
 ) {
-    if items.drops.is_empty() {
+    if items.drops.is_empty() && items.placed.is_empty() {
         return;
+    }
+    let placed = std::mem::take(&mut items.placed);
+    for (id, by) in placed {
+        let Some((_, pose)) = holders.iter().find(|(holder, _)| **holder == by) else {
+            continue;
+        };
+        let Some(item) = items.get(id) else {
+            continue;
+        };
+        let facing = Quat::from_rotation_y(pose.yaw);
+        // The body is the middle of the model's box: half its height
+        // above where its base stands.
+        let half = lying(&defs, item)
+            .1
+            .map_or(0.5 * UNKNOWN_SIZE, |bounds| 0.5 * bounds.size().y);
+        let at =
+            pose.feet + facing * Vec3::NEG_Z * rules.put_ahead + Vec3::Y * (rules.put_above + half);
+        world
+            .places
+            .insert(id, Transform::from_translation(at).with_rotation(facing));
     }
     let drops = std::mem::take(&mut items.drops);
     for (id, by) in drops {
@@ -276,6 +304,7 @@ mod tests {
         let pose = HolderPose {
             eye: Vec3::new(0.0, 1.7, 0.0),
             chest: Vec3::new(0.0, 1.3, 0.0),
+            feet: Vec3::ZERO,
             yaw: 0.0,
         };
         let holder = app

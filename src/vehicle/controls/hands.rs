@@ -69,6 +69,72 @@ pub fn steer_by_keys(
     steering::turn_towards(steering, centred, centred.clamp(-limit, limit), speed, dt)
 }
 
+/// The line the hands keep with no key held: the heading the vehicle had
+/// when the wheel came back to the middle. Nobody drives with the wheel
+/// clamped; what a driver does without thinking is here, and it is seen
+/// on the wheel.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Line {
+    /// The heading kept, radians to the left of -Z.
+    heading: Option<f32>,
+}
+
+impl Line {
+    /// Whether a line is being kept.
+    #[cfg(test)]
+    pub fn kept(&self) -> bool {
+        self.heading.is_some()
+    }
+
+    /// What is asked of the wheel after `dt`, as [`steer_by_keys`] has it
+    /// while a key is held or the wheel is on its way back. After that
+    /// the hands steer for the turn rate that takes the heading error out
+    /// in `line_time`, within `line_most` of the lock. `heading` is
+    /// radians to the left, `yaw_rate` rad/s to the left, `tightest` the
+    /// curvature at full lock.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(
+        &mut self,
+        steering: &Steering,
+        keys: &KeySteering,
+        (steer, key): (f32, f32),
+        (speed, front_load): (f32, f32),
+        (heading, yaw_rate): (f32, f32),
+        (limit, tightest): (f32, f32),
+        dt: f32,
+    ) -> f32 {
+        let by_keys =
+            || steer_by_keys(steering, keys, (steer, key), (speed, front_load), limit, dt);
+        if key != 0.0 || speed < keys.line_speed {
+            self.heading = None;
+            return by_keys();
+        }
+        let Some(line) = self.heading else {
+            let steer = by_keys();
+            if steer == 0.0 && yaw_rate.abs() < keys.line_settle {
+                self.heading = Some(heading);
+            }
+            return steer;
+        };
+        let error = (line - heading + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+            - std::f32::consts::PI;
+        if error.abs() > keys.line_lost.to_radians() {
+            // Knocked or slid off it: the wheel goes back to the middle
+            // and the line is taken again where the vehicle settles.
+            self.heading = None;
+            return by_keys();
+        }
+        let wanted = (error / keys.line_time.max(1e-3) - yaw_rate) / (speed * tightest).max(1e-3);
+        steering::turn_towards(
+            steering,
+            steer,
+            wanted.clamp(-keys.line_most, keys.line_most),
+            speed,
+            dt,
+        )
+    }
+}
+
 /// The hand on the ignition key.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct KeyHand {
@@ -292,6 +358,67 @@ mod tests {
             steer_by_keys(steering, keys, (steer, 0.0), (15.0, 1.0), 1.0, DT)
         });
         assert_eq!(settled, 0.0);
+    }
+
+    /// With no key held the hands keep the heading: they steer back to
+    /// it within their small share of the lock, not below their speed,
+    /// not while a key is held, and they let a line go that is far off.
+    #[test]
+    fn the_hands_keep_the_line() {
+        let (steering, keys) = data();
+        let tightest = steering::curvature(steering, 1.0, WHEELBASE, TRACK);
+        let speed = 60.0 / 3.6;
+        let step = |line: &mut Line, steer, key, speed, heading: f32, yaw| {
+            line.step(
+                steering,
+                keys,
+                (steer, key),
+                (speed, 1.0),
+                (heading, yaw),
+                (1.0, tightest),
+                DT,
+            )
+        };
+        let mut line = Line::default();
+        // Slow, or turning: no line yet.
+        assert_eq!(step(&mut line, 0.0, 0.0, 1.0, 0.0, 0.0), 0.0);
+        assert!(!line.kept());
+        assert_eq!(step(&mut line, 0.0, 0.0, speed, 0.0, 0.1), 0.0);
+        assert!(!line.kept());
+        // Settled: taken, and nothing asked while on it.
+        assert_eq!(step(&mut line, 0.0, 0.0, speed, 0.2, 0.0), 0.0);
+        assert!(line.kept());
+        // Half a degree to the right of it: steered left, a little.
+        let mut steer = 0.0;
+        for _ in 0..120 {
+            steer = step(
+                &mut line,
+                steer,
+                0.0,
+                speed,
+                0.2 - 0.5_f32.to_radians(),
+                0.0,
+            );
+        }
+        assert!(steer > 0.0 && steer <= keys.line_most, "{steer}");
+        // Turning back towards it fast enough already: the wheel eases.
+        let eased = step(
+            &mut line,
+            steer,
+            0.0,
+            speed,
+            0.2 - 0.5_f32.to_radians(),
+            0.2,
+        );
+        assert!(eased < steer);
+        // A key takes the wheel and the line is forgotten.
+        assert!(step(&mut line, steer, -1.0, speed, 0.0, 0.0) < steer);
+        assert!(!line.kept());
+        // Far off the line it is let go.
+        step(&mut line, 0.0, 0.0, speed, 0.0, 0.0);
+        assert!(line.kept());
+        step(&mut line, 0.0, 0.0, speed, 0.3, 0.0);
+        assert!(!line.kept());
     }
 
     /// Off, on, starting: a tap turns it on, a hold cranks, letting go

@@ -122,6 +122,22 @@ fn check(defs: &[ItemDef]) {
             !def.finishes.is_empty() || !def.models.inventory.is_empty(),
             "{ITEMS_FOLDER}: {id} has no inventory scene"
         );
+        assert!(
+            !def.carried_by_hand() || def.hold.is_some(),
+            "{ITEMS_FOLDER}: {id} is carried in the hands and has no hold"
+        );
+        assert!(
+            def.stows() || !def.is_pack(),
+            "{ITEMS_FOLDER}: {id} is a pack that cannot be stowed"
+        );
+        if let Some(holds) = &def.holds {
+            assert!(
+                holds.litres > 0.0
+                    && !holds.fluids.is_empty()
+                    && holds.fluids.iter().all(|(_, density)| *density > 0.0),
+                "{ITEMS_FOLDER}: {id} holds nothing, or something weightless"
+            );
+        }
         if let Some(usage) = &def.usage {
             assert!(
                 usage.seconds > 0.0 && !usage.effects.is_empty(),
@@ -144,6 +160,10 @@ impl Definitions {
             (
                 "medical.ron",
                 include_str!("../../../assets/data/items/medical.ron"),
+            ),
+            (
+                "vehicle.ron",
+                include_str!("../../../assets/data/items/vehicle.ron"),
             ),
         ] {
             defs.extend(parse(text, name));

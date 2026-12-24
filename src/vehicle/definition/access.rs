@@ -12,7 +12,7 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use super::VehicleDef;
+use super::{VehicleDef, parts::Reservoir};
 
 /// One part of a panel: turned from `closed` to `open`, degrees of the
 /// part.
@@ -173,6 +173,19 @@ pub enum ActionDef {
     /// in: a switch's in the order of its states, one verb for a control
     /// that is only set.
     Use { control: UseDef, verbs: Vec<String> },
+    /// Fits a part to one of the fittings' slots, or takes it off
+    /// (handoff V6).
+    Slot { slot: String },
+    /// Puts the jack under this road wheel's corner, winds it and takes
+    /// it out.
+    Jack { wheel: usize },
+    /// Pours into a reservoir from the can in the hands, or draws out of
+    /// it; with a panel named, only while that stands open.
+    Fill {
+        into: Reservoir,
+        #[serde(default)]
+        panel: Option<String>,
+    },
 }
 
 /// When a target is offered at all.
@@ -292,6 +305,9 @@ pub enum ActionRig {
     Toggle(usize),
     Sit(usize),
     Use(UseDef),
+    Slot(usize),
+    Jack(usize),
+    Fill(Reservoir, Option<usize>),
 }
 
 /// Where everything the access data names is.
@@ -449,6 +465,30 @@ impl VehicleDef {
                             return Err(format!("{by} needs a verb"));
                         }
                         ActionRig::Use(*control)
+                    }
+                    ActionDef::Slot { slot } => ActionRig::Slot(
+                        self.fittings
+                            .as_ref()
+                            .and_then(|fittings| fittings.slot(slot))
+                            .ok_or_else(|| format!("{by} names slot {slot}, which is not one"))?,
+                    ),
+                    ActionDef::Jack { wheel } => {
+                        if *wheel >= self.wheels.nodes.len() || self.fittings.is_none() {
+                            return Err(format!("{by}: no wheel {wheel} to jack"));
+                        }
+                        ActionRig::Jack(*wheel)
+                    }
+                    ActionDef::Fill { into, panel: open } => {
+                        if self.fittings.is_none() {
+                            return Err(format!("{by} fills, but there are no `fittings`"));
+                        }
+                        ActionRig::Fill(
+                            *into,
+                            match open {
+                                Some(id) => Some(panel(id, &by)?),
+                                None => None,
+                            },
+                        )
                     }
                 });
             }

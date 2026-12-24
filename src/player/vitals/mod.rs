@@ -25,7 +25,10 @@ use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use super::{Locomotion, Movement, Player, Posture, Stance};
+use super::{
+    Locomotion, Movement, Player, Posture, Stance,
+    carry::{CarryRules, Carrying},
+};
 use crate::{
     character::health::{Condition, Health, HealthRules, VITALS_FILE, Zone},
     core::tiered_textures::on_disk,
@@ -91,6 +94,7 @@ pub struct VitalsRules {
     pub energy: needs::Energy,
     pub stamina: needs::Stamina,
     pub load: LoadRules,
+    pub carry: CarryRules,
 }
 
 impl VitalsRules {
@@ -118,6 +122,12 @@ impl VitalsRules {
         assert!(
             rules.load.free < rules.load.soft && rules.load.soft < rules.load.hard,
             "{VITALS_FILE}: the load's weights must rise"
+        );
+        assert!(
+            rules.carry.light_kg < rules.carry.heavy_kg
+                && (0.0..=1.0).contains(&rules.carry.slowest)
+                && rules.carry.slowest > 0.0,
+            "{VITALS_FILE}: carrying slows the walk between two rising weights"
         );
         rules
     }
@@ -280,12 +290,19 @@ pub(super) fn weigh(
 /// Keeps the limits those of the body's condition and its burden.
 pub(super) fn limit(
     rules: Res<HealthRules>,
-    mut player: Single<(&Health, &Vitals, &Burden, &mut Limits), With<Player>>,
+    vitals_rules: Res<VitalsRules>,
+    mut player: Single<(&Health, &Vitals, &Burden, &Carrying, &mut Limits), With<Player>>,
 ) {
-    let (health, vitals, burden, limits) = &mut *player;
+    let (health, vitals, burden, carrying, limits) = &mut *player;
     let mut now = health_limits(health, &rules);
     now.can_sprint &= !vitals.spent && burden.can_sprint();
     now.can_jump &= !vitals.spent && burden.can_jump();
+    // Both hands full: a walk, and the slower the heavier.
+    if let Some(carried) = carrying.0 {
+        now.can_sprint = false;
+        now.can_jump = false;
+        now.walk *= vitals_rules.carry.pace(carried.weight_kg);
+    }
     now.sprint *= burden.sprint;
     now.jump *= burden.jump;
     if !burden.can_move() {
@@ -329,14 +346,19 @@ pub(super) fn die(
     let carried: Vec<_> = items
         .iter()
         .filter(|item| match item.loc {
-            Location::Worn(by) => by == **holder,
+            Location::Worn(by) | Location::Hands(by) => by == **holder,
             Location::Cell(Grid::Pocket(by, _) | Grid::Special(by, _), ..) => by == **holder,
             Location::Cell(..) | Location::World => false,
         })
-        .map(|item| item.id)
+        .map(|item| (item.id, item.loc))
         .collect();
-    for id in carried {
-        if let Err(reject) = commit(&mut items, &defs, ground, **holder, id, ActionId::Drop) {
+    for (id, loc) in carried {
+        // What was in the hands is put down; the rest is dropped.
+        let action = match loc {
+            Location::Hands(_) => ActionId::PutDown,
+            _ => ActionId::Drop,
+        };
+        if let Err(reject) = commit(&mut items, &defs, ground, **holder, id, action) {
             warn!("player: could not put down {id:?}: {}", reject.text());
         }
     }

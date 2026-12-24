@@ -16,8 +16,9 @@ use bevy::prelude::*;
 use crate::input::{Actions, OpenPanel};
 
 use super::{
+    defs::{Category, Fluid},
     defs::{DefId, Definitions},
-    instance::Items,
+    instance::{Contents, Items},
     world::{HolderPose, Rules, WorldItemSystems, WorldItems, spawn_in_world},
 };
 
@@ -28,9 +29,27 @@ const REPEAT_INTERVAL: f32 = 0.05;
 #[derive(Component)]
 struct SpawnPanel;
 
-/// What can be spawned: a definition and one of its finishes.
+/// The state a thing is spawned in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Made {
+    /// As it is made: new, a battery charged, a can empty.
+    New,
+    /// A can full of this.
+    Full(Fluid),
+    /// A battery nearly flat.
+    Flat,
+    /// A part half worn out.
+    Worn,
+}
+
+/// A flat battery's charge and a worn part's condition.
+const FLAT: f32 = 0.05;
+const WORN: f32 = 40.0;
+
+/// What can be spawned: a definition, one of its finishes and the state
+/// it comes in.
 #[derive(Resource, Default)]
-struct SpawnList(Vec<(DefId, u8)>);
+struct SpawnList(Vec<(DefId, u8, Made)>);
 
 #[derive(Resource, Default)]
 struct PanelCursor {
@@ -58,7 +77,17 @@ pub(super) fn build(app: &mut App) {
 fn list(defs: Res<Definitions>, mut rows: ResMut<SpawnList>) {
     for (id, def) in defs.iter() {
         if def.finishes.is_empty() {
-            rows.0.push((id, 0));
+            rows.0.push((id, 0, Made::New));
+        }
+        // A container: empty, and full of each thing it takes.
+        for (fluid, _) in def.holds.iter().flat_map(|holds| &holds.fluids) {
+            rows.0.push((id, 0, Made::Full(*fluid)));
+        }
+        if def.charged {
+            rows.0.push((id, 0, Made::Flat));
+        }
+        if def.category == Category::Part {
+            rows.0.push((id, 0, Made::Worn));
         }
         for (finish, _) in def
             .finishes
@@ -66,7 +95,7 @@ fn list(defs: Res<Definitions>, mut rows: ResMut<SpawnList>) {
             .enumerate()
             .filter(|(_, finish)| finish.present)
         {
-            rows.0.push((id, finish as u8));
+            rows.0.push((id, finish as u8, Made::New));
         }
     }
 }
@@ -168,10 +197,10 @@ fn steer(
     let Some(pose) = holders.iter().next() else {
         return;
     };
-    let (def, finish) = rows.0[cursor.row];
+    let (def, finish, made) = rows.0[cursor.row];
     let facing = Quat::from_rotation_y(pose.yaw);
     let at = pose.chest + facing * Vec3::NEG_Z * rules.drop_ahead - Vec3::Y * rules.drop_below;
-    spawn_in_world(
+    let id = spawn_in_world(
         &mut items,
         &mut world,
         &defs,
@@ -179,6 +208,17 @@ fn steer(
         finish,
         Transform::from_translation(at).with_rotation(facing),
     );
+    match (made, &defs.get(def).holds) {
+        (Made::Full(fluid), Some(holds)) => {
+            let litres = holds.litres;
+            items.set_contents(&defs, id, Some(Contents { fluid, litres }));
+        }
+        (Made::Flat, _) => {
+            items.set_power(id, FLAT);
+        }
+        (Made::Worn, _) => items.set_condition(id, WORN),
+        _ => {}
+    }
     cursor.spawned += 1;
     info!("inventory: spawned {}", defs.get(def).id);
 }
@@ -199,12 +239,21 @@ fn show_panel(
         return;
     };
     let mut out = String::from("Spawn item (F8)   Up/Down choose   Enter spawn\n");
-    for (at, (def, finish)) in rows.0.iter().enumerate() {
+    for (at, (def, finish, made)) in rows.0.iter().enumerate() {
         let def = defs.get(*def);
         let mark = if at == cursor.row { '>' } else { ' ' };
-        let _ = write!(out, "{mark} {:<20} {}", def.id, def.name);
+        let _ = write!(out, "{mark} {:<24} {}", def.id, def.name);
         if let Some(finish) = def.finish_name(*finish) {
             let _ = write!(out, " / {finish}");
+        }
+        match (made, &def.holds) {
+            (Made::Full(fluid), _) => {
+                let _ = write!(out, " / full of {}", fluid.name());
+            }
+            (Made::New, Some(_)) => out.push_str(" / empty"),
+            (Made::Flat, _) => out.push_str(" / flat"),
+            (Made::Worn, _) => out.push_str(" / worn"),
+            (Made::New, None) => {}
         }
         out.push('\n');
     }

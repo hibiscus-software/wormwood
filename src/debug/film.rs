@@ -126,8 +126,8 @@ use crate::{
     input::{Actions, VehicleActions},
     player::{CameraMode, Movement, Player, PlayerCamera, PlayerLook, Puppet, seat::Seated},
     vehicle::{
-        AtTheWheel, AutoClutch, Cab, Definitions, EngineState, EngineSupplies, Panels, RunningGear,
-        Vehicle, VehicleControls, VehiclePose,
+        AtTheWheel, AutoClutch, Cab, Definitions, EngineState, Panels, Parts, RunningGear, Vehicle,
+        VehicleControls, VehiclePose,
         access::seat_frame,
         controls::{
             HornStarted, IgnitionTurned, Operate, SwitchClicked, TransferShifted, gate,
@@ -931,7 +931,7 @@ pub(super) fn act(
                     .automatic_clutch_always = on;
             }),
             Command::Use(what) => vehicles.commands.queue(move |world: &mut World| {
-                let mut found = world.query_filtered::<Entity, With<EngineSupplies>>();
+                let mut found = world.query_filtered::<Entity, With<Parts>>();
                 if let Some(vehicle) = found.iter(world).next()
                     && let Err(why) = operate_in_world(world, vehicle, what)
                 {
@@ -939,9 +939,9 @@ pub(super) fn act(
                 }
             }),
             Command::Battery(charge) => vehicles.commands.queue(move |world: &mut World| {
-                let mut supplies = world.query::<&mut EngineSupplies>();
-                if let Some(mut supplies) = supplies.iter_mut(world).next() {
-                    supplies.charge = charge.clamp(0.0, 1.0);
+                let mut parts = world.query::<&mut Parts>();
+                if let Some(mut parts) = parts.iter_mut(world).next() {
+                    parts.charge = charge.clamp(0.0, 1.0);
                 }
             }),
             Command::Open(name, open) => vehicles.commands.queue(move |world: &mut World| {

@@ -14,7 +14,7 @@
 //! - `supplies`: fuel, coolant, battery and what is published.
 //!
 //! What comes in is [`VehicleControls`] (pedals, levers, key), the
-//! [`AutoClutch`] switch and [`EngineSupplies`]. What goes out, for the
+//! [`AutoClutch`] switch and the vehicle's `PartsState`. What goes out, for the
 //! handoffs that follow, is [`EngineState`] and the messages below, and
 //! nothing else. [`Drivetrain`] is the working state: the vehicle's
 //! physics step (`dynamics::step`) steps it with the wheels, and only the
@@ -35,9 +35,10 @@ use self::{
 use super::{
     VehicleControls,
     definition::{chassis::Chassis, powertrain::Gear},
+    parts::PartsState,
 };
 
-pub use supplies::{EngineState, EngineSupplies};
+pub use supplies::EngineState;
 
 /// A running engine may be below its stalling speed for this long after
 /// it fires, seconds: it fires at the starter's speed.
@@ -158,8 +159,7 @@ pub struct Drivetrain {
     /// The throttle a moment ago, to see a sharp lift.
     throttle_was: f32,
     lifted: bool,
-    /// Litres in each tank and in the carburettor's bowl.
-    pub tanks: [f32; 2],
+    /// Litres in the carburettor's bowl.
     pub bowl: f32,
     /// Coolant, °C.
     pub temperature: f32,
@@ -193,7 +193,6 @@ impl Drivetrain {
             grind_in: 0.0,
             throttle_was: 0.0,
             lifted: false,
-            tanks: [train.fuel.tank_l; 2],
             bowl: train.fuel.bowl_l,
             temperature: train.cooling.air_c,
             throttle: 0.0,
@@ -254,7 +253,7 @@ impl Drivetrain {
         vehicle: Entity,
         chassis: &Chassis,
         controls: &VehicleControls,
-        supplies: &EngineSupplies,
+        supplies: &PartsState,
         auto: AutoClutch,
         (speed, crown): (f32, f32),
         dt: f32,

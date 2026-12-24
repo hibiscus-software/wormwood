@@ -309,6 +309,26 @@ impl Inspector {
                 held.to_string(),
                 format!("/ {} cells", def.capacity()),
             )
+        } else if let Some(holds) = &def.holds {
+            // A container: what is in it, of what it holds.
+            match item.contents {
+                Some(contents) => (
+                    "CONTENTS".to_owned(),
+                    format!("{:.1} L", contents.litres),
+                    format!("{} / {:.0} L", contents.fluid.title(), holds.litres),
+                ),
+                None => (
+                    "CONTENTS".to_owned(),
+                    "Empty".to_owned(),
+                    format!("/ {:.0} L", holds.litres),
+                ),
+            }
+        } else if let Some(power) = item.power {
+            (
+                "CHARGE".to_owned(),
+                format!("{:.0}%", power * 100.0),
+                String::new(),
+            )
         } else {
             match (item.charge, &def.detail) {
                 (Charge::Uses(left), _) => ("USES".to_owned(), left.to_string(), "left".to_owned()),
@@ -333,7 +353,15 @@ impl Inspector {
                 format!("{weight:.2} kg"),
                 String::new(),
             ),
-            ("SIZE".to_owned(), format!("{cols} × {rows}"), String::new()),
+            (
+                "SIZE".to_owned(),
+                if def.stows() {
+                    format!("{cols} × {rows}")
+                } else {
+                    "Carry only".to_owned()
+                },
+                String::new(),
+            ),
             third,
             (
                 "CONDITION".to_owned(),

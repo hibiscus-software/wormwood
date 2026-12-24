@@ -21,6 +21,11 @@ use super::{
         definition::{
             VehicleDef,
             access::{ActionDef, ActionRig, Condition, TargetRig, UseDef, Way},
+            powertrain::Gear,
+        },
+        parts::{
+            Handy, Job, Parts,
+            work::{Line, fill_offers, jack_offers, slot_offers},
         },
         pose::VehiclePose,
     },
@@ -38,6 +43,9 @@ pub struct Found<'a> {
     /// Where the controls are, and what the engine is doing; a vehicle
     /// that is not driven has neither.
     pub controls: Option<(&'a VehicleControls, &'a EngineState)>,
+    /// What is fitted to it, and what whoever looks has to hand: both or
+    /// no work on its parts is offered.
+    pub parts: Option<(&'a Parts, &'a Handy<'a>)>,
 }
 
 /// A seat is reached from outside through a door at least this far open.
@@ -123,7 +131,7 @@ pub fn resolve(vehicle: &Found, look: &Look) -> Option<(usize, f32)> {
                 // A seat is not reached through a shut door.
                 let seats = actions.iter().filter_map(|action| match action {
                     ActionRig::Sit(seat) => Some(*seat),
-                    ActionRig::Toggle(_) | ActionRig::Use(_) => None,
+                    _ => None,
                 });
                 if look.seat.is_none()
                     && seats.clone().next().is_some()
@@ -154,6 +162,8 @@ pub enum Deed {
     Sit(usize),
     /// Work one of the controls.
     Use(Operate),
+    /// Work on its parts: fit, remove, jack, pour.
+    Work(Job),
 }
 
 /// The state a control is in, as its verbs are listed, and what using it
@@ -195,10 +205,18 @@ pub fn offered(vehicle: &Found, interaction: usize, seat: Option<usize>) -> Vec<
     let Found {
         def,
         panels,
-        occupants,
         controls,
+        parts,
         ..
     } = *vehicle;
+    let work = |lines: Vec<Line>| {
+        lines.into_iter().map(|(job, verb, blocked)| Offered {
+            deed: Deed::Work(job),
+            verb,
+            blocked,
+        })
+    };
+    let open = |panel: Option<usize>| panel.is_none_or(|panel| panels.0[panel].is_open());
     let data = &def.interactions[interaction];
     let met = data.when.iter().all(|condition| match condition {
         Condition::Outside => seat.is_none(),
@@ -211,44 +229,91 @@ pub fn offered(vehicle: &Found, interaction: usize, seat: Option<usize>) -> Vec<
     data.actions
         .iter()
         .zip(&def.access.interactions[interaction].1)
-        .filter_map(|(action, rig)| match (action, *rig) {
-            (ActionDef::Toggle { open, close, .. }, ActionRig::Toggle(panel)) => {
-                let (verb, way) = if panels.0[panel].open {
-                    (close, Way::Close)
-                } else {
-                    (open, Way::Open)
+        .flat_map(|(action, rig)| match (action, *rig) {
+            (ActionDef::Slot { .. }, ActionRig::Slot(slot)) => {
+                let Some((parts, hand)) = parts else {
+                    return Vec::new();
                 };
-                Some(Offered {
-                    deed: Deed::Toggle(panel),
-                    verb: verb.clone(),
-                    blocked: panels.refusal(def, panel, way).map(str::to_owned),
-                })
-            }
-            (ActionDef::Sit { .. }, ActionRig::Sit(to)) => occupants.is_free(to).then(|| Offered {
-                deed: Deed::Sit(to),
-                verb: if seat.is_some() {
-                    "Move here"
-                } else {
-                    "Get in"
+                if !open(def.rig.fittings.slots[slot].panel) {
+                    return Vec::new();
                 }
-                .to_owned(),
-                blocked: None,
-            }),
-            (ActionDef::Use { verbs, .. }, ActionRig::Use(control)) => {
-                let (controls, state) = controls?;
-                let (state_of, what) = used(control, controls);
-                // Tried on a copy: what would refuse it says so now.
-                let seen = Seen { def, state, panels };
-                let blocked = operate(what, &mut controls.clone(), &seen).err();
-                Some(Offered {
-                    deed: Deed::Use(what),
-                    verb: verbs[state_of.min(verbs.len() - 1)].clone(),
-                    blocked,
-                })
+                work(slot_offers(def, parts, hand, slot)).collect()
             }
-            _ => None,
+            (ActionDef::Jack { .. }, ActionRig::Jack(wheel)) => {
+                let Some((parts, hand)) = parts else {
+                    return Vec::new();
+                };
+                // It cannot roll with the handbrake on or in gear.
+                let held = controls.is_none_or(|(controls, state)| {
+                    controls.handbrake || state.gear != Gear::Neutral
+                });
+                work(jack_offers(def, parts, hand, wheel, held)).collect()
+            }
+            (ActionDef::Fill { .. }, ActionRig::Fill(into, panel)) => {
+                let Some((parts, hand)) = parts else {
+                    return Vec::new();
+                };
+                if !open(panel) {
+                    return Vec::new();
+                }
+                work(fill_offers(def, parts, hand, into)).collect()
+            }
+            _ => one(action, rig, vehicle, seat).into_iter().collect(),
         })
         .collect()
+}
+
+/// What an action that is one line offers.
+fn one(
+    action: &ActionDef,
+    rig: &ActionRig,
+    vehicle: &Found,
+    seat: Option<usize>,
+) -> Option<Offered> {
+    let Found {
+        def,
+        panels,
+        occupants,
+        controls,
+        ..
+    } = *vehicle;
+    match (action, *rig) {
+        (ActionDef::Toggle { open, close, .. }, ActionRig::Toggle(panel)) => {
+            let (verb, way) = if panels.0[panel].open {
+                (close, Way::Close)
+            } else {
+                (open, Way::Open)
+            };
+            Some(Offered {
+                deed: Deed::Toggle(panel),
+                verb: verb.clone(),
+                blocked: panels.refusal(def, panel, way).map(str::to_owned),
+            })
+        }
+        (ActionDef::Sit { .. }, ActionRig::Sit(to)) => occupants.is_free(to).then(|| Offered {
+            deed: Deed::Sit(to),
+            verb: if seat.is_some() {
+                "Move here"
+            } else {
+                "Get in"
+            }
+            .to_owned(),
+            blocked: None,
+        }),
+        (ActionDef::Use { verbs, .. }, ActionRig::Use(control)) => {
+            let (controls, state) = controls?;
+            let (state_of, what) = used(control, controls);
+            // Tried on a copy: what would refuse it says so now.
+            let seen = Seen { def, state, panels };
+            let blocked = operate(what, &mut controls.clone(), &seen).err();
+            Some(Offered {
+                deed: Deed::Use(what),
+                verb: verbs[state_of.min(verbs.len() - 1)].clone(),
+                blocked,
+            })
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -307,6 +372,7 @@ mod tests {
                 panels: &self.panels,
                 occupants: &self.seats,
                 controls: Some((&self.controls, &self.state)),
+                parts: None,
             }
         }
 
@@ -576,6 +642,7 @@ mod tests {
                 panels,
                 occupants: &seats,
                 controls: None,
+                parts: None,
             };
             resolve(&found, look).unwrap().0
         };
@@ -593,6 +660,7 @@ mod tests {
                 panels,
                 occupants: &seats,
                 controls: None,
+                parts: None,
             };
             offered(&vehicle, found, None)
         };

@@ -22,6 +22,7 @@ mod view;
 use avian3d::prelude::*;
 use bevy::{ecs::query::QueryFilter, prelude::*};
 
+use super::carry::Carrying;
 use super::{
     CameraMode, Eye, Facing, Player, PlayerCamera, PlayerLook, Posture,
     body::PlayerBody,
@@ -225,6 +226,13 @@ pub fn board(world: &mut World, who: Entity, vehicle: Entity, seat: usize) -> Re
             .is_some_and(|posture| posture.low()) =>
         {
             return Err("Stand up first".to_owned());
+        }
+        // Nothing is carried into a seat in both hands.
+        None if world
+            .get::<Carrying>(who)
+            .is_some_and(|carrying| carrying.0.is_some()) =>
+        {
+            return Err("Hands full".to_owned());
         }
         _ => {}
     }

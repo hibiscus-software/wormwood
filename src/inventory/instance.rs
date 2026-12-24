@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 
 use super::{
-    defs::{Charges, DefId, Definitions},
+    defs::{Charges, DefId, Definitions, Fluid},
     storage::Grid,
 };
 
@@ -43,11 +43,20 @@ impl Charge {
     }
 }
 
+/// What is in a container: so much of one fluid.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Contents {
+    pub fluid: Fluid,
+    pub litres: f32,
+}
+
 /// Where an instance is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Location {
     /// On a holder's backpack mount.
     Worn(Holder),
+    /// Carried in a holder's two hands (handoff V6).
+    Hands(Holder),
     /// At a cell (its top left one) of a grid.
     Cell(Grid, u8, u8),
     /// Lying in the world.
@@ -67,6 +76,11 @@ pub struct Instance {
     /// Quarter turns clockwise.
     pub turns: u8,
     pub loc: Location,
+    /// What a container holds; nothing in an empty one, or in anything
+    /// else.
+    pub contents: Option<Contents>,
+    /// A battery's charge, 0 to 1.
+    pub power: Option<f32>,
 }
 
 /// Every instance there is.
@@ -79,6 +93,9 @@ pub struct Items {
     /// Instances a holder has just put into the world, for whoever gives
     /// them a place there.
     pub drops: Vec<(ItemId, Holder)>,
+    /// Instances a holder has just put down out of their hands: stood on
+    /// the ground in front of them.
+    pub placed: Vec<(ItemId, Holder)>,
 }
 
 impl Items {
@@ -102,9 +119,100 @@ impl Items {
                 pose: 0,
                 turns: 0,
                 loc,
+                contents: None,
+                power: defs.get(def).charged.then_some(1.0),
             },
         );
         id
+    }
+
+    /// Takes an instance out of the game as it is: for something that
+    /// takes it into itself whole (a part fitted to a vehicle) and gives
+    /// it back with [`Items::restore`]. Nothing with things inside it.
+    pub fn take(&mut self, id: ItemId) -> Option<Instance> {
+        if self.inside(id).next().is_some() {
+            return None;
+        }
+        let taken = self.items.remove(&id)?;
+        self.quick.retain(|_, linked| *linked != id);
+        Some(taken)
+    }
+
+    /// Puts back an instance that [`Items::take`] took, where `loc` says,
+    /// with the state it has now. Refused if its identity is in use.
+    pub fn restore(&mut self, mut instance: Instance, loc: Location) -> Option<ItemId> {
+        if self.items.contains_key(&instance.id) {
+            return None;
+        }
+        instance.loc = loc;
+        instance.turns = 0;
+        let id = instance.id;
+        self.next = self.next.max(id.0 + 1);
+        self.items.insert(id, instance);
+        Some(id)
+    }
+
+    /// What a holder carries in both hands.
+    pub fn in_hands(&self, holder: Holder) -> Option<ItemId> {
+        self.iter()
+            .find(|item| item.loc == Location::Hands(holder))
+            .map(|item| item.id)
+    }
+
+    /// Fills, tops up or empties a container. Refused for what is not a
+    /// container, for a fluid it does not take and for more than it
+    /// holds; nothing or no litres empties it.
+    pub fn set_contents(
+        &mut self,
+        defs: &Definitions,
+        id: ItemId,
+        contents: Option<Contents>,
+    ) -> bool {
+        let Some(item) = self.items.get_mut(&id) else {
+            return false;
+        };
+        let Some(holds) = &defs.get(item.def).holds else {
+            return false;
+        };
+        let contents = contents.filter(|contents| contents.litres > 0.0);
+        if let Some(contents) = contents
+            && (holds.density(contents.fluid).is_none() || contents.litres > holds.litres + 1e-4)
+        {
+            return false;
+        }
+        item.contents = contents;
+        true
+    }
+
+    /// Sets a battery's charge, 0 to 1. Nothing else has one.
+    pub fn set_power(&mut self, id: ItemId, power: f32) -> bool {
+        match self.items.get_mut(&id) {
+            Some(item) if item.power.is_some() => {
+                item.power = Some(power.clamp(0.0, 1.0));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Sets an instance's condition, 0 to 100.
+    pub fn set_condition(&mut self, id: ItemId, condition: f32) {
+        if let Some(item) = self.items.get_mut(&id) {
+            item.condition = condition.clamp(0.0, 100.0);
+        }
+    }
+
+    /// An instance's own weight with what it is filled with, without
+    /// what is stored inside it.
+    pub fn weight(defs: &Definitions, item: &Instance) -> f32 {
+        let def = defs.get(item.def);
+        let filled = match (&def.holds, item.contents) {
+            (Some(holds), Some(contents)) => {
+                contents.litres * holds.density(contents.fluid).unwrap_or(1.0)
+            }
+            _ => 0.0,
+        };
+        def.weight_kg + filled
     }
 
     pub fn get(&self, id: ItemId) -> Option<&Instance> {
@@ -172,11 +280,11 @@ impl Items {
         self.iter().find(|item| item.loc == Location::Worn(holder))
     }
 
-    /// Whether a holder has the instance on them: worn, in a pocket or a
-    /// special slot, or inside the pack they wear.
+    /// Whether a holder has the instance on them: worn, in their hands,
+    /// in a pocket or a special slot, or inside the pack they wear.
     pub fn carried(&self, id: ItemId, holder: Holder) -> bool {
         match self.get(self.root(id)).map(|root| root.loc) {
-            Some(Location::Worn(by)) => by == holder,
+            Some(Location::Worn(by) | Location::Hands(by)) => by == holder,
             Some(Location::Cell(Grid::Pocket(by, _) | Grid::Special(by, _), ..)) => by == holder,
             _ => false,
         }
@@ -184,12 +292,10 @@ impl Items {
 
     /// An instance's weight with all it holds.
     pub fn loaded_weight(&self, defs: &Definitions, id: ItemId) -> f32 {
-        let own = self
-            .get(id)
-            .map_or(0.0, |item| defs.get(item.def).weight_kg);
+        let own = self.get(id).map_or(0.0, |item| Self::weight(defs, item));
         own + self
             .inside(id)
-            .map(|item| defs.get(item.def).weight_kg)
+            .map(|item| Self::weight(defs, item))
             .sum::<f32>()
     }
 
@@ -197,7 +303,7 @@ impl Items {
     pub fn carried_weight(&self, defs: &Definitions, holder: Holder) -> f32 {
         self.iter()
             .filter(|item| self.carried(item.id, holder))
-            .map(|item| defs.get(item.def).weight_kg)
+            .map(|item| Self::weight(defs, item))
             // An empty sum of floats is -0.0, which prints with its sign.
             .fold(0.0, |total, kg| total + kg)
     }

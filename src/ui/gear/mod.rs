@@ -505,8 +505,12 @@ fn drop_or_do(
         id,
         action,
     );
-    if done.is_err() {
-        gear.hand.tell("No free space", now);
+    if let Err(reject) = done {
+        let why = match action {
+            ActionId::Carry => reject.text(),
+            _ => "No free space",
+        };
+        gear.hand.tell(why, now);
         return;
     }
     reach.changed = true;
@@ -534,6 +538,8 @@ fn drop_or_do(
             "Dropped".to_owned()
         }
         ActionId::Take => "Taken".to_owned(),
+        ActionId::Carry => "Carried".to_owned(),
+        ActionId::PutDown => "Put down".to_owned(),
         ActionId::ToPack => "Moved to backpack".to_owned(),
         ActionId::ToPockets => "Moved to pockets".to_owned(),
         ActionId::Shortcut => match reach.items.quick_slot_of(reach.holder, id) {

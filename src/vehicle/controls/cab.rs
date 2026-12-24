@@ -17,11 +17,11 @@ use bevy::prelude::*;
 
 use super::{
     HornStarted, HornStopped, IgnitionTurned, IndicatorTick, WiperPass,
-    hands::{self, Canceller, Key, KeyHand},
+    hands::{self, Canceller, Key, KeyHand, Line},
     stalk_way,
 };
 use crate::vehicle::{
-    EngineState, EngineSupplies, Panels, RunningGear, Vehicle, VehicleControls, VehiclePose,
+    EngineState, Panels, PartsState, RunningGear, Vehicle, VehicleControls, VehiclePose,
     dash::DashTest,
     definition::{Definitions, controls::Lamps, powertrain::Lean},
     dynamics::Turn,
@@ -48,6 +48,8 @@ pub struct Cab {
     /// Where the ignition switch is.
     pub key: Key,
     pub(super) canceller: Canceller,
+    /// The line the hands keep with no key held.
+    pub(super) line: Line,
     /// Seconds the indicators have flashed.
     flashing_for: Option<f32>,
     /// The indicator lamps that are lit now: left, right.
@@ -86,12 +88,12 @@ impl Cab {
 }
 
 /// The share of their brightness the lamps have from the battery.
-pub fn lamp_share(lamps: &Lamps, supplies: &EngineSupplies) -> f32 {
-    if !supplies.battery {
+pub fn lamp_share(lamps: &Lamps, battery: Option<f32>) -> f32 {
+    let Some(charge) = battery else {
         return 0.0;
-    }
+    };
     let (out, full) = lamps.charge;
-    let share = ((supplies.charge - out) / (full - out).max(1e-3)).clamp(0.0, 1.0);
+    let share = ((charge - out) / (full - out).max(1e-3)).clamp(0.0, 1.0);
     share * share * (3.0 - 2.0 * share)
 }
 
@@ -100,7 +102,7 @@ type Cabs<'a> = (
     &'a Vehicle,
     &'a mut VehicleControls,
     &'a EngineState,
-    &'a EngineSupplies,
+    &'a PartsState,
     &'a RunningGear,
     &'a Panels,
     &'a mut Cab,
@@ -141,12 +143,8 @@ pub(super) fn run(
         }
 
         // The lamps.
-        cab.lamp_share = lamp_share(&data.lamps, supplies);
-        cab.charge = if supplies.battery {
-            supplies.charge
-        } else {
-            0.0
-        };
+        cab.lamp_share = lamp_share(&data.lamps, supplies.battery);
+        cab.charge = supplies.battery.unwrap_or(0.0);
         let alive = cab.lamp_share > 0.0;
         cab.head = match (controls.lights && alive, controls.high_beam) {
             (false, _) => 0,
@@ -222,7 +220,7 @@ pub(super) fn run(
         cab.wiper_sweep = hands::wiper_sweep(cab.wiper_phase);
 
         // The horn.
-        let horn = controls.horn && supplies.battery && cab.lamp_share > 0.0;
+        let horn = controls.horn && cab.lamp_share > 0.0;
         if cab.horn != horn {
             cab.horn = horn;
             if horn {
@@ -308,25 +306,13 @@ mod tests {
     #[test]
     fn a_flat_battery_dims_the_lamps_and_then_kills_them() {
         let lamps = &jeep_def().chassis.as_ref().unwrap().controls.lamps;
-        let at = |charge: f32| {
-            lamp_share(
-                lamps,
-                &EngineSupplies {
-                    charge,
-                    ..Default::default()
-                },
-            )
-        };
+        let at = |charge: f32| lamp_share(lamps, Some(charge));
         assert_eq!(at(1.0), 1.0);
         assert_eq!(at(0.25), 1.0);
         assert!(at(0.15) < 1.0 && at(0.15) > at(0.08));
         assert!(at(0.08) > 0.0);
         assert_eq!(at(0.03), 0.0);
         assert_eq!(at(0.0), 0.0);
-        let none = EngineSupplies {
-            battery: false,
-            ..Default::default()
-        };
-        assert_eq!(lamp_share(lamps, &none), 0.0);
+        assert_eq!(lamp_share(lamps, None), 0.0);
     }
 }

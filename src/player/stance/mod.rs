@@ -26,6 +26,7 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
+use super::carry::Carrying;
 use super::{
     CameraMode, Movement, Player, PlayerLook, Puppet,
     controller::{self, BodyShape, CharacterState, Form},
@@ -177,12 +178,17 @@ pub(super) fn intent(
     actions: Res<Actions>,
     (mode, puppet): (Res<CameraMode>, Res<Puppet>),
     movement: Res<Movement>,
-    player: Single<(&mut Stance, &Posture), With<Player>>,
+    player: Single<(&mut Stance, &Posture, &Carrying), With<Player>>,
 ) {
     if !super::in_control(*mode, *puppet) {
         return;
     }
-    let (mut stance, posture) = player.into_inner();
+    let (mut stance, posture, carrying) = player.into_inner();
+    // With both hands full the body does not lie down.
+    let hands_full = carrying.0.is_some();
+    if hands_full && stance.prone {
+        stance.prone = false;
+    }
     let upright = !posture.low() && !stance.prone;
     let steps = movement.stance.steps as f32;
 
@@ -206,7 +212,7 @@ pub(super) fn intent(
             stance.wanted = stance.crouch;
         }
     }
-    if actions.prone {
+    if actions.prone && !hands_full {
         stance.prone = !stance.prone;
     }
     // Sprinting is done standing.

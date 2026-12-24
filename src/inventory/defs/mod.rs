@@ -37,6 +37,12 @@ pub enum Category {
     General,
     Supplies,
     Tools,
+    /// A part of a vehicle, fitted to it by hand (handoff V6).
+    Part,
+    /// A can that fluids are carried in.
+    Container,
+    /// What a repair uses up (handoff V7).
+    Repair,
 }
 
 impl Category {
@@ -53,12 +59,107 @@ impl Category {
             Self::General => "Medical",
             Self::Supplies => "Supplies",
             Self::Tools => "Tools",
+            Self::Part => "Vehicle part",
+            Self::Container => "Container",
+            Self::Repair => "Repair",
         }
     }
 
     /// Medical items are the ones a Quick Use key can be given to.
     pub fn medical(self) -> bool {
-        !matches!(self, Self::Backpack | Self::Supplies | Self::Tools)
+        !matches!(
+            self,
+            Self::Backpack
+                | Self::Supplies
+                | Self::Tools
+                | Self::Part
+                | Self::Container
+                | Self::Repair
+        )
+    }
+}
+
+/// How an item is carried (handoff V6).
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Carry {
+    /// In cells only: it is never held in both hands.
+    #[default]
+    Pocket,
+    /// In cells or in both hands.
+    Either,
+    /// In both hands only: it goes into no grid but the ground's, where
+    /// its `size` is only how it is drawn among what lies in reach.
+    Hands,
+}
+
+/// What a container is filled with.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fluid {
+    Petrol,
+    Water,
+    Oil,
+}
+
+impl Fluid {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Petrol => "petrol",
+            Self::Water => "water",
+            Self::Oil => "oil",
+        }
+    }
+
+    /// As a line begins: "Petrol".
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Petrol => "Petrol",
+            Self::Water => "Water",
+            Self::Oil => "Oil",
+        }
+    }
+}
+
+/// What a container holds: so many litres of one of these fluids at a
+/// time, never mixed, each with its weight in kilograms a litre.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct Holds {
+    pub litres: f32,
+    pub fluids: Vec<(Fluid, f32)>,
+}
+
+impl Holds {
+    /// Kilograms a litre of a fluid this takes; none for one it does not.
+    pub fn density(&self, fluid: Fluid) -> Option<f32> {
+        self.fluids
+            .iter()
+            .find(|(takes, _)| *takes == fluid)
+            .map(|(_, density)| *density)
+    }
+}
+
+/// Where an item is held when it is carried in both hands: the middle of
+/// its base from the carrier's chest (metres: +X right, +Y up, -Z ahead)
+/// and how it is turned there (degrees about X, Y and Z, in that order).
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Hold {
+    pub offset: (f32, f32, f32),
+    pub rotation: (f32, f32, f32),
+}
+
+impl Hold {
+    /// The item's place in the frame of the carrier's chest.
+    pub fn transform(&self) -> Transform {
+        let (x, y, z) = self.rotation;
+        Transform {
+            translation: Vec3::from(self.offset),
+            rotation: Quat::from_euler(
+                EulerRot::XYZ,
+                x.to_radians(),
+                y.to_radians(),
+                z.to_radians(),
+            ),
+            scale: Vec3::ONE,
+        }
     }
 }
 
@@ -203,9 +304,32 @@ pub struct ItemDef {
     pub usage: Option<Use>,
     #[serde(default)]
     pub poses: Vec<Pose>,
+    /// In cells, in both hands, or either.
+    #[serde(default)]
+    pub carry: Carry,
+    /// Where it is held in both hands; needed by all that can be.
+    #[serde(default)]
+    pub hold: Option<Hold>,
+    /// What it can be filled with, if it is a container.
+    #[serde(default)]
+    pub holds: Option<Holds>,
+    /// It has a charge, 0 to 1 (a battery).
+    #[serde(default)]
+    pub charged: bool,
 }
 
 impl ItemDef {
+    /// It goes in cells: everything but what is carried in the hands
+    /// only.
+    pub fn stows(&self) -> bool {
+        self.carry != Carry::Hands
+    }
+
+    /// It can be carried in both hands.
+    pub fn carried_by_hand(&self) -> bool {
+        self.carry != Carry::Pocket
+    }
+
     pub fn is_pack(&self) -> bool {
         self.fits == Some(Mount::Backpack)
     }

@@ -186,6 +186,8 @@ pub struct RunningGear {
     tyre: Collider,
     drum: Collider,
     last_velocity: Vec3,
+    /// How long the jack was when it was put under, metres.
+    jack_rest: Option<f32>,
     /// The controls the body last moved under: a change wakes it.
     woke_with: VehicleControls,
 }
@@ -206,6 +208,7 @@ impl RunningGear {
             tyre: Collider::cylinder(def.wheels.radius, def.wheels.width),
             drum: Collider::cylinder(drum, def.wheels.width),
             last_velocity: Vec3::ZERO,
+            jack_rest: None,
             woke_with: VehicleControls::default(),
         }
     }

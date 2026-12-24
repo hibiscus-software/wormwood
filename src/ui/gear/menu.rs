@@ -64,7 +64,8 @@ pub fn icon_of(action: ActionId) -> &'static str {
         ActionId::ToPockets => "pocket",
         ActionId::Use => "use",
         ActionId::Shortcut => "bind",
-        ActionId::Drop => "drop",
+        ActionId::Drop | ActionId::PutDown => "drop",
+        ActionId::Carry => "take",
     }
 }
 

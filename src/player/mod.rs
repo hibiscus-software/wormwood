@@ -11,6 +11,7 @@
 
 mod body;
 mod camera;
+pub mod carry;
 mod controller;
 pub mod interact;
 mod locomotion;
@@ -83,6 +84,8 @@ impl Plugin for PlayerPlugin {
             .add_message::<vitals::using::UseItem>()
             .add_message::<vitals::using::UseSaid>()
             .add_message::<interact::OpenGear>()
+            .add_message::<carry::CarryStarted>()
+            .add_message::<carry::CarryEnded>()
             .init_resource::<CameraMode>()
             .init_resource::<PlayerLook>()
             .init_resource::<Puppet>()
@@ -143,6 +146,8 @@ impl Plugin for PlayerPlugin {
                         interact::press,
                         interact::pick_up,
                         interact::show_pick_up,
+                        interact::work::carry_on,
+                        (carry::follow, carry::hold).chain(),
                     )
                         .chain()
                         .after(crate::inventory::world::WorldItemSystems),
@@ -238,6 +243,7 @@ pub fn player_body(
             Locomotion::default(),
             LocomotionState::default(),
             vitals::Limits::default(),
+            carry::Carrying::default(),
         ),
         Transform::from_translation(feet),
         Visibility::default(),

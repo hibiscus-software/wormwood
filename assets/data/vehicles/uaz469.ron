@@ -91,6 +91,15 @@
             (node: "wheel_rr", steer: None, spin_sign: 1.0),
         ],
     ),
+    // The dampers, each in two halves since the hull's first revision:
+    // the upper hangs from the body, the lower stands on its axle, and
+    // each is aimed at the other's eye as the axle moves.
+    dampers: [
+        (upper: "damper_fl_upper", lower: "damper_fl_lower"),
+        (upper: "damper_fr_upper", lower: "damper_fr_lower"),
+        (upper: "damper_rl_upper", lower: "damper_rl_lower"),
+        (upper: "damper_rr_upper", lower: "damper_rr_lower"),
+    ],
     // Parts that turn about one axis of their own, with their travel from
     // the rest pose.
     parts: [
@@ -396,7 +405,10 @@
             kind: "carrier",
             name: "Spare wheel",
             target: Shape("col_body_spare"),
-            actions: [Toggle(panel: "spare_carrier", open: "Swing out", close: "Swing in")],
+            actions: [
+                Toggle(panel: "spare_carrier", open: "Swing out", close: "Swing in"),
+                Slot(slot: "spare"),
+            ],
         ),
         (
             id: "tailgate",
@@ -410,14 +422,91 @@
             kind: "fuel cap",
             name: "Fuel cap",
             target: Sphere(node: "socket_fuel_l", radius: 0.10),
-            actions: [Toggle(panel: "fuelcap_l", open: "Open", close: "Close")],
+            actions: [
+                Toggle(panel: "fuelcap_l", open: "Open", close: "Close"),
+                Fill(into: Fuel(0), panel: Some("fuelcap_l")),
+            ],
         ),
         (
             id: "fuelcap_r",
             kind: "fuel cap",
             name: "Fuel cap",
             target: Sphere(node: "socket_fuel_r", radius: 0.10),
-            actions: [Toggle(panel: "fuelcap_r", open: "Open", close: "Close")],
+            actions: [
+                Toggle(panel: "fuelcap_r", open: "Open", close: "Close"),
+                Fill(into: Fuel(1), panel: Some("fuelcap_r")),
+            ],
+        ),
+        // The parts that come off by hand (handoff V6, `fittings`). Those
+        // under the hood are found only past its open lid: the look
+        // stops at the lid while it is shut. A road wheel offers its own
+        // slot and the jack for its corner.
+        (
+            id: "battery",
+            kind: "part",
+            name: "Battery",
+            target: Sphere(node: "socket_battery", radius: 0.16),
+            actions: [Slot(slot: "battery")],
+            when: [Outside],
+        ),
+        (
+            id: "radiator",
+            kind: "radiator",
+            name: "Radiator",
+            target: Sphere(node: "socket_radiator", radius: 0.30),
+            actions: [
+                Slot(slot: "radiator"),
+                Fill(into: Coolant, panel: Some("hood")),
+            ],
+            when: [Outside],
+        ),
+        (
+            id: "plugs",
+            kind: "part",
+            name: "Spark plugs",
+            target: Sphere(node: "socket_plug_2", radius: 0.12),
+            actions: [Slot(slot: "plugs")],
+            when: [Outside],
+        ),
+        (
+            id: "oil_filler",
+            kind: "oil filler",
+            name: "Oil filler",
+            target: Sphere(node: "oil_filler_cap", radius: 0.06),
+            actions: [Fill(into: Oil, panel: Some("hood"))],
+            when: [Outside],
+        ),
+        (
+            id: "wheel_fl",
+            kind: "wheel",
+            name: "Front left wheel",
+            target: Sphere(node: "wheel_fl", radius: 0.36, exact: true),
+            actions: [Slot(slot: "wheel_fl"), Jack(wheel: 0)],
+            when: [Outside],
+        ),
+        (
+            id: "wheel_fr",
+            kind: "wheel",
+            name: "Front right wheel",
+            target: Sphere(node: "wheel_fr", radius: 0.36, exact: true),
+            actions: [Slot(slot: "wheel_fr"), Jack(wheel: 1)],
+            when: [Outside],
+        ),
+        (
+            id: "wheel_rl",
+            kind: "wheel",
+            name: "Rear left wheel",
+            target: Sphere(node: "wheel_rl", radius: 0.36, exact: true),
+            actions: [Slot(slot: "wheel_rl"), Jack(wheel: 2)],
+            when: [Outside],
+        ),
+        (
+            id: "wheel_rr",
+            kind: "wheel",
+            name: "Rear right wheel",
+            target: Sphere(node: "wheel_rr", radius: 0.36, exact: true),
+            actions: [Slot(slot: "wheel_rr"), Jack(wheel: 3)],
+            when: [Outside],
         ),
         (
             id: "seat_driver",
@@ -544,6 +633,120 @@
     ],
     // Getting in, riding and getting out (`src/player/seat`). Times in
     // seconds, angles in degrees.
+    // What is fitted and removed by hand, and what is poured in (handoff
+    // V6). A slot: the node its part sits at, the items that fit with
+    // what each weighs (the first is what `mass_kg` has in it), the tools
+    // the work needs (looked for in the pockets and pack, then the
+    // hands, then on the ground within `tool_reach`), the seconds to fit
+    // and to remove, the panel that must stand open, and how the part is
+    // shown: nodes of this model shown and hidden at every detail level
+    // that has them, or the part's own model put at the socket.
+    fittings: Some((
+        slots: [
+            (
+                id: "battery", name: "Battery", role: Battery, socket: "socket_battery",
+                fits: [(item: "VEH_PART_BATTERY_LIGHT", kg: 19.0)],
+                tools: ["VEH_TOOL_WRENCH_SET"],
+                fit_s: 6.0, remove_s: 5.0,
+                panel: Some("hood"),
+                drawn: Item,
+            ),
+            // Taken off undrained it spills what is in it.
+            (
+                id: "radiator", name: "Radiator", role: Radiator, socket: "socket_radiator",
+                fits: [(item: "VEH_PART_RADIATOR_LIGHT", kg: 9.0)],
+                tools: ["VEH_TOOL_WRENCH_SET"],
+                fit_s: 12.0, remove_s: 10.0,
+                panel: Some("hood"),
+                drawn: Item,
+            ),
+            // The four plugs are one part. The item is a boxed set, which
+            // is no model for a plug in the head: nothing is drawn.
+            (
+                id: "plugs", name: "Spark plugs", role: Plugs, socket: "socket_plug_1",
+                fits: [(item: "VEH_PART_PLUG_SPARK", kg: 0.3)],
+                tools: ["VEH_TOOL_WRENCH_SET"],
+                fit_s: 8.0, remove_s: 8.0,
+                panel: Some("hood"),
+                drawn: Nothing,
+            ),
+            // A road wheel needs its corner on the jack as well.
+            (
+                id: "wheel_fl", name: "Wheel", role: Wheel(0), socket: "wheel_fl",
+                fits: [(item: "VEH_PART_WHEEL_UAZ469", kg: 32.0)],
+                tools: ["VEH_TOOL_LUG_WRENCH"],
+                fit_s: 14.0, remove_s: 12.0,
+                drawn: Nodes(["wheel_fl"]),
+            ),
+            (
+                id: "wheel_fr", name: "Wheel", role: Wheel(1), socket: "wheel_fr",
+                fits: [(item: "VEH_PART_WHEEL_UAZ469", kg: 32.0)],
+                tools: ["VEH_TOOL_LUG_WRENCH"],
+                fit_s: 14.0, remove_s: 12.0,
+                drawn: Nodes(["wheel_fr"]),
+            ),
+            (
+                id: "wheel_rl", name: "Wheel", role: Wheel(2), socket: "wheel_rl",
+                fits: [(item: "VEH_PART_WHEEL_UAZ469", kg: 32.0)],
+                tools: ["VEH_TOOL_LUG_WRENCH"],
+                fit_s: 14.0, remove_s: 12.0,
+                drawn: Nodes(["wheel_rl"]),
+            ),
+            (
+                id: "wheel_rr", name: "Wheel", role: Wheel(3), socket: "wheel_rr",
+                fits: [(item: "VEH_PART_WHEEL_UAZ469", kg: 32.0)],
+                tools: ["VEH_TOOL_LUG_WRENCH"],
+                fit_s: 14.0, remove_s: 12.0,
+                drawn: Nodes(["wheel_rr"]),
+            ),
+            (
+                id: "spare", name: "Spare wheel", role: Spare, socket: "wheel_spare",
+                fits: [(item: "VEH_PART_WHEEL_UAZ469", kg: 32.0)],
+                tools: ["VEH_TOOL_LUG_WRENCH"],
+                fit_s: 8.0, remove_s: 6.0,
+                drawn: Nodes(["wheel_spare"]),
+            ),
+        ],
+        // The jack stands under the frame beside a road wheel: `inset`
+        // inboard of the wheel's centre, `height` above the ground with
+        // the jeep at rest. Wound up it raises the corner `lift` above
+        // that in `seconds`; put under a corner that is down on its drum
+        // it first brings it back up to there. `sag_mm` is how far the
+        // corner's weight sinks it.
+        jack: (
+            item: "VEH_TOOL_JACK",
+            lift: 0.06,
+            seconds: 3.0,
+            inset: 0.22,
+            height: 0.42,
+            sag_mm: 8.0,
+        ),
+        fluids: (
+            // Litres. Each tank's is the powertrain's `tank_l`.
+            coolant_l: 13.0,
+            oil_l: 5.8,
+            // Litres a second.
+            pour_fuel: 1.0,
+            siphon: 0.5,
+            pour_water: 0.7,
+            drain: 1.0,
+            pour_oil: 0.2,
+            siphon_tool: "VEH_TOOL_SIPHON_HOSE",
+            // Below a quarter of its oil the oil lamp lights; coolant
+            // hotter than this is overheating.
+            oil_low: 0.25,
+            overheat_c: 105.0,
+            // Kilograms a litre of petrol, water and oil, and where each
+            // is carried, for the body's mass.
+            kg_per_l: (0.74, 1.0, 0.88),
+            tanks_at: ((-0.586, 0.511, 0.048), (0.586, 0.511, 0.048)),
+            coolant_at: (0.0, 0.9, -1.55),
+            oil_at: (0.0, 0.58, -0.97),
+        ),
+        tool_reach: 2.0,
+        // Work stops when whoever does it moves this far.
+        work_slack: 0.5,
+    )),
     seating: Some((
         // From standing to the seat, from the seat to standing, and from
         // one seat to another.
@@ -612,8 +815,13 @@
         // apart; side force reaches the body at `roll_centre` above the
         // ground. `bump_cut` takes that much off an axle's upward travel
         // and `roll_limit` is the most one of its wheels may stand above
-        // the other: the rear tyres are that close to the body
-        // (`tools/vehicles/arch_clearance.py`).
+        // the other (0: no limit). The rear axle had a limit of 0.08
+        // while its tyres met the inner panels; the hull's first
+        // revision relieved them (`tools/vehicles/arch_clearance.py`:
+        // 27 mm at full bump, 22 mm beside the tyre at full
+        // articulation), so the limit is off. The bump cut stays: the
+        // drop from 1.5 m settles in one overshoot with it and two
+        // without.
         axles: [
             (
                 node: "axle_front",
@@ -637,7 +845,7 @@
                 spring_track: 1.0,
                 roll_centre: 0.4,
                 bump_cut: 0.01,
-                roll_limit: 0.08,
+                roll_limit: 0.0,
                 steered: false,
                 driven: Always,
             ),
@@ -972,6 +1180,22 @@
                 centre_rate: 1.2,
                 centre_speed: 10.0,
                 centre_most: 2.0,
+                // Nobody drives with the wheel clamped: someone on one
+                // side puts the centre of mass 19 mm off the line the
+                // wheels push along, and with the wheel held at exactly
+                // nothing the jeep was 26 m off its line after 500 m
+                // (handoff V6, decision 0031). With no key held the
+                // hands keep the heading: from `line_speed` m/s, once
+                // the jeep turns slower than `line_settle` rad/s, an
+                // error is taken out in about `line_time` s with at
+                // most `line_most` of the lock (0.04 is a degree at the
+                // road wheels), and the line is given up `line_lost`
+                // degrees off it.
+                line_speed: 3.0,
+                line_settle: 0.02,
+                line_time: 0.35,
+                line_most: 0.04,
+                line_lost: 8.0,
             ),
             // The gear lever's gate: the slots are the lever's leans in
             // `dash.gear`. From the end of one slot to the end of the
@@ -1009,7 +1233,10 @@
                 bright: (lumens: 400000.0, angle: 16.0, range: 110.0, dip: 0.6),
                 // Tungsten, about 2,900 K.
                 head_colour: (1.0, 0.72, 0.42),
-                head_lens: [(node: "body", material: "UAZ / Glass", near: Some("light_head_l"))],
+                // The lens faces have materials of their own since the
+                // hull's first revision, with a map that is white on
+                // the faces and black elsewhere (`mapped`).
+                head_lens: [(node: "body", material: "UAZ / Headlamps", mapped: true)],
                 // What the lenses glow with, dipped and on main beam:
                 // far above white at a night exposure, so that the
                 // bloom makes lamps of them from in front.
@@ -1019,13 +1246,18 @@
                 brake_lumens: 500.0,
                 tail_range: 8.0,
                 tail_colour: (1.0, 0.05, 0.02),
-                tail_lens: [(node: "body", material: "UAZ / Glass", near: Some("light_tail_l"))],
+                tail_lens: [(node: "body", material: "UAZ / Tail lamps", mapped: true)],
                 tail_glow: ((1.5, 0.08, 0.04), (7.0, 0.35, 0.15)),
                 brake_above: 0.05,
                 dash: "light_dash",
                 dash_lumens: 12.0,
                 dash_range: 1.6,
                 dash_colour: (1.0, 0.75, 0.45),
+                // The amber lamps outside, front and rear. The model
+                // has one material for both sides: its mesh is cut in
+                // two down the middle so that each side flashes alone.
+                signal_lens: [(node: "body", material: "UAZ / Indicators", mapped: true)],
+                signal_glow: (2.4, 0.6, 0.02),
                 turn_lens: (node: "indicator_turn", material: "UAZ / Green"),
                 turn_glow: (0.3, 6.0, 0.6),
                 hazard_lens: (node: "ctrl_hazard", material: "UAZ / RedLens"),
@@ -1051,13 +1283,12 @@
             ),
             wipers: (
                 // Each arm, where it parks and where the far end of its
-                // sweep is, degrees from the model's rest. The arms hang
-                // from the top of the screen, 0.49 m long on panes 0.44 m
-                // high: at rest they point 35 degrees in from straight
-                // down, and stay on their pane from 50 degrees in to 40
-                // out. They move together: both park leaning to the
-                // jeep's right.
-                arms: [("wiper_l", 15.0, -75.0), ("wiper_r", 75.0, -15.0)],
+                // sweep is, degrees from the model's rest. Since the
+                // hull's first revision the arms rest parked, blades
+                // level under the top rail, and sweep 120 degrees down
+                // and round, the two mirrored (the model's own numbers,
+                // in the spindles' `extras`).
+                arms: [("wiper_l", 0.0, -120.0), ("wiper_r", 0.0, 120.0)],
                 per_minute: 45.0,
                 blocked_by: Some("windshield"),
                 refusal: "Windshield is down",

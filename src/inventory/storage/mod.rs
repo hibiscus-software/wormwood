@@ -225,7 +225,7 @@ impl View<'_> {
         match self.items.get(id)?.loc {
             Location::Cell(grid, x, y) => Some((grid, x, y)),
             Location::World => self.ground.cell(id).map(|(x, y)| (Grid::Ground, x, y)),
-            Location::Worn(_) => None,
+            Location::Worn(_) | Location::Hands(_) => None,
         }
     }
 
@@ -275,7 +275,11 @@ impl View<'_> {
     ) -> Option<(Grid, u8, u8)> {
         let size = self.items.footprint(self.defs, id);
         for &grid in grids {
-            if self.is_pack(id) && grid != Grid::Ground {
+            let stows = self
+                .items
+                .get(id)
+                .is_some_and(|item| self.defs.get(item.def).stows());
+            if (self.is_pack(id) || !stows) && grid != Grid::Ground {
                 continue;
             }
             let Some(dims) = self.dims(grid) else {

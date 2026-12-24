@@ -13,6 +13,7 @@ pub mod chassis;
 pub mod controls;
 mod load;
 pub mod model;
+pub mod parts;
 pub mod powertrain;
 pub mod save;
 
@@ -90,6 +91,29 @@ pub struct ModelRig {
     pub dash: Option<DashRig>,
     /// What the driver's controls name.
     pub controls: Option<controls::ControlsRig>,
+    /// One for each of `dampers`.
+    pub dampers: Vec<DamperRig>,
+    /// Where what the fittings name is.
+    pub fittings: parts::FittingsRig,
+}
+
+/// A damper in two halves, each aimed at the other's eye.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Damper {
+    /// The half on the body and the half on the axle: nodes whose
+    /// origins are the eyes.
+    pub upper: String,
+    pub lower: String,
+}
+
+/// Where a damper's halves are in the model, and the way each points at
+/// rest in its parent's frame.
+#[derive(Clone, Copy, Debug)]
+pub struct DamperRig {
+    pub upper: usize,
+    pub lower: usize,
+    pub upper_rest: Vec3,
+    pub lower_rest: Vec3,
 }
 
 /// An axis of a node's own frame.
@@ -178,6 +202,8 @@ pub struct VehicleDef {
     pub wheels: Wheels,
     #[serde(default)]
     pub parts: Vec<Part>,
+    #[serde(default)]
+    pub dampers: Vec<Damper>,
     /// Other moving nodes code reaches for by name.
     #[serde(default)]
     pub nodes: Vec<String>,
@@ -199,6 +225,10 @@ pub struct VehicleDef {
     pub interactions: Vec<InteractionDef>,
     #[serde(default)]
     pub seating: Option<Seating>,
+    /// What is fitted and removed by hand and what is poured in (handoff
+    /// V6, `parts`).
+    #[serde(default)]
+    pub fittings: Option<parts::Fittings>,
     /// The running gear: what a dynamic body on wheels stands and drives
     /// on.
     #[serde(default)]
@@ -291,6 +321,23 @@ impl VehicleDef {
                 .chassis
                 .as_ref()
                 .and_then(|chassis| controls::ControlsRig::find(self, &chassis.controls).ok()),
+            dampers: self
+                .dampers
+                .iter()
+                .map(|damper| {
+                    let (upper, lower) = (at(&damper.upper), at(&damper.lower));
+                    let rest = |node: usize| self.model.to_root(node, |_, rest| *rest);
+                    let (high, low) = (rest(upper), rest(lower));
+                    let along = low.translation - high.translation;
+                    DamperRig {
+                        upper,
+                        lower,
+                        upper_rest: (high.rotation.inverse() * along).normalize_or(Vec3::NEG_Y),
+                        lower_rest: (low.rotation.inverse() * -along).normalize_or(Vec3::Y),
+                    }
+                })
+                .collect(),
+            fittings: self.fittings_rig().unwrap_or_default(),
         };
         self.access = self.access_rig().unwrap_or_default();
     }
@@ -318,8 +365,15 @@ impl VehicleDef {
             .iter()
             .flat_map(|chassis| &chassis.axles)
             .map(|axle| (axle.node.as_str(), "axle"));
+        let dampers = self.dampers.iter().flat_map(|damper| {
+            [
+                (damper.upper.as_str(), "damper half"),
+                (damper.lower.as_str(), "damper half"),
+            ]
+        });
         wheels
             .chain(axles)
+            .chain(dampers)
             .chain(self.parts.iter().map(|part| (part.node.as_str(), "part")))
             .chain(list(&self.nodes, "node"))
             .chain(list(&self.sockets, "socket"))

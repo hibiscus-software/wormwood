@@ -42,6 +42,18 @@ pub struct KeySteering {
     pub centre_rate: f32,
     pub centre_speed: f32,
     pub centre_most: f32,
+    /// With no key held and the wheel back in the middle, the hands keep
+    /// the vehicle on the heading it has, as a driver looking down the
+    /// road does without thinking (handoff V6): from `line_speed` m/s,
+    /// once it turns slower than `line_settle` rad/s, they take a heading
+    /// error out in about `line_time` seconds with no more than
+    /// `line_most` of the lock, and give the line up when the vehicle is
+    /// more than `line_lost` degrees off it.
+    pub line_speed: f32,
+    pub line_settle: f32,
+    pub line_time: f32,
+    pub line_most: f32,
+    pub line_lost: f32,
 }
 
 /// The gear lever's gate, worked by the mouse while the shifter is held.
@@ -105,6 +117,11 @@ pub struct Lens {
     pub material: String,
     #[serde(default)]
     pub near: Option<String>,
+    /// The material has a map of where it glows (white on the lens,
+    /// black elsewhere): lit, the glow is the map times the colour.
+    /// Without one the whole material glows.
+    #[serde(default)]
+    pub mapped: bool,
 }
 
 /// The lamps.
@@ -142,6 +159,10 @@ pub struct Lamps {
     pub turn_glow: (f32, f32, f32),
     pub hazard_lens: Lens,
     pub hazard_glow: (f32, f32, f32),
+    /// The indicator lamps outside and what they glow with. One mesh
+    /// holds both sides: it is cut in two along the vehicle's middle.
+    pub signal_lens: Vec<Lens>,
+    pub signal_glow: (f32, f32, f32),
     /// The lamps are at full brightness with the battery above the second
     /// share of its charge, and out below the first.
     pub charge: (f32, f32),

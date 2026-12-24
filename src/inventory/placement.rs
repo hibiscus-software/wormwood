@@ -40,6 +40,11 @@ pub enum Reject {
     MedicalOnly,
     NoSpace,
     NoSlot,
+    /// Too big or too heavy for any pocket or pack: it is carried in
+    /// both hands or lies on the ground.
+    CarryOnly,
+    /// Something is already carried in both hands.
+    HandsFull,
     /// Not something storage does (inspecting, opening, using).
     NotAMove,
 }
@@ -63,6 +68,8 @@ impl Reject {
             Self::MedicalOnly => "Carried medical item only",
             Self::NoSpace => "No space",
             Self::NoSlot => "No slot",
+            Self::CarryOnly => "Carry only",
+            Self::HandsFull => "Hands full",
             Self::NotAMove => "Not a move",
         }
     }
@@ -124,6 +131,9 @@ pub fn validate(view: &View, moves: &[Move]) -> Result<(), Reject> {
                 }
                 if def.is_pack() && grid != Grid::Ground {
                     return Err(Reject::BagInside);
+                }
+                if !def.stows() && grid != Grid::Ground {
+                    return Err(Reject::CarryOnly);
                 }
                 if let Grid::Pack { item, .. } = grid
                     && moving.contains(&item)

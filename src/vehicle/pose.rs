@@ -142,6 +142,25 @@ impl VehiclePose {
         rest.with_rotation(rest.rotation * turn)
     }
 
+    /// How each half of a damper is turned from its rest so that it
+    /// points at the other's eye: the upper half, the lower half, each
+    /// in its parent's frame.
+    pub fn damper_turns(&self, def: &VehicleDef, damper: usize) -> (Quat, Quat) {
+        let rig = &def.rig.dampers[damper];
+        let (high, low) = (self.to_root(def, rig.upper), self.to_root(def, rig.lower));
+        let along = low.translation - high.translation;
+        // Each half's own turn is in what `to_root` gives back: taken
+        // out, what is left is its parent's frame.
+        let aim = |half: &Transform, rest: Vec3, towards: Vec3| {
+            let wanted = (half.rotation.inverse() * towards).normalize_or(rest);
+            Quat::from_rotation_arc(rest, wanted)
+        };
+        (
+            aim(&high, rig.upper_rest, along),
+            aim(&low, rig.lower_rest, -along),
+        )
+    }
+
     /// A node of the full-detail model in the vehicle's frame.
     pub fn to_root(&self, def: &VehicleDef, node: usize) -> Transform {
         def.model
@@ -204,6 +223,18 @@ fn apply_pose(
                 && let Ok(mut transform) = transforms.get_mut(*entity)
             {
                 *transform = pose.axle_place(axle, rest);
+            }
+        }
+        // The dampers' halves, each aimed at the other's eye.
+        for (damper, halves) in rig.dampers.iter().enumerate() {
+            let Some((upper, lower)) = halves else {
+                continue;
+            };
+            let (high, low) = pose.damper_turns(def, damper);
+            for ((entity, rest), by) in [(upper, high), (lower, low)] {
+                if let Ok(mut transform) = transforms.get_mut(*entity) {
+                    transform.rotation = by * *rest;
+                }
             }
         }
         // A level without axles lifts each wheel by itself.

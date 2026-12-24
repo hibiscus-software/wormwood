@@ -9,8 +9,8 @@
 //! decides what an item offers.
 
 use super::{
-    defs::Definitions,
-    instance::{Holder, ItemId, Items, turned},
+    defs::{DefId, Definitions},
+    instance::{Holder, Instance, ItemId, Items, Location, turned},
     placement::{Dest, Move, Reject, apply, bindable, swap_out},
     storage::{Grid, Ground, View, overlap},
 };
@@ -30,6 +30,10 @@ pub enum ActionId {
     /// Assign or remove the Quick Use key.
     Shortcut,
     Drop,
+    /// Take it up in both hands (handoff V6).
+    Carry,
+    /// Stand what is carried in both hands on the ground ahead.
+    PutDown,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -69,7 +73,10 @@ pub fn actions(view: &View, id: ItemId) -> Vec<Action> {
         return Vec::new();
     };
     let def = view.defs.get(item.def);
-    let carried = view.carried(id);
+    // In both hands it is on the holder but in no cell: it can be stowed
+    // or put down, and nothing else.
+    let held = item.loc == Location::Hands(view.holder);
+    let carried = view.carried(id) && !held;
     let worn = view.worn();
     let mut list = vec![Action::new(ActionId::Inspect, "Inspect")];
     if def.is_pack() {
@@ -99,14 +106,21 @@ pub fn actions(view: &View, id: ItemId) -> Vec<Action> {
         });
     }
     if !def.is_pack() {
-        if !carried {
+        if !carried && def.stows() {
             let mut places = view.pockets().to_vec();
             places.extend(view.zones(worn));
             list.push(Action::to(
                 ActionId::Take,
-                "Take",
+                if held { "Stow" } else { "Take" },
                 view.room(id, &places, None),
             ));
+        }
+        if !held && def.carried_by_hand() {
+            let full = view.items.in_hands(view.holder).is_some();
+            list.push(Action {
+                blocked: full.then_some(Reject::HandsFull.text()),
+                ..Action::new(ActionId::Carry, "Carry")
+            });
         }
         if carried && worn.is_some() && view.items.parent(id) != worn {
             let to = view.room(id, &view.zones(worn), None);
@@ -117,6 +131,9 @@ pub fn actions(view: &View, id: ItemId) -> Vec<Action> {
         if carried && !in_pocket && h == 1 && w <= 2 {
             let to = view.room(id, &view.pockets(), None);
             list.push(Action::to(ActionId::ToPockets, "Move to pockets", to));
+        }
+        if held {
+            list.push(Action::new(ActionId::PutDown, "Put down"));
         }
         if carried && def.usage.is_some() {
             list.push(Action::new(ActionId::Use, "Use"));
@@ -182,6 +199,62 @@ fn pose_fits(view: &View, id: ItemId, size: (u8, u8)) -> bool {
         })
 }
 
+/// Where something handed to a holder went.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Received {
+    Hands,
+    Stowed,
+    /// Put on the ground in front of the holder.
+    Ground,
+}
+
+/// Whether a holder's hands would take an instance of this definition:
+/// it is carried by hand and they are empty.
+pub fn hands_take(items: &Items, defs: &Definitions, holder: Holder, def: DefId) -> bool {
+    defs.get(def).carried_by_hand() && items.in_hands(holder).is_none()
+}
+
+/// Hands a holder an instance that is out of the game (a part taken off
+/// a vehicle): into both hands if it is carried so and they are empty,
+/// else into the first cell with room, else onto the ground ahead.
+pub fn receive(
+    items: &mut Items,
+    defs: &Definitions,
+    ground: &Ground,
+    holder: Holder,
+    instance: Instance,
+) -> Option<Received> {
+    if hands_take(items, defs, holder, instance.def) {
+        items.restore(instance, Location::Hands(holder))?;
+        return Some(Received::Hands);
+    }
+    let stows = defs.get(instance.def).stows();
+    let id = items.restore(instance, Location::World)?;
+    let view = View {
+        items,
+        defs,
+        ground,
+        holder,
+    };
+    let mut places = view.pockets().to_vec();
+    places.extend(view.zones(view.worn()));
+    let room = if stows {
+        view.room(id, &places, None)
+    } else {
+        None
+    };
+    match (room, items.get_mut(id)) {
+        (Some((grid, x, y)), Some(item)) => {
+            item.loc = Location::Cell(grid, x, y);
+            Some(Received::Stowed)
+        }
+        _ => {
+            items.drops.push((id, holder));
+            Some(Received::Ground)
+        }
+    }
+}
+
 /// Does an action, working out where things go again first: places found
 /// when the list was made may be stale.
 pub fn commit(
@@ -202,10 +275,10 @@ pub fn commit(
         return Err(Reject::OutOfReach);
     };
     if found.blocked.is_some() {
-        return Err(if action == ActionId::Shortcut {
-            Reject::NoSlot
-        } else {
-            Reject::NoSpace
+        return Err(match action {
+            ActionId::Shortcut => Reject::NoSlot,
+            ActionId::Carry => Reject::HandsFull,
+            _ => Reject::NoSpace,
         });
     }
     let turns = view.items.get(id).map_or(0, |item| item.turns);
@@ -241,6 +314,23 @@ pub fn commit(
         ActionId::Pose => {
             let item = items.get_mut(id).ok_or(Reject::OutOfReach)?;
             item.pose = next_pose(defs.get(item.def).poses.len(), item.pose);
+            Ok(())
+        }
+        ActionId::Carry => {
+            let item = items.get_mut(id).ok_or(Reject::OutOfReach)?;
+            let was_world = item.loc == Location::World;
+            item.loc = Location::Hands(holder);
+            item.turns = 0;
+            if was_world {
+                ground.forget(id);
+            }
+            items.clean_quick();
+            Ok(())
+        }
+        ActionId::PutDown => {
+            let item = items.get_mut(id).ok_or(Reject::OutOfReach)?;
+            item.loc = Location::World;
+            items.placed.push((id, holder));
             Ok(())
         }
         _ => Err(Reject::NotAMove),

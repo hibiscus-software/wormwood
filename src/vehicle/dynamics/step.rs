@@ -42,8 +42,9 @@ use super::{
             Definitions, VehicleDef,
             chassis::{Chassis, Grip},
         },
+        parts::PartsState,
         powertrain::{
-            AutoClutch, Drivetrain, EngineSupplies, Told, engine,
+            AutoClutch, Drivetrain, Told, engine,
             line::{self, Wheel},
         },
     },
@@ -139,6 +140,12 @@ fn brakes(def: &VehicleDef, chassis: &Chassis, controls: &VehicleControls) -> Ve
     brake
 }
 
+/// The jack is looked for this far below where it would stand at its
+/// longest, metres, and pushes with no more than this many times the
+/// corner's weight.
+const JACK_REACH: f32 = 0.6;
+const JACK_MOST: f32 = 3.0;
+
 /// A wheel on the ground, before its tyre is stepped.
 struct Tread<'a> {
     landing: &'a Landing,
@@ -166,8 +173,9 @@ type Stepped<'a> = (
     &'a VehicleControls,
     &'a mut RunningGear,
     &'a mut Drivetrain,
-    &'a EngineSupplies,
+    &'a PartsState,
     &'a AutoClutch,
+    &'a ComputedCenterOfMass,
     Forces,
 );
 
@@ -188,8 +196,17 @@ pub(super) fn step(
     // The ground and props: never a vehicle's own hulls.
     let filter = SpatialQueryFilter::from_mask([GameLayer::Terrain, GameLayer::Dynamic]);
     let mut stepped = 0;
-    for (entity, vehicle, controls, mut gear, mut drivetrain, supplies, auto, mut forces) in
-        &mut vehicles
+    for (
+        entity,
+        vehicle,
+        controls,
+        mut gear,
+        mut drivetrain,
+        supplies,
+        auto,
+        balance,
+        mut forces,
+    ) in &mut vehicles
     {
         let def = defs.get(vehicle.def);
         let Some(chassis) = &def.chassis else {
@@ -206,6 +223,19 @@ pub(super) fn step(
         let (right, up, forward) = (turn * Vec3::X, turn * Vec3::Y, turn * Vec3::NEG_Z);
         let Ok(down) = Dir3::new(-up) else {
             continue;
+        };
+        // On the jack it is held where it stands, whatever the driver
+        // does.
+        let on_jack = VehicleControls {
+            throttle: 0.0,
+            brake: 1.0,
+            handbrake: true,
+            ..*controls
+        };
+        let controls = if supplies.jacked.is_some() {
+            &on_jack
+        } else {
+            controls
         };
         let velocity = forces.linear_velocity();
         let centres = &def.rig.wheel_centres;
@@ -349,6 +379,31 @@ pub(super) fn step(
             } else {
                 0.0
             };
+        }
+
+        // The jack: a prop under one corner, as long as it was when it
+        // was put under and longer as it is wound up. It only pushes.
+        match (supplies.jacked, &def.fittings) {
+            (Some((wheel, raised)), Some(fittings)) => {
+                let jack = &fittings.jack;
+                let point = at + turn * def.jack_point(wheel);
+                let reach = jack.height + jack.lift + JACK_REACH;
+                if let Some(hit) = spatial.cast_ray(point, down, reach, true, &filter) {
+                    let rest = *gear.jack_rest.get_or_insert(hit.distance.min(jack.height));
+                    let length = rest + (jack.height + jack.lift - rest) * raised;
+                    let short = length - hit.distance;
+                    if short > 0.0 {
+                        let mass = shares[wheel];
+                        let stiffness = mass * GRAVITY / (jack.sag_mm * 0.001);
+                        let damping = (stiffness * mass).sqrt();
+                        let closing = -forces.velocity_at_point(point).dot(up);
+                        let push = (stiffness * short + damping * closing)
+                            .clamp(0.0, JACK_MOST * mass * GRAVITY);
+                        forces.apply_force_at_point(up * push, point);
+                    }
+                }
+            }
+            _ => gear.jack_rest = None,
         }
 
         // 4. The driveline: what each wheel meets, then all of it stepped
@@ -652,9 +707,15 @@ pub(super) fn step(
             wheel.wetness = tread.wetness;
         }
 
-        // The air.
+        // The air. It pushes on the body's shape, not on its mass: on the
+        // centreline, at the height and station of the centre of mass. With
+        // someone aboard on one side the centre of mass is off the
+        // centreline, and drag put there, against wheels that drive along
+        // the centreline, turned the vehicle towards whoever sat in it
+        // (handoff V6: 9 N m at 60 km/h with a driver alone).
         let drag = 0.5 * AIR * chassis.aero.drag_coefficient * chassis.aero.frontal_area;
-        forces.apply_force(-drag * velocity.length() * velocity);
+        let pressure = at + turn * Vec3::new(0.0, balance.0.y, balance.0.z);
+        forces.apply_force_at_point(-drag * velocity.length() * velocity, pressure);
 
         gear.speed = speed;
         let accel = (velocity - gear.last_velocity) / dt / GRAVITY;

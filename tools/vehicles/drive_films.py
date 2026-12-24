@@ -396,8 +396,11 @@ FILMS = {
 }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+def main(films=None, out=OUT, description=None):
+    """Writes the scripts of `films` (this file's own if none are given)
+    and films them into `out`."""
+    films = films or FILMS
+    parser = argparse.ArgumentParser(description=description or __doc__.split("\n")[0])
     parser.add_argument("films", nargs="*")
     parser.add_argument("--exe")
     parser.add_argument(
@@ -410,20 +413,20 @@ def main():
     parser.add_argument("--quality", default="High")
     parser.add_argument("--size", default="1280x720")
     arguments = parser.parse_args()
-    for name, (script, _) in FILMS.items():
+    for name, (script, _) in films.items():
         with open(os.path.join(SCRIPTS, f"{name}.film"), "w", newline="\n") as file:
             file.write(script.text())
     if arguments.scripts_only:
         return
-    os.makedirs(OUT, exist_ok=True)
-    for name in arguments.films or FILMS:
-        script, variables = FILMS[name]
+    os.makedirs(out, exist_ok=True)
+    for name in arguments.films or films:
+        script, variables = films[name]
         rate = 144 if name.endswith("_144") else 30
         work = arguments.logs or tempfile.mkdtemp(prefix="wormwood_drive_")
         command = [
             sys.executable,
             os.path.join(ROOT, "tools", "film", "film.py"),
-            OUT,
+            out,
             name,
             "--view",
             "scripted",
@@ -445,7 +448,7 @@ def main():
         for still, at in script.stills:
             shutil.copyfile(
                 os.path.join(frames, f"{round(at * rate):05}.png"),
-                os.path.join(OUT, f"{still}.png"),
+                os.path.join(out, f"{still}.png"),
             )
         # The frames are not kept unless asked, only what the game said.
         if not (arguments.logs and arguments.frames):

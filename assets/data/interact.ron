@@ -10,7 +10,10 @@
     // With more than one line the selector shows them and the wheel
     // chooses. A pack on the ground, while one is worn, opens the Gear
     // screen in place of `Equip`.
-    item_actions: [(action: Take, verb: "Pick up")],
+    // "Pick up" puts it in a pocket or the pack, "Carry" takes it up in
+    // both hands (handoff V6); a thing that only goes one way has only
+    // that line.
+    item_actions: [(action: Take, verb: "Pick up"), (action: Carry, verb: "Carry")],
     pack_actions: [(action: Equip, verb: "Pick up")],
     // Seated in a vehicle, a tap of the key works on what is looked at
     // and holding it this long gets out.
