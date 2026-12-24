@@ -299,7 +299,9 @@ def write_clips(path, skeleton, clips, rate):
     `clips` is a list of (name, rotations, root translations): local
     rotations of every joint (frames, joints, 4) and the translation of
     the first joint (frames, 3). The joints are the file's only nodes, so
-    an animation target is named by its path from the root joint.
+    an animation target is named by its path from the root joint. A clip
+    whose frames are not `rate` a second apart gives their times as a
+    fourth item.
     """
     chunks = []
     views = []
@@ -341,11 +343,13 @@ def write_clips(path, skeleton, clips, rate):
 
     animations = []
     times_of = {}
-    for name, rotations, root_translations in clips:
+    for name, rotations, root_translations, *own_times in clips:
         frames = rotations.shape[0]
-        if frames not in times_of:
-            times_of[frames] = add((np.arange(frames) / rate).reshape(-1, 1), "SCALAR", bounds=True)
-        times = times_of[frames]
+        stamps = np.asarray(own_times[0] if own_times else np.arange(frames) / rate)
+        key = np.ascontiguousarray(stamps, dtype="<f4").tobytes()
+        if key not in times_of:
+            times_of[key] = add(stamps.reshape(-1, 1), "SCALAR", bounds=True)
+        times = times_of[key]
         samplers = [
             {"input": times, "interpolation": "LINEAR", "output": add(root_translations, "VEC3")}
         ]

@@ -73,21 +73,26 @@ def log(message):
     print(f"[retarget] {message}", flush=True)
 
 
-def leg_length(skeleton):
+def leg_length(skeleton, names=None):
     _, positions = skeleton.rest_world()
-    at = lambda name: positions[skeleton.index[name]]  # noqa: E731
+    at = lambda name: positions[skeleton.index[names[name] if names else name]]  # noqa: E731
     return float(
         np.linalg.norm(at("thigh_l") - at("calf_l")) + np.linalg.norm(at("calf_l") - at("foot_l"))
     )
 
 
 class Retargeter:
-    """Carries clips from the source skeleton to one target body."""
+    """Carries clips from the source skeleton to one target body.
 
-    def __init__(self, source, target):
+    `maps` says how the source's joints go to ours (`clipset` for the
+    locomotion sources; another source brings a module of the same shape).
+    """
+
+    def __init__(self, source, target, maps=clipset):
         self.source = source
         self.target = target
-        self.scale = leg_length(target) / leg_length(source)
+        self.maps = maps
+        self.scale = leg_length(target) / leg_length(source, maps.DIRECT)
         source_r, source_p = source.rest_world()
         target_r, target_p = target.rest_world()
         self.source_rest_r = source_r
@@ -98,19 +103,21 @@ class Retargeter:
 
         # The turn that lines the source's resting joint up with ours.
         line_up = {}
-        for joint, child in clipset.AIMS.items():
+        for joint, child in maps.AIMS.items():
             line_up[joint] = g.from_to(
-                direction(source, source_p, clipset.DIRECT[joint], clipset.DIRECT[child]),
+                direction(source, source_p, maps.DIRECT[joint], maps.DIRECT[child]),
                 direction(target, target_p, joint, child),
             )
-        for joint, like in clipset.AIM_LIKE.items():
+        for joint, like in maps.AIM_LIKE.items():
             line_up[joint] = line_up[like]
         for side in ("l", "r"):
             # A hand has no one joint to point at: its frame is its middle
             # finger and the line across its knuckles.
             frames = []
-            for skeleton, positions in ((source, source_p), (target, target_p)):
-                at = lambda name: positions[skeleton.index[name]]  # noqa: E731, B023
+            for skeleton, positions, own in ((source, source_p, False), (target, target_p, True)):
+                at = lambda name: positions[  # noqa: E731, B023
+                    skeleton.index[name if own else maps.DIRECT[name]]  # noqa: B023
+                ]
                 frames.append(
                     g.from_frame(
                         at(f"middle_01_{side}") - at(f"hand_{side}"),
@@ -121,7 +128,7 @@ class Retargeter:
 
         # Per target joint: world rotation = source world rotation x carry.
         self.carry = {}
-        for joint, source_joint in clipset.DIRECT.items():
+        for joint, source_joint in maps.DIRECT.items():
             # The source's turn from its rest, then back by the line-up:
             # when the source joint points where ours rests, ours is at rest.
             turn = line_up.get(joint, np.array([0.0, 0.0, 0.0, 1.0]))
@@ -133,21 +140,27 @@ class Retargeter:
         # Twist joints: (joint, limb, end or None, share).
         self.twists = []
         length = lambda name: abs(target.rest_translation[target.index[name]][0])  # noqa: E731
-        for limb in clipset.TWIST_UNDO:
+        for limb in maps.TWIST_UNDO:
             base, side = limb.rsplit("_", 1)
             child = {"upperarm": "lowerarm", "thigh": "calf"}[base]
             for n in (1, 2):
                 joint = f"{base}_twist_{n:02}_{side}"
                 along = length(joint) / length(f"{child}_{side}")
                 self.twists.append((joint, limb, None, -(1.0 - along)))
-        for limb, end in clipset.TWIST_SHARE:
+        for limb, end in maps.TWIST_SHARE:
             base, side = limb.rsplit("_", 1)
             for n in (1, 2):
                 joint = f"{base}_twist_{n:02}_{side}"
                 self.twists.append((joint, limb, end, length(joint) / length(end)))
 
-        self.contacts = contact_points(target)
-        self.source_contacts = contact_points(source, clipset.DIRECT, 1.0 / self.scale)
+        self.contacts = contact_points(target, radius=maps.CONTACT_RADIUS)
+        self.source_contacts = contact_points(
+            source,
+            maps.DIRECT,
+            1.0 / self.scale,
+            top=getattr(maps, "SOURCE_TOP", None),
+            radius=maps.CONTACT_RADIUS,
+        )
 
     def retarget(self, source_r, source_p):
         """Source world rotations and positions to target local rotations
@@ -166,12 +179,12 @@ class Retargeter:
         world = np.zeros_like(local)
         for i, name in enumerate(target.names):
             parent = target.parents[i]
-            if name in clipset.DIRECT:
+            if name in self.maps.DIRECT:
                 world[:, i] = g.multiply(
-                    source_r[:, source.index[clipset.DIRECT[name]]], self.carry[name]
+                    source_r[:, source.index[self.maps.DIRECT[name]]], self.carry[name]
                 )
-            elif name in clipset.BETWEEN:
-                first, second, share = clipset.BETWEEN[name]
+            elif name in self.maps.BETWEEN:
+                first, second, share = self.maps.BETWEEN[name]
                 turn = g.nlerp(source_delta(first), source_delta(second), share)
                 world[:, i] = g.multiply(turn, self.target_rest_r[i])
             else:
@@ -200,7 +213,7 @@ class Retargeter:
                 angle = twist_angle(turn) * share
                 local[:, j] = g.multiply(g.about_x(angle), rest[j])
 
-        pelvis = source.index[clipset.DIRECT["pelvis"]]
+        pelvis = source.index[self.maps.DIRECT["pelvis"]]
         _, source_rest_p = source.rest_world()
         travel = (source_p[:, pelvis] - source_rest_p[pelvis]) * self.scale
         root = target.rest_translation[0] + travel
@@ -230,8 +243,13 @@ def twist_angle(turn):
     return g.twist_x(turn)
 
 
-def contact_points(skeleton, names=None, scale=1.0):
-    """(joint index, height of the joint when it touches the ground)."""
+def contact_points(skeleton, names=None, scale=1.0, top=None, radius=None):
+    """(joint index, height of the joint when it touches the ground).
+
+    `top` is the source's highest spine joint, where it is not the
+    locomotion sources' `spine_03`.
+    """
+    radius = clipset.CONTACT_RADIUS if radius is None else radius
     _, rest = skeleton.rest_world()
     name_of = (lambda joint: names[joint]) if names else (lambda joint: joint)
     points = []
@@ -241,11 +259,11 @@ def contact_points(skeleton, names=None, scale=1.0):
             points.append((index, float(rest[index][1])))
         for joint in ("calf", "hand", "lowerarm"):
             index = skeleton.index[name_of(f"{joint}_{side}")]
-            points.append((index, clipset.CONTACT_RADIUS[joint] * scale))
-    top = "spine_03" if names else "spine_05"
-    for joint, radius in (("pelvis", "pelvis"), (top, "spine_top"), (name_of("head"), "head")):
+            points.append((index, radius[joint] * scale))
+    top = top or ("spine_03" if names else "spine_05")
+    for joint, part in (("pelvis", "pelvis"), (top, "spine_top"), (name_of("head"), "head")):
         index = skeleton.index[joint if joint in skeleton.index else name_of(joint)]
-        points.append((index, clipset.CONTACT_RADIUS[radius] * scale))
+        points.append((index, radius[part] * scale))
     return points
 
 
