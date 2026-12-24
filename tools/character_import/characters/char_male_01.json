@@ -1,0 +1,15 @@
+{
+  "name": "char_male_01",
+  "note": "CHAR_MALE_01, the male player character (handoff 11b). Node names are those of the source files under assets/source/characters/char_male_01/.",
+  "sources": {
+    "look": "CHAR_MALE_01.glb",
+    "fit": "CHAR_MALE_01_Fit_Reference.glb",
+    "worn": "CHAR_MALE_01_R4_EarFit_Motion.glb",
+    "panels": "CHAR_MALE_01_R4_EarFit_Studio.glb"
+  },
+  "body": "Fitted body",
+  "eyes": {
+    "l": "Left eye",
+    "r": "Right eye"
+  }
+}
