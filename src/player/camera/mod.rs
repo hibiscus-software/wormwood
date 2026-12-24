@@ -24,7 +24,7 @@ use bevy::{camera::visibility::RenderLayers, prelude::*};
 use super::Player;
 
 use crate::{
-    character::debug::DrawHead,
+    character::debug::{DrawHead, ReviewCamera, RifleReview},
     core::Settings,
     input::Actions,
     render::{MainCamera, OWN_HEAD_LAYER},
@@ -116,15 +116,38 @@ pub(super) fn see_own_head(
     }
 }
 
+/// Shift+F1 changes between the eyes and the free camera, and so does
+/// the rifle review of the character panel, which is told which it is.
 pub(super) fn toggle_free_fly(
     mut commands: Commands,
     actions: Res<Actions>,
     mut mode: ResMut<CameraMode>,
+    mut look: ResMut<PlayerLook>,
+    mut review: ResMut<RifleReview>,
     player: Single<Entity, With<Player>>,
     camera: Single<(Entity, &GlobalTransform, &mut Transform), With<PlayerCamera>>,
 ) {
-    if !actions.toggle_free_fly {
+    let seen = |mode: CameraMode| match mode {
+        CameraMode::FirstPerson => ReviewCamera::FirstPerson,
+        CameraMode::FreeFly | CameraMode::ThirdPerson => ReviewCamera::Free,
+    };
+    // The review asks for one of the two; round a vehicle the camera is
+    // the seat's.
+    let asked = if review.wanted.is_some() {
+        review.wanted.take()
+    } else {
+        None
+    }
+    .filter(|wanted| *wanted != seen(*mode) && *mode != CameraMode::ThirdPerson);
+    if !actions.toggle_free_fly && asked.is_none() {
+        if review.camera != seen(*mode) {
+            review.camera = seen(*mode);
+        }
         return;
+    }
+    if asked == Some(ReviewCamera::FirstPerson) {
+        // The rifle is held level: so is the view that looks along it.
+        look.pitch = 0.0;
     }
     let (entity, global, mut transform) = camera.into_inner();
     *mode = match *mode {
@@ -142,6 +165,9 @@ pub(super) fn toggle_free_fly(
             CameraMode::FirstPerson
         }
     };
+    if review.camera != seen(*mode) {
+        review.camera = seen(*mode);
+    }
     info!("camera mode: {:?}", *mode);
 }
 

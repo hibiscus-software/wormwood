@@ -228,6 +228,7 @@ suspension and tyres and of the engine and gears run on the test course
 | Up / Down         | Panel: pick a row                                        |
 | Left / Right      | Panel: change the row (hold to repeat)                   |
 | Delete            | Panel: put a colour row back to the character's own      |
+| Enter             | Panel: play the picked rifle handling take again         |
 
 The panel looks at the player's body. Its rows switch the character
 (every entry of `assets/data/characters.ron`), take the garment off and
@@ -237,6 +238,20 @@ and set the skin tint and the eye colour. Below them it lists what was
 measured from the body: height, eyes, shoulder joints, hips and knees.
 The capsule's radius and the step height are the same for every body
 (`assets/data/movement.ron`).
+
+The last rows are the rifle review. `rifle take` puts one of the nine
+rifle takes (`assets/data/player_motion.ron`) on the body with the rifle
+in its hands: the four holds stay, a handling take plays over its hold.
+`rifle playing` stops and starts it, `rifle step` moves it one frame
+either way, `rifle loop` has a handling take start again at its end,
+`rifle speed` slows it down to a tenth or doubles it, `finger pose`
+holds one of the ten finger poses (`assets/data/hand_poses.ron`) on the
+hands it is of, and `review camera` changes between the eyes and the
+free camera (as Shift+F1 does; going to the eyes also levels the view,
+which is where the sights are). While the review is on, the body's
+measurements make room for where the take is, what each hand is on, how
+far the left wrist is from the take's grip, and the take's events as they
+are passed. Walk, crouch and turn as usual: the take is laid over it.
 
 ## Settings
 

@@ -14,6 +14,10 @@
 //! distance or held), whether its head is drawn for the camera inside it,
 //! the skeleton drawn over it, the skin tint and the eye colour.
 //!
+//! Then the rifle review ([`rifle`]): the rifle takes and the finger
+//! poses, played, stopped and stepped on the character, with Enter to
+//! play a handling take again.
+//!
 //! Below those, how the character is moving: what its owner says of it
 //! ([`OwnerNotes`]: stance, posture, capsule, clearance, speed) and what
 //! its animation is playing (the groups and clips with their weights).
@@ -22,12 +26,20 @@
 //! [`Character`] on the inspected entity and whoever owns it follows; the
 //! head row only sets [`DrawHead`], which the owner of the camera reads.
 
+pub mod rifle;
+
 use std::fmt::Write;
 
 use bevy::prelude::*;
 
+use rifle::RifleRow;
+pub use rifle::{ReviewCamera, RifleReview};
+
 use super::{
-    animation::AnimationReport,
+    animation::{
+        AnimationReport,
+        rifle::{Grips, HandPoses, RifleDrive, RifleLayer, RifleMotion},
+    },
     materials::CharacterColours,
     model::{Character, CharacterLibrary, CharacterLod},
     skeleton::{BodyMeasurements, Bone, CharacterSkeleton},
@@ -89,9 +101,11 @@ enum Row {
     Skin(usize),
     /// A channel of the eye colour.
     Iris(usize),
+    /// A row of the rifle review.
+    Rifle(RifleRow),
 }
 
-const ROWS: [Row; 12] = [
+const ROWS: [Row; 19] = [
     Row::Character,
     Row::Garment,
     Row::Hair,
@@ -104,6 +118,13 @@ const ROWS: [Row; 12] = [
     Row::Iris(0),
     Row::Iris(1),
     Row::Iris(2),
+    Row::Rifle(RifleRow::Take),
+    Row::Rifle(RifleRow::Playing),
+    Row::Rifle(RifleRow::Step),
+    Row::Rifle(RifleRow::Loop),
+    Row::Rifle(RifleRow::Speed),
+    Row::Rifle(RifleRow::Pose),
+    Row::Rifle(RifleRow::Camera),
 ];
 
 const CHANNELS: [&str; 3] = ["red", "green", "blue"];
@@ -126,6 +147,7 @@ pub(super) fn build(app: &mut App) {
             Update,
             (toggle_panel, steer, show_panel, draw_skeleton).chain(),
         );
+    rifle::build(app);
 }
 
 fn set_up_gizmos(mut store: ResMut<GizmoConfigStore>) {
@@ -215,6 +237,7 @@ type Steered<'a> = (
     Has<Bald>,
     Option<&'a CharacterLod>,
     Option<&'a mut CharacterColours>,
+    Option<&'a mut RifleDrive>,
 );
 
 /// What the garment row steps through: everything the character's entry
@@ -254,8 +277,10 @@ fn steer(
     actions: Res<Actions>,
     open: Res<OpenPanel>,
     library: Res<CharacterLibrary>,
+    (motion, poses): (Res<RifleMotion>, Res<HandPoses>),
     mut cursor: ResMut<PanelCursor>,
     mut draw_head: ResMut<DrawHead>,
+    mut review: ResMut<RifleReview>,
     mut gizmos: ResMut<GizmoConfigStore>,
     mut inspected: Query<Steered, With<Inspected>>,
 ) {
@@ -266,11 +291,17 @@ fn steer(
     if press.y != 0 {
         cursor.row = (cursor.row as i32 - press.y).rem_euclid(ROWS.len() as i32) as usize;
     }
-    let Some((entity, mut character, wearing, bald, lod, colours)) = inspected.iter_mut().next()
+    let Some((entity, mut character, wearing, bald, lod, colours, mut rifle)) =
+        inspected.iter_mut().next()
     else {
         return;
     };
     let row = ROWS[cursor.row];
+    if actions.panel_accept
+        && let Some(rifle) = &mut rifle
+    {
+        rifle::replay(&review, rifle);
+    }
     if actions.panel_clear {
         if let (Some(mut colours), Some(entry)) = (colours, library.characters.get(&character.id)) {
             match row {
@@ -338,6 +369,11 @@ fn steer(
                 colours.iris_outer[channel] = outer;
             }
         }
+        Row::Rifle(row) => {
+            if let Some(mut rifle) = rifle {
+                rifle::steer(&mut review, &mut rifle, &motion, &poses, row, press.x);
+            }
+        }
     }
 }
 
@@ -352,6 +388,7 @@ type Shown<'a> = (
     Option<&'a CharacterSkeleton>,
     Option<&'a OwnerNotes>,
     Option<&'a AnimationReport>,
+    Option<&'a RifleLayer>,
 );
 
 fn show_panel(
@@ -359,6 +396,12 @@ fn show_panel(
     cursor: Res<PanelCursor>,
     draw_head: Res<DrawHead>,
     gizmos: Res<GizmoConfigStore>,
+    (review, motion, poses, grips): (
+        Res<RifleReview>,
+        Res<RifleMotion>,
+        Res<HandPoses>,
+        Res<Grips>,
+    ),
     inspected: Query<Shown, With<Inspected>>,
     mut texts: Query<&mut Text>,
 ) {
@@ -373,8 +416,18 @@ fn show_panel(
         return;
     };
     let mut out = String::from("Character (F5)\n");
-    let Some((character, wearing, bald, lod, colours, measurements, skeleton, notes, report)) =
-        inspected.iter().next()
+    let Some((
+        character,
+        wearing,
+        bald,
+        lod,
+        colours,
+        measurements,
+        skeleton,
+        notes,
+        report,
+        layer,
+    )) = inspected.iter().next()
     else {
         out.push_str("no character to look at");
         if **text != out {
@@ -442,11 +495,16 @@ fn show_panel(
                     },
                 ),
             ),
+            Row::Rifle(row) => {
+                let (label, value) = rifle::row(&review, &motion, &poses, row);
+                (label.to_owned(), value)
+            }
         };
         let _ = writeln!(out, "{mark} {label:<18} {value}");
     }
     out.push('\n');
-    match measurements {
+    // The review needs the room the body's measurements take.
+    match measurements.filter(|_| !review.on()) {
         Some(body) => {
             let _ = writeln!(out, "height             {:.3} m", body.height);
             let _ = writeln!(
@@ -463,9 +521,10 @@ fn show_panel(
             let _ = writeln!(out, "hip height         {:.3} m", body.hip_height);
             let _ = writeln!(out, "knee height        {:.3} m", body.knee_height);
         }
+        None if review.on() => {}
         None => out.push_str("not measured yet\n"),
     }
-    if let Some(skeleton) = skeleton {
+    if let Some(skeleton) = skeleton.filter(|_| !review.on()) {
         let sockets = skeleton.iter().filter(|(bone, _)| bone.is_socket()).count();
         let _ = writeln!(
             out,
@@ -492,6 +551,9 @@ fn show_panel(
         if report.weights.len() > CLIPS_SHOWN {
             let _ = writeln!(out, "  and {} more", report.weights.len() - CLIPS_SHOWN);
         }
+    }
+    if let Some(layer) = layer {
+        rifle::describe(&mut out, &review, layer, &motion, &grips);
     }
     if **text != out {
         **text = out;
