@@ -117,7 +117,7 @@ class Holds:
             a[4,:3,:3]=rot('z',1.8)@a[4,:3,:3]
             if clip=='Sight':
                 # Increase ribcage lift on the inhale, without changing foot height.
-                breath=1.14*(1-np.cos(np.pi*t/2))
+                breath=2.20*(1-np.cos(np.pi*t/2))
                 a[3,:3,:3]=a[3,:3,:3]@rot('z',breath)
                 a[4,:3,:3]=rot('z',-breath)@a[4,:3,:3]
             a[5,:3,:3]=rot('z',-5.8)@a[5,:3,:3]
