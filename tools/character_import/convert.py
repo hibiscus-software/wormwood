@@ -44,6 +44,7 @@ import mesh as meshes  # noqa: E402
 import parts  # noqa: E402
 import reduce  # noqa: E402
 import skeleton as skeletons  # noqa: E402
+import textures  # noqa: E402
 import write  # noqa: E402
 
 
@@ -261,10 +262,87 @@ def split_body(body, skeleton, spec, floor, report):
 
 
 # --------------------------------------------------------------------------
+# Materials and maps (step 5)
+
+
+def source_material(look, node):
+    _, _, mesh = look.mesh_node(node)
+    return look.doc["materials"][mesh["primitives"][0]["material"]]
+
+
+def build_materials(spec, look, texture_dir, report):
+    """The materials of the part files, and their maps written out as
+    PNG. A material names its maps by file stem (`extras`); the engine
+    loads `<stem>.<tier>.ktx2` from the character's texture folder."""
+    os.makedirs(texture_dir, exist_ok=True)
+    maps = {}
+
+    def out(stem):
+        maps[stem] = os.path.join(texture_dir, f"{stem}.png")
+        return maps[stem]
+
+    def pbr(material, prefix, normal_scale=True):
+        """Copies out what a source material links and names it."""
+        found = {}
+        colour = material["pbrMetallicRoughness"].get("baseColorTexture")
+        if colour:
+            textures.copy(look, colour["index"], out(f"{prefix}_BaseColor"))
+            found["base_color"] = f"{prefix}_BaseColor"
+        packed = material["pbrMetallicRoughness"].get("metallicRoughnessTexture")
+        if packed:
+            # glTF packs occlusion, roughness and metallic in R, G and B,
+            # which is the engine's `_ORM` as it stands.
+            textures.copy(look, packed["index"], out(f"{prefix}_ORM"))
+            found["orm"] = f"{prefix}_ORM"
+        normal = material.get("normalTexture")
+        if normal:
+            scale = normal.get("scale", 1.0)
+            if scale == 1.0:
+                textures.copy(look, normal["index"], out(f"{prefix}_Normal"))
+            else:
+                textures.flattened_normal(look, normal["index"], scale, out(f"{prefix}_Normal"))
+            found["normal"] = f"{prefix}_Normal"
+        return found
+
+    def factors(material):
+        rough = material["pbrMetallicRoughness"].get("roughnessFactor", 1.0)
+        found = {"roughness": rough}
+        if material.get("alphaMode"):
+            found["alpha"] = material["alphaMode"]
+            found["cutoff"] = material.get("alphaCutoff", 0.5)
+        if material.get("doubleSided"):
+            found["double_sided"] = True
+        coat = material.get("extensions", {}).get("KHR_materials_clearcoat")
+        if coat:
+            found["clearcoat"] = (coat.get("clearcoatFactor", 0.0), coat.get("clearcoatRoughnessFactor", 0.0))
+        return found
+
+    skin = source_material(look, spec["body"])
+    skin_maps = pbr(skin, "body")
+    # The skin tint reaches all of the skin: nothing is kept out of it.
+    textures.flat(0.0, out("body_TintMask"))
+    skin_maps["tint_mask"] = "body_TintMask"
+    materials = {
+        # Head and body are one surface with one set of maps.
+        "skin_body": {**factors(skin), "maps": skin_maps},
+        "skin_head": {**factors(skin), "maps": skin_maps},
+    }
+    for side in ("l", "r"):
+        eye = source_material(look, spec["eyes"][side])
+        materials[f"eye_{side}"] = {**factors(eye), "maps": pbr(eye, f"eye_{side}")}
+    for part, node in list(spec["face"].items()) + [("Brows", spec["brows"])]:
+        material = source_material(look, node)
+        materials[part.lower()] = {**factors(material), "maps": pbr(material, part.lower())}
+    report["maps"] = sorted(maps)
+    log(f"maps: {len(maps)} written to {texture_dir}")
+    return materials
+
+
+# --------------------------------------------------------------------------
 # Levels of detail (step 4)
 
 
-def build_levels(spec, skeleton, body, eyes, face, floor, report):
+def build_levels(spec, skeleton, body, eyes, face, floor, report):  # noqa: C901
     """Per level of detail, the nodes of each file: {"body": [...],
     "head": [...], "brows": [...]}, each a list of (node name without the
     level, [(material, mesh), ...]).
@@ -359,10 +437,7 @@ def main():
         for socket, (joint, position) in sockets.items()
     }
     stand = {joint: pose["stand"] for joint, pose in skeletons.contract_pose().items()}
-    materials = {
-        name: {"roughness": 1.0, "maps": {}}
-        for name in ("skin_body", "skin_head", "eye_l", "eye_r", "teeth", "lashes", "brows")
-    }
+    materials = build_materials(spec, look, os.path.join(source_dir, "textures"), report)
     levels = build_levels(spec, skeleton, body, eyes, face, floor, report)
 
     def save(file, nodes, body_file=False):

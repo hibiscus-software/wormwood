@@ -25,11 +25,35 @@ import mesh as meshes
 import parts
 
 
+def _shares(a, b, c, at):
+    """How much of each corner of the triangles a, b, c the points `at`
+    on them are (barycentric coordinates), (count, 3)."""
+    v0, v1, v2 = b - a, c - a, at - a
+    d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+    d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+    det = d00 * d11 - d01 * d01
+    det = np.where(np.abs(det) > 1e-30, det, 1.0)
+    v = np.clip((d11 * d20 - d01 * d21) / det, 0.0, 1.0)
+    w = np.clip((d00 * d21 - d01 * d20) / det, 0.0, 1.0)
+    u = np.clip(1.0 - v - w, 0.0, 1.0)
+    share = np.stack([u, v, w], axis=1)
+    return share / np.maximum(share.sum(axis=1, keepdims=True), 1e-12)
+
+
+def _area(corners):
+    """Areas of triangles given as (count, 3, 2 or 3) corners."""
+    first, second = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    if corners.shape[2] == 2:
+        return np.abs(first[:, 0] * second[:, 1] - first[:, 1] * second[:, 0]) * 0.5
+    return np.linalg.norm(np.cross(first, second), axis=1) * 0.5
+
+
 class Surface:
     """A mesh to read values off at the nearest point of its surface."""
 
     def __init__(self, mesh):
         self.mesh = mesh
+        self.piece = None
         self.tree = BVHTree.FromPolygons(
             [Vector(p) for p in mesh.positions.astype(float).tolist()], mesh.triangles.tolist()
         )
@@ -44,17 +68,56 @@ class Surface:
             location, _normal, index, far = self.tree.find_nearest(Vector(point))
             face[row], at[row], distance[row] = index, location, far
         a, b, c = (self.mesh.positions[self.mesh.triangles[face, k]].astype(np.float64) for k in range(3))
-        v0, v1, v2 = b - a, c - a, at - a
-        d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
-        d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
-        det = d00 * d11 - d01 * d01
-        det = np.where(np.abs(det) > 1e-30, det, 1.0)
-        v = np.clip((d11 * d20 - d01 * d21) / det, 0.0, 1.0)
-        w = np.clip((d00 * d21 - d01 * d20) / det, 0.0, 1.0)
-        u = np.clip(1.0 - v - w, 0.0, 1.0)
-        share = np.stack([u, v, w], axis=1)
-        share /= np.maximum(share.sum(axis=1, keepdims=True), 1e-12)
+        share = _shares(a, b, c, at)
         return face, share, distance
+
+    def lay_out(self, points, triangles):
+        """Texture coordinates for the corners of triangles on this
+        surface, (count, 3, 2): each triangle whole within the piece of
+        the layout most of it lies on."""
+        source = self.mesh
+        if self.piece is None:
+            self.piece = islands(source, by_place=False)
+        points = np.asarray(points, dtype=np.float64)
+        corner = points[triangles]
+        # The piece most of the triangle lies on: asked at its middle, its
+        # corners and the middles of its edges; a draw goes to the middle.
+        asked = np.concatenate(
+            [corner.mean(axis=1)[:, None], corner, (corner + np.roll(corner, 1, axis=1)) * 0.5], axis=1
+        )
+        face, _, _ = self.nearest(asked.reshape(-1, 3))
+        found = self.piece[face].reshape(-1, 7)
+        votes = (found[:, :, None] == found[:, None, :]).sum(axis=2).astype(np.float64)
+        votes[:, 0] += 0.5
+        piece = found[np.arange(len(found)), votes.argmax(axis=1)]
+        out = np.zeros((len(triangles), 3, 2))
+        for number in np.unique(piece):
+            rows = np.nonzero(piece == number)[0]
+            faces = source.triangles[self.piece == number].astype(np.int64)
+            used, local = np.unique(faces, return_inverse=True)
+            local = local.reshape(-1, 3)
+            place = source.positions[used].astype(np.float64)
+            tree = BVHTree.FromPolygons([Vector(p) for p in place.tolist()], local.tolist())
+            # Each triangle's corners, and its middle last.
+            asked = np.concatenate([corner[rows], corner[rows].mean(axis=1)[:, None]], axis=1).reshape(-1, 3)
+            at = np.zeros((len(asked), 3))
+            hit = np.zeros(len(asked), dtype=np.int64)
+            for row, point in enumerate(asked.tolist()):
+                location, _normal, index, _far = tree.find_nearest(Vector(point))
+                at[row], hit[row] = location, index
+            share = _shares(place[local[hit, 0]], place[local[hit, 1]], place[local[hit, 2]], at)
+            layout = source.uv[used].astype(np.float64)
+            uv = (layout[local[hit]] * share[:, :, None]).sum(axis=1).reshape(-1, 4, 2)
+            # A piece that is not convex can put a triangle's corners round
+            # a bay of it, and its inside over whatever lies in the bay.
+            # Such a triangle shows up as far too large in the layout for
+            # its size on the surface: it is drawn in one colour, that of
+            # its middle, instead.
+            scale = _area(layout[local]).sum() / max(_area(place[local]).sum(), 1e-12)
+            spread = _area(uv[:, :3]) / np.maximum(_area(corner[rows]) * scale, 1e-12)
+            uv[spread > 3.0, :3] = uv[spread > 3.0, 3:]
+            out[rows] = uv[:, :3]
+        return out
 
     def carry(self, target, normals=True, weights=True, morphs=False, limit=4):
         """Gives `target` what this surface has where each of its vertices
@@ -66,6 +129,9 @@ class Surface:
             normal = (source.normals[corners].astype(np.float64) * share[:, :, None]).sum(axis=1)
             normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
             target.normals = normal.astype(np.float32)
+        if source.colour is not None:
+            colour = (source.colour[corners].astype(np.float64) * share[:, :, None]).sum(axis=1)
+            target.colour = colour.astype(np.float32)
         if weights:
             joints = source.joints[corners].reshape(len(target), -1)
             weight = (source.weights[corners].astype(np.float64) * share[:, :, None]).reshape(len(target), -1)
@@ -89,8 +155,7 @@ def _to_blender(mesh):
     points = np.zeros((int(same.max()) + 1, 3), dtype=np.float32)
     points[same] = mesh.positions
     tri = same[mesh.triangles]
-    whole = (tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2]) & (tri[:, 0] != tri[:, 2])
-    tri, corners = tri[whole], mesh.triangles[whole]
+    tri = tri[(tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2]) & (tri[:, 0] != tri[:, 2])]
     data = bpy.data.meshes.new("reduce")
     data.vertices.add(len(points))
     data.vertices.foreach_set("co", points.ravel())
@@ -99,53 +164,34 @@ def _to_blender(mesh):
     data.polygons.add(len(tri))
     data.polygons.foreach_set("loop_start", np.arange(len(tri), dtype=np.int32) * 3)
     data.polygons.foreach_set("loop_total", np.full(len(tri), 3, dtype=np.int32))
-    if mesh.uv is not None:
-        layer = data.uv_layers.new(name="uv")
-        layer.data.foreach_set("uv", mesh.uv[corners.ravel()].astype(np.float32).ravel())
-    if mesh.colour is not None:
-        layer = data.color_attributes.new("colour", "FLOAT_COLOR", "CORNER")
-        layer.data.foreach_set("color", mesh.colour[corners.ravel()].astype(np.float32).ravel())
     data.update(calc_edges=True)
     return data
 
 
-def _from_blender(data, like):
+def _from_blender(data):
+    """(points, triangles) of a Blender mesh."""
     data.calc_loop_triangles()
-    count = len(data.loop_triangles)
-    loops = np.zeros(count * 3, dtype=np.int32)
+    loops = np.zeros(len(data.loop_triangles) * 3, dtype=np.int32)
     data.loop_triangles.foreach_get("loops", loops)
     vertex = np.zeros(len(data.loops), dtype=np.int32)
     data.loops.foreach_get("vertex_index", vertex)
     points = np.zeros(len(data.vertices) * 3, dtype=np.float32)
     data.vertices.foreach_get("co", points)
-    points = points.reshape(-1, 3)
-    columns = [vertex[loops].astype(np.float64)[:, None]]
-    if like.uv is not None:
-        uv = np.zeros(len(data.loops) * 2, dtype=np.float32)
-        data.uv_layers[0].data.foreach_get("uv", uv)
-        columns.append(uv.reshape(-1, 2)[loops].astype(np.float64))
-    if like.colour is not None:
-        colour = np.zeros(len(data.loops) * 4, dtype=np.float32)
-        data.color_attributes[0].data.foreach_get("color", colour)
-        columns.append(colour.reshape(-1, 4)[loops].astype(np.float64))
-    # One vertex for every different (point, layout place, colour) a corner has.
-    rows, first, corner = np.unique(
-        np.round(np.concatenate(columns, axis=1), 6), axis=0, return_index=True, return_inverse=True
-    )
-    out = meshes.Mesh(points[rows[:, 0].astype(np.int64)], corner.reshape(-1, 3))
-    at = 1
-    if like.uv is not None:
-        out.uv = rows[:, at : at + 2].astype(np.float32)
-        at += 2
-    if like.colour is not None:
-        out.colour = rows[:, at : at + 4].astype(np.float32)
-    return out
+    return points.reshape(-1, 3), vertex[loops].reshape(-1, 3).astype(np.int64)
 
 
 def decimate(mesh, triangles, surface=None, morphs=False):
-    """`mesh` at about `triangles` triangles. `surface` is what normals,
-    weights and (with `morphs`) morph targets are read off; `mesh` itself
-    by default."""
+    """`mesh` at about `triangles` triangles. `surface` is what the
+    reduced mesh's values are read off; `mesh` itself by default.
+
+    Only the shape goes through the decimator. A texture layout cut into
+    many pieces (the skin's is an atlas of hundreds) does not survive it:
+    a reduced triangle whose corners end up in two pieces draws whatever
+    lies between them in the texture. So each reduced triangle is laid
+    out afterwards, whole, in the piece of the original's layout that most
+    of it lies on (`Surface.lay_out`).
+    """
+    surface = surface or Surface(mesh)
     data = _to_blender(mesh)
     obj = bpy.data.objects.new("reduce", data)
     bpy.context.scene.collection.objects.link(obj)
@@ -154,18 +200,28 @@ def decimate(mesh, triangles, surface=None, morphs=False):
     modifier.ratio = min(1.0, triangles / max(len(data.polygons), 1))
     modifier.use_collapse_triangulate = True
     evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    reduced = evaluated.to_mesh()
-    out = _from_blender(reduced, mesh)
+    points, tri = _from_blender(evaluated.to_mesh())
     evaluated.to_mesh_clear()
     bpy.data.objects.remove(obj)
     bpy.data.meshes.remove(data)
-    (surface or Surface(mesh)).carry(out, weights=mesh.joints is not None, morphs=morphs)
+    if mesh.uv is None:
+        out = meshes.Mesh(points, tri)
+    else:
+        # One vertex for every different place in the layout a point has.
+        uv = surface.lay_out(points, tri)
+        corners = np.concatenate([tri.reshape(-1, 1).astype(np.float64), np.round(uv.reshape(-1, 2), 6)], axis=1)
+        rows, corner = np.unique(corners, axis=0, return_inverse=True)
+        out = meshes.Mesh(points[rows[:, 0].astype(np.int64)], corner.reshape(-1, 3))
+        out.uv = rows[:, 1:].astype(np.float32)
+    surface.carry(out, weights=mesh.joints is not None, morphs=morphs)
     return out.finish()
 
 
-def islands(mesh):
-    """Per triangle, the number of the connected piece it belongs to."""
-    same = parts.weld(mesh.positions)
+def islands(mesh, by_place=True):
+    """Per triangle, the number of the connected piece it belongs to:
+    pieces of the surface, or with `by_place` off pieces of its texture
+    layout (vertices at one place that differ are then not joined)."""
+    same = parts.weld(mesh.positions) if by_place else np.arange(len(mesh))
     tri = same[mesh.triangles].astype(np.int64)
     label = np.arange(int(same.max()) + 1, dtype=np.int64)
     while True:

@@ -37,6 +37,14 @@ def _material(name, material):
             out["alphaCutoff"] = float(material.get("cutoff", 0.5))
     if material.get("double_sided"):
         out["doubleSided"] = True
+    if "clearcoat" in material:
+        factor, roughness = material["clearcoat"]
+        out["extensions"] = {
+            "KHR_materials_clearcoat": {
+                "clearcoatFactor": float(factor),
+                "clearcoatRoughnessFactor": float(roughness),
+            }
+        }
     return out
 
 
@@ -139,6 +147,8 @@ def write_part(path, name, skeleton, nodes, materials, sockets=None, stand=None)
         doc["meshes"].append(mesh)
         children.append(writer.node({"name": node_name, "mesh": len(doc["meshes"]) - 1, "skin": 0}))
 
+    if any("extensions" in material for material in doc["materials"]):
+        doc["extensionsUsed"] = ["KHR_materials_clearcoat"]
     root = writer.node({"name": name, "children": children})
     doc["scenes"][0]["nodes"] = [root]
 

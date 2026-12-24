@@ -20,6 +20,9 @@ Thumbs.db
 # since rebuilding them needs Unreal and Cody's Epic account. See
 # docs/decisions/0009c-metahuman.md.
 !/assets/textures/character/**/*.ktx2
+# And the imported characters (`tools/character_import`), whose sources
+# are not public either. See docs/decisions/0035-character-swap.md.
+!/assets/textures/characters/**/*.ktx2
 # And the item models' maps: Cody's own, and their sources are not public
 # (CLAUDE.md, Textures; docs/decisions/0023-inventory.md). Two BB-102
 # finishes are other people's camouflage patterns and stay local until
