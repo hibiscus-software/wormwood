@@ -14,6 +14,8 @@
 
 mod debug;
 pub mod held;
+#[cfg(test)]
+mod measure;
 pub mod modding;
 
 use bevy::prelude::*;

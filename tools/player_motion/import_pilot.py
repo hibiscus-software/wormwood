@@ -614,17 +614,24 @@ def main():
         left_mm = np.linalg.norm(left[0] - wanted[0], axis=1) * 1000.0
         left_deg = angle_between(left[1], wanted[1])
 
-        # The eye: the pilot's camera rides on the head.
+        # The eye: where the pilot's camera is from the rifle, which is
+        # what a sight picture is made of, given in the space of the head
+        # that carries it. The game's head is not quite where the pilot's
+        # is from the hands (the two skeletons differ by millimetres), so
+        # the camera carried over on the head would be off the sight line
+        # by as much; `eye_from_head_mm` is how far the eye is, this way,
+        # from where the pilot's head would have it.
         source_head = joint_place(source, source_world, "head")
-        eye = compose(inverse(source_head), camera)
         head = joint_place(body, world, "head")
-        seen = compose(head, eye)
+        seen = compose(ours, compose(inverse(rifle), camera))
+        eye = compose(inverse(head), seen)
+        on_head = compose(head, compose(inverse(source_head), camera))
         axis = g.rotate(ours[1], np.array([0.0, 0.0, -1.0]))
         line = compose(ours, (np.broadcast_to(optic, (count, 3)), IDENTITY))[0]
         from_line = seen[0] - line
         off_line = np.linalg.norm(from_line - axis * np.sum(from_line * axis, axis=1)[:, None], axis=1)
         looking = g.rotate(seen[1], np.array([0.0, 0.0, -1.0]))
-        sway = g.continuous(g.multiply(g.multiply(g.conjugate(AHEAD), turn if layer != "Full" else IDENTITY), camera[1]))
+        sway = g.continuous(g.multiply(g.multiply(g.conjugate(AHEAD), turn if layer != "Full" else IDENTITY), seen[1]))
         chest = g.continuous(
             g.multiply(turn if layer != "Full" else IDENTITY, joint_place(body, world, "spine_05")[1])
         )
@@ -655,7 +662,8 @@ def main():
             ),
         }
         if sighted:
-            stats["eye_off_sight_line_mm"] = float(off_line.max())
+            stats["eye_off_sight_line_mm"] = float(off_line.max() * 1000.0)
+            stats["eye_from_head_mm"] = float(np.linalg.norm(seen[0] - on_head[0], axis=1).max() * 1000.0)
             stats["eye_relief_mm"] = float(-np.sum(from_line * axis, axis=1).mean() * 1000.0)
             stats["sight_line_deg"] = float(direction_angle(axis, looking).max())
             stats["sway_deg"] = float(angle_between(sway, np.broadcast_to(IDENTITY, sway.shape)).max())
