@@ -214,8 +214,8 @@ SIZES = {
     "wide": ("1720x720", "windowed"),
 }
 SETTINGS = {
-    "s80": "scale=80",
-    "s130": "scale=130",
+    "s80": "scale=0.8",
+    "s130": "scale=1.3",
     "contrast": "contrast",
     "above": "placement=above",
     "offset": "placement=offset",
@@ -225,6 +225,11 @@ SETTINGS = {
     "gate": "hud=off,gate",
     "noprompts": "prompts=off",
     "longkey": "longkey",
+}
+# The weather and the hour of a run, in place of a setting.
+SKIES = {
+    "rain": {"WORMWOOD_CAPTURE_WEATHER": "rain"},
+    "night": {"WORMWOOD_CAPTURE_TIME": "23"},
 }
 EXAMPLES = {
     "offer": "prompt",
@@ -257,7 +262,7 @@ def kept(film, example, how):
     if film == "sky":
         if how == "1080" and example == "offers":
             return lambda still: True
-        if how in ("1080", "720", "1080_contrast"):
+        if how in ("1080", "720", "1080_contrast", "1080_rain", "1080_night"):
             return lambda still: still in ("grass", "sky")
         return lambda still: still == "grass"
     if how in ("1080", "720", "wide"):
@@ -281,6 +286,8 @@ def runs():
     for how in ("above", "offset", "longkey", "s80", "s130"):
         names += [f"sky_offer@1080_{how}", f"sky_offers@1080_{how}"]
     names += ["sky_work@1080_above", "sky_result@1080_above", "sky_offers@720_s80"]
+    names += ["sky_offers@1080_rain", "sky_offers@1080_night", "sky_work@1080_rain"]
+    names += ["shift@720_night"]
     names += ["menu@1080", "menu@720", "menu@wide"]
     return names
 
@@ -330,9 +337,15 @@ def main():
         film, _, example = film.partition("_")
         script, variables = FILMS[film]
         wanted = [EXAMPLES[example]] if example else []
-        wanted += [SETTINGS[setting]] if setting else []
-        if wanted:
-            variables = dict(variables, WORMWOOD_HUD_EXAMPLE=",".join(wanted))
+        if setting in SKIES:
+            variables = dict(variables, **SKIES[setting])
+        elif setting:
+            wanted.append(SETTINGS[setting])
+        # At 100% unless the run is of another scale, whatever the
+        # settings file has.
+        if not setting.startswith("s"):
+            wanted.append("scale=1")
+        variables = dict(variables, WORMWOOD_HUD_EXAMPLE=",".join(wanted))
         work = arguments.logs or tempfile.mkdtemp(prefix="wormwood_u1_")
         out = os.path.join(work, "films")
         os.makedirs(out, exist_ok=True)
