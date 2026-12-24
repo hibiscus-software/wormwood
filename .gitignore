@@ -31,6 +31,9 @@ Thumbs.db
 # assets/models/vehicles/CREDITS.md (CLAUDE.md, Textures;
 # docs/decisions/0026-vehicle-import.md).
 !/assets/textures/vehicles/**/*.ktx2
+# And the weapons' maps: Cody's own (CLAUDE.md, Textures;
+# docs/decisions/0033-weapon-parts.md).
+!/assets/textures/weapons/**/*.ktx2
 /assets/textures/**/*.calibration.ron
 
 # Generated plant models stay local (rebuilt with

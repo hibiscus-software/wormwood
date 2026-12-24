@@ -141,9 +141,8 @@ rifles, and the time the rifle adds to loading.
 
 ## Limits and differences from the handoff
 
-- The weapon maps (156 KTX2, 842 MB) are not committed; they are rebuilt
-  from Cody's archives. The models are. Say if the maps should go to
-  LFS as the item maps did.
+- The weapon maps (156 KTX2, 842 MB) are committed through LFS, as the
+  item and vehicle maps are (Cody, 2026-12-24).
 - Polymer parts use `KHR_materials_specular`, which this build's glTF
   loader does not read; they render without it.
 - The inspector's part list is not a drop target; parts are fitted by
