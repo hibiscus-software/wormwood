@@ -30,4 +30,3 @@ if __name__=='__main__':
     clock=time.perf_counter()
     cloth(Path(sys.argv[1]),sys.argv[2:] or NAMES)
     print(time.perf_counter()-clock)
-

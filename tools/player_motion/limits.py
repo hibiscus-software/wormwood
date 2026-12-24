@@ -29,4 +29,3 @@ def digit(i):
     j=i-(13 if i<28 else 32)
     if j<3:return ('thumb cone','thumb middle','thumb end')[j]
     return ('outer knuckle' if j in (3,12) else 'knuckle','middle','end')[j%3]
-
