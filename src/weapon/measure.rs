@@ -45,6 +45,8 @@ use crate::{
 
 /// The male body of the game.
 const BODY: &str = "models/characters/char_male_01/body.near.glb";
+/// The female body: the takes are not fitted to her, but must load.
+const FEMALE_BODY: &str = "models/character/pilot_female/body.near.glb";
 
 /// The nodes and clips of a binary glTF file; nothing where it is not on
 /// disk (`git lfs pull`).
@@ -509,6 +511,11 @@ fn the_clip_file_has_the_nine_takes() {
         .map(|take| take.name.as_str())
         .collect();
     assert_eq!(names, wanted);
+    // The female body shares the rig: the takes load on her as well.
+    let female = read_glb(FEMALE_BODY);
+    if female.is_none() {
+        eprintln!("not checked on the female body: her file is not on disk");
+    }
     for (clip, take) in bench.takes.clips.iter().zip(&bench.motion.takes) {
         assert!(
             (clip.duration - take.duration).abs() < 1e-4,
@@ -520,6 +527,11 @@ fn the_clip_file_has_the_nine_takes() {
             assert!(
                 bench.body.node(name).is_some(),
                 "{}: no joint {name}",
+                take.name
+            );
+            assert!(
+                female.as_ref().is_none_or(|body| body.node(name).is_some()),
+                "{}: the female body has no joint {name}",
                 take.name
             );
             assert_eq!(track.times.len(), take.frames, "{} {name}", take.name);
