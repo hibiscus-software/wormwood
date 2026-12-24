@@ -6,10 +6,13 @@
 #  */
 """Brings Cody's vehicle models into the project.
 
-Usage: python -I tools/vehicles/import_vehicles.py <folder of the archives>
+Usage: python -I tools/vehicles/import_vehicles.py <folder of archives>...
 
-The folder holds `VEH_UAZ469_Final.zip` and the two
-`VEH_UAZ469_Variants_*of2.zip`. For each vehicle whose archives are there:
+The folders hold `VEH_UAZ469_Final_R1.zip` (the hull as revised after
+handoff V5: wipers, dampers in two halves, lamp materials, rear arches;
+`VEH_UAZ469_Final.zip` is taken where the revision is not there) and the
+two `VEH_UAZ469_Variants_*of2.zip`. For each group of archives that is
+there:
 
   * the archives are unpacked, untouched, under
     `assets/source/vehicles/<vehicle>/` (gitignored; the PNG maps there are
@@ -44,8 +47,9 @@ MODELS = ROOT / "assets" / "models"
 VEHICLES = {
     "uaz469": {
         "archives": {
-            "final": ["VEH_UAZ469_Final.zip"],
-            "variants": ["VEH_UAZ469_Variants_1of2.zip", "VEH_UAZ469_Variants_2of2.zip"],
+            # The first of these that is there.
+            "final": [["VEH_UAZ469_Final_R1.zip"], ["VEH_UAZ469_Final.zip"]],
+            "variants": [["VEH_UAZ469_Variants_1of2.zip", "VEH_UAZ469_Variants_2of2.zip"]],
         },
         "scenes": [
             ("final/Hull/Clean", "*.gltf", "vehicles/uaz469/Clean"),
@@ -110,22 +114,31 @@ def convert(scene: Path, out_folder: Path) -> None:
         shutil.copyfile(scene.parent / buffer["uri"], target)
 
 
+def find(folders: list[Path], name: str) -> Path | None:
+    """The first of the folders that holds a file of this name."""
+    return next((folder / name for folder in folders if (folder / name).is_file()), None)
+
+
 def main() -> None:
-    if len(sys.argv) != 2:
+    if len(sys.argv) < 2:
         raise SystemExit(__doc__)
-    folder = Path(sys.argv[1])
+    folders = [Path(folder) for folder in sys.argv[1:]]
     for vehicle, plan in VEHICLES.items():
-        missing = [
-            name for names in plan["archives"].values() for name in names
-            if not (folder / name).is_file()
-        ]  # fmt: skip
-        if missing:
-            print(f"{vehicle}: {', '.join(missing)} not there, skipped")
-            continue
-        for into, names in plan["archives"].items():
-            unpack([folder / name for name in names], SOURCE / vehicle / into)
+        unpacked = set()
+        for into, choices in plan["archives"].items():
+            for names in choices:
+                found = [find(folders, name) for name in names]
+                if all(found):
+                    unpack(found, SOURCE / vehicle / into)
+                    unpacked.add(into)
+                    print(f"{vehicle}: {into} from {', '.join(names)}")
+                    break
+            else:
+                print(f"{vehicle}: no archive for {into}, left as it is")
         done = 0
         for source, pattern, target in plan["scenes"]:
+            if source.split("/")[0] not in unpacked:
+                continue
             for scene in sorted((SOURCE / vehicle / source).glob(pattern)):
                 convert(scene, MODELS / target)
                 done += 1
