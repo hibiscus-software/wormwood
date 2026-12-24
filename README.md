@@ -70,8 +70,23 @@ energy. A forced value is marked with `*`. A regime blends in over about
 | Input             | Action                                                   |
 | ----------------- | -------------------------------------------------------- |
 | F8                | Toggle the item spawn panel                              |
-| Up / Down         | Panel: pick an item and finish                           |
+| Up / Down         | Panel: pick an item and finish, or a weapon build        |
 | Enter             | Panel: put one on the ground in front of you             |
+
+The builds (`assets/data/weapon_builds.ron`) are whole weapons put
+together from their parts: "BRN-180 default" and "BRN-180 full" (with the
+foregrip and the suppressor).
+
+### Weapons (temporary debug controls)
+
+| Input             | Action                                                   |
+| ----------------- | -------------------------------------------------------- |
+| F11               | Toggle the weapon panel                                  |
+| Up / Down         | Panel: pick a row                                        |
+| Enter             | Panel: make that move (selector, hammer, bolt, magazine, stock, sights), play that cycle, run "Cycle all", or show the contact points |
+
+The panel is on the weapon in your hands, or the nearest one within
+reach. Nothing fires yet (`docs/decisions/0033-weapon-parts.md`).
 
 ### Vitals (temporary debug controls)
 
