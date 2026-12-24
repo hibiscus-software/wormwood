@@ -8,8 +8,10 @@
 
 Usage: python tools/items/import_items.py <folder of the item archives>
 
-The folder holds `Wormwood_BB102.zip`, `Wormwood_RD54.zip` and
-`Wormwood_Medical.zip`. For each archive that is there:
+The folder holds `Wormwood_BB102.zip`, `Wormwood_RD54.zip`,
+`Wormwood_Medical.zip` and `Wormwood_Batteries.zip` (the vehicle parts,
+fluids and tools of handoff V6: one folder an item, named by its id). For
+each archive that is there:
 
   * its contents are unpacked, untouched, under `assets/source/items/`
     (gitignored; the PNG maps there are what `compress_textures` reads);
@@ -18,6 +20,10 @@ The folder holds `Wormwood_BB102.zip`, `Wormwood_RD54.zip` and
     instead (`base_color`, `normal`, `orm`: file stems), and the engine
     binds `assets/textures/items/<ITEM_ID>/<stem>.<tier>.ktx2` at the
     texture quality tier, as it does for characters.
+
+A file of the parts archive that holds a second scene (a tool roll or a
+kit, opened) is written twice: as it is, and as `<name>_OPEN.gltf` with
+that scene alone, because the engine shows a file's first scene.
 
 Then run `cargo run -p compress_textures --release -- --job "item_*"`.
 """
@@ -64,6 +70,13 @@ def unpack(archive: Path) -> Path:
     return out
 
 
+# The vehicle parts: every `VEH_*` folder in the archive is an item, but
+# for the wheel, which comes with its vehicle
+# (`tools/vehicles/import_vehicles.py`).
+PARTS = "Wormwood_Batteries.zip"
+PARTS_SKIPPED = {"VEH_PART_WHEEL_UAZ469"}
+
+
 def stem_of(gltf: dict, texture: dict | None) -> str | None:
     if texture is None:
         return None
@@ -97,6 +110,21 @@ def convert(scene: Path, out_folder: Path) -> list[str]:
     return stems
 
 
+def split_scenes(scene: Path) -> int:
+    """Writes each scene after the first of a converted file as a file of
+    its own, `<name>_OPEN.gltf` (`_OPEN2` and so on after that). Returns
+    how many were written."""
+    gltf = json.loads(scene.read_text(encoding="utf-8"))
+    scenes = gltf.get("scenes", [])
+    for at, extra in enumerate(scenes[1:], start=1):
+        alone = dict(gltf, scenes=[extra], scene=0)
+        suffix = "_OPEN" if at == 1 else f"_OPEN{at}"
+        scene.with_name(f"{scene.stem}{suffix}.gltf").write_text(
+            json.dumps(alone, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
+    return max(len(scenes) - 1, 0)
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
@@ -118,6 +146,16 @@ def main() -> None:
                 done += 1
     else:
         print(f"{MEDICAL}: not there, skipped")
+    if (folder / PARTS).is_file():
+        unpacked = unpack(folder / PARTS)
+        for item in sorted(unpacked.glob("VEH_*")):
+            if not item.is_dir() or item.name in PARTS_SKIPPED:
+                continue
+            for scene in sorted(item.glob("*.gltf")):
+                convert(scene, MODELS / item.name)
+                done += 1 + split_scenes(MODELS / item.name / scene.name)
+    else:
+        print(f"{PARTS}: not there, skipped")
     print(f"{done} scenes written under {MODELS.relative_to(ROOT)}")
 
 
