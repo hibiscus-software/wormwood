@@ -42,3 +42,34 @@ down. Speeds measured from the planted feet.
 | `jump_start`, `air` | UAL1 `Jump_Start`, `Jump_Loop` | |
 | `sit_idle` | UAL1 `Sitting_Idle_Loop` | The placeholder for every seat of a vehicle (handoff V4) |
 | `land_bend` | UAL1 `Jump_Land`, `Crouch_Idle_Loop` | Made in the tool: `Jump_Land` slowed to 1.6 times its length and sunk towards the crouched pose (a heavy landing), then stored as an additive clip: each joint's turn, and the pelvis's distance, from the standing pose the landing ends in. The game lays it over the pose, as much of it as the fall was hard |
+
+## `character/rifle.glb`
+
+**Source:** the rifle pilot, round 3: nine takes made in this project on
+the character's own body with `tools/player_motion/rebuild.py` (Blender
+4.4.3, stage 11d, decision 0032), from Cody's `CHAR_MALE_01` character and
+BRN-180 models. Not from a library and not motion capture. Licence: the
+project's own. The pilot's build folder stays local under
+`target/player_motion/pilot3/`.
+
+**What was changed, for every clip** (`tools/player_motion/import_pilot.py`):
+retargeted with the stage 11 retargeter from the pilot's 52 joints to the
+101 of the character rig, by the joint map of `pilot_maps.py`: rotations
+for every joint, translation for the pelvis only. A joint of the spine or
+neck that the pilot lacks turns with the joint below it. Keys kept as
+they are (30 a second), not sampled afresh.
+
+| Clip | Pilot take | Further changes |
+| --- | --- | --- |
+| `Ready`, `Sight`, `CrouchSight` | the same | Loops closed |
+| `ProneSight` | the same | Loop closed; the whole body turned 13.6 degrees about the upright so that the sight line is the way the body faces |
+| `SightShot`, `MagOut`, `MagIn`, `Cycle`, `SafeOff` | the same | |
+
+## `weapons/brn180/handling.gltf`
+
+The same nine takes, as what the rifle and its parts do in each: where
+the rifle is in the right hand, and the nodes of the game's own BRN-180
+parts that move (magazine, magazine release, bolt group and charging
+handle, trigger, selector). Source and licence as `character/rifle.glb`.
+Each track is carried from the pilot's node to the game part's node at
+the same place, in the space of that node's parent.
