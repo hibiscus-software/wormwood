@@ -333,9 +333,13 @@ def build_materials(spec, look, texture_dir, report):
     for side in ("l", "r"):
         eye = source_material(look, spec["eyes"][side])
         materials[f"eye_{side}"] = {**factors(eye), "maps": pbr(eye, f"eye_{side}")}
-    for part, node in list(spec["face"].items()) + [("Brows", spec["brows"])]:
+    for part, node in list(spec["face"].items()) + [("Brows", spec["brows"]), ("Hair", spec["hair"])]:
         material = source_material(look, node)
         materials[part.lower()] = {**factors(material), "maps": pbr(material, part.lower())}
+    # The cards are blended in the source. A head of blended cards is
+    # drawn in no sure order, so they are cut out instead, as the engine's
+    # hair is: their vertices' alpha fades each card out at its tip.
+    materials["hair"].update(alpha="MASK", cutoff=spec["hair_cutoff"])
     materials["briefs"] = {
         "roughness": spec["briefs"]["roughness"],
         "colour": spec["briefs"]["colour"],
@@ -348,6 +352,11 @@ def build_materials(spec, look, texture_dir, report):
 
 # --------------------------------------------------------------------------
 # Levels of detail (step 4)
+
+
+# The parts of the face that have a file of their own; the rest go in
+# the head's.
+OWN_FILE = {"Brows": "brows", "Hair": "hair"}
 
 
 def build_levels(spec, skeleton, body, eyes, face, floor, cover, report):  # noqa: C901
@@ -389,7 +398,7 @@ def build_levels(spec, skeleton, body, eyes, face, floor, cover, report):  # noq
     for lod in range(3):
         skin = reduced("skin", body, budget["skin"][lod], lod)
         found = split_body(skin, skeleton, spec, floor, report if lod == 0 else {})
-        files = {"head": [("Head", [("skin_head", found.pop(parts.HEAD))])], "brows": []}
+        files = {"head": [("Head", [("skin_head", found.pop(parts.HEAD))])], "brows": [], "hair": []}
         files["body"] = [
             (node, [("skin_body", piece)])
             for part, mesh in found.items()
@@ -404,7 +413,7 @@ def build_levels(spec, skeleton, body, eyes, face, floor, cover, report):  # noq
         for part, mesh in face.items():
             less = reduced(part, mesh, budget[part][lod], lod)
             if less is not None:
-                files["brows" if part == "Brows" else "head"].append((part, [(part.lower(), less)]))
+                files[OWN_FILE.get(part, "head")].append((part, [(part.lower(), less)]))
         count = {
             node: sum(mesh.triangle_count for _, mesh in primitives)
             for nodes in files.values()
@@ -448,6 +457,8 @@ def main():
     }
     face = {part: rigid_part(look, node, head, floor, report, part.lower()) for part, node in spec["face"].items()}
     face["Brows"] = rigid_part(look, spec["brows"], head, floor, report, "brows")
+    # The studio's baked cards, which the look file carries on the head.
+    face["Hair"] = rigid_part(look, spec["hair"], head, floor, report, "hair")
     crown = float(body.positions[:, 1].max())
     sockets = sockets_of(skeleton, body, crown)
     report["sockets"] = {
@@ -495,7 +506,7 @@ def main():
         log(f"{file} {size / 1e6:.1f} MB")
 
     for reach, lods in (("near", (0,)), ("far", (1, 2))):
-        for part in ("body", "head", "brows"):
+        for part in ("body", "head", "brows", "hair"):
             nodes = [
                 (f"{node}_LOD{lod}", primitives) for lod in lods for node, primitives in levels[lod][part]
             ]

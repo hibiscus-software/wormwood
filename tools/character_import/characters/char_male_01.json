@@ -1,124 +1,133 @@
 {
-  "name": "char_male_01",
-  "note": "CHAR_MALE_01, the male player character (handoff 11b). Node names are those of the source files under assets/source/characters/char_male_01/. morph_floor_mm: a morph target that moves no vertex of a mesh this far is left out of that mesh. neck_cut_m: the height at which the head part ends, below every vertex a face morph target moves and inside the R4 sweater's collar (1.486 to 1.574 m).",
-  "sources": {
-    "look": "CHAR_MALE_01.glb",
-    "fit": "CHAR_MALE_01_Fit_Reference.glb",
-    "worn": "CHAR_MALE_01_R4_EarFit_Motion.glb",
-    "panels": "CHAR_MALE_01_R4_EarFit_Studio.glb"
-  },
-  "body": "Fitted body",
-  "eyes": {
-    "l": "Left eye",
-    "r": "Right eye"
-  },
-  "face": {
-    "Teeth": "Teeth",
-    "Lashes": "Articulated lashes"
-  },
-  "brows": "Fitted brow fibers",
-  "morph_floor_mm": 0.25,
-  "neck_cut_m": 1.5,
-  "strands": [
-    "Lashes",
-    "Brows"
+ "name": "char_male_01",
+ "note": "CHAR_MALE_01, the male player character (handoff 11b). Node names are those of the source files under assets/source/characters/char_male_01/. morph_floor_mm: a morph target that moves no vertex of a mesh this far is left out of that mesh. neck_cut_m: the height at which the head part ends, below every vertex a face morph target moves and inside the R4 sweater's collar (1.486 to 1.574 m).",
+ "sources": {
+  "look": "CHAR_MALE_01.glb",
+  "fit": "CHAR_MALE_01_Fit_Reference.glb",
+  "worn": "CHAR_MALE_01_R4_EarFit_Motion.glb",
+  "panels": "CHAR_MALE_01_R4_EarFit_Studio.glb"
+ },
+ "body": "Fitted body",
+ "eyes": {
+  "l": "Left eye",
+  "r": "Right eye"
+ },
+ "face": {
+  "Teeth": "Teeth",
+  "Lashes": "Articulated lashes"
+ },
+ "brows": "Fitted brow fibers",
+ "hair": "Baked hair cards",
+ "hair_cutoff": 0.3,
+ "hair_note": "The studio's baked cards (32,402 triangles), not the 196,643 triangles of strands in the worn file's `R4 Hair`. Its anisotropy map is not carried: the engine's hair has none.",
+ "morph_floor_mm": 0.25,
+ "neck_cut_m": 1.5,
+ "strands": [
+  "Lashes",
+  "Brows",
+  "Hair"
+ ],
+ "levels": {
+  "note": "Triangles of each mesh at each level of detail (null: as the source has it, 0: not there). The first level keeps the source's meshes but for the teeth; the others add up to the stage 10 budgets (about 39,000 and 13,000 with the head and all its parts). Meshes listed in `strands` lose whole strands, the others are decimated.",
+  "skin": [
+   null,
+   31000,
+   11200
   ],
-  "levels": {
-    "note": "Triangles of each mesh at each level of detail (null: as the source has it, 0: not there). The first level keeps the source's meshes but for the teeth; the others add up to the stage 10 budgets (about 39,000 and 13,000 with the head and all its parts). Meshes listed in `strands` lose whole strands, the others are decimated.",
-    "skin": [
-      null,
-      31000,
-      11200
-    ],
-    "Teeth": [
-      8000,
-      800,
-      260
-    ],
-    "Eyes": [
-      null,
-      400,
-      160
-    ],
-    "Lashes": [
-      null,
-      800,
-      0
-    ],
-    "Brows": [
-      null,
-      5000,
-      1000
-    ]
+  "Teeth": [
+   8000,
+   800,
+   260
+  ],
+  "Eyes": [
+   null,
+   400,
+   160
+  ],
+  "Lashes": [
+   null,
+   800,
+   0
+  ],
+  "Brows": [
+   null,
+   5000,
+   1000
+  ],
+  "Hair": [
+   31250,
+   11200,
+   3600
+  ]
+ },
+ "briefs": {
+  "note": "Briefs made of the body's own pelvis skin, shown whenever no trousers are worn. Colour: linear RGB.",
+  "waist_above_pelvis_m": 0.065,
+  "leg_below_crotch_m": 0.07,
+  "offset_mm": 3.0,
+  "colour": [
+   0.045,
+   0.05,
+   0.06
+  ],
+  "roughness": 0.85
+ },
+ "garments": {
+  "r4_sweater": {
+   "node": "R4 | Commando",
+   "slot": "top",
+   "file": "sweater",
+   "part": "Sweater",
+   "shell": [
+    "Ribbed wool",
+    "Elastic rib",
+    "Crew neck"
+   ],
+   "levels": [
+    9000,
+    2800,
+    750
+   ],
+   "map_size": 4096
   },
-  "briefs": {
-    "note": "Briefs made of the body's own pelvis skin, shown whenever no trousers are worn. Colour: linear RGB.",
-    "waist_above_pelvis_m": 0.065,
-    "leg_below_crotch_m": 0.07,
-    "offset_mm": 3.0,
-    "colour": [
-      0.045,
-      0.05,
-      0.06
-    ],
-    "roughness": 0.85
+  "r4_trousers": {
+   "node": "R4 | Field trousers",
+   "slot": "legs",
+   "file": "trousers",
+   "part": "Trousers",
+   "shell": [
+    "Field twill"
+   ],
+   "leave_out": [
+    "Pocketing"
+   ],
+   "hides": [
+    "Briefs"
+   ],
+   "levels": [
+    10000,
+    3000,
+    800
+   ],
+   "map_size": 4096
   },
-  "garments": {
-    "r4_sweater": {
-      "node": "R4 | Commando",
-      "slot": "top",
-      "file": "sweater",
-      "part": "Sweater",
-      "shell": [
-        "Ribbed wool",
-        "Elastic rib",
-        "Crew neck"
-      ],
-      "levels": [
-        9000,
-        2800,
-        750
-      ],
-      "map_size": 4096
-    },
-    "r4_trousers": {
-      "node": "R4 | Field trousers",
-      "slot": "legs",
-      "file": "trousers",
-      "part": "Trousers",
-      "shell": [
-        "Field twill"
-      ],
-      "leave_out": [
-        "Pocketing"
-      ],
-      "hides": [
-        "Briefs"
-      ],
-      "levels": [
-        10000,
-        3000,
-        800
-      ],
-      "map_size": 4096
-    },
-    "r4_boots": {
-      "node": "Lace-up boots",
-      "slot": "feet",
-      "file": "boots",
-      "part": "Boots",
-      "shell": [
-        "upper",
-        "rubber",
-        "facing"
-      ],
-      "levels": [
-        6000,
-        1800,
-        530
-      ],
-      "map_size": 2048
-    }
-  },
-  "garments_note": "The clothes the character comes with, each a worn item of the engine (key: its entry in characters.ron). node: its node in the `worn` source. slot: where it is worn; names the skin it covers (`<Part>_under_<slot>`). shell: the materials that are its cloth and so its shape; everything else, and cloth that only lies on other cloth, is baked into its maps. leave_out: materials not used at all (the trousers' pocket bags are inside them). hides: nodes it hides besides the skin it covers. levels: triangles at each level of detail; together the stage 10 garment budget (25,258 / 7,632 / 2,082). map_size: the side of its three maps."
+  "r4_boots": {
+   "node": "Lace-up boots",
+   "slot": "feet",
+   "file": "boots",
+   "part": "Boots",
+   "shell": [
+    "upper",
+    "rubber",
+    "facing"
+   ],
+   "levels": [
+    6000,
+    1800,
+    530
+   ],
+   "map_size": 2048
+  }
+ },
+ "garments_note": "The clothes the character comes with, each a worn item of the engine (key: its entry in characters.ron). node: its node in the `worn` source. slot: where it is worn; names the skin it covers (`<Part>_under_<slot>`). shell: the materials that are its cloth and so its shape; everything else, and cloth that only lies on other cloth, is baked into its maps. leave_out: materials not used at all (the trousers' pocket bags are inside them). hides: nodes it hides besides the skin it covers. levels: triangles at each level of detail; together the stage 10 garment budget (25,258 / 7,632 / 2,082). map_size: the side of its three maps."
 }

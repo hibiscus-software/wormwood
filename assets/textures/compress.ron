@@ -2002,6 +2002,20 @@
             ],
         ),
         (
+            name: "characters_{}_hair_basecolor",
+            source: "assets/source/characters/{}/textures/hair_BaseColor.png",
+            transfer: Srgb,
+            each: Some(["char_male_01"]),
+            output: "assets/textures/characters/{}/hair_BaseColor",
+            format: Bc7Srgb,
+            tiers: [
+                (name: "low", width: 256),
+                (name: "medium", width: 512),
+                (name: "high", width: 1024),
+                (name: "ultra", width: 1024),
+            ],
+        ),
+        (
             name: "characters_{}_boots_basecolor",
             source: "assets/source/characters/{}/textures/boots_BaseColor.png",
             transfer: Srgb,

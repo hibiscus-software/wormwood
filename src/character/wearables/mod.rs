@@ -50,6 +50,10 @@ impl Wearing {
     }
 }
 
+/// On a character, takes its hair off: the other hair style there is.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Bald;
+
 /// Where a pack hangs on the character: make it the parent of the pack.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PackMount(pub Entity);
@@ -61,7 +65,10 @@ struct PackMountPoint;
 pub(super) fn build(app: &mut App) {
     app.add_observer(dress)
         .add_observer(colour_garment)
-        .add_systems(Update, (show_worn, mount_pack).after(AssembleSystems));
+        .add_systems(
+            Update,
+            (show_worn, show_hair, mount_pack).after(AssembleSystems),
+        );
 }
 
 /// Gives every character its pack mount, and a new one when its
@@ -215,6 +222,23 @@ fn show_worn(
                 {
                     *visibility = shown(!hidden.contains(node.part.as_str()));
                 }
+            }
+        }
+    }
+}
+
+/// Draws the hair of every character but the bald.
+fn show_hair(
+    characters: Query<(&Children, Has<Bald>), With<Character>>,
+    mut parts: Query<(&CharacterPart, &mut Visibility)>,
+) {
+    for (children, bald) in &characters {
+        for &part in children {
+            if let Ok((found, mut visibility)) = parts.get_mut(part)
+                && found.kind == PartKind::Hair
+                && *visibility != shown(!bald)
+            {
+                *visibility = shown(!bald);
             }
         }
     }

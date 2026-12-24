@@ -31,7 +31,7 @@ use super::{
     materials::CharacterColours,
     model::{Character, CharacterLibrary, CharacterLod},
     skeleton::{BodyMeasurements, Bone, CharacterSkeleton},
-    wearables::Wearing,
+    wearables::{Bald, Wearing},
 };
 use crate::input::{Actions, OpenPanel};
 
@@ -81,6 +81,7 @@ struct CharacterPanel;
 enum Row {
     Character,
     Garment,
+    Hair,
     Level,
     Head,
     Skeleton,
@@ -90,9 +91,10 @@ enum Row {
     Iris(usize),
 }
 
-const ROWS: [Row; 11] = [
+const ROWS: [Row; 12] = [
     Row::Character,
     Row::Garment,
+    Row::Hair,
     Row::Level,
     Row::Head,
     Row::Skeleton,
@@ -210,6 +212,7 @@ type Steered<'a> = (
     Entity,
     &'a mut Character,
     Option<&'a mut Wearing>,
+    Has<Bald>,
     Option<&'a CharacterLod>,
     Option<&'a mut CharacterColours>,
 );
@@ -263,7 +266,8 @@ fn steer(
     if press.y != 0 {
         cursor.row = (cursor.row as i32 - press.y).rem_euclid(ROWS.len() as i32) as usize;
     }
-    let Some((entity, mut character, wearing, lod, colours)) = inspected.iter_mut().next() else {
+    let Some((entity, mut character, wearing, bald, lod, colours)) = inspected.iter_mut().next()
+    else {
         return;
     };
     let row = ROWS[cursor.row];
@@ -301,6 +305,13 @@ fn steer(
                 *wearing = choices[next as usize].clone();
             }
         }
+        Row::Hair => {
+            if bald {
+                commands.entity(entity).remove::<Bald>();
+            } else {
+                commands.entity(entity).insert(Bald);
+            }
+        }
         Row::Level => {
             let next = next_level(lod.copied().unwrap_or_default(), press.x);
             commands.entity(entity).insert(next);
@@ -334,6 +345,7 @@ fn steer(
 type Shown<'a> = (
     &'a Character,
     Option<&'a Wearing>,
+    Has<Bald>,
     Option<&'a CharacterLod>,
     Option<&'a CharacterColours>,
     Option<&'a BodyMeasurements>,
@@ -361,7 +373,7 @@ fn show_panel(
         return;
     };
     let mut out = String::from("Character (F5)\n");
-    let Some((character, wearing, lod, colours, measurements, skeleton, notes, report)) =
+    let Some((character, wearing, bald, lod, colours, measurements, skeleton, notes, report)) =
         inspected.iter().next()
     else {
         out.push_str("no character to look at");
@@ -381,6 +393,10 @@ fn show_panel(
                     Some(wearing) => wearing.0.iter().cloned().collect::<Vec<_>>().join(", "),
                     None => "none".to_owned(),
                 },
+            ),
+            Row::Hair => (
+                "hair".to_owned(),
+                if bald { "bald" } else { "on" }.to_owned(),
             ),
             Row::Level => (
                 "level of detail".to_owned(),

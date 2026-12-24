@@ -192,6 +192,16 @@
                 far: "models/characters/char_male_01/head.far.glb",
                 textures: "textures/characters/char_male_01",
             ),
+            // The studio's baked cards, coloured in their vertices like
+            // the brows. `wearables::Bald` takes them off.
+            hair: Some((
+                files: (
+                    near: "models/characters/char_male_01/hair.near.glb",
+                    far: "models/characters/char_male_01/hair.far.glb",
+                    textures: "textures/characters/char_male_01",
+                ),
+                colour: (1.0, 1.0, 1.0),
+            )),
             brows: Some((
                 files: (
                     near: "models/characters/char_male_01/brows.near.glb",
