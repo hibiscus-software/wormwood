@@ -308,7 +308,7 @@ impl RoadKind {
     }
 
     /// Half the carriageway of the class that lays this surface, metres.
-    /// The shader has the same numbers (`terrain/roads.wesl`).
+    /// The shader has the same numbers (`terrain/ground.wesl`).
     pub fn half_width(self) -> f32 {
         match self {
             Self::AsphaltMain | Self::Bridge => 3.5,

@@ -20,6 +20,12 @@
 //   cracks of asphalt, instead of cross-fading.
 // - Parallax occlusion on the heaviest set gives relief at eye level,
 //   within `parallax_distance`.
+// - The land's own floors (needle sand, leaf litter, field soil, the sand
+//   of yards and bars) come from the floor map and take the place of bare
+//   soil. Roads come from the road map (`roads_over`): asphalt with a
+//   ragged edge and patched stretches, shoulders from gravel through
+//   gravelly sand to the verge, tracks as two wheel strips, footpaths as
+//   one worn strip that comes and goes.
 // - A macro variation of brightness and hue over tens of metres breaks up
 //   large areas.
 // - Water (`world::terrain::SurfaceWater`, from `weather::wetness`): the
@@ -47,6 +53,39 @@ const SLOTS: u32 = 4u;
 const LAYER_TURF: u32 = 0u;
 const LAYER_SOIL: u32 = 1u;
 const LAYER_MUD: u32 = 2u;
+const LAYER_ASPHALT_MAIN: u32 = 3u;
+const LAYER_ASPHALT_STREET: u32 = 4u;
+const LAYER_TARRED: u32 = 5u;
+const LAYER_GRAVEL: u32 = 6u;
+const LAYER_SAND: u32 = 7u;
+const LAYER_TRACK_DRY: u32 = 8u;
+const LAYER_TRACK_WET: u32 = 9u;
+const LAYER_PINE_FLOOR: u32 = 10u;
+const LAYER_PATH: u32 = 11u;
+const LAYER_MIXED_FLOOR: u32 = 12u;
+const LAYER_LEAVES: u32 = 13u;
+const LAYER_FIELD: u32 = 14u;
+
+// The kinds of road in the road map's R (`world::map::RoadKind`).
+const ROAD_NONE: u32 = 0u;
+const ROAD_ASPHALT_MAIN: u32 = 1u;
+const ROAD_ASPHALT_STREET: u32 = 2u;
+const ROAD_DIRT: u32 = 3u;
+const ROAD_SAND: u32 = 4u;
+const ROAD_FOOTPATH: u32 = 5u;
+// The road map's G: its value on the carriageway's edge and its steps a
+// metre (`world::map::roads`).
+const ROAD_EDGE: f32 = 128.0;
+const ROAD_EDGE_STEPS: f32 = 63.5;
+// The wheel strips of a track and the worn strip of a footpath, metres
+// (`world::map::roads::{WHEEL_OFFSET, WHEEL_STRIP, PATH_STRIP}`).
+const WHEEL_OFFSET: f32 = 0.725;
+const WHEEL_STRIP: vec2<f32> = vec2<f32>(0.25, 0.45);
+const PATH_STRIP: vec2<f32> = vec2<f32>(0.12, 0.38);
+// A dirt track turns to mud round this wetness (`roads::TRACK_MUD`).
+const TRACK_MUD: f32 = 0.6;
+// How far in from the raster's edge the asphalt breaks off, metres.
+const RAGGED_EDGE: vec2<f32> = vec2<f32>(0.05, 0.15);
 
 struct GroundParams {
     // Per layer: x metres a repeat covers, y relief in metres, z albedo
@@ -250,16 +289,144 @@ fn base_weights(cell: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(turf, soil, mud);
 }
 
+// What the road map says at a place.
+struct Road {
+    kind: u32,
+    // Metres inside the carriageway's edge; negative outside, to 2 m.
+    inside: f32,
+    // The gravel shoulder, 0 to 1.
+    shoulder: f32,
+}
+
+fn road_at(map_uv: vec2<f32>, off_map: bool) -> Road {
+    var road = Road(ROAD_NONE, -2.0, 0.0);
+    if off_map || ground.road_texels < 1.0 {
+        return road;
+    }
+    // The kind is a number: read from the texel the point is in.
+    let texel = vec2<i32>(clamp(map_uv * ground.road_texels, vec2(0.0), vec2(ground.road_texels - 1.0)));
+    road.kind = u32(textureLoad(road_map, texel, 0).r * 255.0 + 0.5);
+    if road.kind == ROAD_NONE {
+        return road;
+    }
+    let near = textureSampleLevel(road_map, ground_map_sampler, map_uv, 0.0);
+    road.inside = (near.g * 255.0 - ROAD_EDGE) / ROAD_EDGE_STEPS;
+    road.shoulder = near.b;
+    return road;
+}
+
+// Half the carriageway of a kind of road and the width of its shoulder,
+// metres (`RoadKind::half_width`, `roads.json`).
+fn road_widths(kind: u32) -> vec2<f32> {
+    switch kind {
+        case ROAD_ASPHALT_MAIN: { return vec2<f32>(3.5, 1.5); }
+        case ROAD_ASPHALT_STREET: { return vec2<f32>(2.75, 0.8); }
+        case ROAD_DIRT: { return vec2<f32>(1.6, 0.4); }
+        case ROAD_SAND: { return vec2<f32>(1.5, 0.3); }
+        case ROAD_FOOTPATH: { return vec2<f32>(0.45, 0.0); }
+        default: { return vec2<f32>(0.0, 0.0); }
+    }
+}
+
+struct Weights {
+    layer: array<f32, 16>,
+    // How much of the place a road has laid bare, 0 to 1.
+    bare: f32,
+}
+
+// Lays `share` of `layer` over what is there.
+fn lay(w: ptr<function, array<f32, 16>>, layer: u32, share: f32) {
+    for (var i = 0u; i < LAYERS; i += 1u) {
+        (*w)[i] *= 1.0 - share;
+    }
+    (*w)[layer] += share;
+}
+
+// The roads over the land's weights. Returns how much they laid bare.
+fn roads_over(w: ptr<function, array<f32, 16>>, road: Road, xz: vec2<f32>, wetness: f32) -> f32 {
+    if road.kind == ROAD_NONE || road.kind > ROAD_FOOTPATH {
+        return 0.0;
+    }
+    let widths = road_widths(road.kind);
+    let fine = value_noise(xz / 0.37);
+    let coarse = value_noise(xz / 1.9 + 7.0);
+    let from_centre = widths.x - road.inside;
+    let mud = smoothstep(TRACK_MUD - 0.15, TRACK_MUD + 0.15, wetness);
+
+    if road.kind <= ROAD_ASPHALT_STREET {
+        // The shoulder: gravel at the asphalt, gravelly sand further out,
+        // the verge's turf coming in over its outer edge.
+        let out = -road.inside / max(widths.y, 0.1);
+        let shoulder = road.shoulder * (1.0 - smoothstep(0.7, 1.1, out + 0.35 * (coarse - 0.5)));
+        let sandy = smoothstep(0.3, 0.75, out + 0.3 * (fine - 0.5));
+        lay(w, LAYER_SAND, shoulder * sandy);
+        lay(w, LAYER_GRAVEL, shoulder * (1.0 - sandy));
+        // The asphalt, broken off a little short of the line.
+        let edge = mix(RAGGED_EDGE.x, RAGGED_EDGE.y, 0.6 * coarse + 0.4 * fine);
+        let asphalt = smoothstep(-0.03, 0.03, road.inside - edge);
+        // Stretches patched with tar and chippings, more of them along
+        // the edges, where the road breaks up first.
+        let worn = value_noise(xz / 11.0 + 23.0) + 0.25 * (1.0 - smoothstep(0.2, 1.2, road.inside));
+        let patched = 0.85 * smoothstep(0.66, 0.76, worn + 0.08 * (coarse - 0.5));
+        if road.kind == ROAD_ASPHALT_MAIN {
+            lay(w, LAYER_ASPHALT_MAIN, asphalt);
+        } else {
+            lay(w, LAYER_ASPHALT_STREET, asphalt);
+        }
+        lay(w, LAYER_TARRED, asphalt * patched);
+        return max(asphalt, shoulder);
+    }
+
+    if road.kind == ROAD_FOOTPATH {
+        // One worn strip, trodden through in places and grown over in others.
+        let trodden = mix(0.35, 1.0, smoothstep(0.25, 0.6, value_noise(xz / 7.0 + 9.0)));
+        let strip = trodden * (1.0 - smoothstep(PATH_STRIP.x, PATH_STRIP.y, from_centre + 0.12 * (coarse - 0.5)));
+        lay(w, LAYER_PATH, strip * (1.0 - mud));
+        lay(w, LAYER_MUD, strip * mud);
+        return strip;
+    }
+
+    // A track: two wheel strips worn bare, a grown crown between them and
+    // a thin worn margin outside.
+    let on = smoothstep(-0.15, 0.1, road.inside + 0.2 * (coarse - 0.5));
+    let off = abs(from_centre - WHEEL_OFFSET) + 0.1 * (coarse - 0.5);
+    let strip = on * (1.0 - smoothstep(WHEEL_STRIP.x, WHEEL_STRIP.y, off));
+    let rest = 0.35 * max(on - strip, 0.5 * road.shoulder * (1.0 - on));
+    let bare = max(strip, rest);
+    if road.kind == ROAD_SAND {
+        lay(w, LAYER_PINE_FLOOR, bare);
+    } else {
+        lay(w, LAYER_TRACK_DRY, bare * (1.0 - mud));
+        lay(w, LAYER_TRACK_WET, bare * mud);
+    }
+    return bare;
+}
+
 // The weight of every layer at a place, before height blending: what the
 // ground map makes of turf, soil and mud, with the rim of a puddle (`rim`,
-// 0 to 1) turned to mud.
-fn layer_weights(cell: vec4<f32>, rim: f32) -> array<f32, 16> {
+// 0 to 1) turned to mud; the land's own floor in place of bare soil; and
+// the roads over both.
+fn layer_weights(cell: vec4<f32>, rim: f32, floors: vec4<f32>, road: Road, xz: vec2<f32>) -> Weights {
     var w = array<f32, 16>();
     let base = mix(base_weights(cell), vec3<f32>(0.0, 0.0, 1.0), 0.85 * rim);
-    w[LAYER_TURF] = base.x;
-    w[LAYER_SOIL] = base.y;
+    // Litter lies over half of a forest's thin grass as well.
+    let forest = floors.r + floors.g;
+    let littered = 0.5 * base.x * forest;
+    let own = clamp(forest + floors.b + floors.a, 0.0, 1.0);
+    w[LAYER_TURF] = base.x - littered;
+    w[LAYER_SOIL] = base.y * (1.0 - own);
     w[LAYER_MUD] = base.z;
-    return w;
+    let pine = floors.r * base.y + littered * floors.r / max(forest, 1e-3);
+    let mixed = floors.g * base.y + littered * floors.g / max(forest, 1e-3);
+    // Leaves lie deep in drifts a few metres across.
+    let drift = smoothstep(0.4, 0.65, 0.65 * value_noise(xz / 5.3 + 3.0) + 0.35 * value_noise(xz / 1.7));
+    w[LAYER_PINE_FLOOR] = pine;
+    w[LAYER_MIXED_FLOOR] = mixed * (1.0 - drift);
+    w[LAYER_LEAVES] = mixed * drift;
+    w[LAYER_FIELD] = floors.b * base.y;
+    w[LAYER_SAND] = floors.a * base.y;
+    let bare = roads_over(&w, road, xz, cell.g);
+    return Weights(w, bare);
 }
 
 // The `SLOTS` heaviest layers of a place and their weights, heaviest
@@ -340,7 +507,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
 
     // The rim of a puddle is mud.
     let rim = (1.0 - smoothstep(0.0, PUDDLE_SHORE, bed - level)) * smoothstep(0.0, 0.05, level);
-    let picks = pick_layers(layer_weights(cell, rim));
+    let floors = select(textureSampleLevel(floor_map, ground_map_sampler, map_uv, 0.0), vec4<f32>(0.0), off_map);
+    let weights = layer_weights(cell, rim, floors, road_at(map_uv, off_map), world.xz);
+    let picks = pick_layers(weights.layer);
 
     // Relief: parallax on the heaviest set within range, fading its depth
     // out towards the limit.
@@ -398,7 +567,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // Where the grass thins out with distance the ground takes on the
     // canopy's average colour, so the fade does not show.
     let canopy = smoothstep(ground.grass_fade_start, ground.grass_fade_end, distance)
-        * smoothstep(0.05, 0.6, cell.r);
+        * smoothstep(0.05, 0.6, cell.r) * (1.0 - weights.bare);
     albedo = mix(albedo, canopy_albedo(cell), canopy);
 
     // Wet ground. The hollows hold water when the rest has dried; even
