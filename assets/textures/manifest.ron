@@ -29,19 +29,20 @@
         // Wet mud with footprints and standing-water sheen: hollows.
         (source: PolyHaven, id: "brown_mud_03", category: "ground"),
         // Handoff M2: roads, tracks, footpaths and the land's own ground.
-        // Largest offered: 8k or 16k (see CREDITS.md).
+        // 8k, pinned where 16k is offered: the ground arrays' largest tier is
+        // 8192 texels (decision 0041), so a larger source would never be read.
         // Plant Road and Bridge Street: dark, coarse asphalt.
         (source: PolyHaven, id: "asphalt_02", category: "ground"),
         // The town's side streets: older, paler asphalt.
-        (source: PolyHaven, id: "asphalt_04", category: "ground"),
+        (source: PolyHaven, id: "asphalt_04", category: "ground", resolution: Some("8k")),
         // Patched and broken stretches of both.
         (source: PolyHaven, id: "tarred_gravel", category: "ground"),
         // Gravel shoulders.
-        (source: PolyHaven, id: "gravel_road", category: "ground"),
+        (source: PolyHaven, id: "gravel_road", category: "ground", resolution: Some("8k")),
         // Shoulder to verge, yards, sandbars.
-        (source: PolyHaven, id: "gravelly_sand", category: "ground"),
+        (source: PolyHaven, id: "gravelly_sand", category: "ground", resolution: Some("8k")),
         // Dirt tracks, dry.
-        (source: PolyHaven, id: "dry_mud_field_001", category: "ground"),
+        (source: PolyHaven, id: "dry_mud_field_001", category: "ground", resolution: Some("8k")),
         // Dirt tracks, wet stretches.
         (source: PolyHaven, id: "muddy_tracks", category: "ground"),
         // The forest track and the pine forest's floor: pale sand, needles.
@@ -50,11 +51,11 @@
         (source: PolyHaven, id: "forest_ground_06", category: "ground"),
         // The mixed forest's floor, and its deep leaf litter.
         (source: PolyHaven, id: "forest_floor", category: "ground"),
-        (source: PolyHaven, id: "dry_decay_leaves", category: "ground"),
+        (source: PolyHaven, id: "dry_decay_leaves", category: "ground", resolution: Some("8k")),
         // Fields.
         (source: PolyHaven, id: "farm_soil", category: "ground"),
         // Market Square, for B6.
-        (source: PolyHaven, id: "cobblestone_pavement", category: "ground"),
+        (source: PolyHaven, id: "cobblestone_pavement", category: "ground", resolution: Some("8k")),
         // Stage 03 grass blades (`world::grass::render`): the photographed
         // blade atlas of the Grass Medium 01 model, living and dry colour.
         (

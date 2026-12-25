@@ -23,10 +23,16 @@ wrecks (V11) are not here.
   measured in the running game): Low 64 MiB, Medium 256 MiB, High 1.0 GiB,
   Ultra 4.1 GiB.
 - A layer whose source has not been fetched is a flat stand-in, with a
-  warning from the tool. As of this record only the first three sources are
-  on disk; the 13 new ones are in `manifest.ron` for `fetch_textures`.
-  **None of the new picks has been looked at in the game**, so none has been
-  swapped; the tile sizes in `SETS` are estimates to check against the scans.
+  warning from the tool. All 16 sources were fetched on 2026-12-24 and the
+  arrays built from them.
+- **8K sources.** Six of the new sets are offered at 16K (`asphalt_04`,
+  `gravel_road`, `gravelly_sand`, `dry_mud_field_001`, `dry_decay_leaves`,
+  `cobblestone_pavement`); the manifest pins them to 8K. The arrays never
+  read more than 8K, and the 16K files (about 26 GB for the set) did not fit
+  on the disk. This departs from "16K if offered".
+- **None of the new picks has been judged in the game yet**, so none has
+  been swapped; the tile sizes in `SETS` are estimates to check against the
+  scans.
 
 ## Two surface maps beside the ground map
 
