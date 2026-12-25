@@ -14,7 +14,7 @@ is filmed: every number below is printed and asserted by a test.
   `Tyre` per wheel (grip, tread cut, rolling drag, drop) and the lamps.
 - `wear::step::tick` is a pure step fed a `Sample` (engine speed, load,
   temperature, each wheel's speed, slip, surface and knock). The game
-  runs it in `FixedUpdate` before the powertrain's supplies; the F10
+  runs it in `FixedUpdate` before the powertrain's supplies; the debug
   panel's ageing and the numeric tests run the same step from a duty
   cycle (`wear::age`, a mixed-roads cycle of 12 minutes).
 - A new part is exactly neutral (every factor 1.0 or 0.0), so the V6b
@@ -208,14 +208,15 @@ shows its word with the percent as the unit.
 - Step 0 of the handoff (handbrake on dry tarmac) was not done; Cody
   has not asked for it.
 
-## Debug (F10)
+## Debug (the Vehicle tab's Wear page)
 
-Rows after the fluids: wear scale, clock (x1, 10, 60, 600), seed,
-engine condition, the selected part's condition, coolant temperature,
-"Fail" (slow puncture or burst on the selected wheel, radiator, sump
-and tank leaks, overheat, seize, break the headlamps, foul the plugs,
-tired battery, flat battery, mend everything) and "Age it an hour".
-Wear messages are printed on the panel's line.
+The debug panel (F4, see 0046), Vehicle tab, Wear page: wear scale,
+clock (x1, 10, 60, 600), seed with Reseed, "Age it an hour of mixed
+roads"; a button for each failure (slow puncture or burst on a chosen
+wheel, radiator, sump and tank leaks, overheat, seize, break the
+headlamps, foul the plugs, tired battery, flat battery, mend
+everything); a slider for the engine, the coolant temperature, every
+fitted part and every fluid; and a log of what the wear said.
 
 ## What the next handoffs need
 
@@ -232,12 +233,12 @@ Wear messages are printed on the panel's line.
 
 ## To check in game
 
-1. F10, "Age it an hour" a few times, then drive: the idle, the words
+1. F4, Vehicle, Wear: "Age it an hour" a few times, then drive: the idle, the words
    on the condition panel, the gauges.
-2. F10, Fail, "overheat": gauge, lamp, loss of power, it stops; open
+2. F4, Vehicle, Wear: "overheat": gauge, lamp, loss of power, it stops; open
    the hood and wait; it starts again.
-3. F10, Fail, "radiator leak": top it up with water and carry on.
-4. F10, Fail, "burst" on a front wheel at 40 km/h: the pull and the
+3. F4, Vehicle, Wear: "radiator leak": top it up with water and carry on.
+4. F4, Vehicle, Wear: "burst" on a front wheel at 40 km/h: the pull and the
    stop; jack, patch it; then change a flat for the spare.
 5. Drain the oil and run it: the lamp, then it seizes; two engine kits.
 6. Foul the plugs, flatten the battery: the starter and the click.
