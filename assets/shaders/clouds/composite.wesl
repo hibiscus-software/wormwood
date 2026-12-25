@@ -152,6 +152,9 @@ fn high_layer(eye: vec3<f32>, ray: vec3<f32>) -> vec4<f32> {
     return vec4(source * (1.0 - transmittance), transmittance);
 }
 
+// A cloud farther than this many times a surface's distance is behind it.
+const BEHIND: f32 = 1.05;
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let depth = textureLoad(scene_depth, vec2<i32>(in.position.xy), 0);
@@ -174,8 +177,15 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let offset = vec2(i & 1, i >> 1u);
         let q = clamp(base + offset, vec2(0), size - 1);
         let bilinear = select(1.0 - f.x, f.x, offset.x == 1) * select(1.0 - f.y, f.y, offset.y == 1);
-        let c = textureLoad(cloud_light, q, 0);
-        let limit = textureLoad(cloud_depth, q, 0).y;
+        var c = textureLoad(cloud_light, q, 0);
+        let traced = textureLoad(cloud_depth, q, 0);
+        let limit = traced.y;
+        // A trace pixel marched past this pixel's surface (it held sky as
+        // well) has its cloud behind the surface: nothing of it is seen
+        // here.
+        if (depth > 0.0 && traced.x > BEHIND * distance) {
+            c = vec4(0.0, 0.0, 0.0, 1.0);
+        }
         let mismatch = abs(limit - distance) / max(distance, 1.0);
         let w = (bilinear + 1e-3) * exp(-DEPTH_SHARPNESS * mismatch);
         sum += c * w;

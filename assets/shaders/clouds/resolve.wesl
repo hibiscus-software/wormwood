@@ -13,7 +13,9 @@
 // box of this frame's 3x3 neighbourhood in YCoCg (Salvi 2016), which
 // removes ghosts, and blended in at `clouds.history_blend`. History is
 // dropped when the view changed size, the point left the screen, or the
-// march limit (scene or sky) differs, which marks a disocclusion.
+// march limit (scene or sky) differs, which marks a disocclusion. The
+// trace's rays and its limits are the same every frame for a still view
+// (`march.wesl`), so a still view keeps its history everywhere.
 //
 // Output 0: resolved light and transmittance.
 // Output 1: resolved cloud distance and this frame's march limit, m.

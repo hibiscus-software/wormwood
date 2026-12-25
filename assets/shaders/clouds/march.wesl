@@ -270,12 +270,25 @@ struct MarchOutput {
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     let trace_pixel = vec2<u32>(in.position.xy);
-    // A different point of the pixel every frame (R2 sequence): the
-    // temporal resolve turns these into an antialiased edge.
-    let subpixel = fract(vec2(0.5) + f32(clouds.frame % 256u) * vec2(0.7548777, 0.5698403)) - 0.5;
-    let uv = (floor(in.position.xy) + 0.5 + subpixel) / cloud_view.trace_size;
-    let full_pixel = min(vec2<u32>(uv * cloud_view.target_size), vec2<u32>(cloud_view.target_size) - 1u);
-    let depth = textureLoad(depth_texture, full_pixel, 0);
+    // Every frame traces the same ray, through the middle of the pixel. (A
+    // different point of the pixel each frame moved the whole sky by that
+    // much each frame: the resolve's clip let it through, and it showed as
+    // a shake.)
+    let uv = (floor(in.position.xy) + 0.5) / cloud_view.trace_size;
+    // The march ends at the farthest thing in the pixel's footprint
+    // (reversed depth: the least), from a fixed 3 x 3 of its texels. A
+    // pixel that holds any sky is marched as sky, the same every frame, so
+    // the history holds along a tree's edge; the composite leaves the
+    // cloud off the pixels of the tree itself.
+    let texels = cloud_view.target_size / cloud_view.trace_size;
+    let last_texel = vec2<i32>(cloud_view.target_size) - 1;
+    var depth = 1.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let at = (floor(in.position.xy) + 0.5 + vec2<f32>(f32(dx), f32(dy)) / 3.0) * texels;
+            depth = min(depth, textureLoad(depth_texture, clamp(vec2<i32>(at), vec2(0), last_texel), 0));
+        }
+    }
     let eye = view.world_position;
 
     // View ray from the unjittered matrices: the clouds stay still under
