@@ -409,7 +409,7 @@ fn the_stock_is_in_the_shoulder() {
     };
     let defs = Definitions::from_repository();
     let builds = Builds::from_repository(&defs);
-    let spec = spec_of_takes(&bench.motion, &defs, &builds).unwrap();
+    let spec = spec_of_takes(&bench.motion, None, &defs, &builds).unwrap();
     let places = spec.places(&defs);
     // The box of a part in the rifle's space.
     let part = |id: &str| {
@@ -950,4 +950,391 @@ fn the_sight_line_after_a_look_and_a_lean() {
             }
         }
     }
+}
+
+/// The files the game plays and both bodies, posed the way the game
+/// poses them, for the measurements of the weapons series (W3).
+pub(super) struct Stand {
+    pub bodies: [(&'static str, crate::character::bench::Body); 2],
+    pub clips: crate::character::bench::Clips,
+    pub takes: Rig,
+    pub handling: Handling,
+    pub motion: RifleMotion,
+    pub grips: Grips,
+    pub tuning: crate::character::procedural::PoseTuning,
+}
+
+/// How a body stands for a measurement.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Standing {
+    /// The clip of the legs, and how far down to the crouch's it is
+    /// blended.
+    pub legs: &'static str,
+    pub crouch: f32,
+    pub take: TakeId,
+    /// Seconds into the take, and into the legs' clip.
+    pub seconds: f32,
+    pub stride: f32,
+    /// Degrees: the lean to the right and the look up.
+    pub lean: f32,
+    pub pitch: f32,
+}
+
+impl Stand {
+    pub fn new() -> Option<Self> {
+        use crate::character::bench;
+        let (bodies, clips) = bench::bodies()?;
+        let motion = RifleMotion::from_repository();
+        Some(Self {
+            bodies,
+            clips,
+            takes: bench::read_glb(&motion.file)?,
+            handling: Handling::from_repository(&motion)?,
+            grips: Grips::from_repository(),
+            tuning: crate::character::procedural::PoseTuning::from_repository(),
+            motion,
+        })
+    }
+
+    /// The body posed: the legs' clip under the take, the chest held
+    /// where the take has it, the lean and the look laid on, the feet
+    /// on flat ground. With it, where the take has the rifle in the
+    /// right wrist's space, and what the procedural layers say of the
+    /// pose.
+    pub fn pose<'a>(
+        &self,
+        body: &'a crate::character::bench::Body,
+        how: Standing,
+    ) -> (
+        crate::character::bench::Pose<'a>,
+        Affine3A,
+        crate::character::procedural::Posed,
+    ) {
+        use crate::character::{
+            animation::of_lower_body as lower,
+            ik::feet::{self, Footing, Ground},
+            procedural::{UpperBody, pose as lay_layers},
+            skeleton::Joints,
+        };
+        let info = self.motion.get(how.take);
+        let clip = self.takes.clip(&info.name).unwrap();
+        let mut pose = self.clips.pose(body, how.legs, how.stride);
+        if how.crouch > 0.0 {
+            let low = self.clips.pose(body, "crouch_idle", how.stride);
+            for (joint, low) in pose.joints.iter_mut().zip(&low.joints) {
+                joint.translation = joint.translation.lerp(low.translation, how.crouch);
+                joint.rotation = joint.rotation.slerp(low.rotation, how.crouch);
+            }
+        }
+        self.clips
+            .lay_from(&mut pose, &self.takes, clip, how.seconds, |bone| {
+                !lower(bone)
+            });
+        let wanted = self.motion.chest(how.take, how.seconds);
+        for n in 1..=SPINE_JOINTS {
+            let chest = pose.rotation(Bone::Spine(SPINE_JOINTS)).unwrap();
+            let turn = chest_turn(chest, wanted, 1.0 / f32::from(SPINE_JOINTS - n + 1));
+            pose.turn(Bone::Spine(n), turn).unwrap();
+        }
+        let eye = self
+            .clips
+            .set
+            .still_eye(body.measurements.eye.y, how.crouch, 0.0);
+        let upper = UpperBody {
+            lean: how.lean.to_radians(),
+            lean_reach: 0.19 * how.lean.abs().min(1.0),
+            hips: 1.0,
+            pitch: how.pitch.to_radians(),
+            crouch: how.crouch,
+            eye: Some(eye),
+            ..default()
+        };
+        let posed = lay_layers(&mut pose, &self.tuning, &upper, 1.0, Default::default()).unwrap();
+        let mut footing = Footing::default();
+        let flat = Some(Ground {
+            height: 0.0,
+            normal: Vec3::Y,
+        });
+        feet::place(
+            &mut pose,
+            &self.tuning.feet,
+            body.measurements.ankle_height,
+            posed.animated_feet.unwrap(),
+            [flat; 2],
+            &mut footing,
+            1.0,
+            10.0,
+        )
+        .unwrap();
+        let share = [Share {
+            take: how.take,
+            weight: 1.0,
+            time: how.seconds,
+        }];
+        let in_hand = self.handling.in_hand(&self.motion, &share).compute_affine();
+        (pose, in_hand, posed)
+    }
+}
+
+/// Handoff W3, step 3. The hands are on the parts that are fitted, not
+/// where the takes' rifle had them: on the default build, with a
+/// foregrip, with the stock folded and drawn out, and with nothing on
+/// the handguard, on both bodies, in `Ready`, `Sight` and `CrouchSight`,
+/// the left wrist is within 5 mm of its grip, and its grip is as far
+/// from the part it is on as the takes have it. Run with `--nocapture`
+/// for the figures.
+#[test]
+fn the_hands_are_on_the_fitted_parts() {
+    use crate::{
+        character::{
+            ik::hands::place_hand,
+            skeleton::{Finger, Joints, Socket},
+        },
+        inventory::{
+            Items,
+            fitting::{self, assemble},
+            instance::Location,
+            model::Spec,
+        },
+        weapon::grip::{GripShift, HOLD_POSE, Moved, REACHED, RIGHT_WEIGHT, fingers, in_contact},
+    };
+
+    let Some(stand) = Stand::new() else {
+        eprintln!("skipped: the bodies, clips or takes are not on disk (git lfs pull)");
+        return;
+    };
+    let defs = Definitions::from_repository();
+    let builds = Builds::from_repository(&defs);
+    let made_on =
+        spec_of_takes(&stand.motion, stand.grips.build.as_deref(), &defs, &builds).unwrap();
+    let build = |name: &str, change: &dyn Fn(&mut Items, &mut Spec)| -> Spec {
+        let mut items = Items::default();
+        let build = builds.0.iter().find(|build| build.name == name).unwrap();
+        let root = assemble(&mut items, &defs, build, Location::World);
+        let mut spec = Spec::of(&items, &defs, root);
+        change(&mut items, &mut spec);
+        if spec.parts.is_empty() {
+            spec = Spec::of(&items, &defs, root);
+        }
+        // The sights up, as the takes have them.
+        for part in &mut spec.parts {
+            let def = defs.get(part.def);
+            if let Some(state) = def.state("leaf") {
+                part.states[usize::from(state)] = 1;
+            }
+        }
+        spec
+    };
+    let set = |spec: &mut Spec, state: &str, value: u8| {
+        let mut done = false;
+        for part in &mut spec.parts {
+            if let Some(at) = defs.get(part.def).state(state) {
+                part.states[usize::from(at)] = value;
+                done = true;
+            }
+        }
+        assert!(done, "nothing has a state {state}");
+    };
+    let rifles: [(&str, Spec); 5] = [
+        ("default", build("BRN-180 default", &|_, _| {})),
+        ("with a foregrip", build("BRN-180 full", &|_, _| {})),
+        (
+            "stock folded",
+            build("BRN-180 default", &|_, spec| set(spec, "hinge", 1)),
+        ),
+        (
+            "stock drawn out",
+            build("BRN-180 default", &|_, spec| set(spec, "length", 1)),
+        ),
+        (
+            "nothing on the handguard",
+            build("BRN-180 default", &|items, spec| {
+                let front = items
+                    .iter()
+                    .find(|item| defs.get(item.def).id.ends_with("PRO_FRONT"))
+                    .map(|item| item.id)
+                    .unwrap();
+                fitting::remove(items, front).unwrap();
+                spec.parts.clear();
+            }),
+        ),
+    ];
+    let legs: [(&str, &'static str, f32); 4] = [
+        ("standing", "idle", 0.0),
+        ("walking", "walk_f", 0.0),
+        ("half crouched", "idle", 0.5),
+        ("crouched", "idle", 1.0),
+    ];
+    let looks: [(f32, f32); 5] = [
+        (0.0, 0.0),
+        (22.0, 0.0),
+        (-22.0, 0.0),
+        (0.0, 60.0),
+        (0.0, -60.0),
+    ];
+    for (which, spec) in &rifles {
+        let held = GripShift::between(&made_on, spec, &defs, stand.grips.reach);
+        // Only a foregrip moves a hand: the stock and the sights are
+        // not where the hands are. It is held another way than the
+        // handguard, so the palm goes on its contact frame.
+        let onto = match held.left {
+            Moved::Onto(contact) => Some(contact),
+            _ => None,
+        };
+        assert_eq!(onto.is_some(), *which == "with a foregrip", "{held:?}");
+        assert!(onto.is_some() || held.left == Moved::Not, "{held:?}");
+        assert_eq!(held.right, Moved::Not, "{which}: {held:?}");
+        // As the hands are held; and, where a part is out of the reach
+        // of the takes, as they would be on the part.
+        let on_part = GripShift {
+            reach: f32::MAX,
+            ..held
+        };
+        let ways = [(held, true), (on_part, false)];
+        for (shift, as_held) in ways.into_iter().take(1 + usize::from(onto.is_some())) {
+            for (name, body) in &stand.bodies {
+                for take_name in ["Ready", "Sight", "CrouchSight"] {
+                    let onto = onto.filter(|_| !as_held);
+                    let which = if as_held {
+                        which.to_string()
+                    } else {
+                        format!("{which}, the hand on the part")
+                    };
+                    let take = stand.motion.find(take_name).unwrap();
+                    let info = stand.motion.get(take);
+                    let (mut worst, mut seen) = (0.0_f32, 0);
+                    // On a part held another way: how far the palm ends up
+                    // from the part, and how far it is turned from facing
+                    // it, once the wrist has bent as far as it bends.
+                    let (mut palm_off, mut palm_turned) = (0.0_f32, 0.0_f32);
+                    let mut where_worst = String::new();
+                    for (what, clip, crouch) in legs {
+                        let length = stand.clips.clip(clip).duration;
+                        for step in 0..4 {
+                            let seconds = info.duration * step as f32 / 4.0;
+                            if !in_contact(&stand.grips, take, Side::Left, seconds) {
+                                continue;
+                            }
+                            for (lean, pitch) in looks {
+                                let (mut pose, in_hand, _) = stand.pose(
+                                    body,
+                                    Standing {
+                                        legs: clip,
+                                        crouch,
+                                        take,
+                                        seconds,
+                                        stride: length * step as f32 / 4.0,
+                                        lean,
+                                        pitch,
+                                    },
+                                );
+                                let rifle = pose.placed(Bone::Hand(Side::Right)).unwrap() * in_hand;
+                                let grip = |side| {
+                                    let wrist =
+                                        stand.grips.wrist(&stand.motion, take, side, seconds);
+                                    let on_rifle = shift.moved(side, wrist);
+                                    // A part out of reach is left alone.
+                                    let far = shift.beyond(side, wrist).is_some();
+                                    if shift.of(side) == Moved::Not || far {
+                                        assert_eq!(on_rifle, wrist);
+                                    }
+                                    assert_eq!(
+                                        far,
+                                        as_held && side == Side::Left && shift.left != Moved::Not
+                                    );
+                                    let (_, turn, at) = (rifle * on_rifle.compute_affine())
+                                        .to_scale_rotation_translation();
+                                    (at, turn)
+                                };
+                                let right = grip(Side::Right);
+                                place_hand(&mut pose, Side::Right, right, RIGHT_WEIGHT).unwrap();
+                                let left = grip(Side::Left);
+                                place_hand(&mut pose, Side::Left, left, 1.0).unwrap();
+                                if let Some(contact) = onto {
+                                    let contact = rifle * contact;
+                                    let palm = Bone::Socket(Socket::Palm(Side::Left));
+                                    let palm = pose.position(palm).unwrap();
+                                    let hand = pose.placed(Bone::Hand(Side::Left)).unwrap();
+                                    // The palm's face is to the side of
+                                    // the bones that the thumb's root is.
+                                    let thumb = pose
+                                        .position(Bone::Finger(Side::Left, Finger::Thumb, 1))
+                                        .unwrap();
+                                    let across = Vec3::from(hand.matrix3.y_axis).normalize();
+                                    let face = across * across.dot(thumb - palm).signum();
+                                    let surface = -Vec3::from(contact.matrix3.y_axis);
+                                    palm_off =
+                                        palm_off.max(palm.distance(contact.translation.into()));
+                                    palm_turned = palm_turned.max(face.angle_between(surface));
+                                }
+                                let off = pose
+                                    .position(Bone::Hand(Side::Left))
+                                    .unwrap()
+                                    .distance(left.0);
+                                if off > worst {
+                                    worst = off;
+                                    where_worst = format!(
+                                        "{what}, lean {lean:+}, look {pitch:+}, {seconds:.2} s"
+                                    );
+                                }
+                                seen += 1;
+                            }
+                        }
+                    }
+                    println!(
+                        "{which}, {name} {take_name}: left wrist at most {:.2} mm off its grip \
+                     ({seen} poses; worst {where_worst})",
+                        worst * 1000.0
+                    );
+                    assert!(seen > 0);
+                    if as_held {
+                        assert!(
+                            worst < REACHED,
+                            "{which}, {name} {take_name}: {worst} m off ({where_worst})"
+                        );
+                    } else {
+                        println!(
+                            "    the palm at most {:.0} mm from the part and {:.0} degrees from facing it",
+                            palm_off * 1000.0,
+                            palm_turned.to_degrees()
+                        );
+                        // The day an arm reaches it, `reach` of the grips
+                        // file is too small.
+                        assert!(
+                            worst > REACHED,
+                            "{which}, {name} {take_name}: the part is in reach after all"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // In every hold the trigger finger is along the receiver.
+    for hold in ["Ready", "Sight", "CrouchSight", "ProneSight"] {
+        let take = stand.motion.find(hold).unwrap();
+        for step in 0..=8 {
+            let share = Share {
+                take,
+                weight: 1.0,
+                time: stand.motion.get(take).duration * step as f32 / 8.0,
+            };
+            assert_eq!(
+                fingers(&stand.motion, &stand.grips, share, Side::Right),
+                [(HOLD_POSE, 1.0)],
+                "{hold}"
+            );
+        }
+    }
+    // A handling take keeps its own fingers.
+    let shot = Share {
+        take: stand.motion.find("SightShot").unwrap(),
+        weight: 1.0,
+        time: 0.1,
+    };
+    assert_eq!(
+        fingers(&stand.motion, &stand.grips, shot, Side::Right),
+        stand
+            .grips
+            .poses(&stand.motion, shot.take, Side::Right, shot.time)
+    );
 }

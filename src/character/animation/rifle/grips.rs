@@ -92,6 +92,14 @@ pub struct PoseFit {
 #[serde(deny_unknown_fields)]
 struct GripsFile {
     rifle: String,
+    /// The build the rifle was put together as when the takes were
+    /// made.
+    #[serde(default)]
+    build: Option<String>,
+    /// How far from where a take has it a hand can be moved to a part,
+    /// metres.
+    #[serde(default)]
+    reach: f32,
     rate: f32,
     sockets: Vec<StowSocket>,
     fits: Vec<PoseFit>,
@@ -102,6 +110,12 @@ struct GripsFile {
 #[derive(Resource, Clone, Debug)]
 pub struct Grips {
     pub rifle: String,
+    /// The build of `weapon_builds.ron` the grips were made on; none,
+    /// and it is the first build of the rifle.
+    pub build: Option<String>,
+    /// How far from where a take has it a hand can be moved to a part
+    /// that is elsewhere on another build, metres.
+    pub reach: f32,
     pub rate: f32,
     pub sockets: Vec<StowSocket>,
     pub fits: Vec<PoseFit>,
@@ -201,6 +215,8 @@ impl Grips {
         }
         Ok(Self {
             rifle: file.rifle,
+            build: file.build,
+            reach: file.reach,
             rate: file.rate,
             sockets: file.sockets,
             fits: file.fits,

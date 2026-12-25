@@ -39,7 +39,7 @@ use crate::{
     character::{
         animation::{
             AnimationRig, AnimationStages,
-            rifle::{RifleLayer, RifleMotion, RifleSystems, WantsRifle, layer::Share},
+            rifle::{Grips, RifleLayer, RifleMotion, RifleSystems, WantsRifle, layer::Share},
         },
         ik::IkSystems,
         skeleton::{BodyJoints, Bone, CharacterSkeleton, Joints, Side, Socket},
@@ -211,10 +211,24 @@ impl Handling {
     }
 }
 
-/// The rifle of the takes as it was when they were made: the build of
-/// its base item, with its parts set as the takes have them.
-pub fn spec_of_takes(motion: &RifleMotion, defs: &Definitions, builds: &Builds) -> Option<Spec> {
-    let build = builds.0.iter().find(|build| build.root == motion.rifle)?;
+/// The rifle of the takes as it was when they were made: the build the
+/// grips name, or else the first build of its base item, with its parts
+/// set as the takes have them.
+pub fn spec_of_takes(
+    motion: &RifleMotion,
+    made_on: Option<&str>,
+    defs: &Definitions,
+    builds: &Builds,
+) -> Option<Spec> {
+    let of_rifle = |build: &&crate::inventory::fitting::Build| build.root == motion.rifle;
+    let build = match made_on {
+        Some(name) => builds
+            .0
+            .iter()
+            .filter(of_rifle)
+            .find(|build| build.name == name)?,
+        None => builds.0.iter().find(of_rifle)?,
+    };
     // Put together on the side: it is nobody's, and only its look is
     // kept.
     let mut items = Items::default();
@@ -243,7 +257,7 @@ type Bearing<'a> = (Entity, Option<&'a Bearer>, Has<WantsRifle>);
 /// one and has none of its own up.
 fn give(
     mut commands: Commands,
-    motion: Res<RifleMotion>,
+    (motion, grips): (Res<RifleMotion>, Res<Grips>),
     (defs, builds, items): (Res<Definitions>, Res<Builds>, Res<Items>),
     characters: Query<Bearing, With<AnimationRig>>,
     rifles: Query<(Entity, &HeldRifle)>,
@@ -299,7 +313,7 @@ fn give(
             ));
         }
         if wants && !has(None) && !own_up(holder, bearer) {
-            let Some(spec) = spec_of_takes(&motion, &defs, &builds) else {
+            let Some(spec) = spec_of_takes(&motion, grips.build.as_deref(), &defs, &builds) else {
                 continue;
             };
             commands.spawn((
@@ -665,7 +679,19 @@ mod tests {
         let motion = RifleMotion::from_repository();
         let defs = Definitions::from_repository();
         let builds = Builds::from_repository(&defs);
-        let spec = spec_of_takes(&motion, &defs, &builds).unwrap();
+        let spec = spec_of_takes(&motion, None, &defs, &builds).unwrap();
+        let named = Grips::from_repository();
+        // The grips name the build they were made on, and it is that
+        // one.
+        assert_eq!(named.build.as_deref(), Some("BRN-180 default"));
+        assert_eq!(
+            spec_of_takes(&motion, named.build.as_deref(), &defs, &builds),
+            Some(spec.clone())
+        );
+        assert_eq!(
+            spec_of_takes(&motion, Some("no such"), &defs, &builds),
+            None
+        );
         assert_eq!(defs.get(spec.parts[0].def).id, motion.rifle);
         assert!(spec.parts.iter().all(|part| part.item.is_none()));
         let mut raised = 0;

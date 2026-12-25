@@ -10,8 +10,18 @@
 // is in on each frame; `contacts`, when the hand is on what.
 // `fits`: the wrist frame each grip pose was fitted at. `sockets`:
 // where a thing is put away, in the space of a joint.
+// `build`: the build of `weapon_builds.ron` the rifle was put together
+// as when the takes were made. The grips are right for that build; on
+// another, each is moved by how far the part it is on has moved
+// (`weapon::grip`, handoff W3). `reach`: how far from where a take
+// has it a hand can be moved to a part, metres; the takes hold the
+// rifle with the left arm all but straight, so it is next to nothing,
+// and a part further off than this is left alone. Neither is written
+// by the tool yet: keep them when the file is made again.
 (
     rifle: "WPN_AR_BRN180",
+    build: Some("BRN-180 default"),
+    reach: 0.01,
     rate: 30.0,
     sockets: [
         (name: "Socket_MagPouch", parent: "pelvis", position: (0.073786, -0.183506, -0.165823), anchor: "PMAG"),

@@ -20,6 +20,21 @@
 //!   second, while it has not: reaching for a magazine, the arm is the
 //!   take's own.
 //!
+//! The grips of the takes are right for the rifle the takes were made
+//! with. On another build each is moved by how far the part the hand is
+//! on has moved ([`GripShift`], handoff W3): the left hand's by the
+//! `support` contact point (a foregrip's, where one is fitted, over the
+//! handguard's), the right hand's by `grip`. The clips supply the
+//! motion; the contact points decide where the hands end up. A part
+//! that is held another way than the one the takes had (a vertical grip
+//! under the handguard) takes the palm on its contact frame instead:
+//! the take's hand, carried over as it is, would have its wrist a hand's
+//! length below the grip. A grip moved further than the arm of the
+//! takes can follow (`Grips::reach`) is not taken at all: the hand
+//! stays where the takes have it, and the log says so once. In a hold
+//! the right hand's fingers are in `HP_GripIndexed`, the trigger finger
+//! along the receiver, whatever else the take has them in.
+//!
 //! The arms are bent after the lean, the look and the feet have moved
 //! the body (`AnimationStages::Ik`), so the left hand stays on the rifle
 //! whatever the legs and the back are doing, on a body of any
@@ -27,19 +42,168 @@
 //! long), the take and the moment are logged once and kept for the
 //! character panel ([`RifleGrip::unreached`]).
 
-use bevy::prelude::*;
+use bevy::{math::Affine3A, prelude::*};
 
 use super::{
     carry::ease,
     held::{self, HeldRifle},
 };
-use crate::character::{
-    animation::rifle::{
-        Grips, HandPoses, RifleLayer, RifleMotion, RifleSystems, TakeId, layer::Share,
+use crate::{
+    character::{
+        animation::rifle::{
+            Grips, HandPoses, RifleLayer, RifleMotion, RifleSystems, TakeId, layer::Share,
+        },
+        ik::hands::{HandNote, HandTarget, HandTargets, HandsReached},
+        skeleton::Side,
     },
-    ik::hands::{HandNote, HandTarget, HandTargets, HandsReached},
-    skeleton::Side,
+    inventory::{
+        Definitions,
+        fitting::Builds,
+        model::{Assembly, ModelSystems, Spec, contacts},
+    },
 };
+
+/// The contact point each hand's grip is moved by, and the finger pose
+/// of the hand on the grip in a hold.
+pub const LEFT_CONTACT: &str = "support";
+pub const RIGHT_CONTACT: &str = "grip";
+pub const HOLD_POSE: &str = "HP_GripIndexed";
+
+/// What became of one hand's grip on a rifle that is not the one the
+/// takes were made with.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Moved {
+    /// The part is where it was: the hand is exactly where the takes
+    /// have it.
+    #[default]
+    Not,
+    /// The part faces the hand the same way from elsewhere: the hand
+    /// of the takes, this far along, in the rifle's own space.
+    By(Vec3),
+    /// The part is held another way (a vertical grip in place of the
+    /// handguard): the take's hand does not fit it, and the palm goes
+    /// on this contact frame, in the rifle's own space, as the frames
+    /// of handoff W1 say a hand lies on one.
+    Onto(Affine3A),
+}
+
+/// Contact frames that turn less than this apart are held the same way,
+/// radians.
+const SAME_HOLD: f32 = 0.05;
+
+/// The palm of a left hand in the space of its wrist joint, as a
+/// contact frame has it (`inventory::defs::Contact`): the origin on the
+/// skin of the palm, +Y out through the back of the hand, +Z along the
+/// fingers, +X to the little finger. Read off the two bodies, which
+/// differ by 3 degrees and 4 mm; a right hand is this through the
+/// wrist.
+fn palm(side: Side) -> Affine3A {
+    // Along the fingers, and out of the palm.
+    let fingers = Vec3::new(0.985, 0.12, -0.125).normalize();
+    let out = Vec3::new(-0.127, 0.991, -0.045);
+    let out = (out - fingers * out.dot(fingers)).normalize();
+    // The palm socket, and from the bones out to the skin.
+    let at = Vec3::new(0.0494, -0.0016, -0.0016) + out * 0.012;
+    let (fingers, out, at) = match side {
+        Side::Left => (fingers, out, at),
+        Side::Right => (-fingers, -out, -at),
+    };
+    let (y, z) = (-out, fingers);
+    Affine3A::from_mat3_translation(Mat3::from_cols(y.cross(z), y, z), at)
+}
+
+/// On a rifle: where each hand's grip is when the part it is on is not
+/// where, or what, it is on the rifle the takes were made with.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Default)]
+pub struct GripShift {
+    pub left: Moved,
+    pub right: Moved,
+    /// The furthest a hand is moved from where a take has it, metres
+    /// (`Grips::reach`).
+    pub reach: f32,
+}
+
+impl GripShift {
+    /// From the rifle the takes were made with to this one. A hand
+    /// whose contact point either rifle lacks stays where the takes
+    /// have it.
+    pub fn between(made_on: &Spec, now: &Spec, defs: &Definitions, reach: f32) -> Self {
+        let (was, is) = (contacts(made_on, defs), contacts(now, defs));
+        let shift = |name: &str| {
+            let find = |all: &[crate::inventory::model::Reach]| {
+                all.iter()
+                    .find(|reach| reach.name == name)
+                    .map(|reach| reach.at)
+            };
+            let (Some(was), Some(is)) = (find(&was), find(&is)) else {
+                return Moved::Not;
+            };
+            if is.abs_diff_eq(was, 1e-5) {
+                return Moved::Not;
+            }
+            let turn = |frame: Affine3A| frame.to_scale_rotation_translation().1;
+            if turn(was).angle_between(turn(is)) < SAME_HOLD {
+                Moved::By(Vec3::from(is.translation - was.translation))
+            } else {
+                Moved::Onto(is)
+            }
+        };
+        Self {
+            left: shift(LEFT_CONTACT),
+            right: shift(RIGHT_CONTACT),
+            reach,
+        }
+    }
+
+    pub fn of(&self, side: Side) -> Moved {
+        match side {
+            Side::Left => self.left,
+            Side::Right => self.right,
+        }
+    }
+
+    /// A wrist's place on this rifle, from its place in a take: on the
+    /// part, or where the take has it when the part is out of reach.
+    pub fn moved(&self, side: Side, wrist: Transform) -> Transform {
+        let on_part = self.on_part(side, wrist);
+        if self.beyond(side, wrist).is_some() {
+            wrist
+        } else {
+            on_part
+        }
+    }
+
+    /// How far the part's grip is past what the hand can be moved from
+    /// its place in a take, metres; none within reach.
+    pub fn beyond(&self, side: Side, wrist: Transform) -> Option<f32> {
+        let far = self
+            .on_part(side, wrist)
+            .translation
+            .distance(wrist.translation);
+        (far > self.reach).then_some(far - self.reach)
+    }
+
+    /// A wrist's place on the part its hand's contact point is on,
+    /// from its place in a take, in reach or not.
+    pub fn on_part(&self, side: Side, wrist: Transform) -> Transform {
+        match self.of(side) {
+            Moved::Not => wrist,
+            Moved::By(along) => Transform {
+                translation: wrist.translation + along,
+                ..wrist
+            },
+            Moved::Onto(contact) => {
+                let (_, rotation, translation) =
+                    (contact * palm(side).inverse()).to_scale_rotation_translation();
+                Transform {
+                    translation,
+                    rotation,
+                    scale: Vec3::ONE,
+                }
+            }
+        }
+    }
+}
 
 /// The most the right hand's target weighs.
 pub const RIGHT_WEIGHT: f32 = 0.3;
@@ -76,16 +240,30 @@ pub fn in_contact(grips: &Grips, take: TakeId, side: Side, seconds: f32) -> bool
         .any(|window| (window.start..=window.end).contains(&seconds))
 }
 
+/// The finger poses of a hand at a moment of a take, by name: in a
+/// hold the right hand is on the grip with the trigger finger along the
+/// receiver.
+pub fn fingers<'a>(
+    motion: &RifleMotion,
+    grips: &'a Grips,
+    share: Share,
+    side: Side,
+) -> Vec<(&'a str, f32)> {
+    if side == Side::Right && motion.get(share.take).is_hold() {
+        return vec![(HOLD_POSE, 1.0)];
+    }
+    grips.poses(motion, share.take, side, share.time)
+}
+
 /// One hand's target on the rifle at a moment of a take.
 fn target(
     (motion, grips, poses): (&RifleMotion, &Grips, &HandPoses),
-    rifle: Entity,
+    (rifle, shift): (Entity, &GripShift),
     share: Share,
     side: Side,
     weight: f32,
 ) -> HandTarget {
-    let fingers = grips
-        .poses(motion, share.take, side, share.time)
+    let fingers = fingers(motion, grips, share, side)
         .into_iter()
         .filter_map(|(name, weight)| {
             let index = poses.poses.iter().position(|pose| pose.name == name)?;
@@ -94,7 +272,7 @@ fn target(
         .collect();
     HandTarget {
         relative_to: Some(rifle),
-        grip: grips.wrist(motion, share.take, side, share.time),
+        grip: shift.moved(side, grips.wrist(motion, share.take, side, share.time)),
         weight,
         fingers,
     }
@@ -111,11 +289,12 @@ pub fn on_the_way_weights(up: f32) -> (f32, f32) {
 }
 
 /// The hand targets of a character with `rifle` in its hands, `up` of
-/// the way there, in the takes `shares` with `held` of its upper body
-/// theirs; `left` is how much the left hand is held, as it has eased.
+/// the way there, its grips moved by `shift`, in the takes `shares` with
+/// `held` of its upper body theirs; `left` is how much the left hand is
+/// held, as it has eased.
 pub fn targets(
     data: (&RifleMotion, &Grips, &HandPoses),
-    (rifle, up): (Entity, f32),
+    (rifle, up, shift): (Entity, f32, &GripShift),
     shares: &[Share],
     held: f32,
     left: f32,
@@ -125,6 +304,7 @@ pub fn targets(
     };
     let held = held.clamp(0.0, 1.0);
     let (right, late) = on_the_way_weights(up);
+    let rifle = (rifle, shift);
     HandTargets {
         left: Some(target(data, rifle, share, Side::Left, left * late * held)),
         right: Some(target(data, rifle, share, Side::Right, right * held)),
@@ -144,12 +324,19 @@ type Holding<'a> = (
 fn fill(
     time: Res<Time>,
     (motion, grips, poses): (Res<RifleMotion>, Res<Grips>, Res<HandPoses>),
-    rifles: Query<(Entity, &HeldRifle)>,
+    rifles: Query<(Entity, &HeldRifle, Option<&GripShift>)>,
     mut holders: Query<Holding>,
     mut commands: Commands,
 ) {
     for (holder, layer, grip, hands, reached) in &mut holders {
-        let rifle = held::in_hands(holder, rifles.iter()).map(|(rifle, held)| (rifle, held.up));
+        let rifle = held::in_hands(holder, rifles.iter().map(|(rifle, held, _)| (rifle, held)))
+            .map(|(rifle, held)| {
+                let shift = rifles
+                    .get(rifle)
+                    .ok()
+                    .and_then(|(.., shift)| shift.copied());
+                (rifle, held.up, shift.unwrap_or_default())
+            });
         let (Some(rifle), Some(share)) = (rifle, leading(&layer.shares)) else {
             // No rifle: the hands are not ours any more.
             if grip.is_some() {
@@ -194,7 +381,7 @@ fn fill(
         let held = layer.upper + layer.full;
         let wanted = targets(
             (&motion, &grips, &poses),
-            rifle,
+            (rifle.0, rifle.1, &rifle.2),
             &layer.shares,
             held,
             next.left,
@@ -208,10 +395,57 @@ fn fill(
     }
 }
 
+/// The rifle the takes were made with, kept once it has been put
+/// together.
+#[derive(Default)]
+struct MadeOn(Option<Spec>);
+
+type Rebuilt<'a> = (Entity, &'a Assembly, Option<&'a GripShift>);
+
+/// Works out each rifle's grip shift when it is given and whenever what
+/// is fitted to it, or how its parts are set, changes.
+fn shift_grips(
+    mut commands: Commands,
+    (motion, grips): (Res<RifleMotion>, Res<Grips>),
+    (defs, builds): (Res<Definitions>, Res<Builds>),
+    mut made_on: Local<MadeOn>,
+    rifles: Query<Rebuilt, (With<HeldRifle>, Changed<Assembly>)>,
+) {
+    for (rifle, assembly, shift) in &rifles {
+        if made_on.0.is_none() {
+            made_on.0 = held::spec_of_takes(&motion, grips.build.as_deref(), &defs, &builds);
+        }
+        let Some(made_on) = &made_on.0 else {
+            return;
+        };
+        let next = GripShift::between(made_on, &assembly.spec, &defs, grips.reach);
+        if shift != Some(&next) {
+            // Said once for each build: a part the hand cannot be moved
+            // to.
+            if let Some(hold) = motion.find("Ready") {
+                for (side, contact) in [(Side::Left, LEFT_CONTACT), (Side::Right, RIGHT_CONTACT)] {
+                    let wrist = grips.wrist(&motion, hold, side, 0.0);
+                    if let Some(by) = next.beyond(side, wrist) {
+                        warn!(
+                            "rifle grip: the {contact} point of this build is {:.0} mm past \
+                             the reach of the takes; the hand stays where they have it",
+                            by * 1000.0
+                        );
+                    }
+                }
+            }
+            commands.entity(rifle).insert(next);
+        }
+    }
+}
+
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         Update,
-        fill.after(RifleSystems).after(super::held::HeldSystems),
+        (
+            fill.after(RifleSystems).after(super::held::HeldSystems),
+            shift_grips.after(ModelSystems),
+        ),
     );
 }
 
