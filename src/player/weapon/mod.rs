@@ -31,6 +31,12 @@
 //! state a key steps and where the hand goes is data (`handled` in
 //! `items/weapons.ron`).
 //!
+//! The fire mode key steps the selector of the weapon that is up
+//! ([`select`]): Safe, Semi, Auto and round again. From Safe to Semi the
+//! right hand plays the `SafeOff` take and the lever turns at the take's
+//! own moment; for the other steps the thumb goes to the lever and back
+//! over the same time (`HP_ThumbSafety`). A new weapon is on Safe.
+//!
 //! The body shows it ([`show`]): it bears the holder's weapons
 //! (`weapon::held`), and its rifle layer is in the holds the weapon in
 //! its hands asks for (`weapon::aim::holds`).
@@ -60,17 +66,17 @@ use crate::{
         storage::Ground,
     },
     weapon::{
-        AimEnded, AimStarted, WeaponRaised, WeaponSlung,
+        AimEnded, AimStarted, FireModeChanged, WeaponRaised, WeaponSlung,
         aim::{AimBlend, AimTuning, AimView, SightLine, holds},
         carry::{CarryTuning, ease},
-        grip::LeftReach,
+        grip::{LeftReach, SelectorThumb},
         held::{Bearer, HeldRifle},
     },
 };
 
 /// What the player's hands are to do with the weapons, between frames.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
-#[require(AimBlend, PartHands)]
+#[require(AimBlend, PartHands, SelectorHands)]
 pub struct WeaponHands {
     /// The slot whose weapon was slung for something else the hands had
     /// to do: it comes up again when they are free.
@@ -461,6 +467,157 @@ pub(super) fn work_parts(
     }
 }
 
+/// The take of the selector going from Safe, and its event at which the
+/// lever turns.
+const SAFE_OFF: &str = "SafeOff";
+const LEVER_EVENT: &str = "fire_mode";
+
+/// The selector of the weapon in the hands being turned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SelectorWork {
+    pub weapon: ItemId,
+    pub state: u8,
+    pub to: u8,
+    /// Seconds since the thumb set off, the second at which the lever
+    /// turns and the second at which the thumb is back.
+    pub seconds: f32,
+    pub turns_at: f32,
+    pub ends_at: f32,
+    /// The take plays the hand: the thumb is its own.
+    pub take: bool,
+    pub done: bool,
+}
+
+impl SelectorWork {
+    /// How much the thumb is on the lever: there as the lever turns,
+    /// back on the grip at the end.
+    pub fn thumb(&self) -> f32 {
+        if self.take {
+            return 0.0;
+        }
+        let through = if self.seconds < self.turns_at {
+            0.5 * self.seconds / self.turns_at
+        } else {
+            0.5 + 0.5 * (self.seconds - self.turns_at) / (self.ends_at - self.turns_at)
+        };
+        (through.clamp(0.0, 1.0) * std::f32::consts::PI).sin()
+    }
+}
+
+/// What the player's right thumb is doing to the selector.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct SelectorHands(pub Option<SelectorWork>);
+
+/// The selector of a weapon: its state and the value the key takes it
+/// to, the next of its fire modes and round again.
+pub fn next_mode(items: &Items, defs: &Definitions, weapon: ItemId) -> Option<(u8, u8, u8)> {
+    let item = items.get(weapon)?;
+    let def = defs.get(item.def);
+    let modes = def.weapon.as_ref()?;
+    let state = def.state(modes.selector.as_ref()?)?;
+    let now = *item.states.get(usize::from(state))?;
+    let count = modes.fire_modes.len().max(1) as u8;
+    Some((state, now, (now + 1) % count))
+}
+
+type Selecting<'a> = (
+    &'a Holder,
+    &'a WeaponHands,
+    &'a mut SelectorHands,
+    &'a mut Ground,
+);
+
+/// Reads the fire mode key and turns the selector.
+pub(super) fn select(
+    mut commands: Commands,
+    (time, actions, motion, defs): (Res<Time>, Res<Actions>, Res<RifleMotion>, Res<Definitions>),
+    mut items: ResMut<Items>,
+    mut player: Single<Selecting, With<Player>>,
+    mut body: Query<(Entity, &mut RifleDrive, Has<SelectorThumb>), With<PlayerBody>>,
+    (mut changed, mut said): (MessageWriter<FireModeChanged>, MessageWriter<UseSaid>),
+) {
+    let (holder, hands, work, ground) = &mut *player;
+    let Some((body, mut drive, thumbing)) = body.iter_mut().next() else {
+        return;
+    };
+    let weapon = items
+        .raised(**holder)
+        .map(|(id, _)| id)
+        .filter(|_| hands.settle <= 0.0);
+    // Put away, or another weapon: the lever is left as it is.
+    if work.0.is_some_and(|work| Some(work.weapon) != weapon) {
+        work.0 = None;
+    }
+    if let (Some(weapon), None, true) = (weapon, work.0, actions.weapon.fire_mode)
+        && let Some((state, now, to)) = next_mode(&items, &defs, weapon)
+        && to != now
+    {
+        // The take's timing is every step's; off Safe the take itself
+        // is played.
+        let take = motion.find(SAFE_OFF);
+        let (turns_at, ends_at) = take.map_or((0.22, 0.46), |take| {
+            let take = motion.get(take);
+            let turns = take
+                .events
+                .iter()
+                .find(|event| event.name == LEVER_EVENT)
+                .map_or(take.duration * 0.5, |event| event.time);
+            (turns, take.duration)
+        });
+        let from_safe = now == 0 && take.is_some();
+        if from_safe {
+            drive.play = take;
+        }
+        work.0 = Some(SelectorWork {
+            weapon,
+            state,
+            to,
+            seconds: 0.0,
+            turns_at,
+            ends_at,
+            take: from_safe,
+            done: false,
+        });
+    }
+    let Some(mut now) = work.0 else {
+        if thumbing {
+            commands.entity(body).remove::<SelectorThumb>();
+        }
+        return;
+    };
+    now.seconds += time.delta_secs();
+    if !now.done && now.seconds >= now.turns_at {
+        now.done = true;
+        let turned = fitting::set_state(
+            &mut items, &defs, ground, **holder, now.weapon, now.state, now.to,
+        );
+        match (turned, fitting::fire_mode(&items, &defs, now.weapon)) {
+            (Ok(()), Some(mode)) => {
+                changed.write(FireModeChanged {
+                    holder: **holder,
+                    weapon: now.weapon,
+                    mode,
+                });
+            }
+            (Err(reject), _) => {
+                said.write(UseSaid {
+                    text: reject.text().to_owned(),
+                    refused: true,
+                });
+            }
+            _ => {}
+        }
+    }
+    let over = now.seconds >= now.ends_at;
+    work.0 = (!over).then_some(now);
+    let thumb = if over { 0.0 } else { now.thumb() };
+    if thumb > 0.0 {
+        commands.entity(body).insert(SelectorThumb(thumb));
+    } else if thumbing {
+        commands.entity(body).remove::<SelectorThumb>();
+    }
+}
+
 /// Whether the aim is on. `latched` is the toggle, kept between
 /// frames; `button` the aim button, down and pressed this frame; `up`
 /// whether a weapon is up and the hands have finished with bringing
@@ -591,7 +748,7 @@ pub(super) fn show(
         }
     }
     // The holds the weapon is in, and the one with most of it.
-    let mut mix: Vec<_> = if raised {
+    let mix: Vec<_> = if raised {
         holds(aim.blend(), stance.height, posture.lying())
             .into_iter()
             .filter(|(_, share)| *share > 0.0)
@@ -604,10 +761,6 @@ pub(super) fn show(
         .iter()
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(hold, _)| *hold);
-    // In one hold alone the layer needs no mix.
-    if mix.len() == 1 {
-        mix.clear();
-    }
     if drive.hold != hold {
         drive.hold = hold;
     }
@@ -758,6 +911,64 @@ mod tests {
         assert!(!aim_on(&mut latched, true, (false, false), true, true));
     }
 
+    /// The key steps Safe, Semi, Auto and round again; a new weapon is
+    /// on Safe. The thumb is on the lever as it turns and back at the
+    /// end, and a take plays the hand itself.
+    #[test]
+    fn the_selector_steps_round() {
+        use crate::inventory::{defs::weapon::FireMode, storage::Ground};
+        let mut bench = Bench::new();
+        let rifle = bench.rifle(WeaponSlot::Sling);
+        let mode = |bench: &Bench| fitting::fire_mode(&bench.items, &bench.defs, rifle).unwrap();
+        assert_eq!(mode(&bench), FireMode::Safe);
+        let mut ground = Ground::default();
+        for wanted in [
+            FireMode::Semi,
+            FireMode::Auto,
+            FireMode::Safe,
+            FireMode::Semi,
+        ] {
+            let (state, now, to) = next_mode(&bench.items, &bench.defs, rifle).unwrap();
+            assert_ne!(now, to);
+            fitting::set_state(
+                &mut bench.items,
+                &bench.defs,
+                &mut ground,
+                WHO,
+                rifle,
+                state,
+                to,
+            )
+            .unwrap();
+            assert_eq!(mode(&bench), wanted);
+        }
+
+        let mut work = SelectorWork {
+            weapon: rifle,
+            state: 0,
+            to: 2,
+            seconds: 0.0,
+            turns_at: 0.22,
+            ends_at: 0.46,
+            take: false,
+            done: false,
+        };
+        assert_eq!(work.thumb(), 0.0);
+        work.seconds = 0.22;
+        assert!((work.thumb() - 1.0).abs() < 1e-5);
+        work.seconds = 0.46;
+        assert!(work.thumb() < 1e-5);
+        work.take = true;
+        work.seconds = 0.22;
+        assert_eq!(work.thumb(), 0.0);
+
+        // The take the hand plays off Safe has the moment the lever
+        // turns.
+        let motion = RifleMotion::from_repository();
+        let take = motion.get(motion.find(SAFE_OFF).unwrap());
+        assert!(take.events.iter().any(|event| event.name == LEVER_EVENT));
+    }
+
     /// The systems of the weapons take nothing twice: a clash of their
     /// parameters would stop the game as it starts.
     #[test]
@@ -774,6 +985,7 @@ mod tests {
             handle,
             aim,
             work_parts,
+            select,
             show,
             view,
             camera::find_eye,

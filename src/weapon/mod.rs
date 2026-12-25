@@ -24,7 +24,9 @@ pub mod modding;
 use bevy::prelude::*;
 
 use crate::inventory::{
-    Definitions, Items, fitting,
+    Definitions, Items,
+    defs::weapon::FireMode,
+    fitting,
     instance::{Holder, ItemId, WeaponSlot},
     model::{ModelSystems, PlayCycle},
     placement::Reject,
@@ -77,6 +79,15 @@ pub struct AimEnded {
     pub weapon: ItemId,
 }
 
+/// A holder turned the selector of the weapon in the hands (handoff
+/// W3). Written as the lever turns. Nothing reads the mode yet.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FireModeChanged {
+    pub holder: Holder,
+    pub weapon: ItemId,
+    pub mode: FireMode,
+}
+
 /// When what moved is told.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WeaponSystems;
@@ -90,6 +101,7 @@ impl Plugin for WeaponPlugin {
             .add_message::<WeaponSlung>()
             .add_message::<AimStarted>()
             .add_message::<AimEnded>()
+            .add_message::<FireModeChanged>()
             .insert_resource(carry::CarryTuning::load())
             .add_systems(Update, tell.in_set(WeaponSystems).before(ModelSystems));
         modding::build(app);

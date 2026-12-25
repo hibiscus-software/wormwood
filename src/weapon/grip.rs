@@ -206,6 +206,15 @@ impl GripShift {
     }
 }
 
+/// The finger pose of a thumb on the selector.
+pub const THUMB_POSE: &str = "HP_ThumbSafety";
+
+/// A character whose right thumb is on the selector of the rifle, by
+/// this share, in a hold (handoff W3): the lever is being turned without
+/// a take of its own.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct SelectorThumb(pub f32);
+
 /// A character whose left hand is off its grip to work a part of the
 /// rifle (a sight, the stock; handoff W3), by whoever owns the
 /// character: the palm goes to `at`, a contact frame in the rifle's own
@@ -354,6 +363,7 @@ type Holding<'a> = (
     Option<&'a HandsReached>,
     Option<&'a AimView>,
     Option<&'a LeftReach>,
+    Option<&'a SelectorThumb>,
 );
 
 /// Fills the hand targets of every character with a rifle, and gives
@@ -365,7 +375,7 @@ fn fill(
     mut holders: Query<Holding>,
     mut commands: Commands,
 ) {
-    for (holder, layer, grip, hands, reached, view, reach) in &mut holders {
+    for (holder, layer, grip, hands, reached, view, reach, thumb) in &mut holders {
         let rifle = held::in_hands(holder, rifles.iter().map(|(rifle, held, _)| (rifle, held)))
             .map(|(rifle, held)| {
                 let shift = rifles
@@ -435,6 +445,18 @@ fn fill(
             // It is the reach's whether or not the take has the hand on
             // the rifle.
             left.weight = left.weight.max(reach.share * held.clamp(0.0, 1.0));
+        }
+        // In a hold the thumb goes to the selector and back over the
+        // grip's own fingers.
+        let thumb = thumb.map_or(0.0, |thumb| thumb.0.clamp(0.0, 1.0));
+        if thumb > 0.0
+            && motion.get(share.take).is_hold()
+            && let Some(right) = wanted.right.as_mut()
+        {
+            let index = |name: &str| poses.poses.iter().position(|pose| pose.name == name);
+            if let (Some(grip), Some(on_lever)) = (index(HOLD_POSE), index(THUMB_POSE)) {
+                right.fingers = vec![(grip, 1.0 - thumb), (on_lever, thumb)];
+            }
         }
         if *hands != wanted {
             *hands = wanted;

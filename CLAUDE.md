@@ -230,6 +230,10 @@ stage and take precedence over any tool default.
   only while the F4 panel is open. 2 and 3 are not Quick Use: they are
   the weapon on the sling and the weapon on the back
   (`Settings.controls.weapon_keys`, rebindable on the Weapons page).
+- With a weapon in the hands (the same keys, rebindable): B the fire
+  selector, Y and U the rear and front sight, J and K the stock's hinge
+  and length. The right mouse button aims (held, or a toggle by
+  `Settings.controls.aim_toggle`); it is not rebindable yet.
 - The bare scroll wheel moves the highlight of the interaction selector
   when F could do more than one thing, and otherwise sets the distance of
   the view round a vehicle. On foot with nothing to choose it is still
