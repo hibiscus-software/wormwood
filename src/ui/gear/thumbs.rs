@@ -26,7 +26,7 @@ use crate::{
         Definitions, Items,
         defs::Bounds,
         instance::{Instance, ItemId, Location},
-        model::{Spec, assembly},
+        model::{PartModel, Spec, assembly},
         scene::item_scene,
     },
     render::studio,
@@ -54,6 +54,10 @@ const FILL: f32 = 0.96;
 /// first picture waits longer: the studio's shaders are compiled while
 /// it does, and until they are nothing is drawn.
 const SETTLE_FRAMES: u32 = 8;
+/// The same for a thing put together from parts: each part is a scene
+/// of its own, with materials of its own that are first drawn some
+/// frames after they are first seen.
+const PARTS_SETTLE_FRAMES: u32 = 45;
 const FIRST_SETTLE_FRAMES: u32 = 120;
 /// Frames after which a picture is kept as it is: a map that never
 /// arrives must not hold up the rest.
@@ -87,6 +91,8 @@ struct Job {
     scene: String,
     /// How many scenes the subject is made of.
     scenes: usize,
+    /// It is put together from parts.
+    parts: bool,
     subject: Entity,
     camera: Entity,
     settled: u32,
@@ -361,6 +367,7 @@ fn make(
     meshes: Query<(), (With<Mesh3d>, Without<RenderLayers>)>,
     drawn: Query<(), (With<Mesh3d>, With<RenderLayers>)>,
     bound: Query<&BoundTextures>,
+    models: Query<&PartModel>,
 ) {
     let thumbs = &mut *thumbs;
     let Some(job) = &mut thumbs.job else {
@@ -389,6 +396,7 @@ fn make(
         let long_side = PIXELS_PER_CELL * f32::from(cells.0.max(cells.1));
         let pixels = (seen / seen.max_element() * long_side).round().as_uvec2();
         let image = images.add(studio::picture(pixels));
+        let parts = matches!(what, Subject::Parts(_));
         let (subject, scenes) = match what {
             Subject::Scene(path) => (commands.spawn(item_scene(&path, at)).id(), 1),
             Subject::Parts(spec) => {
@@ -416,6 +424,7 @@ fn make(
         thumbs.job = Some(Job {
             scene,
             scenes,
+            parts,
             subject,
             camera,
             settled: 0,
@@ -426,12 +435,33 @@ fn make(
 
     // Whatever the scene has brought so far goes onto the studio's layer.
     let mut any = false;
+    let mut late = false;
     for entity in children.iter_descendants(job.subject) {
         if meshes.contains(entity) {
             commands.entity(entity).insert(studio::layers());
+            late = true;
         }
         any |= drawn.contains(entity);
     }
+    // Put together from parts, every part's scene is there, with
+    // something of it drawn, and its nodes are where they stay: a part
+    // that comes after the others must not be left out of the picture.
+    let whole = !job.parts || {
+        let parts: Vec<Entity> = children
+            .get(job.subject)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|part| models.contains(*part))
+            .collect();
+        parts.len() >= job.scenes
+            && parts.iter().all(|part| {
+                models.get(*part).is_ok_and(PartModel::settled)
+                    && children
+                        .iter_descendants(*part)
+                        .any(|entity| drawn.contains(entity))
+            })
+    };
     // Every scene of the subject has its maps, and they have arrived.
     let scenes: Vec<&BoundTextures> = std::iter::once(job.subject)
         .chain(children.iter_descendants(job.subject))
@@ -445,9 +475,15 @@ fn make(
                 .all(|map| asset_server.is_loaded_with_dependencies(map))
         });
     job.waited += 1;
-    job.settled = if any && loaded { job.settled + 1 } else { 0 };
+    job.settled = if any && loaded && whole && !late {
+        job.settled + 1
+    } else {
+        0
+    };
     let settle = if thumbs.finished == 0 {
         FIRST_SETTLE_FRAMES
+    } else if job.parts {
+        PARTS_SETTLE_FRAMES
     } else {
         SETTLE_FRAMES
     };

@@ -321,6 +321,12 @@ impl PartModel {
     pub fn busy(&self) -> bool {
         !self.playing.is_empty() || self.moving.iter().any(|moving| moving.active)
     }
+
+    /// Whether its scene is there and its nodes are where they are to
+    /// stay: it can have its picture taken.
+    pub fn settled(&self) -> bool {
+        self.mapped && !self.dirty && !self.busy()
+    }
 }
 
 /// Plays one of an instance's cycles (`defs::CycleDef`) on every model
