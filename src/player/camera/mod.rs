@@ -10,10 +10,11 @@
 //!
 //! In first person the camera sits at the body's eye point (`eye`): the
 //! point between the eye joints, carried by the head, at the height of the
-//! stance. The head takes a share of the view's pitch, nodding about the
-//! joint at the base of the neck (the rest is the eyes turning), so
-//! looking down carries the eyes forward and down as a real nod does: far
-//! enough to see one's feet past one's chest.
+//! stance. The body's head follows the view and leans with the body
+//! (`character::procedural`), and the eye goes with it by as far as that
+//! moved it: forward and down looking at the ground, far enough to see
+//! one's feet past one's chest, and out to the side with a lean, with a
+//! share of the lean's roll.
 
 mod eye;
 
@@ -38,9 +39,6 @@ pub(super) use eye::{place_eye, posed_eyes, posed_point, steady_eye};
 pub(super) const NEAR_PLANE: f32 = 0.03;
 /// How far from the eye point a free camera is clear of the head, metres.
 const OWN_HEAD_CLEARANCE: f32 = 0.5;
-/// The share of the view's pitch that the head makes; the eyes make the
-/// rest.
-pub(super) const HEAD_PITCH_SHARE: f32 = 0.6;
 
 /// Free-fly speed in m/s (multiplied while sprinting).
 const FLY_SPEED: f32 = 12.0;

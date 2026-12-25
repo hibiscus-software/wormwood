@@ -26,11 +26,6 @@
 //!
 //! [`AnimationStages::Procedural`]: super::animation::AnimationStages::Procedural
 
-#![expect(
-    dead_code,
-    reason = "the camera reads what was done from handoff 12's camera step on"
-)]
-
 pub mod aim;
 pub mod lean;
 

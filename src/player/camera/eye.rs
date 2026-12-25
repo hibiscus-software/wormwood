@@ -32,11 +32,11 @@
 
 use bevy::{ecs::query::QueryFilter, prelude::*};
 
-use super::{CameraMode, HEAD_PITCH_SHARE, PlayerCamera, PlayerLook};
+use super::{CameraMode, PlayerCamera, PlayerLook};
 use crate::{
     character::{
         animation::{ClipSet, rifle::RifleLayer},
-        procedural::Posed,
+        procedural::{Posed, UpperBody},
         skeleton::{BodyMeasurements, Bone, CharacterSkeleton, Side},
     },
     core::Settings,
@@ -74,15 +74,6 @@ pub fn steady_eye(
         .idle
         .lerp(set.eyes.crouch_idle, stance.clamp(0.0, 1.0));
     upright.lerp(set.eyes.prone_idle, posture.lying()) * scale
-}
-
-/// The eye as the head nods: the head turns about the base of the neck by
-/// its share of the view's pitch.
-fn nodded(steady: Vec3, measurements: &BodyMeasurements, pitch: f32) -> Vec3 {
-    // In the body's own space (facing +Z) a nod forward turns about +X.
-    let nod = Quat::from_rotation_x(-pitch * HEAD_PITCH_SHARE);
-    let from_pivot = measurements.eye - measurements.neck_pivot;
-    steady - from_pivot + nod * from_pivot
 }
 
 /// Where a joint of the posed body is, from the point under the player's
@@ -134,6 +125,14 @@ pub(in crate::player) fn posed_eyes<F: QueryFilter>(
     Some(eyes * 0.5)
 }
 
+type Body<'a> = (
+    Entity,
+    &'a CharacterSkeleton,
+    &'a Posed,
+    &'a UpperBody,
+    Option<&'a RifleLayer>,
+);
+
 type Looking<'a> = (
     &'a BodyMeasurements,
     &'a Stance,
@@ -151,13 +150,13 @@ pub(in crate::player) fn place_eye(
     (mode, look): (Res<CameraMode>, Res<PlayerLook>),
     (settings, movement, set): (Res<Settings>, Res<Movement>, Res<ClipSet>),
     player: Single<Looking, With<Player>>,
-    body: Single<(Entity, &CharacterSkeleton, &Posed, Option<&RifleLayer>), With<PlayerBody>>,
+    body: Single<Body, With<PlayerBody>>,
     parents: Query<&ChildOf>,
     transforms: Query<&Transform, Without<PlayerCamera>>,
     mut camera: Single<&mut Transform, With<PlayerCamera>>,
 ) {
     let (measurements, stance, posture, facing, lie, locomotion, mut eye) = player.into_inner();
-    let (body, skeleton, posed, rifle) = *body;
+    let (body, skeleton, posed, upper, rifle) = *body;
 
     let wanted = steady_eye(&set, measurements, stance.height, *posture);
     let follow = 1.0 - (-time.delta_secs() / SETTLE_S).exp();
@@ -165,7 +164,16 @@ pub(in crate::player) fn place_eye(
     eye.steady = Some(steady);
 
     let turned = body_rotation(*facing, *posture, *lie);
-    let mut point = turned * nodded(steady, measurements, look.pitch);
+    let mut point = turned * steady;
+    let placed = transforms.get(body).ok();
+
+    // The lean and the look move the head, and the eye goes with it by
+    // exactly as far as they moved it: to the side with a lean, forward
+    // and down with a look at the ground. This is the whole of it
+    // whatever the share of the head's own motion below.
+    if let Some(placed) = placed {
+        point += placed.rotation * posed.eye_shift;
+    }
 
     // A share of the head's own motion: how far the eyes are, as the
     // clips left them, from where the steady eye has them (both with
@@ -173,7 +181,7 @@ pub(in crate::player) fn place_eye(
     let share = settings.video.head_motion.clamp(0.0, 1.0);
     if share > 0.0
         && let Some(animated) = posed.animated_eye
-        && let Ok(placed) = transforms.get(body)
+        && let Some(placed) = placed
     {
         point += (placed.transform_point(animated) - turned * steady) * share;
     }
@@ -200,8 +208,11 @@ pub(in crate::player) fn place_eye(
         camera.translation = point;
         // `mouse_look` set the view to the look; this is the look still,
         // whether or not it ran this frame.
-        camera.rotation = sighted.map_or(look.rotation(), |rifle| {
-            look.rotation() * Quat::IDENTITY.slerp(rifle.sway, rifle.sighted.min(1.0))
+        // The view rolls a share of the lean with the head. The camera
+        // looks down -Z: about that, a roll to the right is below zero.
+        let rolled = look.rotation() * Quat::from_rotation_z(-upper.lean * movement.lean.view_roll);
+        camera.rotation = sighted.map_or(rolled, |rifle| {
+            rolled * Quat::IDENTITY.slerp(rifle.sway, rifle.sighted.min(1.0))
         });
     }
 }
@@ -241,11 +252,6 @@ mod tests {
                 },
             );
             assert!(half.y < standing.y && half.y > prone.y);
-            // A level head is where the steady eye is.
-            assert!(nodded(standing, &body, 0.0).distance(standing) < 1e-6);
-            // Looking down carries the eyes forward and down.
-            let down = nodded(standing, &body, -1.0);
-            assert!(down.z > standing.z && down.y < standing.y);
         }
     }
 }
