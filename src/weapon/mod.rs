@@ -147,7 +147,13 @@ impl Plugin for WeaponPlugin {
             .add_message::<MuzzleBlocked>()
             .init_resource::<Corrections>()
             .insert_resource(carry::CarryTuning::load())
-            .add_systems(Update, tell.in_set(WeaponSystems).before(ModelSystems));
+            .add_systems(
+                Update,
+                (stand_sights, tell)
+                    .chain()
+                    .in_set(WeaponSystems)
+                    .before(ModelSystems),
+            );
         modding::build(app);
         aim::build(app);
         held::build(app);
@@ -170,6 +176,15 @@ fn named(items: &Items, defs: &Definitions, moved: (ItemId, u8, u8)) -> Option<W
         what: state.label.clone(),
         to: state.values.get(usize::from(value))?.clone(),
     })
+}
+
+/// Keeps the states that nobody works where they stand by themselves:
+/// the folding sights of a weapon are up while it has no optic, and
+/// down with one, or off a weapon.
+fn stand_sights(mut items: ResMut<Items>, defs: Res<Definitions>) {
+    if items.is_changed() && fitting::stand_states(items.bypass_change_detection(), &defs) {
+        items.set_changed();
+    }
 }
 
 /// Tells of every state the inventory has changed since last frame.

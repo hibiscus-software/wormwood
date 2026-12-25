@@ -24,9 +24,9 @@
 //! being off the ground lower it again, and it does not come up until
 //! they are over.
 //!
-//! Four keys work a part of the weapon that is up ([`work_parts`]): the
-//! rear and the front sight are raised and folded, the stock is folded
-//! and drawn out. The left hand goes to the part, the part moves by its
+//! Two keys work a part of the weapon that is up ([`work_parts`]): the
+//! stock is folded and drawn out. (The folding sights are not worked:
+//! they stand while no optic is fitted, `weapon::sights`.) The left hand goes to the part, the part moves by its
 //! own clip while the hand is there, and the hand comes back. Which
 //! state a key steps and where the hand goes is data (`handled` in
 //! `items/weapons.ron`). A part further than the arm has the rifle come
@@ -437,8 +437,6 @@ pub(super) fn work_parts(
     };
     let keys = &actions.weapon;
     let key = [
-        (keys.rear_sight, PartKey::RearSight),
-        (keys.front_sight, PartKey::FrontSight),
         (keys.fold_stock, PartKey::FoldStock),
         (keys.stock_length, PartKey::StockLength),
     ]
@@ -1199,8 +1197,6 @@ mod tests {
             (state.label.clone(), state.values[usize::from(to)].clone())
         };
         let named = |label: &str, to: &str| (label.to_owned(), to.to_owned());
-        assert_eq!(label(PartKey::RearSight), named("Rear sight", "Raised"));
-        assert_eq!(label(PartKey::FrontSight), named("Front sight", "Raised"));
         assert_eq!(label(PartKey::FoldStock), named("Stock hinge", "Folded"));
         assert_eq!(
             label(PartKey::StockLength),

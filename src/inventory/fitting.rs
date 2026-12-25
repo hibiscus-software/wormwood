@@ -16,7 +16,7 @@ use crate::core::tiered_textures::on_disk;
 
 use super::{
     actions::fits_where_it_lies,
-    defs::{Definitions, Detached, FireMode},
+    defs::{Definitions, Detached, FireMode, weapon::Stands},
     instance::{Holder, ItemId, Items, Location},
     placement::Reject,
     storage::{Ground, View},
@@ -394,6 +394,51 @@ pub fn set_state(
     }
     items.moved.push((id, state, value));
     Ok(())
+}
+
+/// Puts every state that nobody works where it stands by itself
+/// (`Stands` in the definitions): a folding iron sight is raised while
+/// it is on a weapon with no optic fitted and lies down otherwise.
+/// Returns whether anything was moved; what was is in `items.moved`.
+pub fn stand_states(items: &mut Items, defs: &Definitions) -> bool {
+    let mut moves: Vec<(ItemId, u8, u8)> = Vec::new();
+    for item in items.iter() {
+        let states = defs.get(item.def).states();
+        for (at, state) in states.iter().enumerate() {
+            let Some(stands) = state.stands else {
+                continue;
+            };
+            let whole = items.whole(item.id);
+            let on_weapon = whole != item.id
+                && items
+                    .get(whole)
+                    .is_some_and(|whole| defs.get(whole.def).weapon.is_some());
+            let up = match stands {
+                Stands::WithoutOptic => {
+                    on_weapon
+                        && !parts(items, defs, whole).into_iter().any(|part| {
+                            items.get(part).is_some_and(|part| {
+                                defs.get(part.def)
+                                    .part
+                                    .as_ref()
+                                    .is_some_and(|part| part.optic)
+                            })
+                        })
+                }
+            };
+            let value = u8::from(up);
+            if item.states.get(at).is_some_and(|now| *now != value) {
+                moves.push((item.id, at as u8, value));
+            }
+        }
+    }
+    for &(id, state, value) in &moves {
+        if let Some(item) = items.get_mut(id) {
+            item.states[usize::from(state)] = value;
+        }
+        items.moved.push((id, state, value));
+    }
+    !moves.is_empty()
 }
 
 /// What an instance is called: a weapon with anything fitted to it goes by
@@ -860,6 +905,27 @@ mod tests {
         remove(&mut bench.items, adapter).unwrap();
         assert_eq!(bench.ids(adapter), [ADAPTER, CTR, PAD]);
         assert_eq!(bench.size(adapter), (2, 1));
+    }
+
+    /// The folding sights stand by themselves: raised on a weapon with
+    /// no optic, folded off it, and told as any other move.
+    #[test]
+    fn the_sights_stand_without_an_optic() {
+        let mut bench = Bench::new();
+        let rifle = bench.build("BRN-180 default");
+        let front = bench.part(rifle, FRONT);
+        let leaf = |bench: &Bench| bench.items.get(front).unwrap().states[0];
+        assert_eq!(leaf(&bench), 0, "as built it is at rest");
+        assert!(stand_states(&mut bench.items, &bench.defs));
+        assert_eq!(leaf(&bench), 1);
+        // Both sights, and nothing else.
+        assert_eq!(bench.items.moved.len(), 2);
+        assert!(bench.items.moved.contains(&(front, 0, 1)));
+        assert!(!stand_states(&mut bench.items, &bench.defs));
+        // Off the weapon it lies down.
+        remove(&mut bench.items, front).unwrap();
+        assert!(stand_states(&mut bench.items, &bench.defs));
+        assert_eq!(leaf(&bench), 0);
     }
 
     /// A weapon is the same weapon wherever it goes: on the ground, in

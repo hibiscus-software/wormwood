@@ -299,9 +299,6 @@ pub struct WeaponKeys {
     pub back: KeyCode,
     /// Steps the selector of the weapon in the hands.
     pub fire_mode: KeyCode,
-    /// Raise or fold the rear sight, and the front one.
-    pub rear_sight: KeyCode,
-    pub front_sight: KeyCode,
     /// Fold or unfold the stock, and draw it out or push it in.
     pub fold_stock: KeyCode,
     pub stock_length: KeyCode,
@@ -315,8 +312,6 @@ impl Default for WeaponKeys {
             sling: KeyCode::Digit2,
             back: KeyCode::Digit3,
             fire_mode: KeyCode::KeyB,
-            rear_sight: KeyCode::KeyY,
-            front_sight: KeyCode::KeyU,
             fold_stock: KeyCode::KeyJ,
             stock_length: KeyCode::KeyK,
         }

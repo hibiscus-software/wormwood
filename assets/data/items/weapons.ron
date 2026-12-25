@@ -23,6 +23,10 @@
 // line without sights runs along the weapon's -Z, clear of folded ones.
 // `handled` on a state: the weapon key that steps it while the weapon is
 // in the hands, and the contact point of its part the left hand goes to.
+// `stands` on a state: nobody works it. `WithoutOptic`: it is at its
+// second value (a folding sight raised) while its part is on a weapon
+// that has no optic fitted (`optic: true` on a part), and at rest
+// otherwise.
 // `anchor` and `callout` are the Modding window's (handoff W2): the point
 // a slot's cell is joined to (on a slot, in the space of the part that
 // has the slot, used while the slot is empty; on a part, in its own
@@ -456,8 +460,7 @@
                     label: "Front sight",
                     values: ["Folded", "Raised"],
                     motion: Clips(to_moved: "Front_FlipUp", to_rest: "Front_FlipDown"),
-                    menu: Some(["Fold front sight", "Raise front sight"]),
-                    handled: Some((key: FrontSight, contact: "leaf")),
+                    stands: Some(WithoutOptic),
                 ),
             ],
             contacts: [
@@ -485,8 +488,7 @@
                     label: "Rear sight",
                     values: ["Folded", "Raised"],
                     motion: Clips(to_moved: "Rear_FlipUp", to_rest: "Rear_FlipDown"),
-                    menu: Some(["Fold rear sight", "Raise rear sight"]),
-                    handled: Some((key: RearSight, contact: "leaf")),
+                    stands: Some(WithoutOptic),
                 ),
             ],
             contacts: [

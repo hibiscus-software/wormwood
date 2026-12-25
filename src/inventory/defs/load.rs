@@ -352,6 +352,11 @@ fn check_state(id: &str, state: &StateDef) {
         "{ITEMS_FOLDER}: {id} state {} needs a menu label for each value",
         state.id
     );
+    assert!(
+        state.stands.is_none() || (values == 2 && state.menu.is_none() && state.handled.is_none()),
+        "{ITEMS_FOLDER}: {id} state {} stands by itself: two values, no menu, no key",
+        state.id
+    );
 }
 
 #[cfg(test)]

@@ -297,13 +297,8 @@ impl SettingsTab {
                     ]),
                 ),
                 (
-                    "Sights and stock",
-                    keys(&[
-                        BindAction::RearSight,
-                        BindAction::FrontSight,
-                        BindAction::FoldStock,
-                        BindAction::StockLength,
-                    ]),
+                    "Stock",
+                    keys(&[BindAction::FoldStock, BindAction::StockLength]),
                 ),
             ],
             Self::Driving => {

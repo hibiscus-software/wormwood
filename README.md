@@ -50,7 +50,6 @@ standing in for the Tysna bridge until the real one is built. See
 | 2 / 3             | Bring up the weapon on the sling / on the back, or put it away if it is the one in the hands (Settings, Controls, Weapons rebinds them). Carrying something, picking up, using an item, working on a vehicle and sitting in a seat sling it; it comes up again afterwards |
 | Right mouse       | Aim the weapon in the hands: held, or a toggle (Settings, Controls, Mouse and lean). Sprinting and being off the ground lower it |
 | B                 | Fire selector of the weapon in the hands: Safe, Semi, Auto and round again |
-| Y / U             | Raise or fold the rear sight / the front sight of the weapon in the hands |
 | J / K             | Fold or unfold the stock / draw it out or push it in |
 | Tab               | Open or close the Gear screen; Esc also closes it. The world keeps running |
 | F1                | Check HUD: a tap shows the hidden HUD groups and the bearing for 3 s, a hold while held |
@@ -127,8 +126,9 @@ Modding in its inspector.
 | Enter / Space         | Choose the row                                      |
 | Esc                   | The list, then the window, then the Gear screen     |
 
-Changing the barrel wants the wrench set carried. Fold, extend and the
-two sights are the buttons under the tree.
+Changing the barrel wants the wrench set carried. Fold and extend are
+the buttons under the tree. The folding sights stand by themselves on a
+weapon with no optic fitted, and lie down with one.
 
 ### Vitals (temporary debug controls)
 

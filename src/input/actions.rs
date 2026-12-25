@@ -213,8 +213,6 @@ pub struct WeaponActions {
     pub aim_pressed: bool,
     /// Pressed this frame.
     pub fire_mode: bool,
-    pub rear_sight: bool,
-    pub front_sight: bool,
     pub fold_stock: bool,
     pub stock_length: bool,
 }
@@ -531,8 +529,6 @@ pub(super) fn collect_actions(
         aim: hands && grab.0 && buttons.pressed(bindings.aim),
         aim_pressed: hands && grab.0 && buttons.just_pressed(bindings.aim),
         fire_mode: tapped(weapon.fire_mode),
-        rear_sight: tapped(weapon.rear_sight),
-        front_sight: tapped(weapon.front_sight),
         fold_stock: tapped(weapon.fold_stock),
         stock_length: tapped(weapon.stock_length),
     };

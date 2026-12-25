@@ -106,8 +106,6 @@ pub enum Motion {
 /// (handoff W3, `Settings.controls.weapon_keys`).
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PartKey {
-    RearSight,
-    FrontSight,
     FoldStock,
     StockLength,
 }
@@ -138,6 +136,17 @@ pub struct StateDef {
     /// and where the hand goes to do it.
     #[serde(default)]
     pub handled: Option<Handled>,
+    /// It is not worked at all: it is where this says (`weapon::sights`).
+    #[serde(default)]
+    pub stands: Option<Stands>,
+}
+
+/// When a state that nobody works is at its second value.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stands {
+    /// While its part is on a weapon with no optic fitted: a folding
+    /// iron sight.
+    WithoutOptic,
 }
 
 /// A clip played once that is not a move between two values of one state
@@ -375,6 +384,10 @@ pub struct PartDef {
     pub cycles: Vec<CycleDef>,
     #[serde(default)]
     pub contacts: Vec<Contact>,
+    /// It is an optic: with one on a weapon the folding iron sights lie
+    /// down.
+    #[serde(default)]
+    pub optic: bool,
     /// Where its slot is pointed at while it is fitted, on its own model;
     /// its origin without.
     #[serde(default)]

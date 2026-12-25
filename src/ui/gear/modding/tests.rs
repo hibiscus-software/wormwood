@@ -538,22 +538,17 @@ fn the_cell_menu_and_a_refusal() {
     assert_eq!(asked, Asked::Close);
 }
 
-/// The buttons under the tree fold, extend and raise; each says what it
-/// would do next, and the fold is refused where five cells are not free
-/// again.
+/// The buttons under the tree fold and extend; each says what it would
+/// do next, and the fold is refused where five cells are not free
+/// again. The sights have none: they stand by themselves.
 #[test]
 fn the_pose_buttons() {
     let mut bench = Bench::new("BRN-180 default");
     let mut window = bench.open();
     let poses = window.poses(&bench.view());
     let said: Vec<&str> = poses.iter().map(|button| button.label.as_str()).collect();
-    assert_eq!(said.len(), 4);
-    for label in [
-        "Fold stock",
-        "Extend stock",
-        "Raise front sight",
-        "Raise rear sight",
-    ] {
+    assert_eq!(said.len(), 2);
+    for label in ["Fold stock", "Extend stock"] {
         assert!(said.contains(&label), "{label} in {said:?}");
     }
     let fold = poses

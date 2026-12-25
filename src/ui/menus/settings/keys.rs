@@ -53,14 +53,12 @@ pub enum BindAction {
     WeaponSling,
     WeaponBack,
     FireMode,
-    RearSight,
-    FrontSight,
     FoldStock,
     StockLength,
 }
 
 impl BindAction {
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 35] = [
         Self::Forward,
         Self::Back,
         Self::Left,
@@ -94,8 +92,6 @@ impl BindAction {
         Self::WeaponSling,
         Self::WeaponBack,
         Self::FireMode,
-        Self::RearSight,
-        Self::FrontSight,
         Self::FoldStock,
         Self::StockLength,
     ];
@@ -157,8 +153,6 @@ impl BindAction {
             Self::WeaponSling => "Weapon on sling",
             Self::WeaponBack => "Weapon on back",
             Self::FireMode => "Fire selector",
-            Self::RearSight => "Rear sight",
-            Self::FrontSight => "Front sight",
             Self::FoldStock => "Fold stock",
             Self::StockLength => "Stock length",
         }
@@ -197,7 +191,6 @@ impl BindAction {
                 "Brings the weapon carried there up into the hands, or puts it away again."
             }
             Self::FireMode => "Steps the selector of the weapon in the hands: safe, semi, auto.",
-            Self::RearSight | Self::FrontSight => "Raises the folding sight, or folds it down.",
             Self::FoldStock => "Folds the stock to the side, or swings it out.",
             Self::StockLength => "Draws the stock out a position; from the longest, back in.",
             _ => "Choose, then press the new key. Esc cancels.",
@@ -241,8 +234,6 @@ impl BindAction {
             Self::WeaponSling => weapon.sling,
             Self::WeaponBack => weapon.back,
             Self::FireMode => weapon.fire_mode,
-            Self::RearSight => weapon.rear_sight,
-            Self::FrontSight => weapon.front_sight,
             Self::FoldStock => weapon.fold_stock,
             Self::StockLength => weapon.stock_length,
         }
@@ -285,8 +276,6 @@ impl BindAction {
             Self::WeaponSling => &mut weapon.sling,
             Self::WeaponBack => &mut weapon.back,
             Self::FireMode => &mut weapon.fire_mode,
-            Self::RearSight => &mut weapon.rear_sight,
-            Self::FrontSight => &mut weapon.front_sight,
             Self::FoldStock => &mut weapon.fold_stock,
             Self::StockLength => &mut weapon.stock_length,
         }
@@ -494,7 +483,7 @@ mod tests {
         assert_eq!(controls.keys.crouch, KeyCode::KeyB);
         // H is the horn's at the wheel.
         assert_eq!(
-            bind(&mut controls, BindAction::RearSight, KeyCode::KeyH),
+            bind(&mut controls, BindAction::FoldStock, KeyCode::KeyH),
             None
         );
         assert_eq!(controls.vehicle_keys.horn, KeyCode::KeyH);
