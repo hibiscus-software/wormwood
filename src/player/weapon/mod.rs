@@ -41,6 +41,8 @@
 //! (`weapon::held`), and its rifle layer is in the holds the weapon in
 //! its hands asks for (`weapon::aim::holds`).
 
+pub mod state;
+
 use bevy::{math::Affine3A, prelude::*};
 
 use super::{
@@ -77,7 +79,7 @@ use crate::{
 
 /// What the player's hands are to do with the weapons, between frames.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
-#[require(AimBlend, PartHands, SelectorHands)]
+#[require(AimBlend, PartHands, SelectorHands, state::WeaponState)]
 pub struct WeaponHands {
     /// The slot whose weapon was slung for something else the hands had
     /// to do: it comes up again when they are free.
@@ -999,12 +1001,60 @@ mod tests {
             work_parts,
             select,
             show,
+            state::tell,
             view,
             camera::find_eye,
             camera::place_eye,
             camera::follow_fov,
         );
         crate::weapon::held::check_systems(&mut world);
+    }
+
+    /// The state tells every moving part of the weapon, the selector
+    /// among them, and the HUD shows the weapon by its name with its
+    /// selector and a dash for the rounds nothing counts yet.
+    #[test]
+    fn the_state_and_the_hud_tell_the_weapon() {
+        use crate::{
+            inventory::defs::weapon::FireMode,
+            ui::hud::weapon::{self as hud, shown},
+        };
+        let mut bench = Bench::new();
+        let rifle = bench.rifle(WeaponSlot::Sling);
+        let parts = state::part_states(&bench.items, &bench.defs, rifle);
+        // Two sights, the stock's hinge and length, the selector at
+        // least.
+        assert!(parts.len() >= 5, "{}", parts.len());
+        let selector = next_mode(&bench.items, &bench.defs, rifle).unwrap().0;
+        assert!(
+            parts
+                .iter()
+                .any(|part| part.part == rifle && part.state == selector && part.value == 0)
+        );
+        let panel = shown(&bench.items, &bench.defs, rifle).unwrap();
+        assert_eq!(panel.name, fitting::name(&bench.items, &bench.defs, rifle));
+        assert_eq!(panel.fire_mode, hud::FireMode::Safe);
+        assert_eq!(
+            panel.fire_modes,
+            [
+                hud::FireMode::Safe,
+                hud::FireMode::Semi,
+                hud::FireMode::Auto
+            ]
+        );
+        assert!(!panel.counted && !panel.calibre.is_empty());
+        assert_eq!(
+            fitting::fire_mode(&bench.items, &bench.defs, rifle),
+            Some(FireMode::Safe)
+        );
+        let state = state::WeaponState {
+            weapon: Some((rifle, WeaponSlot::Sling)),
+            up: 0.5,
+            ..default()
+        };
+        assert_eq!(state.in_hands(), None);
+        let state = state::WeaponState { up: 1.0, ..state };
+        assert_eq!(state.in_hands(), Some(rifle));
     }
 
     /// Each part key finds its part on the rifle and steps it; the hand

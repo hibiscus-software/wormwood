@@ -21,6 +21,7 @@ pub mod held;
 mod measure;
 pub mod modding;
 pub mod muzzle;
+mod readout;
 
 use bevy::prelude::*;
 
@@ -89,6 +90,34 @@ pub struct FireModeChanged {
     pub mode: FireMode,
 }
 
+/// The corrections laid over the takes with a weapon in the hands. All
+/// on in play; the Weapon tab turns each off to show what it does.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Corrections {
+    /// The hands are solved onto the weapon's contact points.
+    pub hands: bool,
+    /// The grips go to where the fitted parts have them.
+    pub grips: bool,
+    /// At the eye the rifle is placed with its sight line on the view.
+    pub sight_line: bool,
+    /// The view goes to the aiming eye as the weapon comes up.
+    pub view_offset: bool,
+    /// The rifle is drawn back and tipped up from what is in its way.
+    pub muzzle: bool,
+}
+
+impl Default for Corrections {
+    fn default() -> Self {
+        Self {
+            hands: true,
+            grips: true,
+            sight_line: true,
+            view_offset: true,
+            muzzle: true,
+        }
+    }
+}
+
 /// Something came so far into the way of the muzzle of the weapon in a
 /// holder's hands that it cannot be aimed (handoff W3).
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +141,7 @@ impl Plugin for WeaponPlugin {
             .add_message::<AimEnded>()
             .add_message::<FireModeChanged>()
             .add_message::<MuzzleBlocked>()
+            .init_resource::<Corrections>()
             .insert_resource(carry::CarryTuning::load())
             .add_systems(Update, tell.in_set(WeaponSystems).before(ModelSystems));
         modding::build(app);
@@ -120,6 +150,7 @@ impl Plugin for WeaponPlugin {
         muzzle::build(app);
         grip::build(app);
         debug::build(app);
+        readout::build(app);
     }
 }
 

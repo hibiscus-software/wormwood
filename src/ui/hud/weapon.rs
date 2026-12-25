@@ -7,8 +7,10 @@
 //! Weapon, bottom right: name and rounds in the magazine, fire selector
 //! and reserve, throwables and cartridge, on a translucent dark panel
 //! with two dividers. The game writes [`HudWeapon`]; with nothing in hand
-//! there is no panel. Nothing writes it yet (there are no weapons), so
-//! the panel is seen only with the example the debug module can set.
+//! there is no panel. The player's weapon in the hands is shown
+//! ([`follow_player`], from `player::weapon::state`): its name and its
+//! selector. Nothing counts rounds until W4, so its figures are a dash
+//! ([`Weapon::counted`]). The debug module can set an example instead.
 
 use bevy::prelude::*;
 
@@ -16,7 +18,14 @@ use super::{
     HUD_Z, HudLayout, HudRoot, HudSystems, rebuild,
     visibility::{HudGroup, Ink, hud_text},
 };
-use crate::ui::theme::{UiAssets, color, metric};
+use crate::{
+    inventory::{Definitions, Items, defs::weapon as defs, fitting},
+    player::{Player, weapon::state::WeaponState},
+    ui::theme::{UiAssets, color, metric},
+};
+
+/// What stands for a figure nothing counts yet.
+const DASH: &str = "\u{2013}";
 
 const GROUP: HudGroup = HudGroup::Weapon;
 pub(super) const WIDTH: f32 = 232.0;
@@ -39,6 +48,17 @@ pub enum FireMode {
     Semi,
     Burst,
     Auto,
+}
+
+impl From<defs::FireMode> for FireMode {
+    fn from(mode: defs::FireMode) -> Self {
+        match mode {
+            defs::FireMode::Safe => Self::Safe,
+            defs::FireMode::Semi => Self::Semi,
+            defs::FireMode::Burst => Self::Burst,
+            defs::FireMode::Auto => Self::Auto,
+        }
+    }
 }
 
 impl FireMode {
@@ -67,6 +87,9 @@ pub struct Weapon {
     pub fire_modes: Vec<FireMode>,
     pub frag: u32,
     pub smoke: u32,
+    /// The rounds are counted. Until they are (W4) the three figures
+    /// show a dash.
+    pub counted: bool,
 }
 
 impl Weapon {
@@ -82,13 +105,16 @@ impl Weapon {
             fire_modes: vec![FireMode::Safe, FireMode::Semi, FireMode::Auto],
             frag: 2,
             smoke: 1,
+            counted: true,
         }
     }
 
     /// The colour of the count in the magazine: warm white, amber at or
     /// below a fifth of the magazine, red when empty.
     fn rounds_color(&self) -> Color {
-        if self.rounds == 0 {
+        if !self.counted {
+            color::BONE
+        } else if self.rounds == 0 {
             color::EMPTY
         } else if self.rounds as f32 <= self.capacity as f32 * metric::HUD_LOW {
             color::LOW
@@ -129,6 +155,7 @@ impl Plugin for WeaponPlugin {
             Update,
             (
                 spawn_weapon.run_if(rebuild).in_set(HudSystems::Build),
+                follow_player.before(HudSystems::Decide),
                 update_weapon.in_set(HudSystems::Fill),
             ),
         );
@@ -310,6 +337,57 @@ fn spawn_weapon(mut commands: Commands, ui: Res<UiAssets>, layout: Res<HudLayout
     ));
 }
 
+/// The panel for a weapon of the inventory as it is now.
+pub fn shown(
+    items: &Items,
+    defs: &Definitions,
+    id: crate::inventory::instance::ItemId,
+) -> Option<Weapon> {
+    let item = items.get(id)?;
+    let weapon = defs.get(item.def).weapon.as_ref()?;
+    let fire_modes: Vec<FireMode> = weapon
+        .fire_modes
+        .iter()
+        .map(|mode| (*mode).into())
+        .collect();
+    Some(Weapon {
+        name: fitting::name(items, defs, id),
+        calibre: weapon
+            .calibre_name
+            .clone()
+            .unwrap_or_else(|| weapon.calibre.clone()),
+        rounds: 0,
+        capacity: 0,
+        reserve: 0,
+        fire_mode: fitting::fire_mode(items, defs, id)
+            .map(FireMode::from)
+            .or(fire_modes.first().copied())
+            .unwrap_or_default(),
+        fire_modes,
+        frag: 0,
+        smoke: 0,
+        counted: false,
+    })
+}
+
+/// Shows the weapon in the player's hands. Only what it last wrote is
+/// taken back, so an example the debug module set stays.
+fn follow_player(
+    (items, defs): (Option<Res<Items>>, Option<Res<Definitions>>),
+    player: Option<Single<&WeaponState, With<Player>>>,
+    mut hud: ResMut<HudWeapon>,
+    mut wrote: Local<Option<Weapon>>,
+) {
+    let (Some(items), Some(defs), Some(player)) = (items, defs, player) else {
+        return;
+    };
+    let now = player.in_hands().and_then(|id| shown(&items, &defs, id));
+    if *wrote != now {
+        hud.0 = now.clone();
+        *wrote = now;
+    }
+}
+
 fn update_weapon(
     weapon: Res<HudWeapon>,
     layout: Res<HudLayout>,
@@ -326,6 +404,9 @@ fn update_weapon(
     for (kind, mut text, mut ink, mut node) in &mut texts {
         let (value, tint, shown) = match *kind {
             WeaponText::Name => (weapon.name.to_uppercase(), color::HOT, true),
+            WeaponText::Rounds if !weapon.counted => (DASH.into(), weapon.rounds_color(), true),
+            WeaponText::Capacity if !weapon.counted => (format!("/ {DASH}"), color::BONE, true),
+            WeaponText::Reserve if !weapon.counted => (DASH.into(), color::BONE, true),
             WeaponText::Rounds => (weapon.rounds.to_string(), weapon.rounds_color(), true),
             WeaponText::Capacity => (format!("/ {}", weapon.capacity), color::BONE, true),
             WeaponText::Reserve => (weapon.reserve.to_string(), color::HOT, true),

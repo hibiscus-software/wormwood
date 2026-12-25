@@ -73,6 +73,11 @@ pub struct LocomotionState {
     /// the air, lying down, and for a foot that is lifted or over a
     /// drop.
     pub foot_contact: [bool; 2],
+    /// How far up to the hands the weapon is: 0 with none or in its
+    /// slot, 1 in the hands (`player::weapon::state`).
+    pub weapon_up: f32,
+    /// How far the weapon is from the ready to the eye, 0 to 1.
+    pub weapon_aim: f32,
 }
 
 /// One of the player's feet came down, or in a crawl a hand or a knee

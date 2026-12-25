@@ -59,7 +59,7 @@ use crate::{
     player::{
         Facing, Lie, Locomotion, Movement, Player, Posture, Stance, body::PlayerBody, body_rotation,
     },
-    weapon::{aim::AimBlend, held::Bearer},
+    weapon::{Corrections, aim::AimBlend, held::Bearer},
 };
 
 /// How long the steady eye takes to follow the stance, seconds: the
@@ -167,6 +167,7 @@ pub(in crate::player) fn find_eye(
     player: Single<Looking, With<Player>>,
     body: Single<Body, With<PlayerBody>>,
     transforms: Query<&Transform, Without<PlayerCamera>>,
+    corrections: Option<Res<Corrections>>,
 ) {
     let (measurements, stance, posture, facing, lie, locomotion, aim, mut eye) =
         player.into_inner();
@@ -227,7 +228,7 @@ pub(in crate::player) fn find_eye(
     // there as the aim comes up, in its own frame. Not lying down.
     if let (Some(aim), Some(bearer)) = (aim, bearer) {
         let share = aim.blend() * (1.0 - posture.lying());
-        if share > 0.0 {
+        if share > 0.0 && corrections.is_none_or(|on| on.view_offset) {
             point += turn * movement.sight.offset(&bearer.body, stance.height) * share;
         }
     }

@@ -85,6 +85,10 @@ struct Panel {
     contacts: bool,
 }
 
+/// The tab's own widgets; what else is drawn in the tab comes after.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct TabDrawn;
+
 pub(super) fn build(app: &mut App) {
     app.init_resource::<Panel>()
         .init_gizmo_group::<ContactGizmos>()
@@ -93,6 +97,7 @@ pub(super) fn build(app: &mut App) {
             Update,
             (choose, draw, draw_contacts)
                 .chain()
+                .in_set(TabDrawn)
                 .in_set(PanelSystems::Tabs)
                 .before(WeaponSystems),
         );

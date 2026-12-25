@@ -45,6 +45,7 @@
 use bevy::{math::Affine3A, prelude::*};
 
 use super::{
+    Corrections,
     aim::AimView,
     carry::ease,
     held::{self, HeldRifle},
@@ -373,6 +374,7 @@ type Holding<'a> = (
 fn fill(
     time: Res<Time>,
     (motion, grips, poses): (Res<RifleMotion>, Res<Grips>, Res<HandPoses>),
+    corrections: Res<Corrections>,
     rifles: Query<(Entity, &HeldRifle, Option<&GripShift>)>,
     mut holders: Query<Holding>,
     mut commands: Commands,
@@ -383,9 +385,11 @@ fn fill(
                 let shift = rifles
                     .get(rifle)
                     .ok()
-                    .and_then(|(.., shift)| shift.copied());
+                    .and_then(|(.., shift)| shift.copied())
+                    .filter(|_| corrections.grips);
                 (rifle, held.up, shift.unwrap_or_default())
-            });
+            })
+            .filter(|_| corrections.hands);
         let (Some(rifle), Some(share)) = (rifle, leading(&layer.shares)) else {
             // No rifle: the hands are not ours any more.
             if grip.is_some() {

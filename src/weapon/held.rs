@@ -35,6 +35,7 @@
 use bevy::prelude::*;
 
 use super::{
+    Corrections,
     aim::{AimTuning, AimView, SightLine, aimed, brought},
     carry::{CarryTuning, Torso, on_the_way},
     muzzle::{Bore, HeldFree, MuzzleBlock, cleared},
@@ -456,7 +457,7 @@ type Placed<'a> = (
 /// space: in the hands, in its slot or between the two.
 fn place(
     (motion, handling, tuning, defs, items): Placing,
-    aim: Res<AimTuning>,
+    (aim, corrections): (Res<AimTuning>, Res<Corrections>),
     bodies: Query<PlacedOn>,
     mut rifles: Query<Placed>,
     parents: Query<&ChildOf>,
@@ -476,7 +477,9 @@ fn place(
         // At the eye the rifle is where the view has it, not where the
         // hand does: the hands are then solved to it.
         let in_hands = match (view, line) {
-            (Some(view), Some(line)) if view.blend > 0.0 && held.up >= 1.0 => {
+            (Some(view), Some(line))
+                if view.blend > 0.0 && held.up >= 1.0 && corrections.sight_line =>
+            {
                 let relief = aim.relief(bearer.map_or("", |bearer| bearer.body.as_str()));
                 brought(in_hands, aimed(in_hands, line, view, relief), view.blend)
             }
@@ -489,7 +492,7 @@ fn place(
             free.0 = wanted;
         }
         let in_hands = match (block, bore) {
-            (Some(block), Some(bore)) if held.up >= 1.0 => {
+            (Some(block), Some(bore)) if held.up >= 1.0 && corrections.muzzle => {
                 cleared(in_hands, bore.pivot, block.back, block.tip)
             }
             _ => in_hands,

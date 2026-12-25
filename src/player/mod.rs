@@ -197,6 +197,7 @@ impl Plugin for PlayerPlugin {
                     weapon::work_parts,
                     weapon::select,
                     weapon::show,
+                    weapon::state::tell,
                 )
                     .chain()
                     .after(carry::hold)
@@ -210,10 +211,7 @@ impl Plugin for PlayerPlugin {
                     .after(AnimationStages::Drive)
                     .run_if(in_state(AppState::InGame)),
             )
-            .add_systems(
-                Update,
-                camera::follow_fov,
-            )
+            .add_systems(Update, camera::follow_fov)
             .add_systems(
                 FixedUpdate,
                 fixed_systems()
