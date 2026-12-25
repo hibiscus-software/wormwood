@@ -50,8 +50,8 @@ use bevy::{math::Affine3A, prelude::*};
 
 use super::{
     CharacterState, Eye, Locomotion, Movement, Player, Posture, Stance, body::PlayerBody,
-    carry::Carrying, interact::Interact, movement::SightBase, seat::Seated, vitals::using::UseSaid,
-    vitals::using::Using,
+    camera::CameraMode, carry::Carrying, interact::Interact, movement::SightBase, seat::Seated,
+    vitals::using::UseSaid, vitals::using::Using,
 };
 use crate::{
     character::{
@@ -869,11 +869,12 @@ type Viewed<'a> = (Entity, &'a Transform, Option<&'a mut AimView>);
 pub(super) fn view(
     mut commands: Commands,
     tuning: Res<AimTuning>,
-    mut player: Single<(&mut Eye, &AimBlend), With<Player>>,
+    mode: Res<CameraMode>,
+    mut player: Single<(&mut Eye, &AimBlend, &Stance, &Posture), With<Player>>,
     mut body: Query<Viewed, With<PlayerBody>>,
     rifles: Query<(&HeldRifle, Option<&SightLine>)>,
 ) {
-    let (eye, aim) = &mut *player;
+    let (eye, aim, stance, posture) = &mut *player;
     let Some((entity, placed, view)) = body.iter_mut().next() else {
         return;
     };
@@ -896,11 +897,18 @@ pub(super) fn view(
         eye: own.transform_point3(eye.point),
         turn: placed.rotation.inverse() * eye.turn,
         blend,
+        // From the eyes the ready hold is placed from the view; seen
+        // from outside it is the take's.
+        low: if *mode == CameraMode::FirstPerson {
+            1.0 - posture.lying()
+        } else {
+            0.0
+        },
+        crouch: stance.height,
     };
     match view {
         Some(mut view) => {
-            // Lowered, it is left as it was.
-            if (blend > 0.0 || view.blend > 0.0) && *view != next {
+            if *view != next {
                 *view = next;
             }
         }
@@ -1095,6 +1103,8 @@ mod tests {
             eye: Vec3::ZERO,
             turn: Quat::IDENTITY,
             blend: 1.0,
+            low: 0.0,
+            crouch: 0.0,
         };
         for raised in [1, 0] {
             let mut spec = Spec::of(&bench.items, &bench.defs, rifle);

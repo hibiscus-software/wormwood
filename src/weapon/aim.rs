@@ -27,6 +27,12 @@
 //! weapon's own eye relief in front of the eye (`eye_relief_m` in
 //! `items/weapons.ron`, the same on every body). The hands are then solved to it
 //! (`weapon::grip`). The view is never moved to the rifle.
+//!
+//! In first person the ready hold is placed from the view as well
+//! ([`ReadyAt`], handoff W3a): low and to the right, the muzzle under
+//! the middle of the view, so that a rifle that is not aimed does not
+//! look aimed. The aim blend takes it from there to the eye. In third
+//! person it is where the `Ready` take has it.
 
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -63,6 +69,8 @@ pub struct AimTuning {
     /// The field of view through raised sights, as a share of the
     /// setting's.
     pub fov: f32,
+    /// Where the rifle is held ready in first person.
+    pub ready_offset: ReadyTuning,
     /// Seconds the sight line takes to change when a sight is folded
     /// or raised.
     pub line_s: f32,
@@ -109,6 +117,58 @@ impl AimTuning {
     /// The data file as it is in the repository, for tests.
     pub fn from_repository() -> Self {
         Self::parse(include_str!("../../assets/data/weapon_aim.ron"), AIM_FILE)
+    }
+}
+
+/// Where a rifle is held ready from a view (`ready_offset` in
+/// `weapon_aim.ron`, handoff W3a).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadyAt {
+    /// Where the rifle's own origin is from the eye: metres to the
+    /// right, up and forward, in the view's frame.
+    pub at: Vec3,
+    /// How its muzzle is turned from the view line, degrees: up, to the
+    /// left, and its top over to the left.
+    pub pitch: f32,
+    pub yaw: f32,
+    pub roll: f32,
+}
+
+impl ReadyAt {
+    /// The rifle held so from a view, in the space the view is in.
+    pub fn place(&self, view: &AimView) -> Transform {
+        // The view looks down its own -Z, its right +X.
+        let turn = Quat::from_rotation_y(self.yaw.to_radians())
+            * Quat::from_rotation_x(self.pitch.to_radians())
+            * Quat::from_rotation_z(self.roll.to_radians());
+        Transform {
+            translation: view.eye + view.turn * Vec3::new(self.at.x, self.at.y, -self.at.z),
+            rotation: (view.turn * turn).normalize(),
+            scale: Vec3::ONE,
+        }
+    }
+}
+
+/// The ready hold in first person, by the stance.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadyTuning {
+    pub standing: ReadyAt,
+    pub crouched: ReadyAt,
+}
+
+impl ReadyTuning {
+    /// At a crouch height: 0 standing, 1 the lowest crouch.
+    pub fn at(&self, crouch: f32) -> ReadyAt {
+        let t = crouch.clamp(0.0, 1.0);
+        let (a, b) = (self.standing, self.crouched);
+        ReadyAt {
+            at: a.at.lerp(b.at, t),
+            pitch: a.pitch + (b.pitch - a.pitch) * t,
+            yaw: a.yaw + (b.yaw - a.yaw) * t,
+            roll: a.roll + (b.roll - a.roll) * t,
+        }
     }
 }
 
@@ -229,6 +289,12 @@ pub struct AimView {
     pub turn: Quat,
     /// The share of the way to the eye the weapon has come, eased.
     pub blend: f32,
+    /// How much the ready hold is the first-person one, placed from
+    /// this view (`ready_offset`): 1 in first person on the feet, 0 in
+    /// third person and lying down.
+    pub low: f32,
+    /// The crouch height: 0 standing, 1 the lowest crouch.
+    pub crouch: f32,
 }
 
 /// Where a rifle that is in the hands at `in_hands` is at the eye: its

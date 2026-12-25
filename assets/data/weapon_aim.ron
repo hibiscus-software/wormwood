@@ -9,6 +9,26 @@
     // setting's. Along the rail, with a sight folded or missing, the
     // view is not narrowed.
     fov: 0.8,
+    // Where the rifle is held ready in first person, not aiming
+    // (handoff W3a): low and to the right, clearly not aimed. It is
+    // placed from the view, as it is at the eye, so it is the same
+    // whatever the take's arms do, and the hands are solved to it; the
+    // aim blend takes it from here to the eye. Standing and at the full
+    // crouch, between them by the crouch height; not lying down (prone
+    // is the sighted take's) and not in third person, where the rifle
+    // is where the `Ready` take has it. `at`: where the rifle's own
+    // origin (under the receiver, 86 mm under the bore) is from the eye, metres to the right, up
+    // and forward in the view's frame. `pitch`, `yaw`, `roll`: how its
+    // muzzle is turned from the view line, degrees up, to the left and
+    // its top over to the left.
+    // It is as far forward as both bodies' arms reach it (within 10 mm
+    // on the bench, `the_ready_rifle_is_under_the_view`): 4 cm further
+    // forward, or 3 cm further right, and the left hand comes off the
+    // handguard.
+    ready_offset: (
+        standing: (at: (0.12, -0.24, 0.18), pitch: -12.0, yaw: 14.0, roll: 8.0),
+        crouched: (at: (0.12, -0.24, 0.18), pitch: -12.0, yaw: 14.0, roll: 8.0),
+    ),
     // Seconds the sight line takes to go from the sights to the rail and
     // back when a sight is folded or raised.
     line_s: 0.15,

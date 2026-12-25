@@ -1514,6 +1514,8 @@ fn the_sights_are_on_the_view_at_the_eye() {
                                 eye: base + turn * by,
                                 turn,
                                 blend: 1.0,
+                                low: 0.0,
+                                crouch: 0.0,
                             };
                             from_base = from_base.max((view.eye - base).length());
                             let hand = pose.placed(Bone::Hand(Side::Right)).unwrap();
@@ -1733,6 +1735,174 @@ fn the_rifle_comes_to_the_reaching_hand() {
     }
 }
 
+/// Handoff W3a, step 6. Held ready in first person the rifle is low and
+/// to the right and plainly not aimed: on both bodies, standing, half
+/// way down and crouched, at a level look and leaning, the muzzle and
+/// both sights are under the middle of the view, the muzzle 12 degrees
+/// under the view line, the top of the receiver in the lower right of
+/// the picture at the default field of view, and both hands reach their
+/// grips within 10 mm. Run
+/// with `--nocapture` for where it is and what the arms have left.
+#[test]
+fn the_ready_rifle_is_under_the_view() {
+    use crate::{
+        character::{ik::hands::place_hand, procedural::aim::look, skeleton::Joints},
+        inventory::model::contacts,
+        weapon::{
+            aim::{AimTuning, AimView},
+            grip::GripShift,
+            held::in_hands_at,
+            muzzle::Bore,
+        },
+    };
+
+    let Some(stand) = Stand::new() else {
+        eprintln!("skipped: the bodies, clips or takes are not on disk (git lfs pull)");
+        return;
+    };
+    let defs = Definitions::from_repository();
+    let builds = Builds::from_repository(&defs);
+    let movement = crate::player::Movement::from_repository();
+    let tuning = AimTuning::from_repository();
+    let made_on =
+        spec_of_takes(&stand.motion, stand.grips.build.as_deref(), &defs, &builds).unwrap();
+    let take = stand.motion.find("Ready").unwrap();
+    // Half the default field of view, up and down, and the picture's
+    // shape.
+    let half = (crate::core::Settings::default().video.fov_degrees / 2.0)
+        .to_radians()
+        .tan();
+    let wide = 16.0 / 9.0;
+    for (which, build) in [
+        ("default", "BRN-180 default"),
+        ("suppressed", "BRN-180 full"),
+    ] {
+        let spec = built(&defs, &builds, build, true);
+        let shift = GripShift::between(&made_on, &spec, &defs, stand.grips.reach);
+        let bore = Bore::of(&spec, &defs).unwrap();
+        let all = contacts(&spec, &defs);
+        let sight = |name: &str| {
+            Vec3::from(
+                all.iter()
+                    .find(|reach| reach.name == name)
+                    .unwrap_or_else(|| panic!("no {name}"))
+                    .at
+                    .translation,
+            )
+        };
+        let (aperture, post) = (sight("aperture"), sight("post"));
+        for (name, body) in &stand.bodies {
+            for (what, crouch) in [("standing", 0.0), ("half way down", 0.5), ("crouched", 1.0)] {
+                let ready = tuning.ready_offset.at(crouch);
+                let (mut left, mut right) = (0.0_f32, 0.0_f32);
+                let mut told = String::new();
+                for lean in [0.0_f32, 22.0, -22.0] {
+                    let (mut pose, in_hand, posed) = stand.pose(
+                        body,
+                        Standing {
+                            legs: "idle",
+                            crouch,
+                            take,
+                            seconds: 0.0,
+                            stride: 0.0,
+                            lean,
+                            pitch: 0.0,
+                            sighted: false,
+                        },
+                    );
+                    let steady = stand
+                        .clips
+                        .set
+                        .still_eye(body.measurements.eye.y, crouch, 0.0);
+                    let turn = look(0.0, 0.0)
+                        * Quat::from_rotation_y(PI)
+                        * Quat::from_rotation_z(-lean.to_radians() * movement.lean.view_roll);
+                    let view = AimView {
+                        eye: posed.first_person_eye(steady, &stand.tuning.aim.eye, 0.0, 0.0),
+                        turn,
+                        blend: 0.0,
+                        low: 1.0,
+                        crouch,
+                    };
+                    let hand = pose.placed(Bone::Hand(Side::Right)).unwrap();
+                    let taken = in_hands_at(hand, Transform::from_matrix(in_hand.into()));
+                    let rifle = crate::weapon::aim::brought(taken, ready.place(&view), view.low);
+                    // In the view's frame: right, up, and -Z ahead.
+                    let seen = |on_rifle: Vec3| {
+                        turn.inverse() * (rifle.transform_point(on_rifle) - view.eye)
+                    };
+                    let under = |at: Vec3| (-at.y).atan2(-at.z).to_degrees();
+                    for (part, at) in [
+                        ("muzzle", bore.muzzle),
+                        ("rear sight", aperture),
+                        ("front sight", post),
+                    ] {
+                        let at = seen(at);
+                        assert!(
+                            at.z < 0.0 && under(at) > 5.0,
+                            "{which}, {name} {what}, lean {lean}: the {part} is {:.1} deg under \
+                             the view's middle",
+                            under(at)
+                        );
+                    }
+                    // The bore points under the view line and a little
+                    // across it, never along it.
+                    let along = turn.inverse() * (rifle.rotation * (bore.muzzle - bore.butt));
+                    let down = (-along.y).atan2(along.xz().length()).to_degrees();
+                    assert!(
+                        (down - 12.0).abs() < 0.5,
+                        "{which}, {name} {what}: the muzzle {down} deg under the view line"
+                    );
+                    // The top of the receiver, at the rear sight, in
+                    // the lower right of the picture. (Its body is
+                    // under the bottom edge: the arms are not long
+                    // enough to hold all of it up in view.)
+                    let receiver = seen(aperture);
+                    let (x, y) = (
+                        receiver.x / (-receiver.z * half * wide),
+                        receiver.y / (-receiver.z * half),
+                    );
+                    assert!(
+                        x > 1.0 / 3.0 && x < 1.0 && y < -1.0 / 3.0 && y > -1.0,
+                        "{which}, {name} {what}: the rear sight at {x}, {y} of the picture"
+                    );
+                    // The hands, the right first and in full.
+                    for (side, worst) in [(Side::Right, &mut right), (Side::Left, &mut left)] {
+                        let wrist = stand.grips.wrist(&stand.motion, take, side, 0.0);
+                        let (_, to_turn, to) = (rifle.compute_affine()
+                            * shift.moved(side, wrist).compute_affine())
+                        .to_scale_rotation_translation();
+                        place_hand(&mut pose, side, (to, to_turn), 1.0).unwrap();
+                        let short = pose.position(Bone::Hand(side)).unwrap().distance(to);
+                        *worst = worst.max(short);
+                    }
+                    if lean == 0.0 {
+                        let (muzzle, rear) = (seen(bore.muzzle), seen(aperture));
+                        told = format!(
+                            "muzzle {:.1} deg under the view's middle and {:.1} deg to the \
+                             right, rear sight {:.1} deg under, the bore {down:.1} deg under the \
+                             view line, the rear sight at {x:+.2}, {y:+.2} of the picture",
+                            under(muzzle),
+                            muzzle.x.atan2(-muzzle.z).to_degrees(),
+                            under(rear)
+                        );
+                    }
+                }
+                println!(
+                    "{which}, {name} {what}: {told}; right hand at most {:.0} mm short, left \
+                     {:.0} mm",
+                    right * 1000.0,
+                    left * 1000.0
+                );
+                assert!(
+                    right < 0.01 && left < 0.01,
+                    "{which}, {name} {what}: right {right} m, left {left} m short"
+                );
+            }
+        }
+    }
+}
+
 /// Handoff W3, step 7. The bore that is cast along runs from the butt
 /// to the muzzle end of what is fitted: a suppressor makes it longer,
 /// and it is the line the sights look along, a little under them.
@@ -1810,6 +1980,8 @@ fn the_hold_costs_little() {
             eye: posed.first_person_eye(steady, &stand.tuning.aim.eye, 0.0, 0.0),
             turn: look(20.0_f32.to_radians(), 0.0) * Quat::from_rotation_y(PI),
             blend: 1.0,
+            low: 0.0,
+            crouch: 0.0,
         };
         let frames = 2000;
         let began = std::time::Instant::now();

@@ -172,6 +172,8 @@ fn draw(
         ui.checkbox("muzzle clearance", &mut next.muzzle);
         ui.same_line();
         ui.checkbox("rifle to the hand", &mut next.reach);
+        ui.same_line();
+        ui.checkbox("low ready", &mut next.ready);
     });
     if *corrections != next {
         *corrections = next;

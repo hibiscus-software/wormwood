@@ -504,14 +504,25 @@ fn place(
         let Some(hand) = joints.placed(Bone::Hand(Side::Right)) else {
             continue;
         };
-        let in_hands = in_hands_at(hand, handling.in_hand(&motion, &layer.shares));
+        let taken = in_hands_at(hand, handling.in_hand(&motion, &layer.shares));
+        // In first person the ready hold is where the view has it, low
+        // and to the right, not where the take's hand does.
+        let in_hands = match view.filter(|view| view.low > 0.0 && corrections.ready) {
+            Some(view) => brought(
+                taken,
+                aim.ready_offset.at(view.crouch).place(view),
+                view.low,
+            ),
+            None => taken,
+        };
         // At the eye the rifle is where the view has it, not where the
-        // hand does: the hands are then solved to it.
+        // hand does: the hands are then solved to it. It is turned to
+        // the view from the way the take's hand has it.
         let in_hands = match (view, line) {
             (Some(view), Some(line))
                 if view.blend > 0.0 && held.up >= 1.0 && corrections.sight_line =>
             {
-                brought(in_hands, aimed(in_hands, line, view), view.blend)
+                brought(in_hands, aimed(taken, line, view), view.blend)
             }
             _ => in_hands,
         };

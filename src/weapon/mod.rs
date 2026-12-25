@@ -107,6 +107,8 @@ pub struct Corrections {
     pub muzzle: bool,
     /// The rifle comes to a hand that reaches for a part of it.
     pub reach: bool,
+    /// In first person the ready hold is low and to the right.
+    pub ready: bool,
 }
 
 impl Default for Corrections {
@@ -118,6 +120,7 @@ impl Default for Corrections {
             view_offset: true,
             muzzle: true,
             reach: true,
+            ready: true,
         }
     }
 }

@@ -450,10 +450,11 @@ fn fill(
             (
                 rifle.0,
                 rifle.1,
-                // A rifle moved out of the way of something is not
-                // where the right hand has it either: the hand is held
+                // A rifle held ready from the view, or moved out of
+                // the way of something, is not where the right hand
+                // has it either: the hand is held
                 // to it as it is at the eye.
-                view.map_or(0.0, |view| view.blend)
+                view.map_or(0.0, |view| view.blend.max(view.low))
                     .max(block.map_or(0.0, |block| (block.share * 8.0).min(1.0)))
                     // Nor is one that has come to the left hand.
                     .max(reach.map_or(0.0, |reach| reach.share)),
