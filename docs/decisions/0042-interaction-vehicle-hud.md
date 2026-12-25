@@ -1,4 +1,7 @@
-# 0032 — Interaction placement and vehicle HUD (handoff U1)
+# 0042 — Interaction placement and vehicle HUD (handoff U1)
+
+(Numbered 0032 until handoff 12a; `0032-rifle-pilot.md` had the number
+first.)
 
 The interaction prompt sits centred under the aim point, and that space
 has one owner at a time: work in progress, a refusal, a live offer or a

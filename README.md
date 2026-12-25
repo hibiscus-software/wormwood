@@ -197,7 +197,7 @@ What F would do is written centred under the aim point; with more than
 one thing to do it is a list, and the wheel moves the key down it. While
 something is being done a ring is there instead, then for a moment what
 came of it or why it could not be done
-(`docs/decisions/0032-interaction-vehicle-hud.md`).
+(`docs/decisions/0042-interaction-vehicle-hud.md`).
 
 ### Vehicles (temporary debug controls)
 
