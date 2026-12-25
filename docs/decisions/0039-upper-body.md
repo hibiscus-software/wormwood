@@ -23,7 +23,8 @@ entities (`BodyJoints`) and a body read from its file in a test
 - Keys: `Q` / `E` held (or a toggle, `controls.lean_toggle`), `Left Alt`
   + `A` / `D` for the smooth lean. No conflict on foot: `Q` / `E` are the
   indicators and `Left Alt` the shifter only in the driving seat. The
-  three keys are in `settings.ron`, not in the settings menu.
+  three keys are in the settings menu since 12a (Controls, General);
+  the toggle is on its Assists page.
 - Room is found with a ball the size of a head cast sideways from the
   steady eye; the lean stops at the largest amount that fits. The capsule
   does not move.
@@ -158,7 +159,80 @@ entity lookups. The budget is 250 microseconds.
 - No films or stills, and no measurement in the running game (Cody's
   standing instruction).
 - Stage 10's body cost was not re-measured.
-- The lean keys are not in the settings menu.
+
+## Handoff 12a: the view held steady
+
+What 12 got wrong was the eye: the camera took the whole of what the
+look and the rifle takes did to the head. Figures below are from tests
+in code on both bodies; see the end for what was not run.
+
+- **The eye is the authority.** First person is the stance eye, plus
+  the lean's shift, plus the look's shift capped at 0.06 m flat and
+  0.04 m up or down (`pose.aim.eye`). `Posed::first_person_eye` is the
+  one place that says so; `player::camera::tests` holds it over the
+  whole pitch range, every stance, armed or not, both bodies.
+- **Before** (male, pitch to 60 degrees each way, flat / up-down):
+  standing unarmed 0.048 / 0.130 m, standing `Ready` 0.196 / 0.326,
+  standing `Sight` 0.126 / 0.329, crouched `Ready` 0.198 / 0.343,
+  `CrouchSight` 0.127 / 0.363, prone unarmed 0.037 / 0.114,
+  `ProneSight` 0.171 / 0.270. Female: standing unarmed 0.038 / 0.098,
+  `Ready` 0.129 / 0.277, crouched `Ready` 0.130 / 0.292, `ProneSight`
+  0.148 / 0.234. **After:** at most 0.060 / 0.040 everywhere.
+- **Shares by stance** (`pose.aim.pitch`, `pose.aim.held`): the spine
+  makes very little of the pitch now (0.05 in all without a rifle, 0.12
+  to 0.20 with one), the neck and head the rest. With a rifle the arms
+  are turned as one piece for what the chest did not make, about a point
+  on the line of the shoulders nearer the arm with less reach to spare
+  (by the square of what is spare). Turned each about its own shoulder
+  the hands came 167 mm apart; this way the left hand stays on.
+- **The body under the eye** (`procedural::steady`). Two things. The
+  rifle takes do not put the head at the stance eye even with the view
+  level (male: standing `Ready` 0.09 m to the side, crouched `Ready`
+  0.34 m above and 0.40 m behind, `ProneSight` 0.36 m to the side), so
+  that offset is taken out, eased over 0.25 s. Then what the look
+  carries the head beyond the cap is taken back: first by bending the
+  back about the line of the shoulders (up to 45 degrees, the arms
+  turned back about the same line so the rifle stays), then by the
+  pelvis (0.30 m flat, 0.25 up, 0.30 down). What is left stays in the
+  body. The hips' counterbalance is 0.5 of the head's travel standing
+  (it was 0.7: hips far over straight legs lower the head) and 0.3
+  crouched.
+- **How close:** the posed eye is within 0.10 m of the camera to 60
+  degrees in every case (largest: male standing `Ready` 0.088). Past
+  about 75 degrees down, standing, the male is 0.115 (unarmed) and
+  0.140 (`Ready`) off, all of it height: the eye drops 12 to 16 cm
+  looking straight down, the camera takes 4, and straight legs cannot
+  lift the rest. The test allows 0.15 there.
+- **Sighted** the camera's base is still the take's own level sight eye
+  (11c), not the stance eye, so nothing is settled there; the cap holds
+  from that base. The ground part of the foot placement moves the camera
+  with the body (`Footing::ground`); the pelvis fit does not.
+- **Sights** (`weapon::measure::the_sight_line_after_a_look_and_a_lean`,
+  angle between the sight line and the view / camera to the sight
+  line). Level: male 0.42 degrees / 5 mm, female 0.51 / 27 mm. Full
+  lean: under 0.7 degrees. At 60 degrees up or down the line is 20 to
+  105 mm from the camera on both bodies and within 0.7 degrees on the
+  female; the male is up to 6.1 degrees off looking up with a full lean
+  right, 4.2 looking down with none. Not fixed here (W3). The male's
+  0.42 level is the right hand's target at weight 0.3 from 12; without
+  it the figure is 0.00.
+- **Lean, one rule.** Standing, both bodies' hips go against the lean by
+  `counter` (0.1) of the head's reach for each metre of leg: 1.6 cm
+  male, 1.4 to 1.5 female. The roll is then what it takes to carry the
+  head `head_offset`, within 30 percent of the angle given: 22 degrees
+  male, 25 female. Both feet stay on their places. Crouched is as it
+  was (the roll as given, hips with the lean 6.5 to 7.6 cm).
+- **Wrist to the side** (`ik::hands`): 20 degrees toward the thumb, 35
+  toward the little finger, applied before the bend limit. Over the
+  nine rifle takes on both bodies the wrists use -31.1 to +13.4, so it
+  changes nothing there and no grip became unreachable.
+- **Left wrist to its grip** over 504 poses a take: `Ready` 0.83 mm
+  (male), `Sight` and `CrouchSight` 0.00, female 0.00.
+- **Cost** on the bench is now about 22 microseconds a character a
+  frame (17 before).
+- The second note numbered 0032 is now `0042-interaction-vehicle-hud.md`.
+- **Not run:** the game. No films, and neither stage 10's body cost nor
+  this one's was measured there.
 
 ## For stage 13
 
