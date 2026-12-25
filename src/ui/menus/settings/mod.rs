@@ -200,6 +200,7 @@ impl SettingsTab {
                         C::Fog,
                         C::Clouds,
                         C::Weather,
+                        C::Water,
                     ]),
                 ),
                 (

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 /// matching on the tier themselves, so all budgets live in one table. Each
 /// feature has its own tier ([`QualityLevels`]); a system reads its feature's
 /// resource ([`TextureQuality`], [`ShadowQuality`], [`GrassQuality`],
-/// [`FogQuality`], [`CloudQuality`], [`WeatherQuality`]) and the part of the
+/// [`FogQuality`], [`CloudQuality`], [`WeatherQuality`], [`WaterQuality`]) and the part of the
 /// budget that belongs to it. The cloud budgets live with the clouds (`sky::clouds::settings`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GraphicsQuality {
@@ -196,6 +196,8 @@ pub struct QualityLevels {
     pub clouds: GraphicsQuality,
     /// Rain: streak count and the resolution of its maps.
     pub weather: GraphicsQuality,
+    /// The river and the brook: reflection, refraction, detail, mesh.
+    pub water: GraphicsQuality,
 }
 
 impl QualityLevels {
@@ -208,6 +210,7 @@ impl QualityLevels {
             fog: tier,
             clouds: tier,
             weather: tier,
+            water: tier,
         }
     }
 
@@ -223,8 +226,15 @@ impl fmt::Display for QualityLevels {
             Some(tier) => write!(f, "{tier}"),
             None => write!(
                 f,
-                "Custom (textures {}, shadows {}, grass {}, fog {}, clouds {}, weather {})",
-                self.textures, self.shadows, self.grass, self.fog, self.clouds, self.weather
+                "Custom (textures {}, shadows {}, grass {}, fog {}, clouds {}, weather {}, \
+                 water {})",
+                self.textures,
+                self.shadows,
+                self.grass,
+                self.fog,
+                self.clouds,
+                self.weather,
+                self.water
             ),
         }
     }
@@ -245,6 +255,7 @@ macro_rules! feature_quality {
 
         /// Copies changed tiers from the settings, so each feature's systems
         /// only see a change to their own tier.
+        #[allow(clippy::too_many_arguments)]
         pub(super) fn follow_settings(
             settings: Res<super::Settings>,
             $(mut $field: ResMut<$name>,)*
@@ -268,6 +279,8 @@ feature_quality! {
     CloudQuality => clouds,
     /// The rain tier.
     WeatherQuality => weather,
+    /// The tier of the river and the brook.
+    WaterQuality => water,
 }
 
 #[cfg(test)]

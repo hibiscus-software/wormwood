@@ -66,6 +66,7 @@ pub enum Choice {
     Fog,
     Clouds,
     Weather,
+    Water,
     Taa,
     Bloom,
     FilmGrain,
@@ -167,6 +168,7 @@ impl Choice {
             Self::Fog => "Fog and sky",
             Self::Clouds => "Clouds",
             Self::Weather => "Rain",
+            Self::Water => "Water",
             Self::Taa => "Temporal AA",
             Self::Bloom => "Bloom",
             Self::FilmGrain => "Film grain",
@@ -221,6 +223,7 @@ impl Choice {
             Self::Fog => "Detail of the fog, the haze and the sky.",
             Self::Clouds => "Detail of the clouds.",
             Self::Weather => "How much rain is drawn.",
+            Self::Water => "Reflections and detail of the river and the brook.",
             Self::Taa => "Smooths edges over time. Off leaves the grass shimmering.",
             Self::Bloom => "A soft glow around bright light.",
             Self::FilmGrain => "A fine grain over the picture.",
@@ -324,6 +327,7 @@ impl Choice {
             | Self::Fog
             | Self::Clouds
             | Self::Weather
+            | Self::Water
             | Self::LightningFlashes
             | Self::HudStatus
             | Self::HudCompass
@@ -353,6 +357,7 @@ impl Choice {
             Self::Fog => s.graphics.quality.fog.to_string(),
             Self::Clouds => s.graphics.quality.clouds.to_string(),
             Self::Weather => s.graphics.quality.weather.to_string(),
+            Self::Water => s.graphics.quality.water.to_string(),
             Self::LightningFlashes => s.graphics.lightning_flashes.label().into(),
             Self::Brightness => {
                 // No "-0.0".
@@ -560,6 +565,7 @@ impl Choice {
             Self::Fog => quality.fog = cycle_tier(quality.fog, delta),
             Self::Clouds => quality.clouds = cycle_tier(quality.clouds, delta),
             Self::Weather => quality.weather = cycle_tier(quality.weather, delta),
+            Self::Water => quality.water = cycle_tier(quality.water, delta),
             Self::LightningFlashes => {
                 s.graphics.lightning_flashes =
                     cycle(&FlashLevel::ALL, s.graphics.lightning_flashes, delta);

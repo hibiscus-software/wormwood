@@ -124,7 +124,7 @@ use crate::{
     app::{PauseState, Play},
     core::{
         CloudQuality, DisplayMode, FogQuality, GradingSettings, GraphicsQuality, GrassQuality,
-        Settings, ShadowQuality, TextureQuality, WeatherQuality,
+        Settings, ShadowQuality, TextureQuality, WaterQuality, WeatherQuality,
         time::{TimeSystems, WorldClock},
     },
     input::{Actions, InputOverrideSystems, Unattended},
@@ -291,6 +291,7 @@ fn override_quality(app: &mut App, spec: &str) {
             "fog" => levels.fog = tier,
             "clouds" => levels.clouds = tier,
             "weather" => levels.weather = tier,
+            "water" => levels.water = tier,
             other => panic!("{QUALITY_ENV_VAR}: unknown feature {other:?}"),
         }
     }
@@ -301,7 +302,8 @@ fn override_quality(app: &mut App, spec: &str) {
         .insert_resource(GrassQuality(levels.grass))
         .insert_resource(FogQuality(levels.fog))
         .insert_resource(CloudQuality(levels.clouds))
-        .insert_resource(WeatherQuality(levels.weather));
+        .insert_resource(WeatherQuality(levels.weather))
+        .insert_resource(WaterQuality(levels.water));
 }
 
 /// Applies the window variables to the video settings.

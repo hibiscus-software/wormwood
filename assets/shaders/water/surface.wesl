@@ -70,7 +70,8 @@ struct WaterParams {
     // z: their steepness in a calm (root mean square of the slope).
     ripples: vec4<f32>,
     // x: steps of the reflection's march, 0 for the sky alone. y: 1 where
-    // the bed is refracted.
+    // the bed is refracted. z: 1 for every layer of small waves, 0 for
+    // the one that rides the current standing in for the rest.
     quality: vec4<f32>,
     // x: the current's clock, seconds. y: how long a copy of the small
     // waves rides the current, seconds. z: how thickly rain falls, 0 to 1.
@@ -323,15 +324,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let local_wind = gust_speed(wind, gust_noise(gusts, gust_sampler, wind, world.xz, wind.gust_offset));
     let wind_steep = water.motion.w * 0.1 * local_wind * smoothstep(0.6, 2.5, local_wind);
     let wind_tiles = vec2<f32>(water.ripples.x * WIND_FINE, water.ripples.y);
-    let blown = 0.8 * ripple((world.xz - water.drift.xy) / wind_tiles.x)
-        + 0.6 * ripple((world.xz - water.drift.zw) / wind_tiles.y);
+    // (On the lowest tier the waves that ride the current stand in for
+    // the wind's and the riffles' own.)
+    var blown = riding;
+    var standing = riding;
+    var quick = vec2<f32>(0.0);
+    if water.quality.z > 0.0 {
+        blown = 0.8 * ripple((world.xz - water.drift.xy) / wind_tiles.x)
+            + 0.6 * ripple((world.xz - water.drift.zw) / wind_tiles.y);
+        standing = ripple(world.xz / RIFFLE_TILES.x);
+        quick = both * (weight.x * ripple(carried(world.xz, flow, ride.x, RIFFLE_TILES.y, 0.0))
+            + weight.y * ripple(carried(world.xz, flow, ride.y, RIFFLE_TILES.y, 0.53)));
+    }
 
     // Broken water: riffles that stand, quick waves through them, and the
     // swell the mesh was raised by.
     let riffle_steep = water.riffles.x * broken;
-    let standing = ripple(world.xz / RIFFLE_TILES.x);
-    let quick = both * (weight.x * ripple(carried(world.xz, flow, ride.x, RIFFLE_TILES.y, 0.0))
-        + weight.y * ripple(carried(world.xz, flow, ride.y, RIFFLE_TILES.y, 0.53)));
     let raised = swell_share(broken, in.color.a, away) * water.riffles.y * swell(world.xz, water.riffles.z).yz;
 
     var slope = riding_steep * riding + wind_steep * blown + riffle_steep * 0.7 * (standing + quick) + raised;

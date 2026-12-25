@@ -31,6 +31,7 @@ use serde::Deserialize;
 use super::{data::Water, mesh, ripples};
 use crate::{
     app::AppState,
+    core::{GraphicsQuality, WaterQuality},
     world::{
         crossings,
         map::MapDef,
@@ -57,8 +58,53 @@ const RIPPLE_TRAVEL: (f32, f32) = (0.25, 0.05);
 /// The wind's smaller ripples lie in a tile this many times the edge of
 /// the current's (`surface.wesl`, `WIND_FINE`).
 const WIND_FINE: f32 = 1.7;
-/// Steps of the reflection's march across the screen.
-const REFLECTION_STEPS: f32 = 24.0;
+/// What a quality tier gives the water (handoff M3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaterBudget {
+    /// Steps of the reflection's march across the screen; none, and the
+    /// water reflects the sky alone.
+    pub reflection_steps: u32,
+    /// The bed is seen where the ripples have shifted it.
+    pub refraction: bool,
+    /// Every layer of small waves; otherwise the one that rides the
+    /// current stands in for the wind's and the riffles' too.
+    pub layers: bool,
+    /// The grid of the near mesh, metres.
+    pub fine_step: f32,
+}
+
+impl WaterBudget {
+    pub fn of(tier: GraphicsQuality) -> Self {
+        let (reflection_steps, refraction, layers, fine_step) = match tier {
+            GraphicsQuality::Low => (0, false, false, FINE_STEP),
+            GraphicsQuality::Medium => (12, true, true, FINE_STEP),
+            GraphicsQuality::High => (24, true, true, FINE_STEP),
+            GraphicsQuality::Ultra => (48, true, true, 0.5 * FINE_STEP),
+        };
+        Self {
+            reflection_steps,
+            refraction,
+            layers,
+            fine_step,
+        }
+    }
+
+    /// As the shader's `quality`.
+    fn gpu(&self) -> Vec4 {
+        let flag = |on: bool| f32::from(u8::from(on));
+        Vec4::new(
+            self.reflection_steps as f32,
+            flag(self.refraction),
+            flag(self.layers),
+            0.0,
+        )
+    }
+}
+
+/// The grid the near mesh was laid with, metres.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+struct LaidStep(f32);
+
 /// Seed of the small waves.
 const RIPPLE_SEED: u32 = 0x7155;
 /// The sheet runs this far over the apron beyond the map's edge, metres.
@@ -101,7 +147,7 @@ pub struct WaterParams {
     /// xy: the edges of the two tiles the small waves are laid in, metres.
     /// z: their steepness in a calm (root mean square of the slope).
     pub ripples: Vec4,
-    /// x: steps of the reflection's march across the screen, 0 for the sky
+    /// (See [`WaterBudget::gpu`].) x: steps of the reflection's march across the screen, 0 for the sky
     /// alone. y: 1 where the bed is refracted.
     pub quality: Vec4,
     /// x: the current's clock, seconds. y: how long a copy of the small
@@ -134,7 +180,7 @@ impl WaterParams {
                 look.ripple_slope,
                 0.0,
             ),
-            quality: Vec4::new(REFLECTION_STEPS, 1.0, 0.0, 0.0),
+            quality: Vec4::ZERO,
             motion: Vec4::new(0.0, look.flow_period, 0.0, look.wind_slope),
             drift: Vec4::ZERO,
             riffles: Vec4::new(look.riffle_slope, look.swell.0, look.swell.1, SWELL_RANGE),
@@ -258,28 +304,91 @@ fn spawn_surface(
     water: Res<Water>,
     map: Option<Res<MapDef>>,
     heightmap: Res<Heightmap>,
-    look: Res<WaterLook>,
+    (look, quality): (Res<WaterLook>, Res<WaterQuality>),
     wind: Res<Wind>,
     gusts: Res<WindGusts>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<WaterMaterial>>,
 ) {
-    let (Some(river), Some(brook)) = (water.river(), water.brook()) else {
+    if water.river().is_none() {
         return;
-    };
+    }
     let _span = crate::core::profile::span("world::water::spawn_surface");
+    let budget = WaterBudget::of(**quality);
+    let mut params = WaterParams::new(&look);
+    params.quality = budget.gpu();
     let material = materials.add(WaterMaterial {
-        params: WaterParams::new(&look),
+        params,
         ripples: images.add(ripples::image(RIPPLE_SEED)),
         wind: wind.gpu(),
         gusts: gusts.0.clone(),
     });
+    commands.insert_resource(WaterMaterialHandle(material.clone()));
+    lay(
+        &mut commands,
+        &water,
+        map.as_deref(),
+        &heightmap,
+        &mut meshes,
+        &material,
+        budget.fine_step,
+    );
+}
+
+/// A change of tier: the shader's share at once, and the near mesh laid
+/// again if its grid is another.
+#[allow(clippy::too_many_arguments)]
+fn follow_quality(
+    mut commands: Commands,
+    quality: Res<WaterQuality>,
+    water: Res<Water>,
+    map: Option<Res<MapDef>>,
+    heightmap: Res<Heightmap>,
+    (handle, laid): (Res<WaterMaterialHandle>, Res<LaidStep>),
+    pieces: Query<Entity, With<WaterSurface>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<WaterMaterial>>,
+) {
+    let budget = WaterBudget::of(**quality);
+    if let Some(mut material) = materials.get_mut(&handle.0) {
+        material.params.quality = budget.gpu();
+    }
+    if laid.0 != budget.fine_step {
+        for piece in &pieces {
+            commands.entity(piece).despawn();
+        }
+        lay(
+            &mut commands,
+            &water,
+            map.as_deref(),
+            &heightmap,
+            &mut meshes,
+            &handle.0,
+            budget.fine_step,
+        );
+    }
+}
+
+/// Lays the pieces of the surface, the near ones on a grid of
+/// `fine_step` metres.
+fn lay(
+    commands: &mut Commands,
+    water: &Water,
+    map: Option<&MapDef>,
+    heightmap: &Heightmap,
+    meshes: &mut Assets<Mesh>,
+    material: &Handle<WaterMaterial>,
+    fine_step: f32,
+) {
+    let (Some(river), Some(brook)) = (water.river(), water.brook()) else {
+        return;
+    };
+    commands.insert_resource(LaidStep(fine_step));
     // What breaks the water besides its own bed: the bridge's piers and
     // the brook running in.
     let breaks = mesh::Breaks {
         obstacles: map
-            .as_deref()
             .map(crossings::bridge_piers)
             .unwrap_or_default()
             .into_iter()
@@ -291,7 +400,6 @@ fn spawn_surface(
             .collect(),
         mouth: mesh::brook_mouth(brook, river.level),
     };
-    commands.insert_resource(WaterMaterialHandle(material.clone()));
     let mut piece = |name: String, geometry: mesh::SurfaceGeometry, range: Option<(f32, f32)>| {
         let mut entity = commands.spawn((
             WaterSurface,
@@ -310,7 +418,7 @@ fn spawn_surface(
         }
     };
     let mut count = 0;
-    for (cell, geometry) in mesh::river_cells(river, &heightmap, &breaks, FINE_STEP) {
+    for (cell, geometry) in mesh::river_cells(river, heightmap, &breaks, fine_step) {
         piece(
             format!("River {},{} near", cell.x, cell.y),
             geometry,
@@ -318,7 +426,7 @@ fn spawn_surface(
         );
         count += 1;
     }
-    for (cell, geometry) in mesh::river_cells(river, &heightmap, &breaks, COARSE_STEP) {
+    for (cell, geometry) in mesh::river_cells(river, heightmap, &breaks, COARSE_STEP) {
         piece(
             format!("River {},{} far", cell.x, cell.y),
             geometry,
@@ -328,14 +436,14 @@ fn spawn_surface(
     }
     piece(
         "River beyond the map".to_owned(),
-        mesh::river_beyond(&water, river, &heightmap, BEYOND),
+        mesh::river_beyond(water, river, heightmap, BEYOND),
         None,
     );
-    for (cell, geometry) in mesh::brook_cells(brook, river.level, &heightmap) {
+    for (cell, geometry) in mesh::brook_cells(brook, river.level, heightmap) {
         piece(format!("Brook {},{}", cell.x, cell.y), geometry, None);
         count += 1;
     }
-    info!("{count} pieces of water surface laid");
+    info!("{count} pieces of water surface laid, the near ones every {fine_step} m");
 }
 
 pub(super) fn build(app: &mut App) {
@@ -343,6 +451,14 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<WaterLook>()
         .init_resource::<WaterClock>()
         .add_systems(OnEnter(AppState::InGame), spawn_surface)
+        .add_systems(
+            Update,
+            follow_quality.run_if(
+                resource_exists::<LaidStep>
+                    .and_then(resource_changed::<WaterQuality>)
+                    .and_then(not(resource_added::<WaterQuality>)),
+            ),
+        )
         .add_systems(
             Update,
             update_material
@@ -367,6 +483,26 @@ mod tests {
         let params = WaterParams::new(&look);
         assert_eq!(params.absorption.w, look.refraction);
         assert!(look.flow_period > 0.0);
+    }
+
+    /// Handoff M3's tiers: Low reflects the sky alone, does not refract
+    /// and has one layer of detail; High has everything; Ultra a finer
+    /// mesh and a longer march.
+    #[test]
+    fn the_tiers_give_what_the_handoff_says() {
+        let low = WaterBudget::of(GraphicsQuality::Low);
+        assert_eq!(
+            (low.reflection_steps, low.refraction, low.layers),
+            (0, false, false)
+        );
+        assert_eq!(low.gpu(), Vec4::ZERO);
+        let high = WaterBudget::of(GraphicsQuality::High);
+        assert!(high.reflection_steps > 0 && high.refraction && high.layers);
+        assert_eq!(high.gpu(), Vec4::new(24.0, 1.0, 1.0, 0.0));
+        let ultra = WaterBudget::of(GraphicsQuality::Ultra);
+        assert!(ultra.fine_step < high.fine_step);
+        assert!(ultra.reflection_steps > high.reflection_steps);
+        assert_eq!(low.fine_step, high.fine_step);
     }
 
     /// The clocks stay within their wraps and the ripples go downwind.
