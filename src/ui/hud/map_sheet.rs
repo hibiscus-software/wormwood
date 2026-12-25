@@ -20,7 +20,7 @@ use bevy::{
 
 use super::minimap::MinimapSheet;
 use crate::world::{
-    map::LandUse,
+    map::{MapDef, RoadClass, Roads},
     terrain::{Heightmap, ground::GroundMap},
     vegetation::placement::Placed,
 };
@@ -44,6 +44,14 @@ const LAND: Vec3 = Vec3::new(52.0, 57.0, 52.0);
 const WOODS: Vec3 = Vec3::new(47.0, 62.0, 45.0);
 const WATER: Vec3 = Vec3::new(40.0, 62.0, 78.0);
 const TRACK: Vec3 = Vec3::new(150.0, 146.0, 132.0);
+const ROAD: Vec3 = Vec3::new(188.0, 184.0, 170.0);
+/// A track's dashes and a footpath's dots along their lines: metres
+/// drawn, then the metres of one drawn and one left out.
+const DASHES: (f32, f32) = (14.0, 22.0);
+const DOTS: (f32, f32) = (3.0, 9.0);
+/// Half the width of a track's and a path's line, texels.
+const TRACK_LINE: f32 = 0.75;
+const PATH_LINE: f32 = 0.55;
 const GRID: Vec3 = Vec3::new(142.0, 150.0, 153.0);
 const GRID_ALPHA: f32 = 0.18;
 /// How far wet ground goes towards the water colour: it is marsh, not a
@@ -108,15 +116,75 @@ fn downsample(level: &[u8], side: usize) -> Vec<u8> {
     out
 }
 
+/// How much of each texel the roads cover, as ink: paved roads solid and
+/// to scale, tracks dashed, footpaths dotted.
+struct RoadInk {
+    paved: Vec<f32>,
+    unpaved: Vec<f32>,
+}
+
+fn road_ink(roads: Option<&Roads>, origin: Vec2, side: usize, step: f32) -> RoadInk {
+    let mut ink = RoadInk {
+        paved: vec![0.0; side * side],
+        unpaved: vec![0.0; side * side],
+    };
+    let Some(roads) = roads else {
+        return ink;
+    };
+    for road in roads.iter() {
+        let paved = road.class.paved();
+        // Half the line's width in texels, and its pattern in metres.
+        let (radius, drawn, period) = match road.class {
+            RoadClass::PavedMain | RoadClass::PavedStreet => {
+                ((0.5 * road.width / step).max(0.8), 1.0, 1.0)
+            }
+            RoadClass::Track | RoadClass::ForestTrack => (TRACK_LINE, DASHES.0, DASHES.1),
+            RoadClass::Path => (PATH_LINE, DOTS.0, DOTS.1),
+        };
+        let layer = if paved {
+            &mut ink.paved
+        } else {
+            &mut ink.unpaved
+        };
+        let mut along = 0.0;
+        for pair in road.points.windows(2) {
+            let (a, b) = (pair[0].at.xz(), pair[1].at.xz());
+            let length = a.distance(b);
+            let stamps = (length / (0.5 * step)).ceil().max(1.0) as usize;
+            for i in 0..stamps {
+                let t = i as f32 / stamps as f32;
+                if (along + t * length).rem_euclid(period) >= drawn {
+                    continue;
+                }
+                let at = (a.lerp(b, t) - origin) / step;
+                let reach = radius + 1.0;
+                let low = (at - reach).floor().max(Vec2::ZERO);
+                let high = (at + reach).ceil().min(Vec2::splat(side as f32 - 1.0));
+                for row in low.y as usize..=high.y as usize {
+                    for col in low.x as usize..=high.x as usize {
+                        let centre = Vec2::new(col as f32, row as f32) + 0.5;
+                        let cover = (radius + 0.5 - centre.distance(at)).clamp(0.0, 1.0);
+                        let texel = &mut layer[row * side + col];
+                        *texel = texel.max(cover);
+                    }
+                }
+            }
+            along += length;
+        }
+    }
+    ink
+}
+
 /// The sheet's texels, row by row from the north-west corner, RGBA8 sRGB.
-/// With `land`, the woods and the water are the land use's; without, the
-/// woods are the crowns of `plants`.
+/// With `map`, the woods and the water are its land use's and its roads
+/// are drawn; without, the woods are the crowns of `plants`.
 pub fn texels(
     heightmap: &Heightmap,
     ground: &GroundMap,
     plants: &[Placed],
-    land: Option<&LandUse>,
+    map: Option<&MapDef>,
 ) -> (Vec<u8>, usize) {
+    let land = map.map(|map| &map.land_use);
     let origin = heightmap.origin();
     let side = ((heightmap.size() * TEXELS_PER_METRE).round() as usize).min(MAX_SIDE);
     let step = heightmap.size() / side as f32;
@@ -129,6 +197,7 @@ pub fn texels(
         })
         .collect();
     let cover = canopy(plants, origin, side, step);
+    let roads = road_ink(map.map(|map| &map.roads), origin, side, step);
     let height = |col: usize, row: usize| heights[row * side + col];
 
     let mut data = Vec::with_capacity(side * side * 4);
@@ -168,6 +237,10 @@ pub fn texels(
             let strong = (nearest as i32).rem_euclid(5) == 0;
             rgb += Vec3::splat(line * if strong { CONTOUR_STRONG } else { CONTOUR });
 
+            // The roads, over the ground and its contours.
+            rgb = rgb.lerp(TRACK, 0.9 * roads.unpaved[row * side + col]);
+            rgb = rgb.lerp(ROAD, roads.paved[row * side + col]);
+
             // The grid, counted from the north-west corner.
             let on_grid = |v: usize| (v as f32 * step).rem_euclid(GRID_STEP) < step;
             if on_grid(col) || on_grid(row) {
@@ -186,9 +259,9 @@ pub fn draw(
     heightmap: &Heightmap,
     ground: &GroundMap,
     plants: &[Placed],
-    land: Option<&LandUse>,
+    map: Option<&MapDef>,
 ) -> (Image, Vec2, Vec2) {
-    let (top, side) = texels(heightmap, ground, plants, land);
+    let (top, side) = texels(heightmap, ground, plants, map);
     let mut data = top.clone();
     let mut level = top;
     let mut level_side = side;
@@ -228,10 +301,10 @@ pub fn sheet(
     heightmap: &Heightmap,
     ground: &GroundMap,
     plants: &[Placed],
-    land: Option<&LandUse>,
+    map: Option<&MapDef>,
     images: &mut Assets<Image>,
 ) -> MinimapSheet {
-    let (image, world_min, world_size) = draw(heightmap, ground, plants, land);
+    let (image, world_min, world_size) = draw(heightmap, ground, plants, map);
     MinimapSheet {
         image: images.add(image),
         world_min,
@@ -294,7 +367,7 @@ mod tests {
     fn a_data_map_is_drawn_from_its_land_use_at_a_capped_size() {
         let (map, heightmap) = crate::world::map::tests::slice01();
         let ground = crate::world::terrain::ground::tests::slice01_ground();
-        let (data, side) = texels(heightmap, ground, &[], Some(&map.land_use));
+        let (data, side) = texels(heightmap, ground, &[], Some(map));
         assert_eq!(side, MAX_SIDE);
         let at = |x: f32, z: f32| {
             let texel = (Vec2::new(x, z) - heightmap.origin()) / (heightmap.size() / side as f32);
@@ -305,9 +378,34 @@ mod tests {
                 f32::from(data[index + 2]),
             )
         };
-        // Under the bridge: the river.
-        assert!(at(300.0, -530.0).distance(WATER) < 30.0);
+        // Upstream of the bridge: the river.
+        assert!(at(240.0, -530.0).distance(WATER) < 30.0);
         // The market square is neither water nor woods.
         assert!(at(300.0, -267.0).distance(WATER) > 30.0);
+        // Plant Road is a solid line, the bridge with it: every texel
+        // along it is road, and the ground 20 m beside it is not.
+        for name in ["plant_road_north", "tysna_bridge", "plant_road_south"] {
+            for point in map.roads.named(name).unwrap().points.iter().step_by(20) {
+                let (x, z) = (point.at.x, point.at.z);
+                assert!(
+                    at(x, z).distance(ROAD) < 25.0,
+                    "{name} at {x}, {z}: {}",
+                    at(x, z)
+                );
+            }
+        }
+        assert!(at(330.0, -200.0).distance(ROAD) > 40.0);
+        // A track is dashed: along it some texels are drawn and some not.
+        let track = map.roads.named("kalynivka_track").unwrap();
+        let drawn = track
+            .points
+            .iter()
+            .filter(|point| at(point.at.x, point.at.z).distance(TRACK) < 25.0)
+            .count();
+        let share = drawn as f32 / track.points.len() as f32;
+        assert!(
+            (0.35..0.9).contains(&share),
+            "{share} of the track is drawn"
+        );
     }
 }

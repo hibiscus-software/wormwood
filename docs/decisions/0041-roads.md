@@ -1,0 +1,124 @@
+# 0041 — Roads, tracks and footpaths
+
+Handoff M2. Every road, track and footpath of the first slice is on the
+ground: drawn, kept clear of grass and trees, and answering for grip and
+sound. Signs, kerbs, lamp posts, painted markings, real bridges (B6) and
+wrecks (V11) are not here.
+
+## Ground sets as texture arrays
+
+- The ground's PBR sets are the layers of three KTX2 arrays (albedo, normal,
+  packed roughness / occlusion / height), 16 layers each, built by
+  `tools/compress_textures` from `layers` jobs in `compress.ron`. The order
+  is fixed in three places that must agree: `compress.ron`,
+  `ground::textures::SETS` and the constants at the top of `ground.wesl`.
+- The shader gives every place a weight for each of the 16 layers and
+  samples only the four heaviest, so the cost does not grow with the number
+  of sets. The three sets from before M2 are layers 0 to 2.
+- **Tiers.** One array has one size, so every layer is 1024 / 2048 / 4096 /
+  8192 texels at Low / Medium / High / Ultra. Turf, which was 16K at Ultra,
+  is 8K there now. This departs from "Ultra uses the full size"; a 16K array
+  of 16 layers would be about 17 GB.
+- **Texture memory** (the three arrays together, from the files' sizes, not
+  measured in the running game): Low 64 MiB, Medium 256 MiB, High 1.0 GiB,
+  Ultra 4.1 GiB.
+- A layer whose source has not been fetched is a flat stand-in, with a
+  warning from the tool. As of this record only the first three sources are
+  on disk; the 13 new ones are in `manifest.ron` for `fetch_textures`.
+  **None of the new picks has been looked at in the game**, so none has been
+  swapped; the tile sizes in `SETS` are estimates to check against the scans.
+
+## Two surface maps beside the ground map
+
+- The ground map's four channels stay as they were (the grass and the plants
+  read them). What the ground is made of comes from two more textures built
+  at load (`ground::surfaces`):
+  - the **road map**, the map's `road_surface.png` at 0.5 m a texel: R the
+    kind of road (`map::RoadKind`), G the signed distance to the
+    carriageway's edge, B the gravel shoulder;
+  - the **floor map**, 1 m a texel: the shares of pine floor, mixed forest
+    floor, field soil and gravelly sand (yards, sandbars), blended across the
+    same bent boundaries as the ground map.
+- The road's kind is a number, so the shader reads it unfiltered from the
+  texel the point is in and filters only the distance and the shoulder.
+- The raster has one class of asphalt. Main road or side street is decided at
+  load from the nearest paved centre line.
+- Constants the CPU and the shader both need (wheel strips, path strip, half
+  widths) live in `world::map::roads` and are repeated at the top of
+  `ground.wesl`; change them together.
+
+## What the roads do to the ground
+
+- Asphalt breaks off 5 to 15 cm inside the raster's edge by noise, and has
+  stretches patched with `tarred_gravel`, more of them along its edges.
+  Shoulders run from gravel through gravelly sand to the verge; all of it is
+  height-blended, so gravel sits in the cracks.
+- A track is two wheel strips 0.7 m wide and 1.45 m apart with a grown crown;
+  a footpath is one strip that comes and goes.
+- The ground map follows: no grass on asphalt, shoulders and strips, at most
+  0.4 on a track's crown, the land's own cover again 1 m outside the
+  shoulder; strips are fully trampled. The ground cache's key now includes
+  the roads, and its version is 3.
+- Plants: `Land::clear_of_roads`. Trees and shrubs keep 2.5 m from a paved
+  shoulder, 1.2 m from a track, 0.6 m from a path; saplings, weeds and reeds
+  may stand at the shoulder's edge.
+- Puddles: the puddle map has basins along the edges of the asphalt and in
+  the ruts.
+
+## Ribbons
+
+- `terrain::ribbons` lays a strip of mesh along each paved road and track,
+  one mesh per kind per 64 m cell, a row of vertices every metre, 2 cm above
+  `height_at`, blended with a depth bias. Its shader
+  (`terrain/ribbon.wesl`) draws only marks: wheel bands, oil and cracks on
+  asphalt; rut floors, the earth beside them and their shading on tracks.
+- Ribbons fade out by 140 m and are not laid on footpaths, on the bridge or
+  over the brook crossings (`gap = 1`).
+- The marks are procedural. No photographed decal is used, so no texture was
+  added for them.
+
+## Grip and sound
+
+- `GroundMap::surface_at` asks the road first: asphalt is `Tarmac`,
+  shoulders and footpath strips `Gravel`, a dirt track `Gravel` or `Mud` by
+  the ground's wetness, the forest track `Sand`. The player's footsteps and
+  the vehicles' tyres both use it.
+- **Under the bridge the terrain gives no road answer**: the deck's own
+  collider says `Tarmac`. The handoff lists the bridge with the asphalt; the
+  result on the deck is the same.
+- No surface exists for timber, so the temporary plank decks are `Gravel`.
+- **Sound sets: all missing.** The audio manifest has no footstep set and no
+  tyre set for any surface, and no audio code reads a `Surface` yet; the
+  player's footfalls carry their surface and nothing plays from it. Grip is
+  defined for every surface in the vehicles' chassis definitions. Tarmac,
+  gravel, grass, mud and sand each need a footstep set and a tyre loop;
+  timber needs a surface of its own when B6 builds the plank bridges.
+
+## Temporary crossings
+
+- `world::crossings` is the one module B6 deletes: a plain slab with four
+  piers for the Tysna bridge (X 300, Z -571 to -489, top at 7.0 m, 9 m wide;
+  a metre onto each abutment, which is level with it) and plank decks 4 m
+  and 1.5 m wide over the brook, found from the road data's gaps.
+
+## The map
+
+- The map sheet draws paved roads solid and to scale, tracks dashed and
+  footpaths dotted, from the centre lines.
+- `gen_slice01.py` changed in two ways while this was done:
+  - the town, the village and the yards have rounded, wandering outlines
+    instead of ruled rectangles, which showed from the air;
+  - a road point's baked `y` is taken from the terrain as the engine
+    triangulates it, not bilinearly, so the lines lie within 3 cm of
+    `height_at` everywhere outside the gaps (four points on the brook's banks
+    were up to 8 cm off).
+
+## Not measured
+
+- The ground shader's frame cost before and after, at High and Ultra.
+- Texture memory in the running game (the figures above are file sizes).
+- Whether tiling shows on the roads.
+- None of the above was filmed or pictured; the checks are the tests in
+  `world::map::roads`, `ground::map`, `ground::surfaces`, `terrain::ribbons`,
+  `world::crossings`, `placement::plan` and `ui::hud::map_sheet`, and two
+  launches to confirm the shaders compile.

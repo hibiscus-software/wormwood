@@ -6,6 +6,7 @@
 
 //! The world: the map, terrain, wind, grass and vegetation.
 
+mod crossings;
 pub mod grass;
 pub mod map;
 mod props;
@@ -24,6 +25,7 @@ impl Plugin for WorldPlugin {
             wind::WindPlugin,
             grass::GrassPlugin,
             props::PropsPlugin,
+            crossings::CrossingsPlugin,
             vegetation::VegetationPlugin,
         ));
     }

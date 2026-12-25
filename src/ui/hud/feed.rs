@@ -386,7 +386,7 @@ fn draw_sheet(
         &heightmap,
         &ground,
         &stand.plants,
-        map.as_deref().map(|map| &map.land_use),
+        map.as_deref(),
         &mut images,
     ));
 }
