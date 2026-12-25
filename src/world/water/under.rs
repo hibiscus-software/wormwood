@@ -138,7 +138,7 @@ pub fn murk(look: &WaterLook) -> Vec3 {
 
 /// The camera's fog over a distance `visibility`, metres: what is that far
 /// off has all but gone (2% of it is left).
-fn density(visibility: f32) -> f32 {
+pub(super) fn density(visibility: f32) -> f32 {
     50.0f32.ln() / visibility.max(0.05)
 }
 

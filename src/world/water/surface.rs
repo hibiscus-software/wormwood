@@ -162,7 +162,7 @@ pub struct WaterParams {
     /// mesh's swell has died out, metres.
     pub riffles: Vec4,
     /// xyz: what the water looks like from inside it, as the screen shows
-    /// it (`under::murk`).
+    /// it (`under::murk`). w: the murk's density, per metre.
     pub murk: Vec4,
 }
 
@@ -184,7 +184,7 @@ impl WaterParams {
             motion: Vec4::new(0.0, look.flow_period, 0.0, look.wind_slope),
             drift: Vec4::ZERO,
             riffles: Vec4::new(look.riffle_slope, look.swell.0, look.swell.1, SWELL_RANGE),
-            murk: super::under::murk(look).extend(0.0),
+            murk: super::under::murk(look).extend(super::under::density(look.visibility)),
         }
     }
 }

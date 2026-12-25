@@ -85,7 +85,7 @@ struct WaterParams {
     // died out, metres from the eye.
     riffles: vec4<f32>,
     // xyz: what the water looks like from inside it, as the screen shows
-    // it.
+    // it. w: the murk's density, per metre.
     murk: vec4<f32>,
 }
 
@@ -95,6 +95,11 @@ struct WaterParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> wind: WindField;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var gusts: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var gust_sampler: sampler;
+
+// From under the water: the share of the murk's loss that the light of
+// the ceiling suffers, and how much brighter the water is looking up.
+const CEILING_LOSS: f32 = 0.25;
+const CEILING_GLOW: f32 = 5.0;
 
 // Water's index of refraction, and its reflectance head on.
 const WATER_INDEX: f32 = 1.33;
@@ -389,21 +394,44 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         // surface throws back what is under it.
         let cos_in = clamp(dot(-N, V), 0.0, 1.0);
         let sin_out = WATER_INDEX * sqrt(1.0 - cos_in * cos_in);
-        var mirror = 1.0;
-        if sin_out < 1.0 {
-            mirror = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - sqrt(1.0 - sin_out * sin_out), 5.0);
-        }
-        let shifted = clamp(uv + slope * 0.08, vec2<f32>(0.001), vec2<f32>(0.999));
-        let above = textureSampleLevel(view_transmission_texture, view_transmission_sampler, shifted, 0.0).rgb;
         var ceiling = pbr_types::pbr_input_new();
         ceiling.frag_coord = in.position;
         ceiling.world_position = in.world_position;
-        ceiling.world_normal = vec3<f32>(0.0, -1.0, 0.0);
-        ceiling.N = -N;
-        ceiling.V = V;
         ceiling.flags = mesh[in.instance_index].flags;
-        // The fog of the water between the eye and the ceiling.
-        return pbr_functions::main_pass_post_lighting_processing(ceiling, vec4<f32>(mix(above, water.murk.xyz, mirror), 1.0));
+        // The murk between the eye and the ceiling is reckoned here, not
+        // by the camera's fog.
+        ceiling.material.flags &= ~pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+        var mirror = 1.0;
+        var seen = vec3<f32>(0.0);
+        if sin_out < 1.0 {
+            mirror = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - sqrt(1.0 - sin_out * sin_out), 5.0);
+            // The way the sight line goes on in the air, and the sky that
+            // lies that way: the lights and the sky's own map, as a
+            // mirror facing along the line would show them (the sky is
+            // drawn after the water, so no copy of it is to hand).
+            let out = normalize(refract(-V, -N, WATER_INDEX));
+            ceiling.material.base_color = vec4<f32>(1.0);
+            ceiling.material.metallic = 1.0;
+            ceiling.material.perceptual_roughness = 0.25;
+            ceiling.world_normal = out;
+            ceiling.N = out;
+            ceiling.V = out;
+            seen = pbr_functions::apply_pbr_lighting(ceiling).rgb;
+            // Whatever stands over the water there (a bank, a bridge, a
+            // tree) is in the copy of the scene.
+            let shifted = clamp(uv + slope * 0.08, vec2<f32>(0.001), vec2<f32>(0.999));
+            let there = scene_at(shifted);
+            if there.solid && there.world.y > world.y {
+                seen = textureSampleLevel(view_transmission_texture, view_transmission_sampler, shifted, 0.0).rgb;
+            }
+        }
+        // Light from above is scattered forward far more than it is lost,
+        // so the bright ceiling carries much further than a thing in the
+        // water is seen, and the water glows under it.
+        let carried = exp(-CEILING_LOSS * water.murk.w * away);
+        let glow = water.murk.xyz * (1.0 + CEILING_GLOW * clamp(-V.y, 0.0, 1.0));
+        let shown = mix(glow, mix(seen, water.murk.xyz, mirror), carried);
+        return pbr_functions::main_pass_post_lighting_processing(ceiling, vec4<f32>(shown, 1.0));
     }
 
     // What lies straight behind the pixel, and how far under the surface.

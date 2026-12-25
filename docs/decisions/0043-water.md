@@ -331,3 +331,22 @@ the player's own keys are not there: they need keys agreed with Cody.
 The report that the river was "only a surface layer" was made while
 the ground under it was not being drawn (see 0017, visibility ranges);
 the bed, the depth colour and the murk are M3's and were not changed.
+
+## After M4: the surface from underneath
+
+Cody: looking up from under water one should see the sky, as in real
+water. The underside used to take what lies above from the copy of the
+scene, which has no sky in it (the sky is drawn after the water), and the
+camera's fog then took all but the nearest patch of it away.
+
+- Inside the cone the world above is seen in, the sight line is carried
+  on into the air and the sky that way is taken from the lights and the
+  sky's own map (lit as a mirror facing along the line, which costs no new
+  binding). Banks, the bridge and trees over the water still come from the
+  copy of the scene.
+- The ceiling reckons its own murk and leaves the camera's fog out: light
+  from above is scattered forward far more than it is lost, so it carries
+  four times as far as a thing in the water is seen (`CEILING_LOSS`), and
+  the water is brighter looking up (`CEILING_GLOW`).
+- The murk a thing in the water is seen through is unchanged: 1.5 m, the
+  peat-brown of `water.ron`.
