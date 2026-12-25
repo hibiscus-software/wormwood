@@ -25,7 +25,7 @@ use bevy::{
 };
 use serde::Deserialize;
 
-use super::{data::Water, mesh};
+use super::{data::Water, mesh, ripples};
 use crate::{app::AppState, world::terrain::Heightmap};
 
 const SHADER: &str = "shaders/water/surface.wesl";
@@ -37,6 +37,10 @@ const COARSE_STEP: f32 = 8.0;
 /// A cell shows its fine mesh while its middle is nearer than this,
 /// metres: every vertex within 60 m of the camera is then a fine one.
 const FINE_RANGE: f32 = 110.0;
+/// Steps of the reflection's march across the screen.
+const REFLECTION_STEPS: f32 = 24.0;
+/// Seed of the small waves.
+const RIPPLE_SEED: u32 = 0x7155;
 /// The sheet runs this far over the apron beyond the map's edge, metres.
 const BEYOND: f32 = 1000.0;
 
@@ -48,6 +52,8 @@ pub struct WaterLook {
     pub edge_fade: f32,
     pub refraction: f32,
     pub roughness: f32,
+    pub ripple_tiles: (f32, f32),
+    pub ripple_slope: f32,
 }
 
 impl Default for WaterLook {
@@ -67,6 +73,12 @@ pub struct WaterParams {
     pub scatter: Vec4,
     /// x: roughness of the still surface.
     pub surface: Vec4,
+    /// xy: the edges of the two tiles the small waves are laid in, metres.
+    /// z: their steepness in a calm (root mean square of the slope).
+    pub ripples: Vec4,
+    /// x: steps of the reflection's march across the screen, 0 for the sky
+    /// alone. y: 1 where the bed is refracted.
+    pub quality: Vec4,
 }
 
 impl WaterParams {
@@ -77,6 +89,13 @@ impl WaterParams {
             absorption: Vec4::new(ar, ag, ab, look.refraction),
             scatter: Vec4::new(sr, sg, sb, look.edge_fade),
             surface: Vec4::new(look.roughness, 0.0, 0.0, 0.0),
+            ripples: Vec4::new(
+                look.ripple_tiles.0,
+                look.ripple_tiles.1,
+                look.ripple_slope,
+                0.0,
+            ),
+            quality: Vec4::new(REFLECTION_STEPS, 1.0, 0.0, 0.0),
         }
     }
 }
@@ -85,6 +104,10 @@ impl WaterParams {
 pub struct WaterMaterial {
     #[uniform(0)]
     pub params: WaterParams,
+    /// The slopes of the small waves (`super::ripples`).
+    #[texture(1)]
+    #[sampler(2)]
+    pub ripples: Handle<Image>,
 }
 
 impl Material for WaterMaterial {
@@ -125,6 +148,7 @@ fn spawn_surface(
     heightmap: Res<Heightmap>,
     look: Res<WaterLook>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<WaterMaterial>>,
 ) {
     let (Some(river), Some(brook)) = (water.river(), water.brook()) else {
@@ -133,6 +157,7 @@ fn spawn_surface(
     let _span = crate::core::profile::span("world::water::spawn_surface");
     let material = materials.add(WaterMaterial {
         params: WaterParams::new(&look),
+        ripples: images.add(ripples::image(RIPPLE_SEED)),
     });
     commands.insert_resource(WaterMaterialHandle(material.clone()));
     let mut piece = |name: String, geometry: mesh::SurfaceGeometry, range: Option<(f32, f32)>| {
@@ -199,6 +224,7 @@ mod tests {
         // Clear over 10 cm, the bed gone by 1.2 m.
         assert!((-g * 0.1).exp() > 0.7 && (-g * 1.2).exp() < 0.05);
         assert!(look.edge_fade > 0.0 && look.roughness > 0.0);
+        assert!(look.ripple_tiles.0 < look.ripple_tiles.1 && look.ripple_slope < 0.1);
         let params = WaterParams::new(&look);
         assert_eq!(params.absorption.w, look.refraction);
     }

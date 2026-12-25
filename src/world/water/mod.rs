@@ -13,6 +13,7 @@
 
 mod data;
 mod mesh;
+mod ripples;
 mod surface;
 
 use bevy::prelude::*;

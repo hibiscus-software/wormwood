@@ -12,9 +12,16 @@
     scatter: (0.030, 0.026, 0.012),
     // The surface fades in over this much depth at the water's edge, metres.
     edge_fade: 0.03,
-    // How far the bed behind the surface is shifted by the ripples, as a
-    // share of the screen per unit of slope, at a depth of a metre or more.
-    refraction: 0.04,
+    // How far the bed seen through the surface is shifted by the ripples:
+    // metres of shift per metre of depth for a slope of one. (A flat sheet
+    // of water gives about 0.25; more reads better.) The shift grows with
+    // the depth, so the shallows shimmer and the edge does not tear.
+    refraction: 0.5,
     // Roughness of the still surface.
     roughness: 0.03,
+    // The small waves: the edge of the two tiles they are laid in, metres,
+    // and the steepness (root mean square of the slope) of the surface in
+    // a calm.
+    ripple_tiles: (3.7, 11.0),
+    ripple_slope: 0.012,
 )
