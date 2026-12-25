@@ -6,14 +6,19 @@
 
 //! Item pictures: each scene an item can show in the inventory (one for
 //! every definition, finish and pose) is drawn once in the studio
-//! (`render::studio`) and kept. They are made one at a time, starting when
-//! the game does, so the Gear screen opens with its pictures there.
+//! (`render::studio`) and kept. They are made a few at a time, each on a
+//! stand of its own, starting when the game does, so the Gear screen
+//! opens with its pictures there.
 //!
 //! What is put together from parts (a weapon, a loose part, a group) is
 //! drawn from its tree as it is (`inventory::model`), side-on with its
 //! muzzle to the left, and drawn again when a part goes on or comes off
 //! or one of its states changes. Those pictures are kept by a key made
 //! of the parts and their states, so two rifles built alike share one.
+//! They go before the pictures still to be made of things nobody is
+//! looking at, and the last of them that nothing looks like any more
+//! are kept, so a part put back or a window opened again has its
+//! picture at once.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -32,8 +37,13 @@ use crate::{
     render::studio,
 };
 
-/// The stand pictures are taken on.
-const STAND: u8 = 0;
+/// The stands pictures are taken on, one picture on each at a time:
+/// the first, and those after the inspectors' (1 to 6) and the Modding
+/// window's (7).
+const STANDS: [u8; 8] = [0, 8, 9, 10, 11, 12, 13, 14];
+/// How many pictures of things put together from parts are kept that
+/// nothing looks like any more.
+const KEEP_PARTS: usize = 96;
 /// How the thing is turned once its broadest side faces the camera,
 /// degrees: a little to one side and tipped forward, to give it depth.
 const YAW: f32 = -18.0;
@@ -70,6 +80,8 @@ pub struct Thumb {
     /// Width over height.
     pub aspect: f32,
     ready: bool,
+    /// Its place in the order the pictures were begun in.
+    begun: u32,
 }
 
 /// What a picture is of.
@@ -93,6 +105,8 @@ struct Job {
     scenes: usize,
     /// It is put together from parts.
     parts: bool,
+    /// The stand it is on.
+    stand: u8,
     subject: Entity,
     camera: Entity,
     settled: u32,
@@ -109,7 +123,9 @@ pub struct Thumbs {
     /// The last finished picture of each thing put together from parts:
     /// it is shown until the one of how it is now is made.
     last: HashMap<ItemId, String>,
-    job: Option<Job>,
+    jobs: Vec<Job>,
+    /// Pictures begun so far.
+    begun: u32,
     /// Pictures of parts asked for besides those of what lies loose: a
     /// part as it would look alone, for the Modding window's cells.
     extra: Vec<(String, Spec, (u8, u8))>,
@@ -172,7 +188,9 @@ pub(super) fn build(app: &mut App) {
                     in_state(AppState::InGame)
                         .and_then(resource_changed::<Items>.or_eager(resource_changed::<Thumbs>)),
                 ),
-                make.run_if(|thumbs: Res<Thumbs>| thumbs.job.is_some() || !thumbs.queue.is_empty()),
+                make.run_if(|thumbs: Res<Thumbs>| {
+                    !thumbs.jobs.is_empty() || !thumbs.queue.is_empty()
+                }),
             )
                 .chain(),
         );
@@ -220,14 +238,19 @@ fn queue_parts(
         .into_iter()
         .filter(|(key, ..)| !queued(&thumbs, key))
         .collect();
-    let stale: Vec<String> = thumbs
+    // What nothing looks like any more is kept for when something does
+    // again, the latest of it; the rest goes, the oldest first.
+    let mut stale: Vec<(u32, String)> = thumbs
         .made
-        .keys()
-        .filter(|key| key.starts_with(PARTS) && !wanted.contains(*key))
-        .filter(|key| thumbs.job.as_ref().is_none_or(|job| job.scene != **key))
-        .filter(|key| !thumbs.last.values().any(|last| last == *key) || !ready.is_empty())
-        .cloned()
+        .iter()
+        .filter(|(key, _)| key.starts_with(PARTS) && !wanted.contains(*key))
+        .filter(|(key, _)| !thumbs.jobs.iter().any(|job| job.scene == **key))
+        .filter(|(key, _)| !thumbs.last.values().any(|last| last == *key) || !ready.is_empty())
+        .map(|(key, thumb)| (thumb.begun, key.clone()))
         .collect();
+    stale.sort_unstable();
+    stale.truncate(stale.len().saturating_sub(KEEP_PARTS));
+    let stale: Vec<String> = stale.into_iter().map(|(_, key)| key).collect();
     let gone = thumbs.last.keys().any(|id| items.get(*id).is_none());
     let unasked = thumbs
         .queue
@@ -242,8 +265,10 @@ fn queue_parts(
     thumbs
         .queue
         .retain(|(key, subject, _)| matches!(subject, Subject::Scene(_)) || wanted.contains(key));
-    for (key, spec, cells) in ask {
-        thumbs.queue.push_back((key, Subject::Parts(spec), cells));
+    // Asked for because something shows them now: before the pictures
+    // of everything else there is.
+    for (key, spec, cells) in ask.into_iter().rev() {
+        thumbs.queue.push_front((key, Subject::Parts(spec), cells));
     }
     for key in stale {
         if thumbs.last.values().any(|last| *last == key) {
@@ -370,9 +395,13 @@ fn make(
     models: Query<&PartModel>,
 ) {
     let thumbs = &mut *thumbs;
-    let Some(job) = &mut thumbs.job else {
+    // A picture is begun on each stand that is free.
+    while let Some(stand) = STANDS
+        .into_iter()
+        .find(|stand| !thumbs.jobs.iter().any(|job| job.stand == *stand))
+    {
         let Some((scene, what, cells)) = thumbs.queue.pop_front() else {
-            return;
+            break;
         };
         let (bounds, turn) = match &what {
             Subject::Scene(path) => {
@@ -383,7 +412,7 @@ fn make(
         };
         let (Some(bounds), Some(turn)) = (bounds, turn) else {
             error!("gear: no bounds for {scene}; it has no picture");
-            return;
+            continue;
         };
         if thumbs.lamps.is_empty() {
             thumbs.lamps = studio::lamps()
@@ -391,7 +420,7 @@ fn make(
                 .map(|lamp| commands.spawn(lamp).id())
                 .collect();
         }
-        let at = studio::turned(STAND, bounds.centre(), turn);
+        let at = studio::turned(stand, bounds.centre(), turn);
         let seen = seen_size(&bounds, at.rotation).max(Vec2::splat(1e-3)) / FILL;
         let long_side = PIXELS_PER_CELL * f32::from(cells.0.max(cells.1));
         let pixels = (seen / seen.max_element() * long_side).round().as_uvec2();
@@ -407,7 +436,7 @@ fn make(
         let camera = commands
             .spawn(studio::camera(
                 &studio_room,
-                STAND,
+                stand,
                 image.clone(),
                 seen.x,
                 seen.y,
@@ -419,88 +448,97 @@ fn make(
                 image,
                 aspect: seen.x / seen.y,
                 ready: false,
+                begun: thumbs.begun,
             },
         );
-        thumbs.job = Some(Job {
+        thumbs.begun += 1;
+        thumbs.jobs.push(Job {
             scene,
             scenes,
             parts,
+            stand,
             subject,
             camera,
             settled: 0,
             waited: 0,
         });
-        return;
-    };
+    }
 
-    // Whatever the scene has brought so far goes onto the studio's layer.
-    let mut any = false;
-    let mut late = false;
-    for entity in children.iter_descendants(job.subject) {
-        if meshes.contains(entity) {
-            commands.entity(entity).insert(studio::layers());
-            late = true;
+    let first = thumbs.finished == 0;
+    let mut done: Vec<String> = Vec::new();
+    for job in &mut thumbs.jobs {
+        // Whatever the scene has brought so far goes onto the studio's layer.
+        let mut any = false;
+        let mut late = false;
+        for entity in children.iter_descendants(job.subject) {
+            if meshes.contains(entity) {
+                commands.entity(entity).insert(studio::layers());
+                late = true;
+            }
+            any |= drawn.contains(entity);
         }
-        any |= drawn.contains(entity);
-    }
-    // Put together from parts, every part's scene is there, with
-    // something of it drawn, and its nodes are where they stay: a part
-    // that comes after the others must not be left out of the picture.
-    let whole = !job.parts || {
-        let parts: Vec<Entity> = children
-            .get(job.subject)
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(|part| models.contains(*part))
+        // Put together from parts, every part's scene is there, with
+        // something of it drawn, and its nodes are where they stay: a part
+        // that comes after the others must not be left out of the picture.
+        let whole = !job.parts || {
+            let parts: Vec<Entity> = children
+                .get(job.subject)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|part| models.contains(*part))
+                .collect();
+            parts.len() >= job.scenes
+                && parts.iter().all(|part| {
+                    models.get(*part).is_ok_and(PartModel::settled)
+                        && children
+                            .iter_descendants(*part)
+                            .any(|entity| drawn.contains(entity))
+                })
+        };
+        // Every scene of the subject has its maps, and they have arrived.
+        let scenes: Vec<&BoundTextures> = std::iter::once(job.subject)
+            .chain(children.iter_descendants(job.subject))
+            .filter_map(|entity| bound.get(entity).ok())
             .collect();
-        parts.len() >= job.scenes
-            && parts.iter().all(|part| {
-                models.get(*part).is_ok_and(PartModel::settled)
-                    && children
-                        .iter_descendants(*part)
-                        .any(|entity| drawn.contains(entity))
-            })
-    };
-    // Every scene of the subject has its maps, and they have arrived.
-    let scenes: Vec<&BoundTextures> = std::iter::once(job.subject)
-        .chain(children.iter_descendants(job.subject))
-        .filter_map(|entity| bound.get(entity).ok())
-        .collect();
-    let loaded = scenes.len() >= job.scenes
-        && scenes.iter().all(|bound| {
-            bound
-                .0
-                .iter()
-                .all(|map| asset_server.is_loaded_with_dependencies(map))
-        });
-    job.waited += 1;
-    job.settled = if any && loaded && whole && !late {
-        job.settled + 1
-    } else {
-        0
-    };
-    let settle = if thumbs.finished == 0 {
-        FIRST_SETTLE_FRAMES
-    } else if job.parts {
-        PARTS_SETTLE_FRAMES
-    } else {
-        SETTLE_FRAMES
-    };
-    if job.settled < settle && job.waited < GIVE_UP_FRAMES {
-        return;
+        let loaded = scenes.len() >= job.scenes
+            && scenes.iter().all(|bound| {
+                bound
+                    .0
+                    .iter()
+                    .all(|map| asset_server.is_loaded_with_dependencies(map))
+            });
+        job.waited += 1;
+        job.settled = if any && loaded && whole && !late {
+            job.settled + 1
+        } else {
+            0
+        };
+        let settle = if first {
+            FIRST_SETTLE_FRAMES
+        } else if job.parts {
+            PARTS_SETTLE_FRAMES
+        } else {
+            SETTLE_FRAMES
+        };
+        if job.settled < settle && job.waited < GIVE_UP_FRAMES {
+            continue;
+        }
+        if job.waited >= GIVE_UP_FRAMES {
+            warn!("gear: the picture of {} was kept unfinished", job.scene);
+        }
+        commands.entity(job.subject).despawn();
+        commands.entity(job.camera).despawn();
+        done.push(job.scene.clone());
     }
-    if job.waited >= GIVE_UP_FRAMES {
-        warn!("gear: the picture of {} was kept unfinished", job.scene);
+    for scene in done {
+        if let Some(thumb) = thumbs.made.get_mut(&scene) {
+            thumb.ready = true;
+        }
+        thumbs.jobs.retain(|job| job.scene != scene);
+        thumbs.finished += 1;
     }
-    commands.entity(job.subject).despawn();
-    commands.entity(job.camera).despawn();
-    if let Some(thumb) = thumbs.made.get_mut(&job.scene) {
-        thumb.ready = true;
-    }
-    thumbs.job = None;
-    thumbs.finished += 1;
-    if thumbs.queue.is_empty() {
+    if thumbs.queue.is_empty() && thumbs.jobs.is_empty() {
         for lamp in thumbs.lamps.drain(..) {
             commands.entity(lamp).despawn();
         }
