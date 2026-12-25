@@ -13,6 +13,7 @@
 //! W4.
 
 mod debug;
+pub mod grip;
 pub mod held;
 #[cfg(test)]
 mod measure;
@@ -53,6 +54,7 @@ impl Plugin for WeaponPlugin {
             .add_systems(Update, tell.in_set(WeaponSystems).before(ModelSystems));
         modding::build(app);
         held::build(app);
+        grip::build(app);
         debug::build(app);
     }
 }
