@@ -231,8 +231,16 @@ in code on both bodies; see the end for what was not run.
 - **Cost** on the bench is now about 22 microseconds a character a
   frame (17 before).
 - The second note numbered 0032 is now `0042-interaction-vehicle-hud.md`.
-- **Not run:** the game. No films, and neither stage 10's body cost nor
-  this one's was measured there.
+- **Cost in the game:** one capture run (borderless 1920x1080, vsync
+  off, the settings' tiers, the male standing unarmed, 1200 frames,
+  `WORMWOOD_PROFILE`): everything from the driver to the camera's eye,
+  Bevy's own animation included, is 0.196 ms a frame for the one
+  character (99th percentile 0.280, worst 0.387), an upper bound. The
+  budget of `0021-locomotion.md` is 0.5 ms. The controller is 0.082 ms
+  a step.
+- **Not run:** no films (Cody chose the cost run only). Stage 10's
+  figure, the frame time with the body there and removed over four
+  tiers and two views, was not repeated.
 
 ## For stage 13
 
