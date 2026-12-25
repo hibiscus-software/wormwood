@@ -39,6 +39,7 @@ pub struct Movement {
     pub acceleration: Acceleration,
     pub jump: Jump,
     pub air: Air,
+    pub wading: Wading,
     pub stance: StanceTuning,
     pub lean: LeanTuning,
     pub look: LookTuning,
@@ -114,6 +115,50 @@ pub struct Air {
     pub camera_dip: f32,
     pub camera_dip_down: f32,
     pub camera_dip_back: f32,
+}
+
+/// Moving in water (handoff M3). Depths are of the water over the feet,
+/// metres.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wading {
+    /// No slower than on land up to this depth.
+    pub free: f32,
+    /// The share of the land speed at each depth after it.
+    pub paces: [(f32, f32); 2],
+    pub no_sprint: f32,
+    pub no_jump: f32,
+    /// Deeper than this the feet leave the bed and the body treads water.
+    pub tread: f32,
+    /// Treading water: the top speed, m/s, and m/s gained a second.
+    pub tread_speed: f32,
+    pub tread_acceleration: f32,
+    /// How fast a treading body rises or sinks to its depth, m/s.
+    pub float_speed: f32,
+    /// The share of the current's speed that carries a treading body.
+    pub push: f32,
+}
+
+impl Wading {
+    /// The share of the land speed in water `depth` deep.
+    pub fn pace(&self, depth: f32) -> f32 {
+        let mut from = (self.free, 1.0);
+        for &(at, share) in &self.paces {
+            if depth <= at {
+                let t = ((depth - from.0) / (at - from.0)).clamp(0.0, 1.0);
+                return from.1 + (share - from.1) * t;
+            }
+            from = (at, share);
+        }
+        from.1
+    }
+
+    /// The share of the current's speed that carries a body in water
+    /// `depth` deep.
+    pub fn carried(&self, depth: f32) -> f32 {
+        let up = ((depth - self.free) / (self.tread - self.free)).clamp(0.0, 1.0);
+        self.push * up * up
+    }
 }
 
 /// How the body crouches and lies down. Heights and lengths are shares of
@@ -299,6 +344,23 @@ impl Movement {
             self.air.light_landing < self.air.heavy_landing && self.air.recovery > 0.0,
             "{MOVEMENT_FILE}: a heavy landing is faster than a light one"
         );
+        let wading = &self.wading;
+        assert!(
+            wading.free >= 0.0
+                && wading.tread > wading.free
+                && wading.tread_speed > 0.0
+                && wading.tread_acceleration > 0.0
+                && wading.float_speed > 0.0
+                && wading
+                    .paces
+                    .windows(2)
+                    .all(|pair| pair[0].0 < pair[1].0 && pair[0].1 >= pair[1].1)
+                && wading
+                    .paces
+                    .first()
+                    .is_none_or(|first| first.0 > wading.free && first.1 <= 1.0),
+            "{MOVEMENT_FILE}: wading slows with depth, up to where the body treads water"
+        );
         let stance = &self.stance;
         assert!(
             stance.steps > 0 && stance.change_time > 0.0,
@@ -388,6 +450,28 @@ impl Movement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Handoff M3's table: full speed to 0.2 m, about 70% at 0.5 m and
+    /// 40% at 1.0 m; and the current carries a wader by depth.
+    #[test]
+    fn water_slows_the_body_by_its_depth() {
+        let wading = Movement::from_repository().wading;
+        assert_eq!(wading.pace(0.0), 1.0);
+        assert_eq!(wading.pace(0.2), 1.0);
+        assert!((wading.pace(0.35) - 0.85).abs() < 1e-5);
+        assert!((wading.pace(0.5) - 0.7).abs() < 1e-5);
+        assert!((wading.pace(0.75) - 0.55).abs() < 1e-5);
+        assert!((wading.pace(1.0) - 0.4).abs() < 1e-5);
+        assert_eq!(wading.pace(1.3), 0.4);
+        assert_eq!(
+            (wading.no_sprint, wading.no_jump, wading.tread),
+            (0.4, 0.7, 1.4)
+        );
+        assert_eq!(wading.carried(0.2), 0.0);
+        assert!(wading.carried(0.6) < wading.carried(1.0));
+        assert_eq!(wading.carried(1.4), 1.0);
+        assert_eq!(wading.carried(3.0), 1.0);
+    }
 
     /// Both bodies get the stage 01 radius and step, and capsules as tall
     /// as themselves.

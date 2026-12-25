@@ -18,9 +18,12 @@
 use bevy::{
     camera::visibility::VisibilityRange,
     light::NotShadowCaster,
-    pbr::{Material, MaterialPlugin},
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin},
     prelude::*,
-    render::render_resource::{AsBindGroup, ShaderType},
+    render::render_resource::{
+        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    },
     shader::ShaderRef,
 };
 use serde::Deserialize;
@@ -71,6 +74,7 @@ pub struct WaterLook {
     pub roughness: f32,
     pub ripple_tiles: (f32, f32),
     pub ripple_slope: f32,
+    pub visibility: f32,
     pub flow_period: f32,
     pub wind_slope: f32,
     pub riffle_slope: f32,
@@ -111,6 +115,9 @@ pub struct WaterParams {
     /// the swell of broken water, metres. w: the distance by which the
     /// mesh's swell has died out, metres.
     pub riffles: Vec4,
+    /// xyz: what the water looks like from inside it, as the screen shows
+    /// it (`under::murk`).
+    pub murk: Vec4,
 }
 
 impl WaterParams {
@@ -131,6 +138,7 @@ impl WaterParams {
             motion: Vec4::new(0.0, look.flow_period, 0.0, look.wind_slope),
             drift: Vec4::ZERO,
             riffles: Vec4::new(look.riffle_slope, look.swell.0, look.swell.1, SWELL_RANGE),
+            murk: super::under::murk(look).extend(0.0),
         }
     }
 }
@@ -158,6 +166,17 @@ impl Material for WaterMaterial {
 
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
+    }
+
+    // Seen from below as well as from above.
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
     }
 
     // After the opaque scene, with a copy of it bound.

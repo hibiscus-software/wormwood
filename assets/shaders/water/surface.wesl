@@ -42,6 +42,10 @@
 // - Far off, where the waves are smaller than a pixel, their steepness
 //   goes into the surface's roughness, so the sun's glitter widens
 //   instead of vanishing.
+// - From below the surface is a ceiling: overhead, what is above the water
+//   shows through it, bright; further out, past the angle beyond which no
+//   light leaves water (48.6 degrees), it is a mirror of the murk below.
+//   The murk itself is the camera's fog (`world::water::under`).
 
 import bevy_pbr::render::forward_io::{Vertex, VertexOutput, decompress_vertex};
 import bevy_pbr::render::mesh_bindings::mesh;
@@ -79,6 +83,9 @@ struct WaterParams {
     // the swell of broken water, metres. w: where the mesh's swell has
     // died out, metres from the eye.
     riffles: vec4<f32>,
+    // xyz: what the water looks like from inside it, as the screen shows
+    // it.
+    murk: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> water: WaterParams;
@@ -366,6 +373,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     }
 
     let N = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
+
+    if !is_front {
+        // The ceiling, from under the water. The light that comes down
+        // through it is bent towards the straight way down, so all of the
+        // world above is seen within a cone overhead; outside it the
+        // surface throws back what is under it.
+        let cos_in = clamp(dot(-N, V), 0.0, 1.0);
+        let sin_out = WATER_INDEX * sqrt(1.0 - cos_in * cos_in);
+        var mirror = 1.0;
+        if sin_out < 1.0 {
+            mirror = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - sqrt(1.0 - sin_out * sin_out), 5.0);
+        }
+        let shifted = clamp(uv + slope * 0.08, vec2<f32>(0.001), vec2<f32>(0.999));
+        let above = textureSampleLevel(view_transmission_texture, view_transmission_sampler, shifted, 0.0).rgb;
+        var ceiling = pbr_types::pbr_input_new();
+        ceiling.frag_coord = in.position;
+        ceiling.world_position = in.world_position;
+        ceiling.world_normal = vec3<f32>(0.0, -1.0, 0.0);
+        ceiling.N = -N;
+        ceiling.V = V;
+        ceiling.flags = mesh[in.instance_index].flags;
+        // The fog of the water between the eye and the ceiling.
+        return pbr_functions::main_pass_post_lighting_processing(ceiling, vec4<f32>(mix(above, water.murk.xyz, mirror), 1.0));
+    }
 
     // What lies straight behind the pixel, and how far under the surface.
     let straight = scene_at(uv);

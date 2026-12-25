@@ -157,6 +157,24 @@ impl Line {
         best
     }
 
+    /// The nearest stretch of the line however far off it is: every
+    /// stretch is tried, so this is for a few places a frame.
+    pub fn nearest_anywhere(&self, p: Vec2) -> Option<Nearest> {
+        self.points
+            .windows(2)
+            .enumerate()
+            .map(|(segment, pair)| {
+                let ab = pair[1] - pair[0];
+                let t = ((p - pair[0]).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                Nearest {
+                    segment,
+                    t,
+                    distance: p.distance(pair[0] + ab * t),
+                }
+            })
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))
+    }
+
     /// A value given per point, between the two points of a stretch.
     fn between(values: &[f32], at: Nearest) -> f32 {
         values[at.segment] + (values[at.segment + 1] - values[at.segment]) * at.t
@@ -462,7 +480,6 @@ impl Water {
     }
 
     /// How deep the water is at world XZ, metres; zero where there is none.
-    #[expect(dead_code, reason = "the wading reads it from a later commit on")]
     pub fn depth_at(&self, p: Vec2) -> f32 {
         self.at(p).map_or(0.0, |water| water.depth)
     }

@@ -38,7 +38,9 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "serialize",
     "pbr_light_textures",
 ] }
-bevy_seedling = "=0.9.0"
+# `effects`: Firewheel's filter nodes, for the low-pass the world is heard
+# through under water (`audio::engine`).
+bevy_seedling = { version = "=0.9.0", features = ["effects"] }
 avian3d = "=0.8.0"
 # Screenshots: the user's Pictures folder and the local time for the name.
 chrono = { version = "=0.4.46", default-features = false, features = ["clock"] }

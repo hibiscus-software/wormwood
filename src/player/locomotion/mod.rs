@@ -26,12 +26,17 @@ use super::{
     stance::{Posture, STANDING, Stance, ease},
     vitals::Limits,
 };
-use crate::input::Actions;
+use crate::{input::Actions, world::water::Water};
 
 /// Above this stance height the body is too low to sprint.
 const SPRINT_STANCE: f32 = 0.15;
 /// How far off straight ahead the keys may point for a sprint.
 const SPRINT_SIDEWAYS: f32 = 0.1;
+
+/// A body that treads water does so until the water over its feet is this
+/// much less than it floats at, metres: it does not find its feet and
+/// lose them again from one step to the next.
+const TREAD_SLACK: f32 = 0.04;
 
 /// How the body is moving.
 #[derive(Component, Clone, Debug, Default)]
@@ -46,6 +51,12 @@ pub struct Locomotion {
     pub jumps: u32,
     /// The last time the body came down hard enough to show.
     pub landed: Option<Landed>,
+    /// The water over the feet, metres; zero out of it.
+    pub wading: f32,
+    /// The water is too deep to stand in: the body treads it.
+    pub treading: bool,
+    /// What the current added to the body's velocity on the last step.
+    pushed: Vec3,
     /// Seconds since the feet were last on the ground.
     off_ground: f32,
     /// The fastest it has fallen since then, m/s.
@@ -97,6 +108,7 @@ pub(super) fn intent(
 }
 
 type Driven<'a> = (
+    &'a Transform,
     &'a mut CharacterState,
     &'a mut LinearVelocity,
     &'a mut Stance,
@@ -114,9 +126,11 @@ pub(super) fn drive(
     (mode, puppet): (Res<CameraMode>, Res<Puppet>),
     look: Res<PlayerLook>,
     movement: Res<Movement>,
+    water: Option<Res<Water>>,
     mut actions: ResMut<Actions>,
     mut query: Query<Driven, With<Player>>,
 ) {
+    let wading = &movement.wading;
     let dt = time.delta_secs();
     let now = time.elapsed_secs();
     let in_control = super::in_control(*mode, *puppet);
@@ -131,12 +145,37 @@ pub(super) fn drive(
         .map(|at| (virtual_time.elapsed_secs_f64() - at) as f32);
     let (speeds, rates, air) = (&movement.speeds, &movement.acceleration, &movement.air);
 
-    for (mut state, mut velocity, mut stance, mut posture, mut locomotion, limits) in &mut query {
+    for (transform, mut state, mut velocity, mut stance, mut posture, mut locomotion, limits) in
+        &mut query
+    {
         state.jumping = false;
+
+        // The water round the body: how far it comes up from the feet,
+        // and which way it runs. Deeper than a body can stand in, the
+        // feet leave the bed and the body treads water.
+        let feet = transform.translation;
+        let around = water
+            .as_deref()
+            .and_then(|water| water.at(feet.xz()))
+            .filter(|around| around.surface > feet.y);
+        let depth = around.map_or(0.0, |around| around.surface - feet.y);
+        let afloat = around.filter(|_| depth >= wading.tread - TREAD_SLACK);
+        if afloat.is_some() {
+            state.grounded = false;
+        }
+        locomotion.wading = depth;
+        locomotion.treading = afloat.is_some();
 
         // In the air after a short time off the ground; down again is a
         // landing.
-        if state.grounded {
+        if afloat.is_some() {
+            // Not a fall, and coming into the water is no landing.
+            if *posture == Posture::Airborne {
+                *posture = Posture::Upright;
+            }
+            locomotion.off_ground = 0.0;
+            locomotion.fall_speed = 0.0;
+        } else if state.grounded {
             if *posture == Posture::Airborne {
                 *posture = Posture::Upright;
                 if locomotion.fall_speed >= air.light_landing {
@@ -192,7 +231,8 @@ pub(super) fn drive(
             && on_feet
             && input.y > 0.0
             && input.x.abs() < SPRINT_SIDEWAYS
-            && stance.height < SPRINT_STANCE;
+            && stance.height < SPRINT_STANCE
+            && depth <= wading.no_sprint;
         locomotion.sprinting = sprinting;
         // What the body's condition takes off each pace.
         let pace = if sprinting {
@@ -217,6 +257,13 @@ pub(super) fn drive(
                     tall + (low - tall) * stance.height.clamp(0.0, 1.0).powf(speeds.stance_curve)
                 }
             };
+        // Water takes from all of them by its depth; treading it, the
+        // body goes at that pace whatever it was doing.
+        top = if afloat.is_some() {
+            wading.tread_speed * limits.speed
+        } else {
+            top * wading.pace(depth)
+        };
         let wish = Quat::from_rotation_y(look.yaw) * Vec3::new(input.x, 0.0, -input.y);
         if let Some(heading) = input.try_normalize() {
             let along = if heading.y >= 0.0 {
@@ -244,9 +291,18 @@ pub(super) fn drive(
             top *= air.heavy_slow + (1.0 - air.heavy_slow) * back;
         }
 
-        let moving = Vec3::new(velocity.x, 0.0, velocity.z);
+        // The body's own speed: what the current added last step is not
+        // it. The current carries the body by how much of it is in the
+        // water.
+        let moving = Vec3::new(velocity.x, 0.0, velocity.z) - locomotion.pushed;
+        let push = around.map_or(Vec3::ZERO, |around| {
+            Vec3::new(around.flow.x, 0.0, around.flow.y) * wading.carried(depth)
+        });
+        locomotion.pushed = push;
         let wanted = wish * top;
-        let horizontal = if !state.grounded {
+        let horizontal = if afloat.is_some() {
+            moving.move_towards(wanted, wading.tread_acceleration * dt)
+        } else if !state.grounded {
             // Nothing to push against: the keys steer a little, and
             // letting go of them does not brake.
             if input == Vec2::ZERO {
@@ -265,8 +321,10 @@ pub(super) fn drive(
             moving.move_towards(wanted, rate * dt)
         };
 
+        let horizontal = horizontal + push;
+
         let can_jump = state.grounded || now - state.last_grounded_at <= movement.jump.coyote_time;
-        if jump_requested && !limits.can_jump {
+        if jump_requested && (!limits.can_jump || depth > wading.no_jump) {
             actions.jump_pressed_at = None;
             jump_requested = false;
         }
@@ -289,7 +347,12 @@ pub(super) fn drive(
         if state.jumping {
             continue;
         }
-        if state.grounded {
+        if afloat.is_some() {
+            // The water holds the body at its depth: up to it, or down.
+            let rise = (depth - wading.tread) / dt;
+            let vertical = rise.clamp(-wading.float_speed, wading.float_speed);
+            velocity.0 = horizontal + Vec3::Y * vertical;
+        } else if state.grounded {
             // Follow the ground plane, keeping horizontal speed.
             let normal = state.ground_normal;
             let along = horizontal - normal * horizontal.dot(normal);

@@ -85,6 +85,31 @@
         camera_dip_back: 0.45,
     ),
 
+    // In the river and the brook (handoff M3). Depths are of the water
+    // over the feet.
+    wading: (
+        // No slower than on land up to this depth.
+        free: 0.2,
+        // The share of the land speed at each depth after it, in between
+        // in a straight line.
+        paces: ((0.5, 0.7), (1.0, 0.4)),
+        // No sprint in water deeper than this, and no jump.
+        no_sprint: 0.4,
+        no_jump: 0.7,
+        // Deeper than this the feet leave the bed: the body treads water
+        // with this much of itself under it, goes this fast at most and
+        // gathers speed this fast.
+        tread: 1.4,
+        tread_speed: 0.7,
+        tread_acceleration: 2.5,
+        // How fast it comes up to that depth, and sinks to it, m/s.
+        float_speed: 1.0,
+        // The share of the current's speed that carries a body treading
+        // water. A wader is carried by less: by the square of how far the
+        // water has come up from `free` to `tread`.
+        push: 1.0,
+    ),
+
     // Stance: 0 is standing, 1 is the full crouch; prone is apart from both.
     stance: (
         // Notches of the wheel (crouch key held) from standing to the full

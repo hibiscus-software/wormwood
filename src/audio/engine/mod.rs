@@ -13,10 +13,17 @@
 //! AmbienceBeds  ─┐
 //! AmbienceSpatial┴► AmbienceUnder ─► AmbienceBus ─┐
 //! WeatherBeds   ─┐                                │
-//! WeatherSpatial ┴► WeatherUnder ─┬► WeatherBus ──┼► MainBus
+//! WeatherSpatial ┴► WeatherUnder ─┬► WeatherBus ──┼► WorldBus
 //! WeatherThunder ─────────────────┘               │
 //! EffectsSpatial ──────────────────► EffectsBus ──┘
+//!
+//! WorldBus ─┬► (in air) ────────────────┬► MainBus
+//!           └► low-pass ─► (in water) ──┘
 //! ```
+//!
+//! From the world's bus the sound goes on as it is, or, while the camera
+//! is under water (`world::water::Submerged`), through a low-pass: one of
+//! the two ways is shut.
 //!
 //! The two "under" nodes hold everything but the thunder down by
 //! [`Ducking`] while a peal is loud: thunder is far louder than rain and
@@ -39,9 +46,15 @@ pub mod bank;
 pub mod crossfade;
 
 use bevy::prelude::*;
-use bevy_seedling::{firewheel::dsp::distance_attenuation::DistanceAttenuation, prelude::*};
+use bevy_seedling::{
+    firewheel::{
+        dsp::distance_attenuation::DistanceAttenuation,
+        nodes::fast_filters::lowpass::FastLowpassNode,
+    },
+    prelude::*,
+};
 
-use crate::{app::Play, core::Settings, render::MainCamera};
+use crate::{app::Play, core::Settings, render::MainCamera, world::water::Submerged};
 
 pub use bank::{Sound, SoundBank, Take, UsedSounds};
 pub use crossfade::ladder_weights;
@@ -68,6 +81,22 @@ pub struct WeatherBus;
 
 #[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
 pub struct EffectsBus;
+
+/// Where the three buses meet, on the way to the master bus.
+#[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct WorldBus;
+
+/// The two ways from [`WorldBus`] to the master bus.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+enum HeardThrough {
+    Air,
+    Water,
+}
+
+/// With the ears under water only the low end of the world is left: the
+/// cutoff of the low-pass, Hz, and the seconds the change takes.
+const UNDER_WATER_CUTOFF_HZ: f32 = 450.0;
+const WATER_SMOOTH_SECONDS: f32 = 0.12;
 
 /// What the ambience, and the weather but for thunder, pass through on
 /// the way to their buses: held down under loud thunder.
@@ -131,7 +160,15 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<UsedSounds>()
         .init_resource::<Ducking>()
         .add_systems(Startup, (spawn_buses, bank::report_missing))
-        .add_systems(Update, (attach_listener, follow_volumes, duck));
+        .add_systems(
+            Update,
+            (
+                attach_listener,
+                follow_volumes,
+                duck,
+                hear_through_water.run_if(resource_changed::<Submerged>),
+            ),
+        );
 }
 
 /// A volume from a raw amplitude factor (1 is unity gain).
@@ -175,15 +212,38 @@ fn bus_node(volume: f32) -> VolumeNode {
 fn spawn_buses(mut commands: Commands, settings: Res<Settings>) {
     let _span = crate::core::profile::span("audio::engine::spawn_buses");
     let audio = &settings.audio;
+    // The world's sound reaches the master bus one of two ways: as it is,
+    // or through water (a low-pass). One of the two is shut.
+    let way = |open: bool| VolumeNode {
+        volume: amplitude(if open { 1.0 } else { 0.0 }),
+        smooth_seconds: WATER_SMOOTH_SECONDS,
+        ..default()
+    };
+    let in_air = commands
+        .spawn((way(true), HeardThrough::Air))
+        .connect(MainBus)
+        .head();
+    let in_water = commands
+        .spawn((way(false), HeardThrough::Water))
+        .connect(MainBus)
+        .head();
+    let muffled = commands
+        .spawn(FastLowpassNode::<2>::from_cutoff_hz(UNDER_WATER_CUTOFF_HZ))
+        .connect(in_water)
+        .head();
+    commands
+        .spawn((VolumeNode::default(), WorldBus))
+        .connect(in_air)
+        .connect(muffled);
     commands
         .spawn((bus_node(audio.ambience), AmbienceBus, Bus::Ambience))
-        .connect(MainBus);
+        .connect(WorldBus);
     commands
         .spawn((bus_node(audio.weather), WeatherBus, Bus::Weather))
-        .connect(MainBus);
+        .connect(WorldBus);
     commands
         .spawn((bus_node(audio.effects), EffectsBus, Bus::Effects))
-        .connect(MainBus);
+        .connect(WorldBus);
 
     let under = || VolumeNode {
         smooth_seconds: DUCK_SMOOTH_SECONDS,
@@ -241,6 +301,20 @@ fn attach_listener(
 ) {
     for camera in &cameras {
         commands.entity(camera).insert(SpatialListener3D);
+    }
+}
+
+/// Under water the world is heard through it (`world::water::Submerged`).
+fn hear_through_water(
+    submerged: Res<Submerged>,
+    mut ways: Query<(&HeardThrough, &mut VolumeNode)>,
+) {
+    for (way, mut node) in &mut ways {
+        let open = (*way == HeardThrough::Water) == submerged.under();
+        let volume = amplitude(if open { 1.0 } else { 0.0 });
+        if (node.volume.amp() - volume.amp()).abs() > 1e-5 {
+            node.volume = volume;
+        }
     }
 }
 

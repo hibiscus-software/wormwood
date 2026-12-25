@@ -28,10 +28,13 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
     physics::{GRAVITY, GameLayer},
-    world::terrain::{
-        Surface, SurfaceTag, TerrainCollider,
-        ground::{GroundMap, SurfaceWater},
-        surface,
+    world::{
+        terrain::{
+            Surface, SurfaceTag, TerrainCollider,
+            ground::{GroundMap, SurfaceWater},
+            surface,
+        },
+        water::Water,
     },
 };
 
@@ -83,6 +86,8 @@ pub(super) struct Ground<'w, 's> {
     tags: Query<'w, 's, &'static SurfaceTag>,
     map: Option<Res<'w, GroundMap>>,
     water: Option<Res<'w, SurfaceWater>>,
+    /// The river and the brook.
+    river: Option<Res<'w, Water>>,
 }
 
 impl Ground<'_, '_> {
@@ -475,6 +480,24 @@ pub(super) fn step(
                 wheel.sink = 0.0;
             }
             treads.push(tread);
+        }
+        // Water round the wheels: each is dragged by the part of it
+        // that is under, against its way through the water.
+        if let Some(river) = ground.river.as_deref() {
+            for tread in treads.iter().flatten() {
+                let point = tread.landing.point;
+                let Some(around) = river.at(point.xz()) else {
+                    continue;
+                };
+                let under = around.surface - point.y;
+                if under > 0.0 {
+                    let flow = Vec3::new(around.flow.x, 0.0, around.flow.y);
+                    let through = forces.velocity_at_point(point) - flow;
+                    let drag = tyre::water_drag(tread.radius, under, through);
+                    let middle = point + up * (0.5 * under.min(2.0 * tread.radius));
+                    forces.apply_force_at_point(drag, middle);
+                }
+            }
         }
         let met: Vec<Wheel> = treads
             .iter()

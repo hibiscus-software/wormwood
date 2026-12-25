@@ -12,6 +12,8 @@
 //! Plain functions of numbers, in the wheel's own frame on the ground:
 //! forward along the way it points, side to its right.
 
+use bevy::math::Vec3;
+
 use crate::vehicle::definition::chassis::{Curve, Grip};
 
 /// The grip coefficient of a curve at `slip` (not negative): a straight
@@ -55,6 +57,24 @@ pub fn load_factor(sensitivity: f32, load: f32, resting: f32) -> f32 {
         return 1.0;
     }
     (1.0 - sensitivity * (load / resting - 1.0)).clamp(0.5, 1.0 + sensitivity)
+}
+
+/// Water, kg/m³.
+const WATER_DENSITY: f32 = 1000.0;
+/// A tyre's width as a share of its diameter (a UAZ's 8.40-15 is 0.21 m
+/// wide and 0.78 m across), and the drag coefficient of a wheel pushed
+/// through water: a short cylinder, blunt from every side.
+const SECTION: f32 = 0.27;
+const WATER_DRAG: f32 = 1.1;
+
+/// The drag of water on a wheel of `radius` that stands `under` metres
+/// deep in it and moves `through` it (the wheel's velocity less the
+/// water's), newtons: against the motion, by the square of the speed and
+/// by the part of the wheel that is under.
+pub fn water_drag(radius: f32, under: f32, through: Vec3) -> Vec3 {
+    let under = under.clamp(0.0, 2.0 * radius);
+    let area = SECTION * 2.0 * radius * under;
+    -through * (0.5 * WATER_DENSITY * WATER_DRAG * area * through.length())
 }
 
 /// What a tyre meets in one step.
@@ -131,6 +151,32 @@ mod tests {
     use super::*;
 
     const FALLOFF: f32 = 4.0;
+
+    /// Water drags a wheel against its way through it, by the square of
+    /// the speed and by how much of the wheel is under; no more once the
+    /// whole wheel is.
+    #[test]
+    fn water_drags_a_wheel_by_what_is_under() {
+        let radius = 0.39;
+        let ahead = Vec3::new(0.0, 0.0, -3.0);
+        let half = water_drag(radius, radius, ahead);
+        assert!(half.z > 0.0 && half.x == 0.0 && half.y == 0.0);
+        // Half a UAZ wheel at 3 m/s: 0.5 * 1000 * 1.1 * (0.27 * 0.78 *
+        // 0.39) * 9, some 400 N.
+        assert!((half.length() - 406.6).abs() < 1.0, "{}", half.length());
+        assert_eq!(water_drag(radius, 0.0, ahead), Vec3::ZERO);
+        assert!(
+            (water_drag(radius, 2.0 * radius, ahead).length() / half.length() - 2.0).abs() < 1e-4
+        );
+        assert_eq!(
+            water_drag(radius, 5.0, ahead),
+            water_drag(radius, 2.0 * radius, ahead)
+        );
+        let faster = water_drag(radius, radius, 2.0 * ahead);
+        assert!((faster.length() / half.length() - 4.0).abs() < 1e-4);
+        // Standing in a current, the wheel is pushed downstream.
+        assert!(water_drag(radius, radius, -Vec3::X).x > 0.0);
+    }
 
     fn tarmac() -> Grip {
         Grip {

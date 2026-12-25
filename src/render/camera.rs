@@ -13,7 +13,7 @@ use bevy::{
         prepass::{DepthPrepass, MotionVectorPrepass},
         tonemapping::Tonemapping,
     },
-    pbr::ScreenSpaceTransmission,
+    pbr::{DistanceFog, FogFalloff, ScreenSpaceTransmission},
     post_process::bloom::Bloom,
     prelude::*,
     render::{
@@ -56,6 +56,14 @@ fn configure_main_camera(add: On<Add<MainCamera>>, mut commands: Commands) {
         // One copy of the opaque scene for what is drawn through it: the
         // water's surface (`world::water`).
         ScreenSpaceTransmission::default(),
+        // Bevy's fog, clear until the camera goes under water
+        // (`world::water`): always there, so that going under does not
+        // rebuild every pipeline.
+        DistanceFog {
+            falloff: FogFalloff::Exponential { density: 0.0 },
+            directional_light_color: Color::NONE,
+            ..default()
+        },
     ));
 }
 

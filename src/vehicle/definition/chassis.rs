@@ -176,6 +176,9 @@ impl Tyres {
             Surface::Mud => &self.mud,
             Surface::Sand => &self.sand,
             Surface::Snow => &self.snow,
+            // A wheel in water rolls on the bed, and is told the bed; if
+            // it is ever told water, that is a soft one.
+            Surface::Water => &self.mud,
         }
     }
 }

@@ -46,6 +46,7 @@ use crate::{
     world::{
         grass::generation::GrassField,
         terrain::Heightmap,
+        water::Submerged,
         wind::{Wind, WindSystems, WindUniform},
     },
 };
@@ -134,6 +135,7 @@ pub(super) fn build(app: &mut App) {
             (
                 advance_travel.after(WindSystems),
                 find_ground.run_if(not(resource_exists::<RainGround>)),
+                leave_the_water.run_if(resource_changed::<Submerged>),
             ),
         )
         .add_systems(
@@ -148,6 +150,25 @@ pub(super) fn build(app: &mut App) {
 
 fn add_view(add: On<Add<MainCamera>>, mut commands: Commands) {
     commands.entity(add.entity).insert(RainView);
+}
+
+/// No rain falls past a camera that is under water.
+fn leave_the_water(
+    submerged: Res<Submerged>,
+    mut commands: Commands,
+    cameras: Query<(Entity, Has<RainView>), With<MainCamera>>,
+) {
+    for (camera, drawn) in &cameras {
+        match (submerged.under(), drawn) {
+            (true, true) => {
+                commands.entity(camera).remove::<RainView>();
+            }
+            (false, false) => {
+                commands.entity(camera).insert(RainView);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Takes the terrain's heights from the grass, which keeps them on the GPU.

@@ -27,16 +27,20 @@ pub enum Surface {
     Mud,
     Sand,
     Snow,
+    /// Standing or running water deeper than a few centimetres, whatever
+    /// its bed: what a foot comes down in. Tyres are told the bed.
+    Water,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 6] = [
+    pub const ALL: [Surface; 7] = [
         Surface::Tarmac,
         Surface::Gravel,
         Surface::Grass,
         Surface::Mud,
         Surface::Sand,
         Surface::Snow,
+        Surface::Water,
     ];
 
     pub fn name(self) -> &'static str {
@@ -47,6 +51,7 @@ impl Surface {
             Surface::Mud => "mud",
             Surface::Sand => "sand",
             Surface::Snow => "snow",
+            Surface::Water => "water",
         }
     }
 

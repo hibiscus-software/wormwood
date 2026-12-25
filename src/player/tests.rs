@@ -25,7 +25,11 @@ use crate::{
     core::Settings,
     input::Actions,
     physics::{FIXED_HZ, GRAVITY, GameLayer},
-    world::terrain::{self, Heightmap, HillParams, TerrainCollider},
+    world::{
+        map::tests::slice01,
+        terrain::{self, Heightmap, HillParams, TerrainCollider},
+        water::{Water, tests::slice01_water},
+    },
 };
 
 struct Sim {
@@ -43,7 +47,15 @@ const BODIES: [(&str, BodyMeasurements); 2] = [
 impl Sim {
     fn new(spawn: Vec2, body: BodyMeasurements) -> Self {
         let heightmap = Heightmap::generate(512, 1.0, HillParams::default());
+        Self::on(heightmap, None, spawn, body)
+    }
+
+    /// On a terrain, with its water if it has any.
+    fn on(heightmap: Heightmap, water: Option<Water>, spawn: Vec2, body: BodyMeasurements) -> Self {
         let mut app = App::new();
+        if let Some(water) = water {
+            app.insert_resource(water);
+        }
         app.add_plugins((
             MinimalPlugins,
             TransformPlugin,
@@ -76,7 +88,7 @@ impl Sim {
             RigidBody::Static,
             terrain::heightfield_collider(&heightmap),
             GameLayer::terrain(),
-            Transform::default(),
+            Transform::from_xyz(heightmap.centre().x, 0.0, heightmap.centre().y),
         ));
         let feet = Vec3::new(
             spawn.x,
@@ -790,4 +802,178 @@ fn a_lean_stops_at_a_wall() {
             }
         }
     }
+}
+
+impl Sim {
+    /// On the first slice, with its river and brook.
+    fn slice01(spawn: Vec2) -> Self {
+        let (_, heightmap) = slice01();
+        Self::on(
+            heightmap.clone(),
+            Some(slice01_water().clone()),
+            spawn,
+            BodyMeasurements::TEST_MALE,
+        )
+    }
+
+    /// One step with the forward key down, facing `towards` (world XZ).
+    fn walk_towards(&mut self, towards: Vec2) {
+        let (at, _) = self.player();
+        let to = towards - at.xz();
+        // Yaw 0 looks down -Z.
+        self.app.world_mut().resource_mut::<PlayerLook>().yaw = (-to.x).atan2(-to.y);
+        self.actions().movement = Vec2::Y;
+        self.step();
+    }
+}
+
+/// Handoff M3: a capsule walked across the ford reaches the far bank. It
+/// never loses its feet, the water slows it by its depth, and it cannot
+/// sprint or jump where the water is too deep for that.
+#[test]
+fn the_ford_is_waded_across() {
+    let (map, _) = slice01();
+    let ford: Vec<Vec2> = map
+        .roads
+        .named("ford_crossing")
+        .unwrap()
+        .points
+        .iter()
+        .map(|point| point.at.xz())
+        .collect();
+    let wading = Movement::from_repository().wading;
+    let jog = Movement::from_repository().speeds.jog;
+    let mut sim = Sim::slice01(ford[0]);
+    sim.settle();
+    sim.actions().sprint = true;
+
+    let (mut next, mut deepest, mut wet_steps, mut jumps_tried) = (1, 0.0f32, 0, 0);
+    // Steps in a row in water too deep to sprint in.
+    let mut slowed = 0;
+    let mut reached = false;
+    // Some 100 m of water at a wade: three minutes are plenty.
+    for _ in 0..(180.0 * FIXED_HZ) as usize {
+        let (at, _) = sim.player();
+        if at.xz().distance(ford[next]) < 1.0 {
+            next += 1;
+            if next == ford.len() {
+                reached = true;
+                break;
+            }
+        }
+        sim.walk_towards(ford[next]);
+        let moving = sim.locomotion();
+        let (at, _) = sim.player();
+        assert!(!moving.treading, "lost its feet in the ford at {at}");
+        deepest = deepest.max(moving.wading);
+        if moving.wading > 0.0 {
+            wet_steps += 1;
+        }
+        // Never faster than the water lets a sprint or a jog go (and a
+        // little for the current and the bed's slope), once the body has
+        // had half a second to slow from its sprint.
+        slowed = if moving.wading > wading.no_sprint {
+            slowed + 1
+        } else {
+            0
+        };
+        let most = if slowed > 30 {
+            jog * wading.pace(moving.wading)
+        } else {
+            Movement::from_repository().speeds.sprint
+        };
+        assert!(
+            sim.speed() <= most + 0.6,
+            "{} m/s in {} m of water at {at}",
+            sim.speed(),
+            moving.wading
+        );
+        assert!(!moving.sprinting || moving.wading <= wading.no_sprint);
+        // In the deepest of it, the jump key does nothing.
+        if moving.wading > wading.no_jump && jumps_tried < 3 {
+            jumps_tried += 1;
+            let before = moving.jumps;
+            let now = sim
+                .app
+                .world()
+                .resource::<Time<Virtual>>()
+                .elapsed_secs_f64();
+            sim.actions().jump_pressed_at = Some(now);
+            sim.step();
+            assert_eq!(sim.locomotion().jumps, before, "jumped in deep water");
+        }
+    }
+    let (at, grounded) = sim.player();
+    assert!(reached, "stopped at {at}, short of the far bank");
+    assert!(grounded);
+    // The crossing's line ends at the water's edge on the far side.
+    let left = sim.locomotion().wading;
+    assert!(left < 0.1, "{left} m of water at the far end of the ford");
+    assert!(wet_steps > 600, "{wet_steps} steps in the water");
+    assert!(
+        (0.3..=0.65).contains(&deepest),
+        "the ford was {deepest} m deep"
+    );
+}
+
+/// Handoff M3: at X = 0 the river is too deep to wade. The capsule leaves
+/// its feet, treads water with its head out, and goes with the current.
+#[test]
+fn the_deep_river_takes_the_feet() {
+    let water = slice01_water();
+    let river = water.river().unwrap();
+    let points = river.line.points();
+    let i = (1..points.len() - 1)
+        .min_by(|a, b| points[*a].x.abs().total_cmp(&points[*b].x.abs()))
+        .unwrap();
+    let (centre, across) = (
+        points[i],
+        (points[i + 1] - points[i - 1]).normalize().perp(),
+    );
+    let wading = Movement::from_repository().wading;
+    assert!(
+        water.at(centre).unwrap().depth > wading.tread + 0.5,
+        "the river is not deep at X = 0"
+    );
+    // From dry land on one bank.
+    let bank = (0..80)
+        .map(|step| centre + across * (river.half[i] + step as f32 * 0.5))
+        .find(|p| water.at(*p).is_none())
+        .unwrap();
+    let mut sim = Sim::slice01(bank + across * 2.0);
+    sim.settle();
+    assert_eq!(sim.locomotion().wading, 0.0);
+
+    let mut afloat = false;
+    for _ in 0..(120.0 * FIXED_HZ) as usize {
+        sim.walk_towards(centre);
+        if sim.locomotion().treading {
+            afloat = true;
+            break;
+        }
+    }
+    let (at, _) = sim.player();
+    assert!(afloat, "still on its feet at {at}");
+    // Let go of the keys: the water holds the body at its depth, and the
+    // river carries it east.
+    sim.actions().movement = Vec2::ZERO;
+    sim.run(2.0);
+    let (from, grounded) = sim.player();
+    assert!(!grounded && sim.locomotion().treading);
+    assert!(
+        (river.level - from.y - wading.tread).abs() < 0.05,
+        "floats with {} m under water",
+        river.level - from.y
+    );
+    assert_eq!(sim.stance().1, Posture::Upright);
+    sim.run(10.0);
+    let (to, grounded) = sim.player();
+    assert!(!grounded && sim.locomotion().treading);
+    let flow = water.at(from.xz()).unwrap().flow;
+    assert!(flow.x > 0.05, "the river runs {flow} at X = 0");
+    assert!(
+        to.x - from.x > 5.0 * flow.x,
+        "carried {} m east in 10 s by a current of {flow}",
+        to.x - from.x
+    );
 }

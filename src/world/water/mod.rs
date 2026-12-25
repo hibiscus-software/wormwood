@@ -16,15 +16,25 @@ mod mesh;
 mod ripples;
 pub mod shore;
 mod surface;
+mod under;
 
 use bevy::prelude::*;
 
 pub use data::Water;
+#[cfg(test)]
+pub(crate) use data::tests;
+pub use under::Submerged;
+#[expect(
+    unused_imports,
+    reason = "the hook for the water's sound: nothing plays it yet (handoff M3)"
+)]
+pub use under::{Bank, WaterSound};
 
 pub(super) struct WaterPlugin;
 
 impl Plugin for WaterPlugin {
     fn build(&self, app: &mut App) {
         surface::build(app);
+        under::build(app);
     }
 }

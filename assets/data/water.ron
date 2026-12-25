@@ -12,6 +12,9 @@
     scatter: (0.030, 0.026, 0.012),
     // The surface fades in over this much depth at the water's edge, metres.
     edge_fade: 0.03,
+    // Under the surface: how far one sees, metres (2% of what is that far
+    // off is left).
+    visibility: 1.5,
     // How far the bed seen through the surface is shifted by the ripples:
     // metres of shift per metre of depth for a slope of one. (A flat sheet
     // of water gives about 0.25; more reads better.) The shift grows with

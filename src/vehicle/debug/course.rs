@@ -356,6 +356,7 @@ fn colour(surface: Surface) -> Color {
         Surface::Mud => Color::srgb(0.17, 0.13, 0.10),
         Surface::Sand => Color::srgb(0.62, 0.55, 0.40),
         Surface::Snow => Color::srgb(0.85, 0.87, 0.90),
+        Surface::Water => Color::srgb(0.16, 0.2, 0.22),
     }
 }
 

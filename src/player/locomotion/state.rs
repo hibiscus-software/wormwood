@@ -33,6 +33,9 @@ use crate::{
 /// they are this close to it, metres.
 const ON_TERRAIN: f32 = 0.2;
 
+/// In water deeper than this a foot comes down in water, metres.
+const WET_FEET: f32 = 0.05;
+
 /// How the player is moving, this frame.
 #[derive(Component, Clone, Debug, Default)]
 pub struct LocomotionState {
@@ -52,6 +55,10 @@ pub struct LocomotionState {
     /// What kind of ground that is: the lookup tyres use too
     /// (`world::terrain::surface`).
     pub surface: Option<Surface>,
+    /// The water over the feet, metres; zero out of it.
+    pub wading: f32,
+    /// The water is too deep to stand in: the body treads it.
+    pub treading: bool,
     /// The last foot that came down.
     pub last_step: Option<Footstep>,
     /// The lean: -1 all the way to the left, 1 to the right, as the body
@@ -132,16 +139,23 @@ pub(in crate::player) fn publish(
     state.posture = **posture;
     state.grounded = character.grounded;
     state.walking = locomotion.walk;
+    state.wading = locomotion.wading;
+    state.treading = locomotion.treading;
     state.ground = character
         .grounded
         .then(|| ground_under(transform.translation, heightmap.as_deref(), map.as_deref()))
         .flatten();
     // The road's answer where one runs, the ground map's cell elsewhere.
     let feet = transform.translation;
-    state.surface = state.ground.map(|cell| match map.as_deref() {
-        Some(map) => map.surface_at(feet.x, feet.z),
-        None => surface::of_cell(cell),
-    });
+    state.surface = if locomotion.wading > WET_FEET {
+        // Water over the feet is what they come down in, whatever its bed.
+        Some(Surface::Water)
+    } else {
+        state.ground.map(|cell| match map.as_deref() {
+            Some(map) => map.surface_at(feet.x, feet.z),
+            None => surface::of_cell(cell),
+        })
+    };
 }
 
 /// Passes on the footfalls of the player's body, with where they fell.
