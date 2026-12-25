@@ -83,7 +83,10 @@
 //!   `WORMWOOD_CAPTURE_WARMUP=0` it starts as play does). `route` is the
 //!   benchmark route across the slice (`debug::route`): it lasts the
 //!   route, and where the run does not say otherwise it sets its own
-//!   standard conditions.
+//!   standard conditions. It reports each leg and writes a file under the
+//!   folder `WORMWOOD_PROFILE` names; `WORMWOOD_CAPTURE_ROUTE_DETAIL=1`
+//!   makes it the second run, which also times the GPU's passes and
+//!   counts what each view holds at the end of each leg.
 //! - `WORMWOOD_CAPTURE_EV=<stops>` offsets the exposure (−1 is a stop
 //!   darker).
 //! - `WORMWOOD_CAPTURE_QUALITY=<tier>[,<feature>:<tier>…]` sets every
@@ -109,7 +112,7 @@ use bevy::{
     camera::RenderTarget,
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
     diagnostic::{DiagnosticPath, DiagnosticsStore},
-    ecs::system::SystemParam,
+    ecs::{entity::Entities, system::SystemParam},
     platform::time::Instant,
     prelude::*,
     render::{
@@ -119,6 +122,7 @@ use bevy::{
         renderer::RenderDevice,
         view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
     },
+    window::PrimaryWindow,
 };
 
 use bevy_seedling::diagnostics::AudioDiagnosticsPlugin;
@@ -126,7 +130,7 @@ use bevy_seedling::diagnostics::AudioDiagnosticsPlugin;
 use super::{
     film,
     overlay::DebugOverlay,
-    profile::FrameReport,
+    profile::{FrameCounts, FrameReport},
     route::{self, RouteRun},
 };
 use crate::{
@@ -138,7 +142,7 @@ use crate::{
     },
     input::{Actions, InputOverrideSystems, Unattended},
     player::{CameraMode, PlayerCamera, PlayerLook},
-    render::MainCamera,
+    render::{MainCamera, RenderProgress},
     sky::ExposureBias,
     ui::{
         PauseScreen,
@@ -189,6 +193,7 @@ const RAW_ENV_VAR: &str = "WORMWOOD_CAPTURE_RAW";
 /// The benchmark route's shot, and the conditions it is run under where
 /// the run does not set them (handoff 08e).
 const ROUTE_SHOT: &str = "route";
+const ROUTE_DETAIL_ENV_VAR: &str = "WORMWOOD_CAPTURE_ROUTE_DETAIL";
 const ROUTE_CONDITIONS: [(&str, &str); 7] = [
     (QUALITY_ENV_VAR, "High"),
     (DISPLAY_ENV_VAR, "borderless"),
@@ -627,8 +632,12 @@ pub(super) fn build(app: &mut App) {
                 .before(RenderSystems::Render),
         );
     }
-    app.add_plugins(RenderDiagnosticsPlugin)
-        .insert_resource(Unattended(true))
+    // The route's first run reads nothing back from the GPU.
+    let detailed = routed && std::env::var_os(ROUTE_DETAIL_ENV_VAR).is_some();
+    if !routed || detailed {
+        app.add_plugins(RenderDiagnosticsPlugin);
+    }
+    app.insert_resource(Unattended(true))
         .insert_resource(CaptureRun {
             path: path.into(),
             time_of_day,
@@ -684,7 +693,7 @@ pub(super) fn build(app: &mut App) {
             ),
         );
     if routed {
-        app.insert_resource(RouteRun::load())
+        app.insert_resource(RouteRun::load(detailed))
             .insert_resource(ShowOverlay(
                 condition(OVERLAY_ENV_VAR, routed).as_deref() != Some("0"),
             ));
@@ -700,8 +709,13 @@ struct ShowOverlay(bool);
 
 /// What a run of the benchmark route adds to the capture.
 #[derive(SystemParam)]
-struct Routed<'w> {
+struct Routed<'w, 's> {
     route: Option<ResMut<'w, RouteRun>>,
+    entities: &'w Entities,
+    pipelines: Option<Res<'w, RenderProgress>>,
+    counts: Option<Res<'w, FrameCounts>>,
+    settings: Res<'w, Settings>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     show_overlay: Option<Res<'w, ShowOverlay>>,
     map: Option<Res<'w, MapChoice>>,
 }
@@ -940,6 +954,11 @@ fn run_capture(
 ) {
     let Routed {
         mut route,
+        entities,
+        pipelines,
+        counts,
+        settings,
+        windows,
         show_overlay,
         map,
     } = routed;
@@ -992,8 +1011,25 @@ fn run_capture(
     // The route and a walk are measured for as long as they last, anything
     // else for a number of frames.
     if let Some(route) = route.as_deref_mut() {
-        if frame > warmup && run.finished_at.is_none() && route.tick(time.elapsed_secs_f64()) {
-            run.finished_at = Some(frame);
+        if frame > warmup && run.finished_at.is_none() {
+            let tick = route.tick(
+                time.elapsed_secs_f64(),
+                time.delta_secs() * 1000.0,
+                entities.count_spawned(),
+                pipelines.map_or(0, |pipelines| pipelines.ready as u32),
+            );
+            if tick.count {
+                commands.insert_resource(FrameReport);
+            }
+            if tick.finished {
+                run.finished_at = Some(frame);
+            }
+        }
+        if let Some(counts) = counts
+            && route.awaits_counts()
+        {
+            route.counted(&counts);
+            commands.remove_resource::<FrameCounts>();
         }
     } else if let Some(walk) = run.walk
         && frame > warmup
@@ -1006,7 +1042,13 @@ fn run_capture(
     } else if run.walk.is_none() && frame == warmup + run.measured {
         run.finished_at = Some(frame);
     }
-    if frame > warmup && run.finished_at.is_none_or(|end| frame <= end) {
+    // The route keeps its own frame times; only its second run reads the
+    // GPU's.
+    let detailed = route.as_ref().is_some_and(|route| route.detailed());
+    if frame > warmup
+        && run.finished_at.is_none_or(|end| frame <= end)
+        && (route.is_none() || detailed)
+    {
         let cpu_ms = time.delta_secs_f64() * 1000.0;
         run.samples_ms.push(cpu_ms);
         // Top-level passes only (`render/<pass>/elapsed_gpu`): nested spans
@@ -1050,11 +1092,14 @@ fn run_capture(
             for (pass, value, _) in timings.iter().filter(|(_, _, time)| *time == newest) {
                 total += value;
                 *run.gpu_passes_ms.entry((*pass).to_owned()).or_default() += value;
-                if run.trace.is_some() {
+                if run.trace.is_some() || detailed {
                     passes.insert((*pass).to_owned(), *value);
                 }
             }
             run.gpu_samples_ms.push(total);
+            if let Some(route) = route.as_deref_mut() {
+                route.gpu(&passes);
+            }
         }
         if run.trace.is_some() {
             run.trace_rows.push((cpu_ms, fresh.map(|_| total), passes));
@@ -1064,6 +1109,69 @@ fn run_capture(
         if let Some(path) = &run.trace {
             write_trace(path, &run.trace_rows);
         }
+        if !run.samples_ms.is_empty() {
+            summarise(&run, &diagnostics);
+        }
+        commands.insert_resource(GrassReport);
+        commands.insert_resource(FrameReport);
+        let screenshot = match &run.target {
+            Some(image) => Screenshot::image(image.clone()),
+            None => Screenshot::primary_window(),
+        };
+        commands
+            .spawn(screenshot)
+            .observe(save_to_disk(run.path.clone()))
+            .observe(|_: On<ScreenshotCaptured>, mut run: ResMut<CaptureRun>| {
+                run.saved_at = Some(run.frame);
+            });
+    }
+    let Some(measured) = run.finished_at else {
+        return;
+    };
+    let saved = run
+        .saved_at
+        .is_some_and(|at| frame >= at + EXIT_DELAY_FRAMES);
+    if frame > measured && (saved || frame == measured + SCREENSHOT_TIMEOUT_FRAMES) {
+        if !saved {
+            error!("capture: screenshot not saved after {SCREENSHOT_TIMEOUT_FRAMES} frames");
+        }
+        if let Some(route) = &route {
+            let window = windows.iter().next().map_or_else(
+                || "no window".to_owned(),
+                |window| format!("{} x {}", window.physical_width(), window.physical_height()),
+            );
+            let conditions = [
+                ("quality", settings.graphics.quality.to_string()),
+                (
+                    "window",
+                    format!(
+                        "{window}, {:?}, vsync {}",
+                        settings.video.display_mode,
+                        if settings.video.vsync { "on" } else { "off" }
+                    ),
+                ),
+                (
+                    "time of day",
+                    run.time_of_day
+                        .map_or_else(|| "not set".to_owned(), |hours| format!("{hours:.2} h")),
+                ),
+                (
+                    "weather",
+                    run.weather
+                        .map_or_else(|| "simulated".to_owned(), |preset| format!("{preset:?}")),
+                ),
+                ("warm-up", format!("{} frames", run.warmup)),
+            ];
+            route.finish(&conditions, &run.path);
+        }
+        exit.write(AppExit::Success);
+    }
+}
+
+/// Logs the measured frames: the frame times, the hitches, the GPU's time
+/// by pass and the audio thread's share.
+fn summarise(run: &CaptureRun, diagnostics: &DiagnosticsStore) {
+    {
         let mut sorted = run.samples_ms.clone();
         sorted.sort_by(f64::total_cmp);
         let percentile = |p: f64| sorted[((sorted.len() - 1) as f64 * p) as usize];
@@ -1139,30 +1247,6 @@ fn run_capture(
                 audio(&AudioDiagnosticsPlugin::AUDIO_GRAPH_OVERHEAD).unwrap_or(f64::NAN)
             );
         }
-        commands.insert_resource(GrassReport);
-        commands.insert_resource(FrameReport);
-        let screenshot = match &run.target {
-            Some(image) => Screenshot::image(image.clone()),
-            None => Screenshot::primary_window(),
-        };
-        commands
-            .spawn(screenshot)
-            .observe(save_to_disk(run.path.clone()))
-            .observe(|_: On<ScreenshotCaptured>, mut run: ResMut<CaptureRun>| {
-                run.saved_at = Some(run.frame);
-            });
-    }
-    let Some(measured) = run.finished_at else {
-        return;
-    };
-    let saved = run
-        .saved_at
-        .is_some_and(|at| frame >= at + EXIT_DELAY_FRAMES);
-    if frame > measured && (saved || frame == measured + SCREENSHOT_TIMEOUT_FRAMES) {
-        if !saved {
-            error!("capture: screenshot not saved after {SCREENSHOT_TIMEOUT_FRAMES} frames");
-        }
-        exit.write(AppExit::Success);
     }
 }
 

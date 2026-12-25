@@ -210,6 +210,15 @@ impl Route {
         &self.groups
     }
 
+    /// When each of [`Self::groups`] ends, seconds into the route.
+    pub fn group_ends(&self) -> Vec<f32> {
+        let mut ends = vec![0.0; self.groups.len()];
+        for span in &self.spans {
+            ends[span.group] = span.start + span.seconds;
+        }
+        ends
+    }
+
     /// Seconds from the first point to the last, the standing after cuts
     /// included.
     pub fn duration(&self) -> f32 {
@@ -314,6 +323,7 @@ mod tests {
         assert_eq!(route.groups(), ["spin", "out", "far"]);
         // 10 s of turning, 150 m at 10 m/s, 4 s after the cut, 50 m at 5.
         assert_eq!(route.duration(), 10.0 + 15.0 + 4.0 + 10.0);
+        assert_eq!(route.group_ends(), [10.0, 25.0, 39.0]);
         assert_eq!(route.length(), 200.0);
 
         // Half way round, looking south.

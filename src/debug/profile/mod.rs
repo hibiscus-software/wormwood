@@ -34,7 +34,7 @@ use bevy::{
 use crate::{app::AppState, core::profile};
 
 pub use assets::register_reader;
-pub use frame::FrameReport;
+pub use frame::{FrameCounts, FrameReport};
 
 /// Seconds without news after which the load is taken to be over.
 const QUIET_SECONDS: f64 = 3.0;

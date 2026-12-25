@@ -36,6 +36,16 @@ const KINDS: [&str; 4] = ["grass", "plants", "terrain", "other"];
 #[derive(Resource, Debug)]
 pub struct FrameReport;
 
+/// What the last report counted, left for whoever asked for it (the
+/// benchmark route's file).
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct FrameCounts {
+    pub entities: u32,
+    pub mesh_entities: usize,
+    /// A view's name, its mesh entities and their triangles.
+    pub views: Vec<(String, usize, u64)>,
+}
+
 /// Triangles of every mesh seen so far.
 #[derive(Resource, Default)]
 struct MeshSizes(HashMap<AssetId<Mesh>, u32>);
@@ -124,10 +134,14 @@ fn report(
     plants: Query<(), With<Plant>>,
 ) {
     commands.remove_resource::<FrameReport>();
+    let mut counts = FrameCounts {
+        entities: entities.count_spawned(),
+        mesh_entities: meshes.iter().len(),
+        views: Vec::new(),
+    };
     info!(
         "profile: frame: {} entities, {} with a mesh",
-        entities.count_spawned(),
-        meshes.iter().len()
+        counts.entities, counts.mesh_entities
     );
     let tally = |list: &[Entity], shadow: bool| {
         let mut tally = Tally::default();
@@ -159,22 +173,27 @@ fn report(
         tally
     };
     for (camera, visible) in &cameras {
-        info!(
-            "profile: frame: main view {}",
-            tally(visible.get(TypeId::of::<Mesh3d>()), false)
-        );
+        let main = tally(visible.get(TypeId::of::<Mesh3d>()), false);
+        info!("profile: frame: main view {main}");
+        counts
+            .views
+            .push(("main view".to_owned(), main.entities, main.triangles));
         for (name, cascades) in &lights {
             let Some(cascades) = cascades.entities.get(&camera) else {
                 continue;
             };
             for (index, cascade) in cascades.iter().enumerate() {
                 if !cascade.entities.is_empty() {
-                    info!(
-                        "profile: frame: {name} cascade {index} {}",
-                        tally(&cascade.entities, true)
-                    );
+                    let cascade = tally(&cascade.entities, true);
+                    info!("profile: frame: {name} cascade {index} {cascade}");
+                    counts.views.push((
+                        format!("{name} cascade {index}"),
+                        cascade.entities,
+                        cascade.triangles,
+                    ));
                 }
             }
         }
     }
+    commands.insert_resource(counts);
 }
