@@ -20,7 +20,8 @@ use bevy::prelude::*;
 use super::Locomotion;
 use crate::{
     character::animation::{Contact, Footfall},
-    player::{CharacterState, Player, Posture, Stance, body::PlayerBody},
+    character::{ik::Footing, procedural::UpperBody},
+    player::{CharacterState, Lean, Player, Posture, Stance, body::PlayerBody},
     world::terrain::{
         Heightmap, Surface,
         ground::{GroundCell, GroundMap},
@@ -53,6 +54,18 @@ pub struct LocomotionState {
     pub surface: Option<Surface>,
     /// The last foot that came down.
     pub last_step: Option<Footstep>,
+    /// The lean: -1 all the way to the left, 1 to the right, as the body
+    /// is now (what room there is included).
+    pub lean: f32,
+    /// How far up the body looks, radians: where its upper body and a
+    /// rifle in its hands point, which is the view's pitch inside what
+    /// the posture allows.
+    pub aim_pitch: f32,
+    /// Whether the left and the right foot stand on something, as the
+    /// foot placement last found them (`character::ik::feet`): false in
+    /// the air, lying down, and for a foot that is lifted or over a
+    /// drop.
+    pub foot_contact: [bool; 2],
 }
 
 /// One of the player's feet came down, or in a crawl a hand or a knee
@@ -85,6 +98,9 @@ fn ground_under(
     ((feet.y - height).abs() <= ON_TERRAIN).then(|| map.map(|map| map.cell_at(feet.x, feet.z)))?
 }
 
+/// What the body's upper half and its feet are doing.
+type Posing<'a> = (&'a UpperBody, Option<&'a Footing>);
+
 type Moving<'a> = (
     &'a Transform,
     &'a LinearVelocity,
@@ -92,6 +108,7 @@ type Moving<'a> = (
     &'a Stance,
     &'a Posture,
     &'a Locomotion,
+    &'a Lean,
     &'a mut LocomotionState,
 );
 
@@ -99,8 +116,17 @@ pub(in crate::player) fn publish(
     heightmap: Option<Res<Heightmap>>,
     map: Option<Res<GroundMap>>,
     mut player: Single<Moving, With<Player>>,
+    body: Option<Single<Posing, With<PlayerBody>>>,
 ) {
-    let (transform, velocity, character, stance, posture, locomotion, state) = &mut *player;
+    let (transform, velocity, character, stance, posture, locomotion, lean, state) = &mut *player;
+    state.lean = lean.amount;
+    if let Some(body) = body {
+        let (upper, footing) = *body;
+        state.aim_pitch = upper.pitch;
+        state.foot_contact = footing.map_or([false; 2], |footing| {
+            [0, 1].map(|foot| footing.weight > 0.5 && footing.feet[foot].in_contact())
+        });
+    }
     state.speed = velocity.0.with_y(0.0).length();
     state.stance = stance.height;
     state.posture = **posture;
