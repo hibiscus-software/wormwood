@@ -484,10 +484,6 @@ impl GroundMap {
     }
 
     /// Texels per side.
-    #[expect(
-        dead_code,
-        reason = "CPU access for tests; the grass reads the map on the GPU"
-    )]
     pub fn side(&self) -> usize {
         self.side
     }

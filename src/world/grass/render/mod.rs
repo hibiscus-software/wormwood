@@ -32,9 +32,9 @@ use patches::GrassPatch;
 #[derive(Resource, Clone, Debug)]
 pub struct GrassMaterialHandle(pub Handle<GrassMaterial>);
 
-/// The per-frame buffer bound by the material.
+/// The per-frame buffer bound by the material, and by the tufts'.
 #[derive(Resource, Clone, Debug)]
-struct GrassFrameBuffer(Handle<ShaderBuffer>);
+pub struct GrassFrameBuffer(pub Handle<ShaderBuffer>);
 
 pub(super) fn build(app: &mut App) {
     app.add_plugins(MaterialPlugin::<GrassMaterial>::default())
@@ -93,7 +93,7 @@ fn params(field: &GrassField, map: &GroundMap, settings: &GrassSettings) -> Gras
 }
 
 #[expect(clippy::too_many_arguments, reason = "startup wiring of one material")]
-fn create(
+pub(in crate::world::grass) fn create(
     mut commands: Commands,
     field: Res<GrassField>,
     map: Res<GroundMap>,

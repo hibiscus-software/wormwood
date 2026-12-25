@@ -9,12 +9,14 @@
 //! - `generation`: the deterministic blade recipe and its GPU inputs.
 //! - `settings`: density, thinning, LOD and shadow range per quality tier.
 //! - `render`: the material, the patches and the per-frame data.
+//! - `tufts`: the meadow plants that stand over the blades.
 //!
 //! The approach is recorded in `docs/decisions/0003-grass.md`.
 
 pub mod generation;
 pub mod render;
 pub mod settings;
+pub mod tufts;
 
 use bevy::prelude::*;
 
@@ -25,5 +27,6 @@ impl Plugin for GrassPlugin {
         settings::build(app);
         generation::build(app);
         render::build(app);
+        tufts::build(app);
     }
 }
