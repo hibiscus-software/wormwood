@@ -87,6 +87,45 @@ pub struct TuftField {
     texels: Arc<[[u8; 4]]>,
 }
 
+/// Reed stands in water no deeper than this, metres, and only within
+/// `REED_FROM_BANK` of a bank; on land, where the ground is as wet as
+/// `REED` (the plants' scale of wetness, `vegetation::placement::Land`).
+const REED_DEPTH: f32 = 0.4;
+const REED_FROM_BANK: f32 = 3.0;
+const REED: (f32, f32) = (0.36, 0.48);
+
+/// How much of a reed bed a place is, 0 to 1: where the plan of the
+/// plants used to stand its own reed.
+fn reed_bed(heightmap: &Heightmap, ground: &GroundMap, map: Option<&MapDef>, p: Vec2) -> f32 {
+    let Some(map) = map else {
+        return 0.0;
+    };
+    if map.road_surface.at(p).surface(0.0) == Some(Surface::Tarmac) {
+        return 0.0;
+    }
+    let wet = ground.cell_at(p.x, p.y).wetness;
+    let over = |from: (f32, f32), to: (f32, f32)| {
+        to.0 + ((wet - from.0) / (from.1 - from.0)).clamp(0.0, 1.0) * (to.1 - to.0)
+    };
+    let wetness = match map.land_use.class_at(p) {
+        LandClass::River | LandClass::Brook => {
+            let banked = (0..8).any(|i| {
+                let turn = std::f32::consts::FRAC_PI_4 * i as f32;
+                let bank = p + Vec2::from_angle(turn) * REED_FROM_BANK;
+                map.land_use.class_at(bank) == LandClass::Riparian
+            });
+            let shallow = -heightmap.height_at(p.x, p.y) < REED_DEPTH;
+            return if banked && shallow { 1.0 } else { 0.0 };
+        }
+        LandClass::Sandbar | LandClass::Yard | LandClass::Town | LandClass::Village => return 0.0,
+        LandClass::WetMeadow => over((0.5, 0.85), (0.28, 0.44)),
+        LandClass::Riparian => over((0.6, 0.9), (0.4, 0.52)),
+        _ => wet,
+    };
+    let t = ((wetness - REED.0) / (REED.1 - REED.0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 impl TuftField {
     pub fn generate(heightmap: &Heightmap, ground: &GroundMap, map: Option<&MapDef>) -> Self {
         let _span = crate::core::profile::span("world::grass::tufts::field");
@@ -119,8 +158,10 @@ impl TuftField {
                     (0..texel).any(|dx| closed[(row * texel + dz) * metres + col * texel + dx])
                 });
                 let drift = drifts.at(p);
+                let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let reed = reed_bed(heightmap, ground, map, p);
                 if shut {
-                    texels.push([0, 0, 0, (drift * 255.0) as u8]);
+                    texels.push([byte(reed), 0, 0, byte(reed)]);
                     continue;
                 }
                 let class = map.map_or(LandClass::Meadow, |map| map.land_use.class_at(p));
@@ -132,12 +173,11 @@ impl TuftField {
                 // Flowers and leafy tufts give way where the tall grass
                 // stands thick.
                 let under = 1.0 - 0.5 * drift;
-                let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
                 texels.push([
-                    byte(tall * cover),
+                    byte((tall * cover).max(reed)),
                     byte(flowers * cover * under),
                     byte(leafy * cover * under),
-                    byte(drift),
+                    byte(reed),
                 ]);
             }
         }
@@ -160,6 +200,13 @@ impl TuftField {
     pub fn shares_at(&self, p: Vec2) -> [f32; 3] {
         let [r, g, b, _] = self.texel(p);
         [r, g, b].map(|v| f32::from(v) / 255.0)
+    }
+
+    /// Whether world XZ is a reed bed: there the tall grass is reed, half
+    /// as large again and more, and stands on bare mud and in the
+    /// shallows.
+    pub fn reed_at(&self, p: Vec2) -> bool {
+        self.texel(p)[3] >= 128
     }
 
     /// The largest share of each class in a world rectangle.

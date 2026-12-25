@@ -39,6 +39,9 @@ pub const TUFT_SEED: u32 = 0x7af7;
 const JITTER: f32 = 0.7;
 /// No tuft where the grass covers less of the ground than this.
 pub const LEAST_COVER: f32 = 0.3;
+/// How much larger the tall grass stands in a reed bed: the reed of the
+/// banks and shallows, 1.9 to 2.8 m.
+pub const REED_SCALE: f32 = 1.8;
 /// Flowers: the side of a group's cell, metres, the share of cells that
 /// hold a group, and what is left of the density outside the groups.
 pub const GROUP_CELL: f32 = 3.0;
@@ -207,6 +210,8 @@ pub struct Tuft {
     pub kind: Kind,
     /// Size against the model's.
     pub scale: f32,
+    /// It stands in a reed bed, as reed.
+    pub reed: bool,
     /// Radians round the vertical.
     pub yaw: f32,
     /// Its own place in the wind's sway, 0 to 1.
@@ -238,7 +243,8 @@ pub fn tuft(
     thin: f32,
 ) -> Option<Tuft> {
     let cell = ground.cell_at(placed.xz.x, placed.xz.y);
-    if cell.coverage < LEAST_COVER {
+    let reed = class == Class::Tall && field.reed_at(placed.xz);
+    if cell.coverage < LEAST_COVER && !reed {
         return None;
     }
     let h2 = pcg3d(placed.hash);
@@ -290,7 +296,8 @@ pub fn tuft(
     Some(Tuft {
         xz: placed.xz,
         kind,
-        scale: class.scale() * (0.8 + 0.4 * unit(h3[0])),
+        scale: class.scale() * (0.8 + 0.4 * unit(h3[0])) * if reed { REED_SCALE } else { 1.0 },
+        reed,
         yaw: std::f32::consts::TAU * unit(h3[1]),
         phase: unit(h3[2]),
         tint: unit(h2[2]) - 0.5,

@@ -410,6 +410,12 @@ fn keep_cells(
             .with_scale(Vec3::splat(plant.scale));
             standing.done += 1;
             left -= 1;
+            // The reed is the tall grass of the meadow pack now, stood by
+            // the grass's tufts in the same beds (decision 0044). The plan
+            // keeps its reed for what else asks where it grows.
+            if plant.species == "common_reed" {
+                continue;
+            }
             let Some(root) = spawner.spawn(&mut commands, plant.species, plant.age, plant.pick, at)
             else {
                 missing += 1;

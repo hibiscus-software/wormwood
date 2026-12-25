@@ -21,7 +21,7 @@ use std::path::Path;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use super::recipe::{Class, Kind};
+use super::recipe::{Class, Kind, REED_SCALE};
 use crate::core::tiered_textures::on_disk;
 
 /// `vec4`s of the buffer to a piece, and to a vertex.
@@ -220,7 +220,12 @@ impl Pieces {
     /// The tallest and the widest a tuft of `class` stands, metres (at
     /// the largest size the recipe gives it).
     pub fn reach(&self, class: Class) -> (f32, f32) {
-        let largest = class.scale() * 1.2;
+        let reed = if class == Class::Tall {
+            REED_SCALE
+        } else {
+            1.0
+        };
+        let largest = class.scale() * 1.2 * reed;
         Kind::of(class).iter().fold((0.0f32, 0.0f32), |most, kind| {
             let piece = self.of(*kind);
             (

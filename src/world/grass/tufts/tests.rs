@@ -77,14 +77,23 @@ fn nothing_stands_in_water_on_tarmac_or_on_bare_ground() {
             count += 1;
             let p = tuft.xz;
             let land = map.land_use.class_at(p);
-            assert!(!land.is_water(), "{:?} in the {land:?} at {p}", tuft.kind);
+            // Reed alone stands in water, in the shallows.
+            if land.is_water() {
+                let depth = -slice01().1.height_at(p.x, p.y);
+                assert!(
+                    tuft.reed && depth < 0.6,
+                    "{:?} in {depth} m at {p}",
+                    tuft.kind
+                );
+                continue;
+            }
             assert_ne!(
                 map.road_surface.at(p).surface(0.0),
                 Some(Surface::Tarmac),
                 "{:?} on tarmac at {p}",
                 tuft.kind
             );
-            assert!(ground.cell_at(p.x, p.y).coverage >= LEAST_COVER);
+            assert!(tuft.reed || ground.cell_at(p.x, p.y).coverage >= LEAST_COVER);
             assert!(Kind::of(class).contains(&tuft.kind));
         }
     }
@@ -125,7 +134,7 @@ fn the_tall_grass_stands_in_drifts() {
     let (mut inside, mut outside) = ((0u32, 0u32), (0u32, 0u32));
     // Count the tufts, and the meadow's field texels, in and out.
     for tuft in tufts(Class::Tall, 0..128, OCTOBER) {
-        if map.land_use.class_at(tuft.xz) != LandClass::Meadow {
+        if map.land_use.class_at(tuft.xz) != LandClass::Meadow || tuft.reed {
             continue;
         }
         match drifts.at(tuft.xz) {
@@ -138,7 +147,10 @@ fn the_tall_grass_stands_in_drifts() {
     for z in 0..1024 {
         for x in 0..1024 {
             let p = origin + (Vec2::new(x as f32, z as f32) + 0.5) * 2.0;
-            if map.land_use.class_at(p) != LandClass::Meadow || field().shares_at(p)[2] == 0.0 {
+            if map.land_use.class_at(p) != LandClass::Meadow
+                || field().shares_at(p)[2] == 0.0
+                || field().reed_at(p)
+            {
                 continue;
             }
             match drifts.at(p) {

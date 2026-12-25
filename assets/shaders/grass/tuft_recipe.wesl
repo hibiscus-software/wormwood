@@ -45,6 +45,7 @@ const PIECES: u32 = 11u;
 const THIN_FROM: f32 = 0.2;
 const THIN_LEAST: vec3<f32> = vec3<f32>(0.25, 0.4, 0.6);
 const FADE_BAND: f32 = 0.15;
+const REED_SCALE: f32 = 1.8;
 
 // How large the model's pieces stand: tall, flowers, leafy.
 const CLASS_SCALE: vec3<f32> = vec3<f32>(0.65, 0.55, 0.45);
@@ -165,12 +166,15 @@ fn tuft_vertex(slot: vec3<f32>, corner: vec2<f32>, instance_index: u32, with_pre
     let ground_last = vec2<f32>(f32(params.ground_side) - 1.0);
     let ground_at = vec2<u32>(clamp((xz - params.origin) * params.ground_texels_per_metre, vec2<f32>(0.0), ground_last));
     let cell = textureLoad(ground_map, ground_at, 0);
-    if cell.r < LEAST_COVER {
-        return gone(xz);
-    }
     let field_last = vec2<f32>(f32(params.field_side) - 1.0);
     let field_at = vec2<u32>(clamp((xz - params.origin) / FIELD_TEXEL, vec2<f32>(0.0), field_last));
     let shares = textureLoad(field, field_at, 0);
+    // A reed bed: the tall grass is reed there, on bare mud and in the
+    // shallows too.
+    let reed = sort == CLASS_TALL && shares.a >= 0.5;
+    if cell.r < LEAST_COVER && !reed {
+        return gone(xz);
+    }
     let h2 = pcg3d(hash);
     let h3 = pcg3d(h2);
     var share = shares[sort] * thin(sort, flat_distance);
@@ -220,7 +224,7 @@ fn tuft_vertex(slot: vec3<f32>, corner: vec2<f32>, instance_index: u32, with_pre
     if one_card && kind == KIND_TALL_WHOLE {
         kind = select(KIND_TALL_LEFT, KIND_TALL_RIGHT, pick >= 0.2);
     }
-    let scale = CLASS_SCALE[sort] * (0.8 + 0.4 * unit(h3.x));
+    let scale = CLASS_SCALE[sort] * (0.8 + 0.4 * unit(h3.x)) * select(1.0, REED_SCALE, reed);
     let yaw = 6.28318531 * unit(h3.y);
     let phase = unit(h3.z);
 

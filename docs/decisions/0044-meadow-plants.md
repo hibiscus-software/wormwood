@@ -47,6 +47,17 @@ slice at 236,000. To get there (the first count was 943,000):
   Low 0.08, 0.15, 0.1; Medium 0.13, 0.22, 0.15; High 0.18, 0.3, 0.2;
   Ultra 0.26, 0.45, 0.3. Ranges on High are the handoff's 160, 70, 45 m.
 
+## The reed
+
+Cody asked for the old flat-coloured reed (the plants' `common_reed`) to
+give way to the tall grass of this pack. The tuft field's fourth channel
+marks the reed beds by the plants' own rules (ground as wet as reed
+wants, and the shallows under 0.4 m within 3 m of a bank). There the
+tall class stands at its full share, 1.8 times as large (1.9 to 2.8 m),
+on bare mud and in the water too. The plants' plan still holds its reed,
+for what else asks where reed grows (the sound of the wind in it), but
+none of it is drawn.
+
 ## Not done yet
 
 - The ground's canopy tint does not yet lean pale inside drifts.
