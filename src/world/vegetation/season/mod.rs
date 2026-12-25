@@ -24,10 +24,10 @@
 
 use std::fs;
 
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{platform::collections::HashMap, prelude::*, render::storage::ShaderBuffer};
 use serde::Deserialize;
 
-use super::render::{ImpostorCache, ImpostorMaterial, PlantMaterial, PlantSurfaces};
+use super::render::{FarWood, ImpostorCache, ImpostorMaterial, PlantMaterial, PlantSurfaces};
 use crate::core::tiered_textures::on_disk;
 
 const FOLIAGE_FILE: &str = "data/foliage.ron";
@@ -111,11 +111,16 @@ fn apply(
     foliage: Res<Foliage>,
     surfaces: Res<PlantSurfaces>,
     cache: Res<ImpostorCache>,
+    far: Option<Res<FarWood>>,
     mut materials: ResMut<Assets<PlantMaterial>>,
     mut impostors: ResMut<Assets<ImpostorMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     surfaces.set_leaves(&foliage, &mut materials);
     cache.set_leaves(&foliage, &mut impostors);
+    if let Some(far) = far {
+        far.set_leaves(&foliage, &mut buffers);
+    }
 }
 
 pub(super) fn build(app: &mut App) {

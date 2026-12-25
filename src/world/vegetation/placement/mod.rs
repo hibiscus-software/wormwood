@@ -12,6 +12,11 @@
 //! the crowns (through the ground map, which the ground and the grass both
 //! read), and every plant is spawned with its levels of detail and, for
 //! trees, a trunk the player cannot walk through.
+//!
+//! On a map made from data only the plants of the cells round the camera
+//! stand. The trees of every other cell are drawn as one mesh of cards,
+//! the far wood (`render::far`), made with the plan and shown exactly
+//! while the cell's plants are not all stood.
 
 mod land;
 mod plan;
@@ -20,6 +25,8 @@ use avian3d::prelude::*;
 use std::ops::Range;
 
 use bevy::{
+    camera::{primitives::Aabb, visibility::NoAutoAabb},
+    light::{NotShadowCaster, TransmittedShadowReceiver},
     platform::collections::HashMap,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
@@ -27,7 +34,10 @@ use bevy::{
 
 pub use plan::{Placed, VEGETATION_SEED};
 
-use super::{render::PlantSpawner, species::SpeciesTable};
+use super::{
+    render::{FarLayers, FarWood, PlantSpawner, far_cards, far_mesh, far_shortest},
+    species::SpeciesTable,
+};
 use crate::{
     app::AppState,
     core::GrassQuality,
@@ -100,7 +110,14 @@ struct Planned {
     min: Vec2,
     ground: GroundMap,
     image: Image,
+    /// The far wood of each cell that has any, in the cells' order. Empty
+    /// on the generated map, where every plant stands.
+    far: Vec<Option<(Mesh, Aabb)>>,
 }
+
+/// The far wood of one cell of the stand.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct FarCell;
 
 /// The cells of the stand whose plants are in the world, and the plan
 /// while it is being made.
@@ -108,6 +125,8 @@ struct Planned {
 pub struct StandCells {
     planning: Option<Task<Planned>>,
     standing: HashMap<IVec2, Standing>,
+    /// The far wood of the cells that have any.
+    far: HashMap<IVec2, Entity>,
     settled: bool,
 }
 
@@ -131,7 +150,7 @@ impl Plugin for PlacementPlugin {
             .add_systems(OnEnter(AppState::InGame), start_plan)
             .add_systems(
                 Update,
-                (finish_plan, keep_cells)
+                (finish_plan, keep_cells, show_far)
                     .chain()
                     .run_if(in_state(AppState::InGame)),
             );
@@ -163,10 +182,14 @@ fn start_plan(
     heightmap: Res<Heightmap>,
     map: Option<Res<MapDef>>,
     ground: Res<GroundMap>,
+    layers: Res<FarLayers>,
+    quality: Res<GrassQuality>,
     mut cells: ResMut<StandCells>,
 ) {
     let (table, heightmap, mut ground) = (table.clone(), heightmap.clone(), ground.clone());
     let map = map.map(|map| map.clone());
+    let layers = layers.clone();
+    let shortest = far_shortest(quality.budget().stand_range);
     cells.settled = false;
     cells.planning = Some(AsyncComputeTaskPool::get().spawn(async move {
         let _span = crate::core::profile::span("world::vegetation::placement::plan");
@@ -183,34 +206,100 @@ fn start_plan(
                 .map(|p| (p.xz, p.crown, shade_of(p))),
         );
         let image = ground.to_image();
+        let shaded = start.elapsed();
+        let side = plan::cells_per_side(&land);
+        // Only a map made from data leaves plants unstood.
+        let far: Vec<Option<(Mesh, Aabb)>> = if map.is_some() {
+            cells
+                .iter()
+                .enumerate()
+                .map(|(i, plants)| {
+                    let cards = far_cards(plants, &table, &layers, &heightmap, shortest);
+                    far_mesh(&cards, far_origin(land.min(), side, i))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         info!(
-            "vegetation: {} cells planned in {:.0} ms, shade in {:.0} ms",
+            "vegetation: {} cells planned in {:.0} ms, shade in {:.0} ms, far wood in {:.0} ms \
+             ({} cells, plants from {shortest:.2} m)",
             cells.len(),
             planned.as_secs_f32() * 1000.0,
-            (start.elapsed() - planned).as_secs_f32() * 1000.0,
+            (shaded - planned).as_secs_f32() * 1000.0,
+            (start.elapsed() - shaded).as_secs_f32() * 1000.0,
+            far.iter().flatten().count(),
         );
         Planned {
             cells,
-            side: plan::cells_per_side(&land),
+            side,
             min: land.min(),
             ground,
             image,
+            far,
         }
     }));
 }
 
-/// Takes the finished plan: the stand, and the shaded ground map.
+/// Where the far wood of the `index`th cell is spawned: the cell's
+/// north-west corner, at height 0.
+fn far_origin(min: Vec2, side: i32, index: usize) -> Vec3 {
+    let cell = IVec2::new(index as i32 % side, index as i32 / side);
+    let corner = min + cell.as_vec2() * plan::CELL;
+    Vec3::new(corner.x, 0.0, corner.y)
+}
+
+/// Takes the finished plan: the stand, the shaded ground map and the far
+/// wood of every cell.
+#[expect(clippy::too_many_arguments, reason = "everything the plan hands back")]
 fn finish_plan(
+    mut commands: Commands,
     mut cells: ResMut<StandCells>,
     mut stand: ResMut<Stand>,
     mut ground: ResMut<GroundMap>,
     image: Res<GroundMapImage>,
+    wood: Option<Res<FarWood>>,
     mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let Some(planned) = cells.planning.as_mut().and_then(check_ready) else {
         return;
     };
     cells.planning = None;
+    // The far wood of an earlier plan goes; this plan's takes its place.
+    for (_, entity) in cells.far.drain() {
+        commands.entity(entity).despawn();
+    }
+    if let Some(wood) = wood {
+        let mut cards = 0;
+        for (i, far) in planned.far.into_iter().enumerate() {
+            let Some((mesh, aabb)) = far else {
+                continue;
+            };
+            cards += mesh.count_vertices() / 4;
+            let entity = commands
+                .spawn((
+                    Name::new("far wood"),
+                    FarCell,
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(wood.material.clone()),
+                    Transform::from_translation(far_origin(planned.min, planned.side, i)),
+                    Visibility::Visible,
+                    aabb,
+                    NoAutoAabb,
+                    // Far cards never cast shadows, on any tier.
+                    NotShadowCaster,
+                    TransmittedShadowReceiver,
+                ))
+                .id();
+            let cell = IVec2::new(i as i32 % planned.side, i as i32 / planned.side);
+            cells.far.insert(cell, entity);
+        }
+        info!(
+            "vegetation: far wood of {cards} cards in {} cells",
+            cells.far.len()
+        );
+    }
     if let Err(err) = images.insert(image.0.id(), planned.image) {
         warn!("ground map not updated for the crowns' shade: {err}");
     }
@@ -335,9 +424,13 @@ fn keep_cells(
             break;
         }
     }
-    cells.settled = wanted
-        .iter()
-        .all(|(_, cell)| cells.standing[cell].done == stand.cell(*cell).len());
+    // A cell the frame's share ran out before has no entry yet.
+    cells.settled = wanted.iter().all(|(_, cell)| {
+        cells
+            .standing
+            .get(cell)
+            .is_some_and(|standing| standing.done == stand.cell(*cell).len())
+    });
     if missing > 0 && !*warned {
         *warned = true;
         warn!(
@@ -347,11 +440,125 @@ fn keep_cells(
     }
 }
 
+/// Shows the far wood of each cell exactly while the cell's plants are
+/// not all stood: hidden the frame the last of them stands and can show
+/// its own card, back the frame they are taken away.
+fn show_far(
+    cells: Res<StandCells>,
+    stand: Res<Stand>,
+    wood: Option<Res<FarWood>>,
+    spawner: PlantSpawner,
+    mut far: Query<&mut Visibility, With<FarCell>>,
+) {
+    if cells.far.is_empty() || !stand.planned() {
+        return;
+    }
+    let usable = wood.is_some_and(|wood| wood.usable());
+    // Asked only when a cell wants to hide: it is the same for all.
+    let mut cards_ready = None;
+    for (cell, entity) in &cells.far {
+        let stood = cells
+            .standing
+            .get(cell)
+            .is_some_and(|standing| standing.done == stand.cell(*cell).len());
+        let hidden =
+            !usable || (stood && *cards_ready.get_or_insert_with(|| spawner.cards_ready()));
+        let wanted = if hidden {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+        if let Ok(mut visibility) = far.get_mut(*entity)
+            && *visibility != wanted
+        {
+            *visibility = wanted;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use bevy::ecs::system::RunSystemOnce;
+    use bevy::{ecs::system::RunSystemOnce, mesh::VertexAttributeValues};
 
     use super::*;
+    use crate::world::{
+        map::tests::slice01,
+        terrain::ground::tests::slice01_ground,
+        vegetation::{
+            render::{Extent, ImpostorIndex},
+            species,
+        },
+    };
+
+    /// The far wood of a cell of the slice's forest has one card for each
+    /// of the cell's plants that is tall enough and has an impostor, at
+    /// that plant's foot.
+    #[test]
+    fn far_wood_has_a_card_for_each_tall_plant_of_its_cell() {
+        let (map, heightmap) = slice01();
+        let seed = seed_of(Some(map));
+        let land = land::Land::new(heightmap, slice01_ground(), Some(map), seed);
+        let table = species::load();
+        // Every grown plant has an impostor here; the game reads the list.
+        let extent = Extent {
+            half_width: 3.0,
+            bottom: -0.5,
+            top: 20.0,
+        };
+        let index = ImpostorIndex {
+            views: 8,
+            columns: 4,
+            plants: table
+                .0
+                .iter()
+                .flat_map(|species| {
+                    species.ages.iter().flat_map(move |age| {
+                        (0..age.variants)
+                            .map(move |v| format!("{}_{}_{v:02}", species.name, age.name))
+                    })
+                })
+                .map(|stem| (stem, extent))
+                .collect(),
+        };
+        let layers = FarLayers::of(&index);
+        let side = plan::cells_per_side(&land);
+        // In the pine forest of the north-west corner.
+        let cell = IVec2::new(2, 1);
+        let plants = plan::plan_cell(&land, &table, seed, cell);
+        // A cut that divides this cell: the understory is left out.
+        let shortest = 8.0;
+        let tall: Vec<&Placed> = plants.iter().filter(|p| p.height >= shortest).collect();
+        assert!(tall.len() > 20, "{} tall plants", tall.len());
+        assert!(tall.len() < plants.len(), "nothing was cut");
+
+        let cards = far_cards(&plants, &table, &layers, heightmap, shortest);
+        assert_eq!(cards.len(), tall.len());
+        let origin = far_origin(land.min(), side, (cell.y * side + cell.x) as usize);
+        assert_eq!(origin, Vec3::new(-1000.0 + 128.0, 0.0, -1000.0 + 64.0));
+        let (mesh, aabb) = far_mesh(&cards, origin).expect("a cell of forest has cards");
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("no positions");
+        };
+        assert_eq!(positions.len(), 4 * tall.len());
+        for (i, plant) in tall.iter().enumerate() {
+            let foot = Vec3::new(
+                plant.xz.x,
+                heightmap.height_at(plant.xz.x, plant.xz.y),
+                plant.xz.y,
+            );
+            for corner in 0..4 {
+                let at = Vec3::from(positions[4 * i + corner]) + origin;
+                assert!(at.distance(foot) < 1e-3, "plant {i}: {at} for {foot}");
+            }
+            // The foot is inside the cell and the bounds.
+            let local = foot - origin;
+            assert!((0.0..=plan::CELL).contains(&local.x) && (0.0..=plan::CELL).contains(&local.z));
+            assert!(local.cmpge(Vec3::from(aabb.min())).all());
+            assert!(local.cmple(Vec3::from(aabb.max())).all());
+        }
+    }
 
     /// A ray at chest height stops at the bark of a scaled, turned tree.
     #[test]

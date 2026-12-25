@@ -12,25 +12,29 @@ use serde::Deserialize;
 
 use crate::{
     alpha::Alpha, color::Transfer, format::Format, leaves::Leaves, normal::NormalMap, pack::Pack,
-    starfield::StarBake, strips::Strips,
+    stack::Stack, starfield::StarBake, strips::Strips,
 };
 
 #[derive(Deserialize)]
 pub struct JobFile {
     pub jobs: Vec<Job>,
+    /// Arrays stacked from the outputs of `each` jobs, after the jobs have
+    /// run (see `stack`).
+    #[serde(default)]
+    pub stacks: Vec<Stack>,
 }
 
 impl JobFile {
     /// The jobs to run: every job with an `each` list becomes one job per
     /// entry, with the entry put in place of `{}` in its name and paths.
-    pub fn expanded(self) -> Vec<Job> {
+    pub fn expanded(&self) -> Vec<Job> {
         let fill = |path: &PathBuf, entry: &str| {
             PathBuf::from(path.to_string_lossy().replace("{}", entry))
         };
         self.jobs
-            .into_iter()
+            .iter()
             .flat_map(|job| match job.each.clone() {
-                None => vec![job],
+                None => vec![job.clone()],
                 Some(entries) => entries
                     .iter()
                     .map(|entry| {

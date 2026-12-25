@@ -77,7 +77,8 @@
 //!   The four views of the performance work
 //!   (docs/decisions/0018-performance.md): `field` (the open field from
 //!   the spawn point), `edge` (the forest edge from 60 m), `forest` (inside
-//!   the forest) and `walk` (60 s at eye height from the field into the
+//!   the forest), `farbank` (on the slice, from the south bank of the
+//!   Tysna across the river to forest 360 m off) and `walk` (60 s at eye height from the field into the
 //!   forest; the measurement lasts the walk, not a frame count, and with
 //!   `WORMWOOD_CAPTURE_WARMUP=0` it starts as play does).
 //! - `WORMWOOD_CAPTURE_EV=<stops>` offsets the exposure (−1 is a stop
@@ -212,6 +213,10 @@ struct Walk {
 /// about z = -150 (`vegetation::placement::land`).
 const EDGE_VIEW: Vec2 = Vec2::new(0.0, -90.0);
 const FOREST_VIEW: Vec2 = Vec2::new(-40.0, -205.0);
+/// On the slice: the south bank of the Tysna in the west of the map. The
+/// river is some 80 m wide here; the forest beyond the wet meadow begins
+/// about 360 m to the north.
+const FARBANK_VIEW: Vec2 = Vec2::new(-800.0, -385.0);
 const WALK: Walk = Walk {
     from: Vec2::new(0.0, -60.0),
     to: Vec2::new(0.0, -210.0),
@@ -240,6 +245,7 @@ fn shot(name: &str) -> Shot {
         "field" => standing(None, (135.0, -3.0)),
         "edge" => standing(Some(EDGE_VIEW), (0.0, 2.0)),
         "forest" => standing(Some(FOREST_VIEW), (300.0, 3.0)),
+        "farbank" => standing(Some(FARBANK_VIEW), (0.0, 2.0)),
         "walk" => Shot {
             walk: Some(WALK),
             ..standing(Some(WALK.from), (0.0, 0.0))
@@ -256,7 +262,7 @@ fn shot(name: &str) -> Shot {
         },
         _ => panic!(
             "{SHOT_ENV_VAR} must be ground10, ground45, zenith, above, bench, field, edge, \
-             forest or walk, got {name:?}"
+             forest, farbank or walk, got {name:?}"
         ),
     }
 }

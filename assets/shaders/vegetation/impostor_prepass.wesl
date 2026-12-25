@@ -15,7 +15,7 @@ import bevy_pbr::render::pbr_functions;
 import bevy_pbr::render::pbr_prepass_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 import super::fade::range_fade;
-import super::impostor::{impostor, card, card_opacity, shed, Vertex};
+import super::impostor::{impostor, plant_of, card, card_opacity, shed, Vertex};
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -28,16 +28,19 @@ struct VertexOutput {
     @location(5) previous_world_position: vec4<f32>,
     @if(VISIBILITY_RANGE_DITHER)
     @location(4) @interpolate(flat) visibility_range_dither: i32,
+    // The plant's layer in the far wood; 0 on a single card.
+    @location(6) @interpolate(flat) layer: u32,
 }
 
 @vertex
 fn vertex(in: Vertex) -> VertexOutput {
-    let c = card(in.instance_index, in.corner);
+    let c = card(plant_of(in));
     var out: VertexOutput;
     out.world_position = vec4<f32>(c.world, 1.0);
     out.position = position_world_to_clip(c.world);
     out.uv = in.uv;
     out.views = c.views;
+    out.layer = c.layer;
 
     @if(MOTION_VECTOR_PREPASS)
     out.previous_world_position = vec4<f32>(c.previous, 1.0);
@@ -55,10 +58,10 @@ fn vertex(in: Vertex) -> VertexOutput {
 }
 
 fn cut(in: VertexOutput) {
-    let opacity = card_opacity(in.uv, in.views);
+    let opacity = card_opacity(in.uv, in.views, in.layer);
     @if(VISIBILITY_RANGE_DITHER)
     range_fade(in.position, in.visibility_range_dither);
-    if opacity < impostor.extent.w || shed(in.uv, in.views) {
+    if opacity < impostor.extent.w || shed(in.uv, in.views, in.layer) {
         discard;
     }
 }

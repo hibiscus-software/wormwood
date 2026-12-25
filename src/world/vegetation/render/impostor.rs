@@ -44,7 +44,7 @@ const PREPASS_SHADER: &str = "shaders/vegetation/impostor_prepass.wesl";
 const INDEX_FILE: &str = "models/vegetation/impostors.ron";
 
 /// The opacity below which a pixel of the card is cut away.
-const CUTOFF: f32 = 0.45;
+pub(super) const CUTOFF: f32 = 0.45;
 
 /// What part of space a plant's views show, metres from its foot.
 #[derive(Deserialize, Clone, Copy, Debug)]
@@ -192,7 +192,7 @@ pub fn card_mesh() -> Mesh {
     .with_inserted_indices(Indices::U16(vec![0, 1, 2, 0, 2, 3]))
 }
 
-fn sampler() -> ImageSamplerDescriptor {
+pub(super) fn sampler() -> ImageSamplerDescriptor {
     ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::ClampToEdge,
         address_mode_v: ImageAddressMode::ClampToEdge,

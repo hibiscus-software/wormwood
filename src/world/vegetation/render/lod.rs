@@ -43,7 +43,7 @@ use crate::{
 /// Share of a level's range over which it hands over to the next.
 const CROSSFADE: f32 = 0.15;
 /// Where the impostors end, metres: past anything the haze lets through.
-const IMPOSTOR_END: f32 = 4000.0;
+pub(super) const IMPOSTOR_END: f32 = 4000.0;
 /// A plant with no impostor is hidden at this many times its height: it
 /// is then a few pixels tall.
 const HIDE_AT_HEIGHTS: f32 = 60.0;
@@ -74,6 +74,18 @@ pub struct ImpostorCache {
 }
 
 impl ImpostorCache {
+    /// Whether the views of every impostor made so far have been read: a
+    /// plant that has just been stood shows its card.
+    pub fn ready(&self, asset_server: &AssetServer, materials: &Assets<ImpostorMaterial>) -> bool {
+        self.materials.values().flatten().all(|handle| {
+            materials.get(handle).is_some_and(|material| {
+                [&material.albedo, &material.normal, &material.pack]
+                    .into_iter()
+                    .all(|map| asset_server.is_loaded(map.id()))
+            })
+        })
+    }
+
     /// Gives the impostor materials made so far the leaves' state.
     pub fn set_leaves(&self, foliage: &Foliage, materials: &mut Assets<ImpostorMaterial>) {
         for (stem, handle) in &self.materials {
@@ -134,6 +146,12 @@ fn range(start: f32, end: f32, first: bool, last: bool) -> VisibilityRange {
 }
 
 impl PlantSpawner<'_> {
+    /// Whether every plant stood so far can show its card
+    /// ([`ImpostorCache::ready`]).
+    pub fn cards_ready(&self) -> bool {
+        self.cache.ready(&self.asset_server, &self.impostors)
+    }
+
     /// Stands the `pick`th plant of a species and age at `transform`
     /// (translation, a turn about Y and a uniform scale). None if the
     /// species, the age or the model file is missing.

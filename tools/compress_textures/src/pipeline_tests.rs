@@ -44,7 +44,7 @@ fn build(format: Format, image: LinearImage) -> (Vec<u8>, Vec<Vec<u8>>) {
         .collect();
     let refs: Vec<&[u8]> = levels.iter().map(Vec::as_slice).collect();
     let mut file = Vec::new();
-    ktx_file::write(&mut file, format, w, h, &refs).unwrap();
+    ktx_file::write(&mut file, format, w, h, 0, &refs).unwrap();
     (file, levels)
 }
 
@@ -181,7 +181,7 @@ fn bc5_normal_map_from_height_loads_in_bevy() {
         .collect();
     let refs: Vec<&[u8]> = levels.iter().map(Vec::as_slice).collect();
     let mut file = Vec::new();
-    ktx_file::write(&mut file, Format::Bc5Unorm, width, height, &refs).unwrap();
+    ktx_file::write(&mut file, Format::Bc5Unorm, width, height, 0, &refs).unwrap();
 
     let reader = ktx2::Reader::new(file.as_slice()).unwrap();
     assert_eq!(reader.header().format, Some(ktx2::Format::BC5_UNORM_BLOCK));

@@ -56,6 +56,10 @@
 // `each` runs a job once per entry, the entry standing for `{}` in `name`,
 // `source`, the `pack` sources, `plain` and `output`.
 //
+// `stacks` (after the jobs) lays one tier of every output of an `each` job
+// into the layers of one texture array, `<output>.<tier>.ktx2`, a layer per
+// entry in the order of the entries' names. Nothing is encoded again.
+//
 // `star_bake` (HDR jobs) builds a physically calibrated star map. The source
 // is the faint layer (NASA SVS 4851 Milky Way map without Hipparcos/Tycho
 // stars), area-resampled (Y-preserving) to the largest tier. Steps, in f32 on
@@ -3909,6 +3913,29 @@
                 (name: "high", width: 2048),
                 (name: "ultra", width: 4096),
             ],
+        ),
+    ],
+    // The far wood (`world::vegetation::render::far`): every plant's
+    // impostor views in one array per map, a layer per plant, at the size
+    // whose views are 256 pixels. The nearest far card is 130 m away.
+    stacks: [
+        (
+            name: "far_wood_albedo",
+            of: "impostor_{}_albedo",
+            tier: "high",
+            output: "assets/textures/vegetation/far/albedo",
+        ),
+        (
+            name: "far_wood_normal",
+            of: "impostor_{}_normal",
+            tier: "high",
+            output: "assets/textures/vegetation/far/normal",
+        ),
+        (
+            name: "far_wood_pack",
+            of: "impostor_{}_pack",
+            tier: "high",
+            output: "assets/textures/vegetation/far/pack",
         ),
     ],
 )

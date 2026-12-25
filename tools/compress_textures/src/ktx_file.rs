@@ -4,8 +4,8 @@
  * root directory of this project.
  */
 
-//! Minimal KTX 2.0 writer for single-image, non-array, block-compressed 2D
-//! textures without supercompression.
+//! Minimal KTX 2.0 writer for block-compressed 2D textures and 2D texture
+//! arrays without supercompression.
 //!
 //! Layout (KTX 2.0 spec §3): identifier, header, index, level index (level 0
 //! first), DFD, key/value data, then the mip data with the **smallest level
@@ -76,18 +76,25 @@ fn key_value_data() -> Vec<u8> {
 }
 
 /// Writes a KTX2 file. `levels[0]` is the full-size level; each following
-/// level halves the size (minimum 1) down to 1×1.
+/// level halves the size (minimum 1) down to 1×1. `layers` is 0 for a plain
+/// texture; for an array it is the number of layers, and every level holds
+/// its layers one after another, layer 0 first.
 pub fn write<W: Write>(
     out: &mut W,
     format: Format,
     width: usize,
     height: usize,
+    layers: usize,
     levels: &[&[u8]],
 ) -> io::Result<()> {
     assert!(!levels.is_empty());
     for (level, data) in levels.iter().enumerate() {
         let (w, h) = ((width >> level).max(1), (height >> level).max(1));
-        assert_eq!(data.len(), format.level_bytes(w, h), "level {level} size");
+        assert_eq!(
+            data.len(),
+            format.level_bytes(w, h) * layers.max(1),
+            "level {level} size"
+        );
     }
 
     let dfd = data_format_descriptor(format);
@@ -113,9 +120,9 @@ pub fn write<W: Write>(
         1, // typeSize: 1 for block-compressed formats
         width as u32,
         height as u32,
-        0, // pixelDepth: 2D
-        0, // layerCount: not an array
-        1, // faceCount
+        0,             // pixelDepth: 2D
+        layers as u32, // layerCount: 0 when not an array
+        1,             // faceCount
         level_count as u32,
         0, // supercompressionScheme: none
     ] {
@@ -199,7 +206,7 @@ mod tests {
         let levels = fake_levels(format, 64, 32);
         let refs: Vec<&[u8]> = levels.iter().map(Vec::as_slice).collect();
         let mut file = Vec::new();
-        write(&mut file, format, 64, 32, &refs).unwrap();
+        write(&mut file, format, 64, 32, 0, &refs).unwrap();
 
         let reader = ktx2::Reader::new(file.as_slice()).unwrap();
         let header = reader.header();

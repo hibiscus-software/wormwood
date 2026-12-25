@@ -17,6 +17,9 @@
 //! the Milky Way source to physical radiance and splat the Bright Star
 //! Catalogue into the base level before the chain is built.
 //!
+//! After the jobs, each of the file's `stacks` lays one tier of an `each`
+//! job's outputs into the layers of a texture array (`stack`).
+//!
 //! Usage (from the repo root):
 //!
 //! ```text
@@ -37,6 +40,7 @@ mod leaves;
 mod normal;
 mod pack;
 mod source;
+mod stack;
 mod starfield;
 mod strips;
 
@@ -104,21 +108,15 @@ fn run(options: &Options) -> Result<(), String> {
     let file: JobFile = ron::from_str(&text).map_err(|e| format!("{JOB_FILE}: {e}"))?;
     let jobs = file.expanded();
     // A name selects a job, or with a trailing `*` every job starting so.
-    let selected = |job: &Job| {
-        options.jobs.is_empty()
-            || options
-                .jobs
-                .iter()
-                .any(|name| match name.strip_suffix('*') {
-                    Some(prefix) => job.name.starts_with(prefix),
-                    None => &job.name == name,
-                })
+    let named = |name: &String, job: &str| match name.strip_suffix('*') {
+        Some(prefix) => job.starts_with(prefix),
+        None => job == name,
     };
+    let selected =
+        |job: &str| options.jobs.is_empty() || options.jobs.iter().any(|n| named(n, job));
     for name in &options.jobs {
-        let found = match name.strip_suffix('*') {
-            Some(prefix) => jobs.iter().any(|j| j.name.starts_with(prefix)),
-            None => jobs.iter().any(|j| &j.name == name),
-        };
+        let found = jobs.iter().any(|j| named(name, &j.name))
+            || file.stacks.iter().any(|s| named(name, &s.name));
         if !found {
             return Err(format!("no job named {name} in {JOB_FILE}"));
         }
@@ -126,7 +124,7 @@ fn run(options: &Options) -> Result<(), String> {
 
     let total = Instant::now();
     for job in &jobs {
-        if !selected(job) {
+        if !selected(&job.name) {
             continue;
         }
         job.validate()?;
@@ -137,6 +135,9 @@ fn run(options: &Options) -> Result<(), String> {
             job.name,
             started.elapsed().as_secs_f64()
         );
+    }
+    for stack in file.stacks.iter().filter(|stack| selected(&stack.name)) {
+        stack.run(&file, options.force)?;
     }
     println!(
         "all jobs finished in {:.1} s",
@@ -340,7 +341,9 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
         };
         let refs: Vec<&[u8]> = levels.iter().map(Vec::as_slice).collect();
         timed(&format!("write {}", path.display()), || {
-            write_atomically(&path, |out| ktx_file::write(out, job.format, w, h, &refs))
+            write_atomically(&path, |out| {
+                ktx_file::write(out, job.format, w, h, 0, &refs)
+            })
         })
         .map_err(|e| format!("{}: {e}", path.display()))?;
         let bytes: usize = levels.iter().map(Vec::len).sum();
