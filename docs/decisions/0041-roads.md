@@ -92,7 +92,11 @@ wrecks (V11) are not here.
   again by 1.2 m. Its edge is moved up to 0.2 m by 3 m lumps of noise, and
   outside the strips the soil shows through the grass in patches of about
   6 m, not everywhere. Grass is back half a metre outside a track, not 1 m.
-- The ground cache's version is 5.
+- A paved road that simply stops (a dead end in the forest) breaks up the
+  same way; the dirt under it thins to patches over the last of it, so no
+  round end is left drawn in dirt. No ribbon is laid where a road is more
+  than a fifth broken.
+- The ground cache's version is 6.
 
 ## Ribbons
 

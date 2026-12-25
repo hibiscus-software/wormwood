@@ -334,7 +334,7 @@ pub const PATH_STRIP: (f32, f32) = (0.12, 0.38);
 /// A side street's asphalt has taken over from the main road's this far
 /// outside the main road's carriageway, metres.
 const STREET_JOIN: f32 = 1.5;
-/// Where a paved road turns into a track its asphalt is whole this far
+/// Where a paved road stops or turns into a track its asphalt is whole this far
 /// from its end and gone at the end itself, metres (the second, then the
 /// first).
 const BREAK_UP: (f32, f32) = (1.0, 14.0);
@@ -457,9 +457,9 @@ impl RoadSurface {
         if rgb.len() != side * side * 3 {
             return Err(format!("road surface is not {side} x {side} RGB"));
         }
-        // The ends at which a road breaks up: a paved road's where a track
-        // carries on, and a track's or a path's where it stops in the
-        // open. Each with its road and how far back the break-up reaches.
+        // The ends at which a road breaks up: a paved road's where it
+        // stops or a track carries on, and a track's or a path's where it
+        // stops in the open. Each with its road and how far back the break-up reaches.
         let mut ends: Vec<(*const Road, Vec2, (f32, f32))> = Vec::new();
         for road in roads.iter() {
             for end in [
@@ -479,7 +479,7 @@ impl RoadSurface {
                     }
                 });
                 let fade = match road.class {
-                    RoadClass::PavedMain | RoadClass::PavedStreet if unpaved && !paved => BREAK_UP,
+                    RoadClass::PavedMain | RoadClass::PavedStreet if !paved => BREAK_UP,
                     RoadClass::Track | RoadClass::ForestTrack if !unpaved && !paved => TRACK_END,
                     RoadClass::Path if !unpaved && !paved => PATH_END,
                     _ => continue,

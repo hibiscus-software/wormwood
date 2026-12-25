@@ -32,7 +32,7 @@ use bevy::{
 use super::{CHUNK_CELLS, Heightmap};
 use crate::{
     app::AppState,
-    world::map::{MapDef, RoadClass, Roads},
+    world::map::{MapDef, RoadClass, RoadSurface, Roads},
 };
 
 const SHADER: &str = "shaders/terrain/ribbon.wesl";
@@ -43,6 +43,9 @@ const STEP: f32 = 1.0;
 const LIFT: f32 = 0.02;
 /// Vertices across a ribbon.
 const ACROSS: usize = 5;
+/// No ribbon is laid where a road has broken up more than this towards
+/// its end (`RoadAt::broken`).
+const BROKEN: f32 = 0.2;
 /// The asphalt's ribbon stops this far inside the carriageway's edge,
 /// metres: the ground breaks the edge off short of the line.
 const INSET: f32 = 0.2;
@@ -150,6 +153,7 @@ fn half_width(kind: RibbonKind, width: f32) -> f32 {
 /// by kind, together with half the width of each kind.
 pub fn geometry(
     roads: &Roads,
+    surface: &RoadSurface,
     heightmap: &Heightmap,
 ) -> (
     HashMap<(IVec2, RibbonKind), RibbonGeometry>,
@@ -203,6 +207,10 @@ pub fn geometry(
                 continue;
             }
             let middle = 0.5 * (pair[0].at + pair[1].at);
+            // Nor one where the road has begun to break up towards its end.
+            if surface.at(middle).broken > BROKEN {
+                continue;
+            }
             let key = (
                 ((middle - heightmap.origin()) / cell).floor().as_ivec2(),
                 kind,
@@ -255,7 +263,7 @@ fn spawn_ribbons(
         return;
     };
     let _span = crate::core::profile::span("world::terrain::ribbons::spawn");
-    let (ribbons, halves) = geometry(&map.roads, &heightmap);
+    let (ribbons, halves) = geometry(&map.roads, &map.road_surface, &heightmap);
     let materials: HashMap<RibbonKind, Handle<RibbonMaterial>> = RibbonKind::ALL
         .iter()
         .filter_map(|kind| {
@@ -302,7 +310,7 @@ mod tests {
     #[test]
     fn slice01_ribbons_lie_on_the_roads() {
         let (map, heightmap) = slice01();
-        let (ribbons, halves) = geometry(&map.roads, heightmap);
+        let (ribbons, halves) = geometry(&map.roads, &map.road_surface, heightmap);
         assert!((halves[&RibbonKind::Main] - 3.3).abs() < 1e-4);
         assert!(
             halves.contains_key(&RibbonKind::Street) && halves.contains_key(&RibbonKind::Track)

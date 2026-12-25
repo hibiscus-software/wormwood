@@ -391,8 +391,13 @@ fn roads_over(w: ptr<function, array<f32, 16>>, road: Road, xz: vec2<f32>, wetne
         // own dirt.
         let kept = smoothstep(0.0, 0.3, 0.6 * value_noise(xz / 3.9 + 83.0) + 0.4 * fine + 0.35 - 1.3 * road.broken);
         let on_road = smoothstep(-0.1, 0.1, road.inside);
-        lay(w, LAYER_TRACK_DRY, on_road * road.broken * (1.0 - mud));
-        lay(w, LAYER_TRACK_WET, on_road * road.broken * mud);
+        // The dirt itself thins to patches over the last of it, so the
+        // road's round end is not drawn in dirt where no track goes on.
+        let last = smoothstep(0.6, 1.0, road.broken);
+        let patches = smoothstep(0.35, 0.65, 0.6 * value_noise(xz / 3.1 + 37.0) + 0.4 * coarse + 0.25 * (1.0 - last));
+        let dirt = on_road * road.broken * mix(1.0, patches, last);
+        lay(w, LAYER_TRACK_DRY, dirt * (1.0 - mud));
+        lay(w, LAYER_TRACK_WET, dirt * mud);
         let shoulder = kept * road.shoulder * (1.0 - smoothstep(0.7, 1.1, out + 0.35 * (coarse - 0.5)));
         let sandy = smoothstep(0.3, 0.75, out + 0.3 * (fine - 0.5));
         lay(w, LAYER_SAND, shoulder * sandy);
@@ -407,7 +412,7 @@ fn roads_over(w: ptr<function, array<f32, 16>>, road: Road, xz: vec2<f32>, wetne
         lay(w, LAYER_ASPHALT_MAIN, asphalt);
         lay(w, LAYER_ASPHALT_STREET, asphalt * street);
         lay(w, LAYER_TARRED, asphalt * patched);
-        return max(asphalt, shoulder);
+        return max(max(asphalt, shoulder), dirt);
     }
 
     if road.kind == ROAD_FOOTPATH {
