@@ -1903,6 +1903,102 @@ fn the_ready_rifle_is_under_the_view() {
     }
 }
 
+/// Handoff W3a, step 7. Aiming does not take the camera out of the
+/// reach handoff 12a gave it: with the real rifle at the eye, on both
+/// bodies, standing, half way down and crouched, over the whole look
+/// and both leans and all the way up to the eye, the look carries the
+/// first-person eye no further from where the stance and the lean have
+/// it than `pose.aim.eye`, and the aiming eye adds no more than its 30
+/// mm to that. Run with `--nocapture` for how much of each is used.
+#[test]
+fn aiming_keeps_the_camera_in_its_reach() {
+    use crate::{character::procedural::aim::look, player::SIGHT_OFFSET_MOST};
+
+    let Some(stand) = Stand::new() else {
+        eprintln!("skipped: the bodies, clips or takes are not on disk (git lfs pull)");
+        return;
+    };
+    let movement = crate::player::Movement::from_repository();
+    let reach = movement.pose.aim.eye;
+    assert_eq!(
+        reach, stand.tuning.aim.eye,
+        "the bench poses with the game's"
+    );
+    let stances = [
+        ("standing", "Sight", 0.0),
+        ("half way down", "Sight", 0.5),
+        ("crouched", "CrouchSight", 1.0),
+    ];
+    for (name, body) in &stand.bodies {
+        for (what, take_name, crouch) in stances {
+            let take = stand.motion.find(take_name).unwrap();
+            let (mut aside, mut up, mut whole) = (0.0_f32, 0.0_f32, 0.0_f32);
+            for step in 0..=12 {
+                let pitch = -60.0 + 10.0 * step as f32;
+                for lean in [0.0_f32, 22.0, -22.0] {
+                    let (_, _, posed) = stand.pose(
+                        body,
+                        Standing {
+                            legs: "idle",
+                            crouch,
+                            take,
+                            seconds: 0.0,
+                            stride: 0.0,
+                            lean,
+                            pitch,
+                            sighted: false,
+                        },
+                    );
+                    let steady = stand
+                        .clips
+                        .set
+                        .still_eye(body.measurements.eye.y, crouch, 0.0);
+                    // Where the stance and the lean have the eye, and
+                    // where the camera is with the look.
+                    let stood = steady + posed.lean_shift;
+                    let base = posed.first_person_eye(steady, &reach, 0.0, 0.0);
+                    let looked = base - stood;
+                    assert!(
+                        looked.xz().length() <= reach.aside + 1e-5
+                            && looked.y.abs() <= reach.up + 1e-5,
+                        "{name} {what}, look {pitch}, lean {lean}: the look carries the eye {looked}"
+                    );
+                    aside = aside.max(looked.xz().length());
+                    up = up.max(looked.y.abs());
+                    let turn = look(pitch.to_radians(), 0.0)
+                        * Quat::from_rotation_y(PI)
+                        * Quat::from_rotation_z(-lean.to_radians() * movement.lean.view_roll);
+                    for share in [0.0_f32, 0.25, 0.5, 0.75, 1.0] {
+                        let eye = base + turn * movement.sight.offset(crouch) * share;
+                        let aimed = (eye - base).length();
+                        assert!(
+                            aimed <= SIGHT_OFFSET_MOST + 1e-5,
+                            "{name} {what}: aiming moves the eye {aimed} m"
+                        );
+                        let from = eye - stood;
+                        assert!(
+                            from.xz().length() <= reach.aside + SIGHT_OFFSET_MOST + 1e-5
+                                && from.y.abs() <= reach.up + SIGHT_OFFSET_MOST + 1e-5,
+                            "{name} {what}, look {pitch}, lean {lean}, {share} to the eye: {from}"
+                        );
+                        whole = whole.max(from.length());
+                    }
+                }
+            }
+            println!(
+                "{name} {what}: the look carries the camera {:.0} of {:.0} mm aside and {:.0} of \
+                 {:.0} mm up or down; with the aiming eye it is at most {:.0} mm from where \
+                 the stance and the lean have it",
+                aside * 1000.0,
+                reach.aside * 1000.0,
+                up * 1000.0,
+                reach.up * 1000.0,
+                whole * 1000.0
+            );
+        }
+    }
+}
+
 /// Handoff W3, step 7. The bore that is cast along runs from the butt
 /// to the muzzle end of what is fitted: a suppressor makes it longer,
 /// and it is the line the sights look along, a little under them.

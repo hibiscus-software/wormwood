@@ -84,6 +84,9 @@ pub struct Bore {
     pub pivot: Vec3,
     /// The muzzle end of what is fitted.
     pub muzzle: Vec3,
+    /// The butt pad's `shoulder` contact, where the stock meets the
+    /// shoulder; none without a stock.
+    pub shoulder: Option<Vec3>,
 }
 
 impl Bore {
@@ -98,8 +101,10 @@ impl Bore {
         let muzzle = at(MUZZLE)?;
         // Without a stock, or with it folded forward, the line starts
         // at the receiver.
-        let behind = at(BUTT).map_or(0.0, |butt| butt.z.max(0.0));
+        let shoulder = at(BUTT);
+        let behind = shoulder.map_or(0.0, |butt| butt.z.max(0.0));
         Some(Self {
+            shoulder,
             butt: Vec3::new(muzzle.x, muzzle.y, behind),
             pivot: Vec3::new(muzzle.x, muzzle.y, 0.0),
             muzzle,
@@ -316,6 +321,7 @@ mod tests {
             butt: Vec3::new(0.001, 0.086, 0.342),
             pivot: Vec3::new(0.001, 0.086, 0.0),
             muzzle: Vec3::new(0.001, 0.086, -0.504),
+            shoulder: None,
         };
         let fore = bore.fore();
         assert_eq!(response(fore, fore, tuning.max_back), (0.0, 0.0));

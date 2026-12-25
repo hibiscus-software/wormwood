@@ -7,7 +7,8 @@
 //! The Weapon tab's readout of the hold and the aim (handoff W3): the
 //! hold, the aim blend, how far the sight line is from the view, the
 //! camera's offset against its caps, how far each hand is from its
-//! target, the muzzle's cast, and a switch for each correction that is
+//! target (and the furthest it has been at the eye, handoff W3a), the
+//! muzzle's cast, and a switch for each correction that is
 //! laid over the takes ([`Corrections`]). Drawn under the tab's own
 //! widgets (`weapon::debug`).
 
@@ -18,6 +19,7 @@ use imgui::TreeNodeFlags;
 use super::{
     Corrections,
     aim::SightLine,
+    grip::{RifleGrip, SIGHTED_MISS},
     held::HeldRifle,
     muzzle::{Bore, MuzzleBlock},
     reach::ToHand,
@@ -49,6 +51,7 @@ type BodyNow<'a> = (
     &'a Posed,
     Option<&'a HandsReached>,
     Option<&'a MuzzleBlock>,
+    Option<&'a RifleGrip>,
     &'a Bearer,
 );
 
@@ -87,7 +90,7 @@ fn draw(
                 ""
             },
         ));
-        let Some((body, posed, reached, block, _)) =
+        let Some((body, posed, reached, block, grip, _)) =
             body.iter().find(|(.., bearer)| bearer.holder == *holder)
         else {
             ui.text_disabled("no body");
@@ -142,6 +145,24 @@ fn draw(
             hand("left", reached.and_then(|reached| reached.left)),
             hand("right", reached.and_then(|reached| reached.right)),
         ));
+        // The furthest each hand has been from its grip at the eye.
+        let [left, right] = grip.map_or([0.0; 2], |grip| grip.sighted_miss);
+        let missed = format!(
+            "at the eye, at most: left {:.1} mm, right {:.1} mm",
+            left * 1000.0,
+            right * 1000.0
+        );
+        if left.max(right) > SIGHTED_MISS {
+            ui.text_colored(
+                [1.0, 0.45, 0.3, 1.0],
+                format!(
+                    "{missed}   MISSED (more than {:.0} mm, logged)",
+                    SIGHTED_MISS * 1000.0
+                ),
+            );
+        } else {
+            ui.text(missed);
+        }
         let block = block.copied().unwrap_or_default();
         ui.text(format!(
             "muzzle: {:.0}% of {:.0} mm blocked, back {:.0} mm, tipped {:.1} deg",

@@ -22,7 +22,7 @@ use crate::{
     weapon::{
         aim::{AimBlend, holds},
         held::HeldRifle,
-        muzzle::MuzzleBlock,
+        muzzle::{Bore, MuzzleBlock},
     },
 };
 
@@ -57,6 +57,15 @@ pub struct WeaponState {
     /// Its moving parts: the sights, the stock, the selector and the
     /// rest.
     pub parts: Vec<PartState>,
+    /// Where the rifle is, in the space of the player's body, as it was
+    /// last placed (`weapon::held::place`, after the pose, so the frame
+    /// before): for whoever brings the body to the rifle (handoff 12c).
+    /// Nothing while no weapon is off its slot.
+    pub placed: Option<Transform>,
+    /// Where the butt pad's `shoulder` contact then is, in the same
+    /// space: where the shoulder is to meet the stock. Nothing without
+    /// a stock.
+    pub shoulder: Option<Vec3>,
 }
 
 impl WeaponState {
@@ -99,6 +108,7 @@ pub(in crate::player) fn tell(
     mut player: Single<Told, With<Player>>,
     body: Query<(Entity, Option<&MuzzleBlock>), With<PlayerBody>>,
     rifles: Query<&HeldRifle>,
+    placed: Query<(&HeldRifle, &Transform, Option<&Bore>)>,
 ) {
     let (holder, aim, stance, posture, state, locomotion) = &mut *player;
     let body = body.iter().next();
@@ -150,6 +160,24 @@ pub(in crate::player) fn tell(
     }
     if state.fire_mode != mode {
         state.fire_mode = mode;
+    }
+    // The rifle that is most in the hands, where it was last placed.
+    let (at, shoulder) = body
+        .and_then(|(body, _)| {
+            placed
+                .iter()
+                .filter(|(held, ..)| held.holder == body && held.up > 0.0)
+                .max_by(|a, b| a.0.up.total_cmp(&b.0.up))
+        })
+        .map_or((None, None), |(_, at, bore)| {
+            let shoulder = bore.and_then(|bore| bore.shoulder);
+            (Some(*at), shoulder.map(|point| at.transform_point(point)))
+        });
+    if state.placed != at {
+        state.placed = at;
+    }
+    if state.shoulder != shoulder {
+        state.shoulder = shoulder;
     }
     locomotion.weapon_up = up;
     locomotion.weapon_aim = blend;

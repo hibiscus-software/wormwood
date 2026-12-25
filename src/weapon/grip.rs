@@ -260,6 +260,10 @@ pub const RELEASE_S: f32 = 0.1;
 /// A hand further than this from its grip has not reached it, metres.
 pub const REACHED: f32 = 0.005;
 
+/// A hand further than this from its grip with the weapon at the eye
+/// is a miss worth telling of, metres (handoff W3a).
+pub const SIGHTED_MISS: f32 = 0.01;
+
 /// A character whose hand targets are a rifle's.
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct RifleGrip {
@@ -268,6 +272,10 @@ pub struct RifleGrip {
     /// The take and the second at which the left hand last could not
     /// reach its grip, and by how far, metres.
     pub unreached: Option<(TakeId, f32, f32)>,
+    /// The furthest each hand has been from its grip with the weapon at
+    /// the eye since it came up, metres: left, right. Past
+    /// [`SIGHTED_MISS`] it is logged, once for each hand.
+    pub sighted_miss: [f32; 2],
 }
 
 /// The take that has most of the pose.
@@ -443,6 +451,33 @@ fn fill(
                 commands.entity(holder).insert(HandNote(note));
             }
             next.unreached = Some((share.take, share.time, short));
+        }
+        // At the eye the hands are solved to the rifle: one that is not
+        // on its grip there is told of, the first time.
+        if rifle.1 >= 1.0 && view.is_some_and(|view| view.blend >= 1.0) && reach.is_none() {
+            let sides = [
+                (
+                    "left",
+                    reached.and_then(|reached| reached.left),
+                    next.left >= 1.0,
+                ),
+                ("right", reached.and_then(|reached| reached.right), true),
+            ];
+            for (side, (name, hand, on)) in sides.into_iter().enumerate() {
+                let Some(hand) = hand.filter(|_| on) else {
+                    continue;
+                };
+                if hand.short > SIGHTED_MISS && next.sighted_miss[side] <= SIGHTED_MISS {
+                    warn!(
+                        "rifle grip: at the eye the {name} hand is {:.0} mm from its grip in {} \
+                         (more than {:.0} mm)",
+                        hand.short * 1000.0,
+                        motion.get(share.take).name,
+                        SIGHTED_MISS * 1000.0
+                    );
+                }
+                next.sighted_miss[side] = next.sighted_miss[side].max(hand.short);
+            }
         }
         let held = layer.upper + layer.full;
         let mut wanted = targets(
