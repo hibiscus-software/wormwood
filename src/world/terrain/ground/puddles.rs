@@ -31,7 +31,10 @@ use bevy::{
 };
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 
-use super::{super::heightmap::Heightmap, map::GroundMap};
+use super::{
+    super::heightmap::Heightmap,
+    map::{GroundMap, fill_rows},
+};
 
 /// Puddle map texels per metre.
 const TEXELS_PER_METRE: f32 = 2.0;
@@ -66,11 +69,11 @@ impl PuddleMap {
             .set_frequency(1.0 / 2.6)
             .set_persistence(0.5);
 
-        let mut beds = Vec::with_capacity(side * side);
-        for row in 0..side {
-            for col in 0..side {
+        let mut beds = vec![0u8; side * side];
+        fill_rows(&mut beds, side, |row, out| {
+            let z = origin.y + (row as f32 + 0.5) * texel;
+            for (col, out) in out.iter_mut().enumerate() {
                 let x = origin.x + (col as f32 + 0.5) * texel;
-                let z = origin.y + (row as f32 + 0.5) * texel;
                 let cell = ground.cell_at(x, z);
                 let slope = 1.0 - heightmap.normal_at(x, z).y;
                 let level = 1.0 - smoothstep(LEVEL_GROUND.0, LEVEL_GROUND.1, slope);
@@ -82,15 +85,32 @@ impl PuddleMap {
                 let dip = smoothstep(0.05, 0.55, dips.get([f64::from(x), f64::from(z)]) as f32);
                 let worn = (0.3 + 0.7 * cell.trampled) * (1.0 - 0.55 * cell.coverage);
                 let basin = hollow.max(0.85 * dip * worn) * level;
-                beds.push(((1.0 - basin).clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+                *out = ((1.0 - basin).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
             }
-        }
+        });
         Self {
             side,
             origin,
             texel,
             beds,
         }
+    }
+
+    /// A map from its stored beds (`super::cache`).
+    pub(super) fn from_beds(heightmap: &Heightmap, beds: Vec<u8>) -> Option<Self> {
+        let size = heightmap.size();
+        let side = (size * TEXELS_PER_METRE) as usize;
+        (beds.len() == side * side).then(|| Self {
+            side,
+            origin: heightmap.origin(),
+            texel: size / side as f32,
+            beds,
+        })
+    }
+
+    /// The beds, row by row, for storing.
+    pub(super) fn beds(&self) -> &[u8] {
+        &self.beds
     }
 
     /// The bed at world XZ, 0 (deepest) to 1 (never floods).
@@ -184,7 +204,7 @@ mod tests {
     #[test]
     fn puddles_grow_with_the_level() {
         let heightmap = Heightmap::generate(128, 1.0, HillParams::default());
-        let ground = GroundMap::generate(&heightmap, GROUND_SEED);
+        let ground = GroundMap::generate(&heightmap, GROUND_SEED, None);
         let map = PuddleMap::generate(&heightmap, &ground, GROUND_SEED);
         let covered = |level: f32| {
             map.beds

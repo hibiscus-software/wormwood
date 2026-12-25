@@ -480,7 +480,7 @@ mod tests {
 
     fn planned(seed: u32) -> (GroundMap, Vec<Placed>) {
         let heightmap = Heightmap::test512();
-        let ground = GroundMap::generate(&heightmap, GROUND_SEED);
+        let ground = GroundMap::generate(&heightmap, GROUND_SEED, None);
         let table = species::load();
         let plants = plan(&Land::new(&ground, seed), &table, seed);
         (ground, plants)

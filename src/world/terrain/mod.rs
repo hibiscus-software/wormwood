@@ -117,7 +117,14 @@ fn spawn_terrain(
         heightmap.size(),
         heightmap.origin()
     );
-    let material = ground::create(&heightmap, &mut commands, &mut images, &mut materials);
+    let material = ground::create(
+        choice.name(),
+        &heightmap,
+        def.as_ref(),
+        &mut commands,
+        &mut images,
+        &mut materials,
+    );
 
     let spacing = heightmap.spacing();
     let chunks_per_side = (heightmap.side() - 1) / CHUNK_CELLS;

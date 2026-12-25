@@ -56,6 +56,7 @@ use crate::{
         climate::{self, ClimateNow},
     },
     world::{
+        map::MapDef,
         terrain::{Heightmap, ground::GroundMap},
         vegetation::placement::Stand,
     },
@@ -367,6 +368,7 @@ fn draw_sheet(
     heightmap: Option<Res<Heightmap>>,
     ground: Option<Res<GroundMap>>,
     stand: Option<Res<Stand>>,
+    map: Option<Res<MapDef>>,
     mut images: ResMut<Assets<Image>>,
     mut hud: ResMut<HudMinimap>,
 ) {
@@ -381,6 +383,7 @@ fn draw_sheet(
         &heightmap,
         &ground,
         &stand.plants,
+        map.as_deref().map(|map| &map.land_use),
         &mut images,
     ));
 }

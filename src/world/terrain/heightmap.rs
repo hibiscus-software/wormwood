@@ -123,6 +123,11 @@ impl Heightmap {
         self.origin + Vec2::splat(0.5 * self.size())
     }
 
+    /// Every sample, row by row, for hashing.
+    pub fn samples(&self) -> &[f32] {
+        &self.heights
+    }
+
     /// Height of the sample at `col` (along X) and `row` (along Z).
     pub fn sample(&self, col: usize, row: usize) -> f32 {
         self.heights[row * self.side + col]

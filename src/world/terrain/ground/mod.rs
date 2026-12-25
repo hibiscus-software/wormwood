@@ -7,6 +7,7 @@
 //! The ground under the grass: a PBR material blending turf, damp soil and
 //! mud through the ground map, with anti-tiling and parallax relief.
 
+mod cache;
 mod map;
 mod material;
 mod puddles;
@@ -14,6 +15,8 @@ mod textures;
 
 use bevy::prelude::*;
 
+#[cfg(test)]
+pub(crate) use map::tests;
 pub use map::{GroundCell, GroundMap};
 pub use material::{GroundMaterial, GroundParams};
 pub use puddles::PuddleMap;
@@ -21,7 +24,10 @@ pub use puddles::PuddleMap;
 use super::heightmap::Heightmap;
 use crate::{
     core::TextureQuality,
-    world::wind::{Wind, WindSystems},
+    world::{
+        map::MapDef,
+        wind::{Wind, WindSystems},
+    },
 };
 
 /// Seed of the ground map (coverage, wetness, paths, dead share).
@@ -104,17 +110,41 @@ pub(super) fn build(app: &mut App) {
         );
 }
 
-/// Generates the ground map from the heightmap and creates the material
-/// (with stand-in textures; the tier's files are picked up right after).
+/// The ground map and the puddle map of a map: read from the cache if
+/// they were made from these very inputs, and otherwise generated (over
+/// the machine's threads) and kept for next time.
+pub fn maps(name: &str, heightmap: &Heightmap, def: Option<&MapDef>) -> (GroundMap, PuddleMap) {
+    let key = cache::key(heightmap, GROUND_SEED, def);
+    {
+        let _span = crate::core::profile::span("world::terrain::ground::read_cache");
+        if let Some(maps) = cache::read(name, key, heightmap) {
+            return maps;
+        }
+    }
+    let _span = crate::core::profile::span("world::terrain::ground::generate");
+    let start = std::time::Instant::now();
+    let map = GroundMap::generate(heightmap, GROUND_SEED, def);
+    let puddles = PuddleMap::generate(heightmap, &map, GROUND_SEED);
+    info!(
+        "ground and puddle maps of {name} generated in {:.2} s",
+        start.elapsed().as_secs_f32()
+    );
+    cache::write(name, key, &map, &puddles);
+    (map, puddles)
+}
+
+/// Makes the ground map of the map `name` and creates the material (with
+/// stand-in textures; the tier's files are picked up right after).
 pub(super) fn create(
+    name: &str,
     heightmap: &Heightmap,
+    def: Option<&MapDef>,
     commands: &mut Commands,
     images: &mut Assets<Image>,
     materials: &mut Assets<GroundMaterial>,
 ) -> Handle<GroundMaterial> {
-    let map = GroundMap::generate(heightmap, GROUND_SEED);
+    let (map, puddles) = maps(name, heightmap, def);
     let map_image = images.add(map.to_image());
-    let puddles = PuddleMap::generate(heightmap, &map, GROUND_SEED);
     let puddle_image = images.add(puddles.to_image());
     let mut fallbacks = textures::GroundFallbacks::default();
     let [turf, soil, mud] =

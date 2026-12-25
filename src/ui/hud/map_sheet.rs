@@ -5,9 +5,11 @@
  */
 
 //! Draws the map sheet of the world for the minimap: relief, contours,
-//! woods, wet ground, trodden paths and a 100 m grid, north up, in the
-//! muted palette of `docs/ui/HUD_STYLE.md`. The world is generated, so its
-//! map is too: from the heightmap, the ground map and the planted trees.
+//! woods, water, wet ground, trodden ground and a 100 m grid, north up, in
+//! the muted palette of `docs/ui/HUD_STYLE.md`. It is drawn from the
+//! heightmap and the ground map, with the woods and the water from the
+//! land use of a map made from data, or from the planted trees of the
+//! generated one.
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -18,13 +20,18 @@ use bevy::{
 
 use super::minimap::MinimapSheet;
 use crate::world::{
+    map::LandUse,
     terrain::{Heightmap, ground::GroundMap},
     vegetation::placement::Placed,
 };
 
-/// Texels per metre. One is what the dial shows at its usual ranges: at
-/// 150 m to the rim a texel is a little over half a pixel at 1080p.
+/// Texels per metre, on a map small enough. One is what the dial shows at
+/// its usual ranges: at 150 m to the rim a texel is a little over half a
+/// pixel at 1080p.
 const TEXELS_PER_METRE: f32 = 1.0;
+/// The most texels a side: a larger map is drawn coarser (the 2 km slice
+/// at 2 m a texel), so the sheet stays a few megabytes.
+const MAX_SIDE: usize = 1024;
 /// Height between contour lines, metres; every fifth is drawn stronger.
 const CONTOUR_STEP: f32 = 2.0;
 /// Distance between grid lines, metres.
@@ -53,11 +60,12 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// The share of each texel under a tree crown.
-fn canopy(plants: &[Placed], origin: Vec2, side: usize) -> Vec<f32> {
+/// The share of each texel under a tree crown; `step` is a texel's edge
+/// in metres.
+fn canopy(plants: &[Placed], origin: Vec2, side: usize, step: f32) -> Vec<f32> {
     let mut cover = vec![0.0f32; side * side];
     let last = side as f32 - 1.0;
-    let texel = |v: f32, origin: f32| ((v - origin) * TEXELS_PER_METRE).clamp(0.0, last) as usize;
+    let texel = |v: f32, origin: f32| ((v - origin) / step).clamp(0.0, last) as usize;
     for plant in plants.iter().filter(|p| p.crown >= SMALLEST_CROWN) {
         // A little wider than the crown, so a stand closes into one area.
         let radius = 1.25 * plant.crown;
@@ -71,7 +79,7 @@ fn canopy(plants: &[Placed], origin: Vec2, side: usize) -> Vec<f32> {
         );
         for row in r0..=r1 {
             for col in c0..=c1 {
-                let at = origin + (Vec2::new(col as f32, row as f32) + 0.5) / TEXELS_PER_METRE;
+                let at = origin + (Vec2::new(col as f32, row as f32) + 0.5) * step;
                 let under = 1.0 - smoothstep(0.6 * radius, radius, at.distance(plant.xz));
                 let cell = &mut cover[row * side + col];
                 *cell = cell.max(under);
@@ -101,10 +109,17 @@ fn downsample(level: &[u8], side: usize) -> Vec<u8> {
 }
 
 /// The sheet's texels, row by row from the north-west corner, RGBA8 sRGB.
-pub fn texels(heightmap: &Heightmap, ground: &GroundMap, plants: &[Placed]) -> (Vec<u8>, usize) {
+/// With `land`, the woods and the water are the land use's; without, the
+/// woods are the crowns of `plants`.
+pub fn texels(
+    heightmap: &Heightmap,
+    ground: &GroundMap,
+    plants: &[Placed],
+    land: Option<&LandUse>,
+) -> (Vec<u8>, usize) {
     let origin = heightmap.origin();
-    let side = (heightmap.size() * TEXELS_PER_METRE).round() as usize;
-    let step = 1.0 / TEXELS_PER_METRE;
+    let side = ((heightmap.size() * TEXELS_PER_METRE).round() as usize).min(MAX_SIDE);
+    let step = heightmap.size() / side as f32;
     let centre = |col: usize, row: usize| origin + (Vec2::new(col as f32, row as f32) + 0.5) * step;
 
     let heights: Vec<f32> = (0..side * side)
@@ -113,7 +128,7 @@ pub fn texels(heightmap: &Heightmap, ground: &GroundMap, plants: &[Placed]) -> (
             heightmap.height_at(at.x, at.y)
         })
         .collect();
-    let cover = canopy(plants, origin, side);
+    let cover = canopy(plants, origin, side, step);
     let height = |col: usize, row: usize| heights[row * side + col];
 
     let mut data = Vec::with_capacity(side * side * 4);
@@ -131,8 +146,17 @@ pub fn texels(heightmap: &Heightmap, ground: &GroundMap, plants: &[Placed]) -> (
 
             // Lit from the north-west, as maps are.
             let shade = (0.5 + 1.6 * (slope.x + slope.y)).clamp(0.0, 1.0);
-            let mut rgb = LAND.lerp(WOODS, cover[row * side + col]) * (0.82 + 0.36 * shade);
-            rgb = rgb.lerp(WATER, MARSH * smoothstep(0.55, 0.85, cell.wetness));
+            let class = land.map(|land| land.class_at(at));
+            let woods = match class {
+                Some(class) => f32::from(u8::from(class.is_forest())),
+                None => cover[row * side + col],
+            };
+            let mut rgb = LAND.lerp(WOODS, woods) * (0.82 + 0.36 * shade);
+            if class.is_some_and(|class| class.is_water()) {
+                rgb = WATER;
+            } else {
+                rgb = rgb.lerp(WATER, MARSH * smoothstep(0.55, 0.85, cell.wetness));
+            }
             rgb = rgb.lerp(TRACK, PATH * smoothstep(0.45, 0.75, cell.trampled));
 
             // Contours: how far this texel is from the nearest line, in
@@ -158,8 +182,13 @@ pub fn texels(heightmap: &Heightmap, ground: &GroundMap, plants: &[Placed]) -> (
 }
 
 /// The sheet as a texture with a mip chain, and the ground it covers.
-pub fn draw(heightmap: &Heightmap, ground: &GroundMap, plants: &[Placed]) -> (Image, Vec2, Vec2) {
-    let (top, side) = texels(heightmap, ground, plants);
+pub fn draw(
+    heightmap: &Heightmap,
+    ground: &GroundMap,
+    plants: &[Placed],
+    land: Option<&LandUse>,
+) -> (Image, Vec2, Vec2) {
+    let (top, side) = texels(heightmap, ground, plants, land);
     let mut data = top.clone();
     let mut level = top;
     let mut level_side = side;
@@ -199,9 +228,10 @@ pub fn sheet(
     heightmap: &Heightmap,
     ground: &GroundMap,
     plants: &[Placed],
+    land: Option<&LandUse>,
     images: &mut Assets<Image>,
 ) -> MinimapSheet {
-    let (image, world_min, world_size) = draw(heightmap, ground, plants);
+    let (image, world_min, world_size) = draw(heightmap, ground, plants, land);
     MinimapSheet {
         image: images.add(image),
         world_min,
@@ -216,18 +246,18 @@ mod tests {
 
     fn world() -> (Heightmap, GroundMap) {
         let heightmap = Heightmap::generate(64, 1.0, HillParams::default());
-        let ground = GroundMap::generate(&heightmap, 7);
+        let ground = GroundMap::generate(&heightmap, 7, None);
         (heightmap, ground)
     }
 
     #[test]
     fn sheet_covers_the_world_and_is_opaque() {
         let (heightmap, ground) = world();
-        let (data, side) = texels(&heightmap, &ground, &[]);
+        let (data, side) = texels(&heightmap, &ground, &[], None);
         assert_eq!(side, 64);
         assert_eq!(data.len(), side * side * 4);
         assert!(data.chunks_exact(4).all(|texel| texel[3] == 255));
-        let (image, world_min, world_size) = draw(&heightmap, &ground, &[]);
+        let (image, world_min, world_size) = draw(&heightmap, &ground, &[], None);
         assert_eq!(world_min, Vec2::splat(-32.0));
         assert_eq!(world_size, Vec2::splat(64.0));
         // 64, 32, 16, 8, 4, 2, 1.
@@ -248,13 +278,36 @@ mod tests {
             height: 18.0,
             trunk: 0.3,
         };
-        let (open, side) = texels(&heightmap, &ground, &[]);
-        let (wooded, _) = texels(&heightmap, &ground, &[tree]);
+        let (open, side) = texels(&heightmap, &ground, &[], None);
+        let (wooded, _) = texels(&heightmap, &ground, &[tree], None);
         // The texel under the foot of the tree: column x + 32, row z + 32.
         let at = ((-4.5f32 + 32.0) as usize * side + (10.5f32 + 32.0) as usize) * 4;
         let green = |data: &[u8]| i32::from(data[at + 1]) - i32::from(data[at]);
         assert!(green(&wooded) > green(&open));
         // Far from the tree nothing changes.
         assert_eq!(open[..4], wooded[..4]);
+    }
+
+    /// The first slice's sheet is capped, and shows the river as water
+    /// and the forest as woods from the land use alone.
+    #[test]
+    fn a_data_map_is_drawn_from_its_land_use_at_a_capped_size() {
+        let (map, heightmap) = crate::world::map::tests::slice01();
+        let ground = crate::world::terrain::ground::tests::slice01_ground();
+        let (data, side) = texels(heightmap, ground, &[], Some(&map.land_use));
+        assert_eq!(side, MAX_SIDE);
+        let at = |x: f32, z: f32| {
+            let texel = (Vec2::new(x, z) - heightmap.origin()) / (heightmap.size() / side as f32);
+            let index = (texel.y as usize * side + texel.x as usize) * 4;
+            Vec3::new(
+                f32::from(data[index]),
+                f32::from(data[index + 1]),
+                f32::from(data[index + 2]),
+            )
+        };
+        // Under the bridge: the river.
+        assert!(at(300.0, -530.0).distance(WATER) < 30.0);
+        // The market square is neither water nor woods.
+        assert!(at(300.0, -267.0).distance(WATER) > 30.0);
     }
 }

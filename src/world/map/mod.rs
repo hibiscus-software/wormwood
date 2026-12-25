@@ -16,8 +16,7 @@
 
 #![allow(
     dead_code,
-    unused_imports,
-    reason = "the ground map and the plants read the rest from handoff M1's next steps on"
+    reason = "the plants read the rest from handoff M1's next step on"
 )]
 
 mod raster;

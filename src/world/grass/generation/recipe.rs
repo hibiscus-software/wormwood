@@ -273,7 +273,7 @@ mod tests {
     /// Every blade of a block of patches, on the real ground map.
     fn blades(patches: u32) -> Vec<Blade> {
         let heightmap = Heightmap::test512();
-        let map = GroundMap::generate(&heightmap, SEED);
+        let map = GroundMap::generate(&heightmap, SEED, None);
         let origin = map.origin();
         let mut out = Vec::new();
         for pz in 0..patches {
