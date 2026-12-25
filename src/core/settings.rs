@@ -187,6 +187,12 @@ pub struct KeySettings {
     pub rotate_item: KeyCode,
     /// The ten Quick Use keys, `1` to `0`.
     pub quick_use: [KeyCode; 10],
+    /// Lean to the left and to the right while held (or, with
+    /// `lean_toggle`, until pressed again).
+    pub lean_left: KeyCode,
+    pub lean_right: KeyCode,
+    /// Held, the strafe keys lean by degrees and do not strafe.
+    pub lean_smooth: KeyCode,
 }
 
 impl Default for KeySettings {
@@ -217,6 +223,9 @@ impl Default for KeySettings {
                 KeyCode::Digit9,
                 KeyCode::Digit0,
             ],
+            lean_left: KeyCode::KeyQ,
+            lean_right: KeyCode::KeyE,
+            lean_smooth: KeyCode::AltLeft,
         }
     }
 }
@@ -300,6 +309,8 @@ pub struct ControlSettings {
     /// How far the gear lever goes for the mouse's travel while the
     /// shifter is held, 1.0 is the default rate.
     pub shifter_sensitivity: f32,
+    /// The lean keys switch a lean on and off; off, they lean while held.
+    pub lean_toggle: bool,
 }
 
 impl Default for ControlSettings {
@@ -312,6 +323,7 @@ impl Default for ControlSettings {
             automatic_clutch_always: true,
             automatic_gearbox: false,
             shifter_sensitivity: 1.0,
+            lean_toggle: false,
         }
     }
 }

@@ -40,8 +40,7 @@ use crate::{
     },
     core::Settings,
     player::{
-        Facing, Lie, Locomotion, Movement, Player, Posture, Stance, body::PlayerBody,
-        body_rotation, stance::ease,
+        Facing, Lie, Locomotion, Movement, Player, Posture, Stance, body::PlayerBody, body_rotation,
     },
 };
 
@@ -73,13 +72,7 @@ pub fn steady_eye(
         .eyes
         .idle
         .lerp(set.eyes.crouch_idle, stance.clamp(0.0, 1.0));
-    let lying = match posture {
-        Posture::Prone => 1.0,
-        Posture::ToProne { progress, .. } => ease(progress),
-        Posture::FromProne { progress, .. } => 1.0 - ease(progress),
-        Posture::Upright | Posture::Airborne => 0.0,
-    };
-    upright.lerp(set.eyes.prone_idle, lying) * scale
+    upright.lerp(set.eyes.prone_idle, posture.lying()) * scale
 }
 
 /// The eye as the head nods: the head turns about the base of the neck by

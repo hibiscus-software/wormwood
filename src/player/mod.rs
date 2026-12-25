@@ -14,6 +14,7 @@ mod camera;
 pub mod carry;
 mod controller;
 pub mod interact;
+mod lean;
 mod locomotion;
 mod movement;
 pub mod seat;
@@ -38,6 +39,7 @@ use crate::{
 pub use body::{PlayerCharacter, PlayerMeasured, measured};
 pub use camera::{CameraMode, Eye, PlayerCamera, PlayerLook};
 pub use controller::{BodyShape, CharacterState, Form};
+pub use lean::Lean;
 pub use locomotion::{
     Locomotion,
     state::{Footstep, LocomotionState},
@@ -93,7 +95,7 @@ impl Plugin for PlayerPlugin {
             .add_systems(OnEnter(AppState::InGame), spawn_player)
             .add_systems(
                 PreUpdate,
-                (stance::intent, locomotion::intent)
+                (stance::intent, locomotion::intent, lean::intent)
                     .after(InputOverrideSystems)
                     .run_if(in_state(AppState::InGame))
                     .run_if(seat::on_foot),
@@ -106,6 +108,7 @@ impl Plugin for PlayerPlugin {
                     // camera flies free.
                     camera::mouse_look.run_if(mouse_is_the_views),
                     stance::turn.run_if(seat::on_foot),
+                    lean::update.run_if(seat::on_foot),
                     camera::free_fly,
                     camera::see_own_head,
                 )
@@ -242,6 +245,7 @@ pub fn player_body(
             Lie::default(),
             Eye::default(),
             Locomotion::default(),
+            Lean::default(),
             LocomotionState::default(),
             vitals::Limits::default(),
             carry::Carrying::default(),

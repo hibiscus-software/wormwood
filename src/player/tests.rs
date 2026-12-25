@@ -13,13 +13,16 @@ use bevy::{mesh::MeshPlugin, prelude::*, time::TimeUpdateStrategy};
 
 use super::{
     BodyShape, CameraMode, CharacterState, Form, Movement, Player, PlayerLook, Posture, Puppet,
-    Stance, fixed_systems, locomotion,
+    Stance, fixed_systems,
+    lean::{self, Lean},
+    locomotion,
     locomotion::Locomotion,
     player_body,
     stance::{self, Clearance, Facing, Lie},
 };
 use crate::{
-    character::skeleton::BodyMeasurements,
+    character::{animation::ClipSet, skeleton::BodyMeasurements},
+    core::Settings,
     input::Actions,
     physics::{FIXED_HZ, GRAVITY, GameLayer},
     world::terrain::{self, Heightmap, HillParams, TerrainCollider},
@@ -55,12 +58,17 @@ impl Sim {
             1.0 / FIXED_HZ,
         )))
         .insert_resource(Movement::from_repository())
+        .insert_resource(ClipSet::from_repository())
+        .init_resource::<Settings>()
         .init_resource::<Actions>()
         .init_resource::<CameraMode>()
         .init_resource::<Puppet>()
         .init_resource::<PlayerLook>()
-        .add_systems(PreUpdate, (stance::intent, locomotion::intent))
-        .add_systems(Update, stance::turn)
+        .add_systems(
+            PreUpdate,
+            (stance::intent, locomotion::intent, lean::intent),
+        )
+        .add_systems(Update, (stance::turn, lean::update).chain())
         .add_systems(FixedUpdate, fixed_systems());
 
         app.world_mut().spawn((
@@ -117,6 +125,12 @@ impl Sim {
         for _ in 0..60 {
             self.step();
         }
+    }
+
+    fn lean(&mut self) -> Lean {
+        let world = self.app.world_mut();
+        let mut query = world.query_filtered::<&Lean, With<Player>>();
+        *query.single(world).unwrap()
     }
 }
 
@@ -701,5 +715,79 @@ fn prone_lies_along_the_ground() {
         println!("{name}: slope up to {steepest:.1} deg, off the ground by at most {worst:.3} m");
         assert!(steepest > 4.0, "not much of a hillside: {steepest} deg");
         assert!(worst < 0.08, "{worst} m off the ground");
+    }
+}
+
+/// Leaning beside a wall: the lean stops short of it, the head's ball is
+/// never in it, and the other way the lean is whole. Standing and at the
+/// full crouch, both bodies. The capsule does not move.
+#[test]
+fn a_lean_stops_at_a_wall() {
+    let movement = Movement::from_repository();
+    let tuning = movement.lean;
+    for (name, body) in BODIES {
+        for crouched in [false, true] {
+            let mut sim = Sim::new(Vec2::new(-37.0, 200.0), body);
+            sim.settle();
+            if crouched {
+                sim.actions().crouch_tap = true;
+                sim.step();
+                sim.actions().crouch_tap = false;
+                sim.settle();
+            }
+            let (feet, _) = sim.player();
+            // Facing -Z (yaw 0), the body's right is +X. A wall whose
+            // near face is 0.40 m from the body's middle: clear of the
+            // capsule (0.35 m), in the way of a lean.
+            let face = 0.40;
+            sim.app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(0.4, 6.0, 6.0),
+                GameLayer::terrain(),
+                Transform::from_translation(feet + Vec3::X * (face + 0.2)),
+            ));
+            sim.settle();
+            let limit = tuning.limit(if crouched { 1.0 } else { 0.0 }, 0.0);
+
+            sim.actions().lean_right = true;
+            sim.settle();
+            sim.settle();
+            let lean = sim.lean();
+            let head = lean.amount * limit.head_offset;
+            println!(
+                "{name}, crouched {crouched}: leans {:.3} of the way, head {head:.3} m out",
+                lean.amount
+            );
+            // Standing the wall stops it; the shorter lean of the crouch
+            // may fit whole.
+            assert!(lean.amount > 0.5, "{}", lean.amount);
+            if !crouched {
+                assert!(lean.amount < 0.95, "{}", lean.amount);
+                assert!(lean.stopped());
+            }
+            // The ball round the head is short of the wall by the margin.
+            assert!(
+                head + tuning.head_radius <= face - tuning.margin + 1e-3,
+                "{name}: the head is {head} m out"
+            );
+            // The capsule stayed where it was.
+            assert!(sim.player().0.distance(feet) < 0.01);
+
+            sim.actions().lean_right = false;
+            sim.actions().lean_left = true;
+            sim.settle();
+            sim.settle();
+            let lean = sim.lean();
+            assert_eq!(lean.amount, -1.0, "{name}");
+            assert!(!lean.stopped());
+
+            // A sprint cancels it.
+            sim.actions().movement = Vec2::Y;
+            sim.actions().sprint = true;
+            sim.settle();
+            if !crouched {
+                assert_eq!(sim.lean().amount, 0.0, "{name}");
+            }
+        }
     }
 }

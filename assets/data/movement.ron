@@ -118,4 +118,26 @@
         prone_to_crouch: 0.9,
         prone_to_stand: 1.4,
     ),
+
+    // Leaning to the side (handoff 12): the upper body rolls about the way
+    // the body faces and the head goes out to that side; the capsule does
+    // not move.
+    lean: (
+        // At the full lean: the roll of the upper body, degrees, and how
+        // far that carries the head to the side, metres. Standing, at the
+        // full crouch (between the two by the stance), and prone, where a
+        // lean is a small roll of the upper body and nothing more.
+        standing: (angle: 15.0, head_offset: 0.25),
+        crouched: (angle: 15.0, head_offset: 0.20),
+        prone: (angle: 8.0, head_offset: 0.05),
+        // How long a lean takes to follow the keys, seconds.
+        ease_time: 0.14,
+        // How fast the smooth lean (Left Alt with the strafe keys) moves,
+        // in whole leans a second.
+        smooth_rate: 1.4,
+        // Room for a lean is found by casting a ball the size of a head to
+        // the side; the lean stops this far short of what it touches.
+        head_radius: 0.14,
+        margin: 0.04,
+    ),
 )

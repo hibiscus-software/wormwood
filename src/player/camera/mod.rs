@@ -30,7 +30,7 @@ use crate::{
     render::{MainCamera, OWN_HEAD_LAYER},
 };
 pub use eye::Eye;
-pub(super) use eye::{place_eye, posed_eyes, posed_point};
+pub(super) use eye::{place_eye, posed_eyes, posed_point, steady_eye};
 
 /// The near plane, metres: near enough that the body's own hands and
 /// chest are not cut open when they come close to the eyes (it was 0.05

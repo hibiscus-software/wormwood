@@ -124,6 +124,16 @@ impl Posture {
     pub fn low(self) -> bool {
         matches!(self, Self::Prone) || self.changing()
     }
+
+    /// How far the body is laid down: 0 upright, 1 prone, eased between.
+    pub fn lying(self) -> f32 {
+        match self {
+            Self::Prone => 1.0,
+            Self::ToProne { progress, .. } => ease(progress),
+            Self::FromProne { progress, .. } => 1.0 - ease(progress),
+            Self::Upright | Self::Airborne => 0.0,
+        }
+    }
 }
 
 /// Which way the body faces: radians around +Y, 0 facing -Z, as
@@ -164,13 +174,7 @@ impl Lie {
 /// Which way the body is turned, all told: facing, and as far along the
 /// ground as its posture has it lying.
 pub fn body_rotation(facing: Facing, posture: Posture, lie: Lie) -> Quat {
-    let lying = match posture {
-        Posture::Prone => 1.0,
-        Posture::ToProne { progress, .. } => ease(progress),
-        Posture::FromProne { progress, .. } => 1.0 - ease(progress),
-        Posture::Upright | Posture::Airborne => 0.0,
-    };
-    Quat::IDENTITY.slerp(lie.tilt(), lying) * facing.rotation()
+    Quat::IDENTITY.slerp(lie.tilt(), posture.lying()) * facing.rotation()
 }
 
 /// Takes what the player asks for.

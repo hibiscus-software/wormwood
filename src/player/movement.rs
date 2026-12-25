@@ -37,6 +37,7 @@ pub struct Movement {
     pub jump: Jump,
     pub air: Air,
     pub stance: StanceTuning,
+    pub lean: LeanTuning,
 }
 
 /// Top speeds on level ground moving forward, m/s, and what takes from
@@ -140,6 +141,54 @@ pub struct StanceTuning {
     pub prone_to_stand: f32,
 }
 
+/// How far a lean goes in a posture.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeanLimit {
+    /// The roll of the upper body at the full lean, degrees.
+    pub angle: f32,
+    /// How far the head goes to the side at the full lean, metres: the
+    /// room that is looked for beside the body.
+    pub head_offset: f32,
+}
+
+/// Leaning to the side (handoff 12).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeanTuning {
+    pub standing: LeanLimit,
+    /// At the full crouch; between it and standing by the stance.
+    pub crouched: LeanLimit,
+    /// Lying down: a small roll of the upper body.
+    pub prone: LeanLimit,
+    /// Seconds a lean takes to follow what is asked.
+    pub ease_time: f32,
+    /// How fast the smooth lean moves while its keys are held, in whole
+    /// leans a second.
+    pub smooth_rate: f32,
+    /// Radius of the ball, the size of a head, that is cast to the side
+    /// to find the room for a lean, and how far short of what it touches
+    /// the lean stops, metres.
+    pub head_radius: f32,
+    pub margin: f32,
+}
+
+impl LeanTuning {
+    /// The limit at a stance (0 standing, 1 the full crouch) for a body
+    /// that is `lying` (0 upright, 1 prone).
+    pub fn limit(&self, stance: f32, lying: f32) -> LeanLimit {
+        let mix = |from: f32, to: f32, share: f32| from + (to - from) * share.clamp(0.0, 1.0);
+        let upright = LeanLimit {
+            angle: mix(self.standing.angle, self.crouched.angle, stance),
+            head_offset: mix(self.standing.head_offset, self.crouched.head_offset, stance),
+        };
+        LeanLimit {
+            angle: mix(upright.angle, self.prone.angle, lying),
+            head_offset: mix(upright.head_offset, self.prone.head_offset, lying),
+        }
+    }
+}
+
 impl Movement {
     /// Reads the data file. It is part of the game: a missing or broken
     /// file stops the start with the reason.
@@ -189,6 +238,17 @@ impl Movement {
             assert!(
                 time > 0.0,
                 "{MOVEMENT_FILE}: the changes to and from prone take time"
+            );
+        }
+        let lean = &self.lean;
+        assert!(
+            lean.ease_time > 0.0 && lean.smooth_rate > 0.0 && lean.head_radius > 0.0,
+            "{MOVEMENT_FILE}: lean.ease_time, smooth_rate and head_radius must be above zero"
+        );
+        for limit in [lean.standing, lean.crouched, lean.prone] {
+            assert!(
+                (0.0..=60.0).contains(&limit.angle) && limit.head_offset > 0.0,
+                "{MOVEMENT_FILE}: a lean is 0 to 60 degrees and moves the head"
             );
         }
     }

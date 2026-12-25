@@ -55,6 +55,11 @@ pub struct KeyBindings {
     /// Quick Use: uses the linked item in play, inspects it in the Gear
     /// screen.
     pub quick_use: [KeyCode; 10],
+    /// Lean left and right, and the key that makes the strafe keys lean
+    /// by degrees (handoff 12). From the settings file.
+    pub lean_left: KeyCode,
+    pub lean_right: KeyCode,
+    pub lean_smooth: KeyCode,
     pub descend: KeyCode,
     /// The free-fly camera, pressed with Shift ([`FREE_FLY_WITH`]): on
     /// its own the key is the HUD check's.
@@ -127,6 +132,9 @@ impl Default for KeyBindings {
             inventory: KeyCode::Tab,
             rotate_item: KeyCode::KeyR,
             quick_use: KeySettings::default().quick_use,
+            lean_left: KeySettings::default().lean_left,
+            lean_right: KeySettings::default().lean_right,
+            lean_smooth: KeySettings::default().lean_smooth,
             descend: KeyCode::ControlLeft,
             toggle_free_fly: KeyCode::F1,
             toggle_physics_debug: KeyCode::F2,
@@ -273,6 +281,15 @@ pub struct Actions {
     pub rotate_item: bool,
     /// The Quick Use key pressed this frame: slot 0 for `1` to 9 for `0`.
     pub quick_use: Option<u8>,
+    /// The lean keys are down, and were pressed this frame. Never at the
+    /// wheel.
+    pub lean_left: bool,
+    pub lean_right: bool,
+    pub lean_left_pressed: bool,
+    pub lean_right_pressed: bool,
+    /// The strafe keys while the smooth lean key is held: 1 right, -1
+    /// left. `movement` has no sideways part meanwhile.
+    pub lean_smooth: f32,
     /// The map key is down: the player is finding their way.
     pub map_held: bool,
     /// Free-fly down is held.
@@ -367,6 +384,9 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
         inventory,
         rotate_item,
         quick_use,
+        lean_left,
+        lean_right,
+        lean_smooth,
     } = settings.controls.keys;
     let next = KeyBindings {
         vehicle: settings.controls.vehicle_keys,
@@ -384,6 +404,9 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
         inventory,
         rotate_item,
         quick_use,
+        lean_left,
+        lean_right,
+        lean_smooth,
         ..bindings.clone()
     };
     bindings.set_if_neq(next);
@@ -467,6 +490,18 @@ pub(super) fn collect_actions(
         actions.movement = Vec2::ZERO;
         actions.sprint = false;
         actions.jump_held = false;
+    }
+    // Leaning is a body on foot's. With the smooth lean key held the
+    // strafe keys lean and do not strafe.
+    let on_foot = !driving.0;
+    actions.lean_left = on_foot && keys.pressed(bindings.lean_left);
+    actions.lean_right = on_foot && keys.pressed(bindings.lean_right);
+    actions.lean_left_pressed = on_foot && keys.just_pressed(bindings.lean_left);
+    actions.lean_right_pressed = on_foot && keys.just_pressed(bindings.lean_right);
+    actions.lean_smooth = 0.0;
+    if on_foot && keys.pressed(bindings.lean_smooth) {
+        actions.lean_smooth = axis(bindings.right, bindings.left);
+        actions.movement.x = 0.0;
     }
     // The wheel belongs to whichever key is held with it; turned on its
     // own it is `scroll`: the selector panel's, or a seated camera's.
