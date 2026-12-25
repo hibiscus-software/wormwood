@@ -782,6 +782,24 @@ pub(super) fn aim(
     }
 }
 
+/// The holds the body is in and the share of the rifle layer each has:
+/// those of a weapon in the hands for as long as one is `off_its_slot`,
+/// which is from the moment it is asked for until it is back on its
+/// sling or the back, and none after. The layer must not go while the
+/// weapon is still on its way down (handoff W3a): the hands are held to
+/// the rifle by as much as the layer has of the upper body, and a
+/// rifle whose layer has gone rides a right arm that hangs at the side,
+/// pointing at the ground with the left hand off it.
+fn held_in(off_its_slot: bool, aim: f32, crouch: f32, lying: f32) -> Vec<(&'static str, f32)> {
+    if !off_its_slot {
+        return Vec::new();
+    }
+    holds(aim, crouch, lying)
+        .into_iter()
+        .filter(|(_, share)| *share > 0.0)
+        .collect()
+}
+
 /// The player's body and what of it the weapons need.
 type Body<'a> = (
     Entity,
@@ -831,15 +849,10 @@ pub(super) fn show(
         }
     }
     // The holds the weapon is in, and the one with most of it.
-    let mix: Vec<_> = if raised {
-        holds(aim.blend(), stance.height, posture.lying())
-            .into_iter()
-            .filter(|(_, share)| *share > 0.0)
-            .filter_map(|(name, share)| Some((motion.find(name)?, share)))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let mix: Vec<_> = held_in(wants, aim.blend(), stance.height, posture.lying())
+        .into_iter()
+        .filter_map(|(name, share)| Some((motion.find(name)?, share)))
+        .collect();
     let hold = mix
         .iter()
         .max_by(|a, b| a.1.total_cmp(&b.1))
@@ -1190,6 +1203,109 @@ mod tests {
         assert_eq!(state.in_hands(), None);
         let state = state::WeaponState { up: 1.0, ..state };
         assert_eq!(state.in_hands(), Some(rifle));
+    }
+
+    /// Handoff W3a, step 6b. Through every state of a weapon and from
+    /// each to the next (on its slot, coming up, in the hands ready,
+    /// at the eye standing, crouched and prone, going back) the rifle
+    /// layer has all of the upper body for as long as the weapon is off
+    /// its slot, so the hands are held to the rifle: the right by at
+    /// least its steadying share all the way, the left in full whenever
+    /// the weapon is in the hands. Before, the layer went as the weapon
+    /// started down and the rifle rode a hanging right arm.
+    #[test]
+    fn both_hands_stay_on_a_held_rifle() {
+        use crate::{
+            character::animation::rifle::{RifleDrive, RifleLayer, RifleMotion},
+            weapon::grip::{RIGHT_WEIGHT, on_the_way_weights},
+        };
+        let motion = RifleMotion::from_repository();
+        let tuning = CarryTuning::from_repository();
+        let dt = 1.0 / 60.0;
+        let (mut layer, mut drive) = (RifleLayer::default(), RifleDrive::default());
+        // (what, the weapon is asked for, aim, crouch, lying, seconds).
+        let states = [
+            ("on its slot", false, 0.0, 0.0, 0.0, 0.5),
+            ("coming up", true, 0.0, 0.0, 0.0, tuning.bring_up_s),
+            ("ready", true, 0.0, 0.0, 0.0, 1.0),
+            ("to the eye", true, 0.5, 0.0, 0.0, 0.2),
+            ("at the eye", true, 1.0, 0.0, 0.0, 1.0),
+            ("at the eye, crouched", true, 1.0, 1.0, 0.0, 1.0),
+            ("ready, crouched", true, 0.0, 1.0, 0.0, 1.0),
+            ("prone", true, 1.0, 0.0, 1.0, 1.0),
+            ("ready again", true, 0.0, 0.0, 0.0, 1.0),
+            ("going back", false, 0.0, 0.0, 0.0, tuning.put_away_s),
+            ("on its slot again", false, 0.0, 0.0, 0.0, 0.5),
+            (
+                "coming up again",
+                true,
+                0.0,
+                0.0,
+                0.0,
+                tuning.bring_up_s * 0.5,
+            ),
+            (
+                "going back half way up",
+                false,
+                0.0,
+                0.0,
+                0.0,
+                tuning.put_away_s,
+            ),
+        ];
+        let mut up = 0.0_f32;
+        // What the layer had of the upper body the step before.
+        let mut last = 0.0_f32;
+        for (what, asked, aim, crouch, lying, seconds) in states {
+            let mut held = 0.0;
+            for _ in 0..(seconds / dt).ceil() as usize {
+                up = if asked {
+                    (up + dt / tuning.bring_up_s).min(1.0)
+                } else {
+                    (up - dt / tuning.put_away_s).max(0.0)
+                };
+                let off_its_slot = asked || up > 0.0;
+                let mix: Vec<_> = held_in(off_its_slot, aim, crouch, lying)
+                    .into_iter()
+                    .map(|(name, share)| (motion.find(name).unwrap(), share))
+                    .collect();
+                assert_eq!(mix.is_empty(), !off_its_slot, "{what}");
+                drive.hold = mix
+                    .iter()
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(hold, _)| *hold);
+                drive.mix = mix;
+                layer.advance(&motion, &mut drive, dt, dt);
+                held = layer.upper + layer.full;
+                // Off its slot the layer comes in and never goes: not
+                // between holds, and not on the way back down.
+                if off_its_slot {
+                    assert!(
+                        held >= last - 1e-4,
+                        "{what}, {up} of the way up: the layer fell from {last} to {held}"
+                    );
+                    let (right, _) = on_the_way_weights(up);
+                    assert!(
+                        right >= RIGHT_WEIGHT - 1e-5,
+                        "{what}: the right hand has {right}"
+                    );
+                }
+                last = held;
+            }
+            // In the hands, and on the way back from them, the layer is
+            // whole: both hands are held to the rifle in full.
+            if asked && seconds >= 1.0 {
+                let (_, left) = on_the_way_weights(up);
+                assert!(up >= 1.0 && held > 0.99, "{what}: the layer has {held}");
+                assert!(left * held > 0.99, "{what}: the left hand has {left}");
+            }
+            if what == "going back" {
+                assert!(
+                    up < 0.05 && held > 0.99,
+                    "{what}: {up} up, the layer has {held}"
+                );
+            }
+        }
     }
 
     /// Each part key finds its part on the rifle and steps it; the hand
