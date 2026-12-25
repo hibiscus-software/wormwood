@@ -20,7 +20,7 @@ use super::{map::GroundMap, puddles::PuddleMap};
 use crate::world::{map::MapDef, terrain::heightmap::Heightmap};
 
 /// The version of the code that generates the two maps.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 5;
 
 /// Set to `0` to generate the maps anew and leave the cache alone, to
 /// measure what generating them costs.
@@ -67,8 +67,8 @@ pub fn key(heightmap: &Heightmap, seed: u32, map: Option<&MapDef>) -> u64 {
         for word in map.roads.words() {
             hasher.word(word);
         }
-        for [kind, edge, shoulder] in map.road_surface.texels() {
-            hasher.word(u32::from_le_bytes([*kind, *edge, *shoulder, 0]));
+        for texel in map.road_surface.texels() {
+            hasher.word(u32::from_le_bytes(*texel));
         }
     }
     hasher.0

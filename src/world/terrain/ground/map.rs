@@ -332,40 +332,47 @@ const CROWN_COVER: f32 = 0.4;
 /// The grass is back to what the land gives it this far outside a road's
 /// shoulder, metres.
 const VERGE: f32 = 1.0;
+/// The same beside a track or a footpath, from its own edge.
+const TRACK_VERGE: f32 = 0.5;
 
 /// A texel of the land where a road runs over it or beside it. Nothing
 /// grows on asphalt, on a gravel shoulder or in a wheel strip; a track's
 /// crown keeps thin grass; and the strips of tracks and footpaths are
 /// trodden bare. Wetness and the dead share stay the land's.
 fn road_cell(cell: [f32; 4], map: &MapDef, at: Vec2) -> [f32; 4] {
-    let beyond = map.roads.clearance(at, |_| 0.0);
+    // Beyond a paved road's shoulder; beyond a track's or a path's own
+    // edge, whose margin is grass already.
+    let beyond = map.roads.clearance(at, |road| {
+        if road.class.paved() {
+            0.0
+        } else {
+            -road.shoulder
+        }
+    });
     if beyond >= VERGE {
         return cell;
     }
     let road = map.road_surface.at(at);
     let strip = road.strip();
     let on = road.inside > 0.0 || road.shoulder > 0.5;
-    let cover = match road.kind {
+    let (cover, verge) = match road.kind {
         // Under the deck and where no surface is laid the land is as it was.
         RoadKind::None | RoadKind::Bridge => return cell,
-        RoadKind::AsphaltMain | RoadKind::AsphaltStreet => {
-            if on {
-                0.0
-            } else {
-                cell[0]
-            }
-        }
+        RoadKind::AsphaltMain | RoadKind::AsphaltStreet => (if on { 0.0 } else { cell[0] }, VERGE),
         RoadKind::Dirt | RoadKind::Sand => {
-            if on {
+            let crown = if road.inside > 0.0 {
                 cell[0].min(CROWN_COVER) * (1.0 - strip)
             } else {
                 cell[0]
-            }
+            };
+            (crown, TRACK_VERGE)
         }
-        RoadKind::Footpath => cell[0] * (1.0 - strip),
+        RoadKind::Footpath => (cell[0] * (1.0 - strip), TRACK_VERGE),
     };
-    // Outside the shoulder the verge grows back over a metre.
-    let back = smoothstep(0.0, VERGE, beyond);
+    // Where the road has broken up towards its end the land's grass is
+    // back; outside it the verge grows back within a stride or two.
+    let cover = cover + (cell[0] - cover) * road.broken;
+    let back = smoothstep(0.0, verge, beyond);
     [
         cover * (1.0 - back) + cell[0] * back,
         cell[1],
@@ -954,9 +961,14 @@ pub(crate) mod tests {
             }
             let (a, b) = (pair[0].at.xz(), pair[1].at.xz());
             let across = (b - a).normalize().perp();
-            let strip = cell(a + across * WHEEL_OFFSET);
+            // The middle of the texel under the wheel, which is the place
+            // the cell was made for: a strip is no wider than a texel.
+            let wheel = a + across * WHEEL_OFFSET;
+            let wheel = ground.origin
+                + (((wheel - ground.origin) / ground.texel).floor() + 0.5) * ground.texel;
+            let strip = cell(wheel);
             let crown = cell(a);
-            if map.road_surface.at(a + across * WHEEL_OFFSET).strip() > 0.9 {
+            if map.road_surface.at(wheel).strip() > 0.9 {
                 strips += 1;
                 assert!(
                     strip.coverage < 0.08 && strip.trampled > 0.85,

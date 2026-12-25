@@ -48,7 +48,7 @@ wrecks (V11) are not here.
 - The road's kind is a number, so the shader reads it unfiltered from the
   texel the point is in and filters only the distance and the shoulder.
 - The raster has one class of asphalt. Main road or side street is decided at
-  load from the nearest paved centre line.
+  load (see "Joins, ends and crowns").
 - Constants the CPU and the shader both need (wheel strips, path strip, half
   widths) live in `world::map::roads` and are repeated at the top of
   `ground.wesl`; change them together.
@@ -70,6 +70,29 @@ wrecks (V11) are not here.
   may stand at the shoulder's edge.
 - Puddles: the puddle map has basins along the edges of the asphalt and in
   the ruts.
+
+## Joins, ends and crowns (after Cody's first look)
+
+- Main road or side street is no longer the nearest centre line, which cut
+  junctions into steps. Each texel takes the street where it is more than
+  1.5 m off the main carriageway (`STREET_JOIN`); the shader blends the four
+  texels round the point and bends the line with noise, so one asphalt runs
+  into the other along a ragged join.
+- The road map's A channel is `broken`: 0 on a whole road, rising to 1 at an
+  end that stops in the open. Asphalt that ends at a track breaks up over
+  14 m with the track's dirt under it, a track that ends in grass over 9 m,
+  a path over 5 m. Ends at the map's edge and at junctions are left whole.
+  The ground map gives the land's grass back by the same share. The ribbons
+  do not fade there yet.
+- A kind is spread one texel into empty neighbours so the filtered edge has
+  a kind to read on both sides.
+- A track is drawn from its centre distance, not from the raster's ridge
+  (which the half-metre texels blunt, and which made evenly spaced blobs of
+  soil on the crown): grass to 0.42 m, wheel strip from 0.55 to 1.0 m, grass
+  again by 1.2 m. Its edge is moved up to 0.2 m by 3 m lumps of noise, and
+  outside the strips the soil shows through the grass in patches of about
+  6 m, not everywhere. Grass is back half a metre outside a track, not 1 m.
+- The ground cache's version is 5.
 
 ## Ribbons
 

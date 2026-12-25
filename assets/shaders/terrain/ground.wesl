@@ -78,9 +78,9 @@ const ROAD_FOOTPATH: u32 = 5u;
 const ROAD_EDGE: f32 = 128.0;
 const ROAD_EDGE_STEPS: f32 = 63.5;
 // The wheel strips of a track and the worn strip of a footpath, metres
-// (`world::map::roads::{WHEEL_OFFSET, WHEEL_STRIP, PATH_STRIP}`).
-const WHEEL_OFFSET: f32 = 0.725;
-const WHEEL_STRIP: vec2<f32> = vec2<f32>(0.25, 0.45);
+// (`world::map::roads::{CROWN, STRIP_OUTER, PATH_STRIP}`).
+const CROWN: vec2<f32> = vec2<f32>(0.42, 0.55);
+const STRIP_OUTER: vec2<f32> = vec2<f32>(1.0, 1.2);
 const PATH_STRIP: vec2<f32> = vec2<f32>(0.12, 0.38);
 // A dirt track turns to mud round this wetness (`roads::TRACK_MUD`).
 const TRACK_MUD: f32 = 0.6;
@@ -296,10 +296,14 @@ struct Road {
     inside: f32,
     // The gravel shoulder, 0 to 1.
     shoulder: f32,
+    // How far its asphalt is a side street's, 0 (a main road's) to 1.
+    street: f32,
+    // How far its asphalt has broken up towards a track, 0 to 1.
+    broken: f32,
 }
 
 fn road_at(map_uv: vec2<f32>, off_map: bool) -> Road {
-    var road = Road(ROAD_NONE, -2.0, 0.0);
+    var road = Road(ROAD_NONE, -2.0, 0.0, 0.0, 0.0);
     if off_map || ground.road_texels < 1.0 {
         return road;
     }
@@ -312,6 +316,23 @@ fn road_at(map_uv: vec2<f32>, off_map: bool) -> Road {
     let near = textureSampleLevel(road_map, ground_map_sampler, map_uv, 0.0);
     road.inside = (near.g * 255.0 - ROAD_EDGE) / ROAD_EDGE_STEPS;
     road.shoulder = near.b;
+    road.broken = near.a;
+    if road.kind <= ROAD_ASPHALT_STREET {
+        // Which asphalt: the kinds of the four texels round the point,
+        // blended, so the two meet in a line and not along the texels.
+        let g = map_uv * ground.road_texels - 0.5;
+        let base = vec2<i32>(floor(g));
+        let f = g - floor(g);
+        let last = vec2<i32>(i32(ground.road_texels) - 1);
+        var share = 0.0;
+        for (var i = 0; i < 4; i++) {
+            let offset = vec2<i32>(i & 1, i >> 1u);
+            let k = u32(textureLoad(road_map, clamp(base + offset, vec2(0), last), 0).r * 255.0 + 0.5);
+            let weight = select(1.0 - f.x, f.x, offset.x == 1) * select(1.0 - f.y, f.y, offset.y == 1);
+            share += weight * f32(k == ROAD_ASPHALT_STREET);
+        }
+        road.street = share;
+    }
     return road;
 }
 
@@ -347,32 +368,44 @@ fn roads_over(w: ptr<function, array<f32, 16>>, road: Road, xz: vec2<f32>, wetne
     if road.kind == ROAD_NONE || road.kind > ROAD_FOOTPATH {
         return 0.0;
     }
-    let widths = road_widths(road.kind);
+    var widths = road_widths(road.kind);
     let fine = value_noise(xz / 0.37);
     let coarse = value_noise(xz / 1.9 + 7.0);
     let from_centre = widths.x - road.inside;
     let mud = smoothstep(TRACK_MUD - 0.15, TRACK_MUD + 0.15, wetness);
+    // Towards its end a road breaks up (`road.broken`): what is left of it
+    // stands in patches, fewer and smaller the nearer the end.
+    let lumps = 0.6 * value_noise(xz / 2.7 + 61.0) + 0.4 * coarse;
+    let whole = smoothstep(0.0, 0.3, lumps + 0.35 - 1.3 * road.broken);
 
     if road.kind <= ROAD_ASPHALT_STREET {
+        // Where a street leaves a main road the two asphalts meet in a
+        // ragged line, not along the map's texels.
+        let street = smoothstep(0.3, 0.7, road.street + 0.5 * (coarse - 0.5) + 0.2 * (fine - 0.5));
+        widths = mix(road_widths(ROAD_ASPHALT_MAIN), road_widths(ROAD_ASPHALT_STREET), street);
         // The shoulder: gravel at the asphalt, gravelly sand further out,
         // the verge's turf coming in over its outer edge.
         let out = -road.inside / max(widths.y, 0.1);
-        let shoulder = road.shoulder * (1.0 - smoothstep(0.7, 1.1, out + 0.35 * (coarse - 0.5)));
+        // Towards a track the road breaks up: what is left of it stands in
+        // patches, fewer and smaller the nearer the end, on the track's
+        // own dirt.
+        let kept = smoothstep(0.0, 0.3, 0.6 * value_noise(xz / 3.9 + 83.0) + 0.4 * fine + 0.35 - 1.3 * road.broken);
+        let on_road = smoothstep(-0.1, 0.1, road.inside);
+        lay(w, LAYER_TRACK_DRY, on_road * road.broken * (1.0 - mud));
+        lay(w, LAYER_TRACK_WET, on_road * road.broken * mud);
+        let shoulder = kept * road.shoulder * (1.0 - smoothstep(0.7, 1.1, out + 0.35 * (coarse - 0.5)));
         let sandy = smoothstep(0.3, 0.75, out + 0.3 * (fine - 0.5));
         lay(w, LAYER_SAND, shoulder * sandy);
         lay(w, LAYER_GRAVEL, shoulder * (1.0 - sandy));
         // The asphalt, broken off a little short of the line.
         let edge = mix(RAGGED_EDGE.x, RAGGED_EDGE.y, 0.6 * coarse + 0.4 * fine);
-        let asphalt = smoothstep(-0.03, 0.03, road.inside - edge);
+        let asphalt = whole * smoothstep(-0.03, 0.03, road.inside - edge);
         // Stretches patched with tar and chippings, more of them along
         // the edges, where the road breaks up first.
         let worn = value_noise(xz / 11.0 + 23.0) + 0.25 * (1.0 - smoothstep(0.2, 1.2, road.inside));
         let patched = 0.85 * smoothstep(0.66, 0.76, worn + 0.08 * (coarse - 0.5));
-        if road.kind == ROAD_ASPHALT_MAIN {
-            lay(w, LAYER_ASPHALT_MAIN, asphalt);
-        } else {
-            lay(w, LAYER_ASPHALT_STREET, asphalt);
-        }
+        lay(w, LAYER_ASPHALT_MAIN, asphalt);
+        lay(w, LAYER_ASPHALT_STREET, asphalt * street);
         lay(w, LAYER_TARRED, asphalt * patched);
         return max(asphalt, shoulder);
     }
@@ -380,18 +413,22 @@ fn roads_over(w: ptr<function, array<f32, 16>>, road: Road, xz: vec2<f32>, wetne
     if road.kind == ROAD_FOOTPATH {
         // One worn strip, trodden through in places and grown over in others.
         let trodden = mix(0.35, 1.0, smoothstep(0.25, 0.6, value_noise(xz / 7.0 + 9.0)));
-        let strip = trodden * (1.0 - smoothstep(PATH_STRIP.x, PATH_STRIP.y, from_centre + 0.12 * (coarse - 0.5)));
+        let strip = whole * trodden * (1.0 - smoothstep(PATH_STRIP.x, PATH_STRIP.y, from_centre + 0.12 * (coarse - 0.5)));
         lay(w, LAYER_PATH, strip * (1.0 - mud));
         lay(w, LAYER_MUD, strip * mud);
         return strip;
     }
 
-    // A track: two wheel strips worn bare, a grown crown between them and
-    // a thin worn margin outside.
-    let on = smoothstep(-0.15, 0.1, road.inside + 0.2 * (coarse - 0.5));
-    let off = abs(from_centre - WHEEL_OFFSET) + 0.1 * (coarse - 0.5);
-    let strip = on * (1.0 - smoothstep(WHEEL_STRIP.x, WHEEL_STRIP.y, off));
-    let rest = 0.35 * max(on - strip, 0.5 * road.shoulder * (1.0 - on));
+    // A track: two wheel strips worn bare, a crown between them and a
+    // margin outside that are grown over in some stretches and worn
+    // through in others. Its edge wanders by a hand or two and its end
+    // breaks up into the grass.
+    let on = whole * smoothstep(-0.35, 0.15, road.inside + 0.45 * (lumps - 0.5) + 0.15 * (fine - 0.5));
+    let crown = 1.0 - smoothstep(CROWN.x, CROWN.y, from_centre + 0.12 * (coarse - 0.5));
+    let outer = 1.0 - smoothstep(STRIP_OUTER.x, STRIP_OUTER.y, from_centre + 0.3 * (lumps - 0.5));
+    let strip = on * (1.0 - crown) * outer;
+    let worn = smoothstep(0.4, 0.7, 0.7 * value_noise(xz / 6.3 + 17.0) + 0.3 * value_noise(xz / 1.3 + 5.0));
+    let rest = (on - strip) * mix(0.12, 0.75, worn);
     let bare = max(strip, rest);
     if road.kind == ROAD_SAND {
         lay(w, LAYER_PINE_FLOOR, bare);

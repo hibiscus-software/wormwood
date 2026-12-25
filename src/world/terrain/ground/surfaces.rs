@@ -11,7 +11,8 @@
 //! - The **road map** is the map's road raster as a texture (0.5 m a
 //!   texel): R the kind of the nearest road (`map::RoadKind`, read
 //!   unfiltered), G the signed distance to its carriageway's edge (128 on
-//!   the edge, 63.5 steps a metre, higher inside), B its gravel shoulder.
+//!   the edge, 63.5 steps a metre, higher inside), B its gravel shoulder, A how far its
+//!   asphalt has broken up where the road turns into a track.
 //! - The **floor map** (1 m a texel) holds the share of each of the land's
 //!   own grounds: R the pine forest's floor, G the mixed forest's, B field
 //!   soil, A gravelly sand (yards and sandbars). They are the land use's
@@ -33,12 +34,7 @@ const FLOOR_TEXELS_PER_METRE: f32 = 1.0;
 
 /// The road map of a map made from data.
 fn road_image(roads: &RoadSurface) -> Image {
-    let texels: Vec<[u8; 4]> = roads
-        .texels()
-        .iter()
-        .map(|[kind, edge, shoulder]| [*kind, *edge, *shoulder, 255])
-        .collect();
-    map_image(&texels, roads.side())
+    map_image(roads.texels(), roads.side())
 }
 
 /// The floor map's texels, row by row, and its side.

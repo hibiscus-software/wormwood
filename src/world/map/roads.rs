@@ -319,11 +319,29 @@ impl RoadKind {
 /// The wheel strips of a track: their centres' distance from the centre
 /// line (a 1.45 m track) and where they fade out to either side of their
 /// own middle (0.7 m wide), metres.
+#[cfg(test)]
 pub const WHEEL_OFFSET: f32 = 0.725;
-pub const WHEEL_STRIP: (f32, f32) = (0.25, 0.45);
+/// The crown between the strips reaches from the centre line to the first
+/// distance and has given way to the strip by the second; the strip has
+/// given way to the margin between the third and the fourth, metres. (The
+/// crown is not measured from the centre line itself: the raster's texels
+/// blunt the distance there, which showed as beads along the track.)
+pub const CROWN: (f32, f32) = (0.42, 0.55);
+pub const STRIP_OUTER: (f32, f32) = (1.0, 1.2);
 /// The worn strip of a footpath: bare to the first distance from the
 /// centre line, grown over at the second (0.5 m wide), metres.
 pub const PATH_STRIP: (f32, f32) = (0.12, 0.38);
+/// A side street's asphalt has taken over from the main road's this far
+/// outside the main road's carriageway, metres.
+const STREET_JOIN: f32 = 1.5;
+/// Where a paved road turns into a track its asphalt is whole this far
+/// from its end and gone at the end itself, metres (the second, then the
+/// first).
+const BREAK_UP: (f32, f32) = (1.0, 14.0);
+/// A track that ends in the open is whole this far from its end and gone
+/// at the end, and a footpath likewise, metres.
+const TRACK_END: (f32, f32) = (1.0, 9.0);
+const PATH_END: (f32, f32) = (0.5, 5.0);
 /// A dirt track is mud where the ground map is wetter than this.
 pub const TRACK_MUD: f32 = 0.6;
 
@@ -342,6 +360,10 @@ pub struct RoadAt {
     pub inside: f32,
     /// The gravel shoulder, 0 to 1.
     pub shoulder: f32,
+    /// How far the road has broken up towards its end, 0 (whole) to 1
+    /// (gone): asphalt that turns into a track, a track or a path that
+    /// ends in the open.
+    pub broken: f32,
 }
 
 impl RoadAt {
@@ -363,11 +385,14 @@ impl RoadAt {
         let on = smoothstep(-0.1, 0.1, self.inside);
         match self.kind {
             RoadKind::Dirt | RoadKind::Sand => {
-                let off = (self.centre_distance() - WHEEL_OFFSET).abs();
-                on * (1.0 - smoothstep(WHEEL_STRIP.0, WHEEL_STRIP.1, off))
+                let from_centre = self.centre_distance();
+                on * (1.0 - self.broken)
+                    * smoothstep(CROWN.0, CROWN.1, from_centre)
+                    * (1.0 - smoothstep(STRIP_OUTER.0, STRIP_OUTER.1, from_centre))
             }
             RoadKind::Footpath => {
-                1.0 - smoothstep(PATH_STRIP.0, PATH_STRIP.1, self.centre_distance())
+                (1.0 - self.broken)
+                    * (1.0 - smoothstep(PATH_STRIP.0, PATH_STRIP.1, self.centre_distance()))
             }
             _ => 0.0,
         }
@@ -412,8 +437,10 @@ pub struct RoadSurface {
     side: usize,
     origin: Vec2,
     texel: f32,
-    /// `[kind, edge, shoulder]`, row by row.
-    texels: Arc<[[u8; 3]]>,
+    /// `[kind, edge, shoulder, broken]`, row by row: the last is how far
+    /// the asphalt has broken up where its road turns into a track, 0
+    /// (whole) to 255 (gone).
+    texels: Arc<[[u8; 4]]>,
 }
 
 impl RoadSurface {
@@ -430,48 +457,114 @@ impl RoadSurface {
         if rgb.len() != side * side * 3 {
             return Err(format!("road surface is not {side} x {side} RGB"));
         }
-        let texels = rgb
+        // The ends at which a road breaks up: a paved road's where a track
+        // carries on, and a track's or a path's where it stops in the
+        // open. Each with its road and how far back the break-up reaches.
+        let mut ends: Vec<(*const Road, Vec2, (f32, f32))> = Vec::new();
+        for road in roads.iter() {
+            for end in [
+                road.points[0].at.xz(),
+                road.points[road.points.len() - 1].at.xz(),
+            ] {
+                let (mut paved, mut unpaved) = (false, false);
+                roads.near(end, |other, distance| {
+                    if std::ptr::eq(other, road) {
+                        return;
+                    }
+                    let reach = 0.5 * other.width + 3.0;
+                    if other.class.paved() {
+                        paved |= distance < reach;
+                    } else {
+                        unpaved |= distance < reach;
+                    }
+                });
+                let fade = match road.class {
+                    RoadClass::PavedMain | RoadClass::PavedStreet if unpaved && !paved => BREAK_UP,
+                    RoadClass::Track | RoadClass::ForestTrack if !unpaved && !paved => TRACK_END,
+                    RoadClass::Path if !unpaved && !paved => PATH_END,
+                    _ => continue,
+                };
+                // Not where the road runs off the map.
+                let inside = (end - origin).min(origin + side as f32 * texel - end);
+                if inside.min_element() > 2.0 {
+                    ends.push((std::ptr::from_ref(road), end, fade));
+                }
+            }
+        }
+        let mut texels: Vec<[u8; 4]> = rgb
             .as_chunks::<3>()
             .0
             .iter()
             .enumerate()
             .map(|(index, rgb)| {
-                let kind = match rgb[0] {
-                    code::ASPHALT => {
-                        let at = origin
-                            + (Vec2::new((index % side) as f32, (index / side) as f32) + 0.5)
-                                * texel;
-                        let mut nearest = (f32::MAX, RoadKind::AsphaltStreet);
-                        roads.near(at, |road, distance| {
-                            // Measured from each road's own edge, so a
-                            // side street does not claim the main road.
-                            let from_edge = distance - 0.5 * road.width;
-                            if road.class.paved() && from_edge < nearest.0 {
-                                nearest = (
-                                    from_edge,
-                                    match road.class {
-                                        RoadClass::PavedMain => RoadKind::AsphaltMain,
-                                        _ => RoadKind::AsphaltStreet,
-                                    },
-                                );
-                            }
-                        });
-                        nearest.1
+                let at = origin
+                    + (Vec2::new((index % side) as f32, (index / side) as f32) + 0.5) * texel;
+                // How far outside the nearest main road's and the nearest
+                // street's carriageway the texel lies, metres.
+                let (mut main, mut street) = (f32::MAX, f32::MAX);
+                // The road the texel belongs to: the one whose edge it is
+                // deepest inside.
+                let mut own: (f32, *const Road) = (f32::MAX, std::ptr::null());
+                roads.near(at, |road, distance| {
+                    let from_edge = distance - 0.5 * road.width;
+                    if from_edge < own.0 {
+                        own = (from_edge, std::ptr::from_ref(road));
                     }
+                    match road.class {
+                        RoadClass::PavedMain => main = main.min(from_edge),
+                        RoadClass::PavedStreet => street = street.min(from_edge),
+                        _ => {}
+                    }
+                });
+                // A street's asphalt begins at the main road's edge and
+                // has taken over `STREET_JOIN` metres out from it: the
+                // main road runs through a junction unbroken.
+                let share = if street == f32::MAX {
+                    0.0
+                } else if main == f32::MAX {
+                    1.0
+                } else {
+                    smoothstep(0.0, STREET_JOIN, main)
+                };
+                let kind = match rgb[0] {
+                    code::ASPHALT if share < 0.5 => RoadKind::AsphaltMain,
+                    code::ASPHALT => RoadKind::AsphaltStreet,
                     code::DIRT => RoadKind::Dirt,
                     code::SAND => RoadKind::Sand,
                     code::FOOTPATH => RoadKind::Footpath,
                     code::BRIDGE => RoadKind::Bridge,
                     _ => RoadKind::None,
                 };
-                [kind as u8, rgb[1], rgb[2]]
+                let broken = ends
+                    .iter()
+                    .filter(|(road, ..)| *road == own.1)
+                    .map(|(_, end, fade)| 1.0 - smoothstep(fade.0, fade.1, end.distance(at)))
+                    .fold(0.0, f32::max);
+                [kind as u8, rgb[1], rgb[2], (broken * 255.0 + 0.5) as u8]
             })
             .collect();
+        // A texel beside a road's takes that road's kind, with its own
+        // (empty) edge and shoulder: the shoulder then fades out between
+        // texel centres instead of ending at a texel's side.
+        let kinds: Vec<u8> = texels.iter().map(|texel| texel[0]).collect();
+        for (index, texel) in texels.iter_mut().enumerate() {
+            if texel[0] != RoadKind::None as u8 {
+                continue;
+            }
+            let (col, row) = ((index % side) as isize, (index / side) as isize);
+            texel[0] = (-1..=1)
+                .flat_map(|dz| (-1..=1).map(move |dx| (col + dx, row + dz)))
+                .filter(|(c, r)| (0..side as isize).contains(c) && (0..side as isize).contains(r))
+                .map(|(c, r)| kinds[r as usize * side + c as usize])
+                .filter(|kind| *kind != RoadKind::None as u8 && *kind != RoadKind::Bridge as u8)
+                .min()
+                .unwrap_or(RoadKind::None as u8);
+        }
         Ok(Self {
             side,
             origin,
             texel,
-            texels,
+            texels: texels.into(),
         })
     }
 
@@ -481,7 +574,7 @@ impl RoadSurface {
     }
 
     /// The texels, `[kind, edge, shoulder]` row by row.
-    pub fn texels(&self) -> &[[u8; 3]] {
+    pub fn texels(&self) -> &[[u8; 4]] {
         &self.texels
     }
 
@@ -511,6 +604,7 @@ impl RoadSurface {
             kind,
             inside: (lerp(1) - EDGE) / EDGE_PER_METRE,
             shoulder: lerp(2) / 255.0,
+            broken: lerp(3) / 255.0,
         }
     }
 }
