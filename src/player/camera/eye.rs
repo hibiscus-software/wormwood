@@ -75,13 +75,7 @@ pub fn steady_eye(
     stance: f32,
     posture: Posture,
 ) -> Vec3 {
-    // The clips' body is not this one: its eyes are scaled to this one's.
-    let scale = measurements.eye.y / set.reference.eye.y;
-    let upright = set
-        .eyes
-        .idle
-        .lerp(set.eyes.crouch_idle, stance.clamp(0.0, 1.0));
-    upright.lerp(set.eyes.prone_idle, posture.lying()) * scale
+    set.still_eye(measurements.eye.y, stance, posture.lying())
 }
 
 /// The first-person eye of a body, in the body's own space: its steady
@@ -178,15 +172,15 @@ pub(in crate::player) fn place_eye(
     }
 
     // A share of the head's own motion: how far the eyes are, as the
-    // clips left them, from where the steady eye has them (both with
-    // the head level: the lean and the look are not the clips'). Not
-    // down the sights, where the take has the eye.
+    // clips left them and the pose was settled, from where the steady
+    // eye has them (both with the head level: the lean and the look are
+    // not the clips'). Not down the sights, where the take has the eye.
     let share = settings.video.head_motion.clamp(0.0, 1.0) * (1.0 - down_sights);
     if share > 0.0
         && let Some(animated) = posed.animated_eye
         && let Some(placed) = placed
     {
-        point += (placed.transform_point(animated) - turned * steady) * share;
+        point += (placed.transform_point(animated + posed.settled) - turned * steady) * share;
         // Breathing is the head's own motion too.
         point += placed.rotation * posed.eye_sway * share;
     }

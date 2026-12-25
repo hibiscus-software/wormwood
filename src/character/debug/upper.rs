@@ -299,12 +299,14 @@ pub(super) fn describe(
             upper.breath_rate
         );
     }
-    if let Some(tuning) = tuning {
-        let spine: f32 = tuning.aim.pitch.spine.iter().sum();
+    if let (Some(tuning), Some(upper)) = (tuning, upper) {
+        let pitch = tuning.aim.pitch.at(upper.crouch, upper.lying);
+        let spine: f32 = pitch.spine.iter().sum();
+        let held: f32 = tuning.aim.held.at(upper.crouch, upper.lying).iter().sum();
         let _ = writeln!(
             out,
-            "aim shares         spine {spine:.2}, neck {:.2}, head {:.2} (a rifle: the spine has it all)",
-            tuning.aim.pitch.neck, tuning.aim.pitch.head
+            "aim shares         spine {spine:.2}, neck {:.2}, head {:.2} (a rifle: spine {held:.2}, the rest the head's and the arms')",
+            pitch.neck, pitch.head
         );
     }
     if let Some(posed) = posed {
@@ -312,6 +314,12 @@ pub(super) fn describe(
         let _ = writeln!(
             out,
             "lean moved eyes    {:+.3} m to its left, {:+.3} up, {:+.3} forward",
+            shift.x, shift.y, shift.z
+        );
+        let shift = posed.settled;
+        let _ = writeln!(
+            out,
+            "eyes settled       {:+.3} m to its left, {:+.3} up, {:+.3} forward",
             shift.x, shift.y, shift.z
         );
         let shift = posed.aim_shift;

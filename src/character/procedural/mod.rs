@@ -22,6 +22,10 @@
 //! look only as far as its reach (`pose.aim.eye`), without taking the
 //! clips' own motion.
 //!
+//! The first-person eye is the authority (handoff 12a): after the lean
+//! and the look, the body is posed under it ([`steady`]), so that the
+//! posed head is where the view is from and not the other way about.
+//!
 //! How each layer is shared out over the joints is in
 //! `assets/data/movement.ron` (`pose`), read by whoever owns the player
 //! and given here as [`PoseTuning`].
@@ -31,6 +35,7 @@
 pub mod aim;
 pub mod breathing;
 pub mod lean;
+pub mod steady;
 
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -105,6 +110,14 @@ pub struct UpperBody {
     /// radians to its left.
     pub pitch: f32,
     pub yaw: f32,
+    /// How it holds itself: how far down to the full crouch and how far
+    /// down to prone, each 0 to 1. A look is shared out by it.
+    pub crouch: f32,
+    pub lying: f32,
+    /// Where its eyes are to be with the view level and no lean, in its
+    /// own space: the body is posed under them. None leaves the head
+    /// where the clips have it.
+    pub eye: Option<Vec3>,
     /// Its breathing: breaths a minute, and how deep, 0 to 1.
     pub breath_rate: f32,
     pub breath_depth: f32,
@@ -131,6 +144,10 @@ pub struct Posed {
     /// The ankles, left and right, as the clips left them: where the
     /// feet are to stay whatever the layers do to the hips.
     pub animated_feet: Option<[Vec3; 2]>,
+    /// How far the eyes are moved to settle them where their owner has
+    /// them (`steady`), as it has eased: the pose is moved by this, as
+    /// far as a body can be.
+    pub settled: Vec3,
     /// How far breathing and the sway moved the point between the
     /// eyes: the head's own motion, of which the view takes a share.
     pub eye_sway: Vec3,
@@ -192,7 +209,10 @@ fn view_eye(joints: &impl Joints, hold: &Hold) -> Option<Vec3> {
     })
 }
 
-/// Lays the layers on a pose and tells what they did.
+/// Lays the layers on a pose and tells what they did, with the eyes
+/// settled at once: a pose on its own, as the tests measure, not one
+/// frame after another.
+#[cfg(test)]
 pub fn pose(
     joints: &mut impl Joints,
     tuning: &PoseTuning,
@@ -200,9 +220,32 @@ pub fn pose(
     hold: impl Into<Hold>,
     breath: Breath,
 ) -> Option<Posed> {
-    let hold = hold.into();
+    pose_after(joints, tuning, upper, hold.into(), breath, None)
+}
+
+/// Lays the layers on a pose and tells what they did. `after`: how far
+/// the eyes were settled the frame before, and the seconds since.
+pub fn pose_after(
+    joints: &mut impl Joints,
+    tuning: &PoseTuning,
+    upper: &UpperBody,
+    hold: Hold,
+    breath: Breath,
+    after: Option<(Vec3, f32)>,
+) -> Option<Posed> {
     let held = hold.held;
     let before = eyes(joints)?;
+    // How far the clips have the eyes from where their owner has them,
+    // by as much of the view as is not down the sights, where the eye is
+    // the take's.
+    let upright = upper.hips.clamp(0.0, 1.0);
+    let own = 1.0 - hold.sight.map_or(0.0, |(_, share)| share.clamp(0.0, 1.0));
+    let off = upper.eye.map_or(Vec3::ZERO, |eye| (eye - before) * own) * upright;
+    let settled = tuning.aim.steady.settled(
+        after.map_or(Vec3::ZERO, |(settled, _)| settled),
+        off,
+        after.map(|(_, dt)| dt),
+    );
     let feet = [Side::Left, Side::Right].map(|side| joints.position(Bone::Foot(side)));
     if upper.layers.lean {
         lean::lean(
@@ -226,10 +269,20 @@ pub fn pose(
             (upper.pitch, upper.yaw),
             held,
             upper.hips,
+            (upper.crouch, upper.lying),
         )?;
     }
-    let aimed = eyes(joints)?;
     let aim_shift = view_eye(joints, &hold)? - level;
+    // The body under the eye: settled where its owner has it, and what
+    // the look carried it beyond its reach taken back.
+    steady::steady(
+        joints,
+        &tuning.aim.steady,
+        &hold,
+        settled + tuning.aim.eye.cap(aim_shift) - aim_shift,
+        upright,
+    )?;
+    let aimed = eyes(joints)?;
     // Not over a rifle take: the takes breathe themselves.
     if upper.layers.breathing {
         breathing::breathe(
@@ -245,6 +298,7 @@ pub fn pose(
         lean_shift: leaned - before,
         aim_shift,
         sight,
+        settled,
         eye_sway: eyes(joints)? - aimed,
         breath,
         animated_feet: feet[0].zip(feet[1]).map(|(left, right)| [left, right]),
@@ -276,7 +330,9 @@ pub(in crate::character) fn lay(
         };
         let mut breath = posed.breath;
         breath.advance(&tuning.breathing, upper.breath_rate, time.delta_secs());
-        let Some(done) = pose(&mut joints, &tuning, upper, rifle, breath) else {
+        let after = Some((posed.settled, time.delta_secs()));
+        let Some(done) = pose_after(&mut joints, &tuning, upper, rifle.into(), breath, after)
+        else {
             continue;
         };
         if *posed != done {
@@ -520,14 +576,18 @@ mod tests {
                             "{name} {clip} look {pitch:+}: eyes {:+.3} m up, {:+.3} m forward",
                             shift.y, shift.z
                         );
-                        if clip != "crouch_idle" {
-                            assert!(shift.z * -pitch.signum() > 0.01, "{name} {clip}: {shift}");
-                            assert!(shift.length() < 0.2, "{name} {clip}: {shift}");
-                        }
+                        // Most of a look is made at the head, about
+                        // which the eyes go up looking up and down
+                        // looking down, and not far.
+                        assert!(shift.y * pitch.signum() > 0.01, "{name} {clip}: {shift}");
+                        assert!(shift.length() < 0.2, "{name} {clip}: {shift}");
                     }
 
-                    // Held to a rifle: the chest, and the head with it,
-                    // make the whole look after the lean's roll.
+                    // Held to a rifle: the head makes the whole look
+                    // after the lean's roll, the chest its share and the
+                    // neck the rest. (The arms make the rest too; where
+                    // that leaves a rifle is measured on the rifle's own
+                    // takes in `weapon::measure`, not on arms that hang.)
                     let mut held = was.clone();
                     let done = pose(&mut held, &tuning, &upper, 1.0, Breath::default()).unwrap();
                     if lean == 0.0 && yaw == 0.0 {
@@ -537,7 +597,7 @@ mod tests {
                             shift.y, shift.z
                         );
                     }
-                    for bone in [Bone::Spine(5), Bone::Head, Bone::Hand(Side::Right)] {
+                    for bone in [Bone::Head] {
                         let made =
                             turned(was.rotation(bone).unwrap(), held.rotation(bone).unwrap());
                         let line = made * Vec3::Z;

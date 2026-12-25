@@ -689,11 +689,16 @@ fn the_left_hand_stays_on_the_rifle() {
                     }
                     for (lean, pitch) in looks {
                         let mut pose = stood.clone();
+                        // As the player's body is told to hold itself:
+                        // its eyes where the stance has them.
+                        let eye = clips.set.still_eye(body.measurements.eye.y, crouch, 0.0);
                         let upper = UpperBody {
                             lean: lean.to_radians(),
                             lean_reach: 0.19 * lean.abs().min(1.0),
                             hips: 1.0,
                             pitch: pitch.to_radians(),
+                            crouch,
+                            eye: Some(eye),
                             ..default()
                         };
                         let posed = lay_layers(&mut pose, &tuning, &upper, 1.0, Default::default())

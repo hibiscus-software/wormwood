@@ -14,11 +14,13 @@ use bevy::prelude::*;
 
 use super::PlayerBody;
 use crate::{
-    character::{ik::FootPlacement, procedural::UpperBody},
+    character::{
+        animation::ClipSet, ik::FootPlacement, procedural::UpperBody, skeleton::BodyMeasurements,
+    },
     player::{
         CameraMode, CharacterState, Facing, Lean, Lie, Movement, Player, PlayerLook, Posture,
-        Puppet, Stance, body_rotation, controller::query_filter, in_control, lean::limit_now,
-        seat::Seated,
+        Puppet, Stance, body_rotation, camera::steady_eye, controller::query_filter, in_control,
+        lean::limit_now, seat::Seated,
     },
 };
 
@@ -26,6 +28,7 @@ type Holding<'a> = (
     Entity,
     &'a LinearVelocity,
     &'a CharacterState,
+    &'a BodyMeasurements,
     &'a Lean,
     &'a Stance,
     &'a Posture,
@@ -42,7 +45,7 @@ pub(in crate::player) fn look_from(body: Quat, look: PlayerLook) -> (f32, f32) {
 }
 
 pub(super) fn drive(
-    (movement, time): (Res<Movement>, Res<Time>),
+    (movement, set, time): (Res<Movement>, Res<ClipSet>, Res<Time>),
     look: Res<PlayerLook>,
     (mode, puppet): (Res<CameraMode>, Res<Puppet>),
     player: Single<Holding, With<Player>>,
@@ -50,7 +53,8 @@ pub(super) fn drive(
     mut commands: Commands,
     mut worked: Local<f32>,
 ) {
-    let (player, velocity, state, lean, stance, posture, facing, lie, seated) = *player;
+    let (player, velocity, state, measurements, lean, stance, posture, facing, lie, seated) =
+        *player;
     let (body, mut upper, feet) = body.into_inner();
     let sitting = seated.is_some_and(Seated::sitting);
 
@@ -88,7 +92,13 @@ pub(super) fn drive(
         next.hips = 0.0;
         next.pitch = 0.0;
         next.yaw = 0.0;
+        next.eye = None;
     } else {
+        // The eye is where the stance has it, and the body is posed
+        // under it.
+        next.crouch = stance.height.clamp(0.0, 1.0);
+        next.lying = posture.lying();
+        next.eye = Some(steady_eye(&set, measurements, stance.height, *posture));
         let limit = limit_now(&movement.lean, stance, *posture);
         next.lean = lean.amount * limit.angle.to_radians();
         next.lean_reach = lean.amount.abs() * limit.head_offset;

@@ -202,30 +202,68 @@
         // The upper body follows where the player looks. Each list is the
         // share of the look that the five spine joints (from the lowest
         // up), the neck and the head make; each comes to 1, so the head
-        // looks exactly where the player does. Most of it is the neck's
-        // and the head's: what the spine makes swings the head, and the
-        // view with it, a long way.
+        // looks exactly where the player does.
         aim: (
-            // Up and down.
-            pitch: (spine: (0.01, 0.01, 0.02, 0.03, 0.03), neck: 0.30, head: 0.60),
+            // Up and down, by how the body holds itself (between standing
+            // and the full crouch by the stance). Most of it is the neck's
+            // and the head's, and next to none the lower spine's: what the
+            // spine makes swings the head a long way, and the first-person
+            // eye does not go with it (`eye`, below).
+            pitch: (
+                standing: (spine: (0.0, 0.0, 0.01, 0.02, 0.02), neck: 0.15, head: 0.80),
+                crouched: (spine: (0.0, 0.0, 0.01, 0.02, 0.02), neck: 0.15, head: 0.80),
+                prone: (spine: (0.0, 0.0, 0.01, 0.02, 0.02), neck: 0.35, head: 0.60),
+            ),
             // To a side of the way the body faces: the head and the upper
             // spine first.
             yaw: (spine: (0.01, 0.03, 0.06, 0.10, 0.10), neck: 0.25, head: 0.45),
-            // With a rifle in the hands the spine makes all of either,
-            // and the head and arms go with the chest, so the sights
-            // stay lined up and point where the player looks. Most of it
-            // is high, under the shoulders.
-            held: (0.06, 0.12, 0.22, 0.30, 0.30),
+            // With a rifle in the hands the head and arms are held to the
+            // chest.
+            held: (
+                // The spine's shares of a look up or down, by how the
+                // body holds itself. What they leave is the neck's and
+                // the head's, and the arms', which turn at the shoulders
+                // by as much, so the rifle points where the player looks.
+                standing: (0.0, 0.01, 0.02, 0.04, 0.05),
+                crouched: (0.0, 0.01, 0.03, 0.06, 0.10),
+                prone: (0.0, 0.0, 0.02, 0.06, 0.12),
+                // Of what the spine leaves, the neck's share; the rest is
+                // the head's.
+                neck: 0.15,
+                // To a side the spine makes all of it, most of it high,
+                // under the shoulders.
+                yaw: (0.06, 0.12, 0.22, 0.30, 0.30),
+            ),
             // A back bent to a look swings the head off over the feet;
-            // the hips go the other way and take back this share of it,
-            // as far as this, metres.
-            balance: 0.7,
+            // the hips go the other way and take back this share of it
+            // standing, this share at the full crouch, as far as this,
+            // metres. Hips that go far over straight legs come down, and
+            // the head with them, so standing it is not all of it.
+            balance: 0.5,
+            balance_crouched: 0.3,
             balance_reach: 0.30,
             // The first-person eye is where the stance and the lean have
             // it, and a look carries it no further than this, metres:
             // over the ground in any direction, and up or down. What the
             // posed head moves beyond it stays in the body (handoff 12a).
             eye: (aside: 0.06, up: 0.04),
+            // The body is posed under that eye, the back first and the
+            // hips after (`character::procedural::steady`).
+            steady: (
+                // The share of how far the clips have the eyes from where
+                // the stance has them that is taken out of the pose (a
+                // rifle take stands upright over crouched legs), and the
+                // seconds that takes to follow. 0 leaves the clips' pose.
+                settle: 1.0,
+                settle_time: 0.25,
+                // The furthest the back is bent for it, degrees.
+                bend: 45.0,
+                // The furthest the hips go for it: over the ground, up
+                // and down, metres. Legs do not get longer.
+                reach: 0.30,
+                lift: 0.25,
+                drop: 0.30,
+            ),
         ),
         // Breathing and the sway of a body standing still, laid over the
         // chest and shoulders when no rifle take holds them. Degrees, at

@@ -195,6 +195,22 @@ impl ClipSet {
     pub fn name(&self, clip: ClipId) -> &str {
         &self.clips[clip.0].0
     }
+
+    /// Where the eyes of a body are in the still poses of the set, in
+    /// the body's own space (+Y up, facing +Z, feet at the origin):
+    /// `crouch` of the way from standing to the full crouch and `lying`
+    /// of the way down to prone, for a body whose eyes rest `eye_height`
+    /// metres up.
+    pub fn still_eye(&self, eye_height: f32, crouch: f32, lying: f32) -> Vec3 {
+        // The clips' body is not this one: its eyes are scaled to this
+        // one's.
+        let scale = eye_height / self.reference.eye.y;
+        let upright = self
+            .eyes
+            .idle
+            .lerp(self.eyes.crouch_idle, crouch.clamp(0.0, 1.0));
+        upright.lerp(self.eyes.prone_idle, lying.clamp(0.0, 1.0)) * scale
+    }
 }
 
 #[cfg(test)]

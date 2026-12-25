@@ -172,12 +172,20 @@ fn the_eye_is_steady_over_the_whole_pitch_range() {
                     sight,
                 };
                 let sighted = if sight.is_some() { 1.0 } else { 0.0 };
+                // The body as the player's is told to hold itself.
+                let standing = UpperBody {
+                    hips: 1.0 - stance.lying(),
+                    crouch: stance.crouch(),
+                    lying: stance.lying(),
+                    eye: Some(steady),
+                    ..default()
+                };
                 let level = first_person_eye(
                     steady,
                     &lay_layers(
                         &mut was.clone(),
                         &tuning,
-                        &UpperBody::default(),
+                        &standing,
                         hold,
                         Breath::default(),
                     )
@@ -188,11 +196,7 @@ fn the_eye_is_steady_over_the_whole_pitch_range() {
                 let (lowest, highest) = movement.look.pitch(stance.lying());
                 let look = |pitch: f32| {
                     let mut pose = was.clone();
-                    let upper = UpperBody {
-                        hips: 1.0 - stance.lying(),
-                        pitch,
-                        ..default()
-                    };
+                    let upper = UpperBody { pitch, ..standing };
                     let done =
                         lay_layers(&mut pose, &tuning, &upper, hold, Breath::default()).unwrap();
                     if stance != Stood::Prone {
@@ -233,6 +237,23 @@ fn the_eye_is_steady_over_the_whole_pitch_range() {
                     }
                 }
                 let [(to_60, apart_60), (whole, apart)] = worst;
+                // The posed head is within a hand's breadth of the camera
+                // to 60 degrees up and down everywhere, and to the ends
+                // of the view in a crouch and prone. Standing, a head
+                // that looks straight down at its feet is 12 to 16 cm
+                // lower than one that looks ahead, the camera takes 4 of
+                // them and straight legs do not get longer: the rest is
+                // in the body.
+                let ends = if stance == Stood::Upright(0.0) {
+                    0.15
+                } else {
+                    0.10
+                };
+                assert!(
+                    apart_60 <= 0.10 && apart <= ends,
+                    "{name} {what} {take:?}: the head is {apart_60} m from the camera to 60 \
+                     degrees and {apart} m over the whole range"
+                );
                 let reach = tuning.aim.eye;
                 assert!(
                     whole.x <= reach.aside + 1e-5 && whole.y <= reach.up + 1e-5,
