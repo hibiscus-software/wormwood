@@ -20,7 +20,7 @@ pub use quality::{
     TextureQuality, WaterQuality, WeatherQuality,
 };
 pub use settings::{
-    AudioSettings, ControlSettings, Crosshair, DisplayMode, FlashLevel, FogSettings,
+    AudioSettings, Bind, ControlSettings, Crosshair, DisplayMode, FlashLevel, FogSettings,
     GradingSettings, GraphicsSettings, HudVisibility, InteractionPlacement, InterfaceSettings,
     KeySettings, Settings, VehicleCondition, VehicleKeys, VideoSettings, WeaponKeys, WindSettings,
 };

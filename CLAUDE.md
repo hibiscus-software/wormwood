@@ -235,7 +235,8 @@ stage and take precedence over any tool default.
 - With a weapon in the hands (the same keys, rebindable): B the fire
   selector, J and K the stock's hinge and length. The folding sights
   have no keys: they stand while no optic is fitted (`weapon::sights`). The right mouse button aims (held, or a toggle by
-  `Settings.controls.aim_toggle`); it is not rebindable yet.
+  `Settings.controls.aim_toggle`); it is rebindable on the Weapons
+  page, to a key or a mouse button (`core::Bind`).
 - The bare scroll wheel moves the highlight of the interaction selector
   when F could do more than one thing, and otherwise sets the distance of
   the view round a vehicle. On foot with nothing to choose it is still

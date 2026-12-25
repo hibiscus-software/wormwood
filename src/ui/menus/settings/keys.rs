@@ -9,11 +9,20 @@
 //! debug and time keys) are not taken, and the screen says so. A key bound
 //! to another action swaps with it, so no two share a key, and the screen
 //! says which.
+//!
+//! Some actions take a mouse button as well as a key (handoff W3a: aim;
+//! W4's fire will): for those a mouse button pressed while the binding
+//! waits is taken, once every button has been up since it was chosen,
+//! and the click that bound it does not choose a binding again.
 
 use bevy::prelude::*;
 
 use super::{PendingSettings, SettingsNotice};
-use crate::{core::ControlSettings, input::KeyBindings, ui::widgets::focus::MenuKeysHeld};
+use crate::{
+    core::{Bind, ControlSettings},
+    input::KeyBindings,
+    ui::widgets::focus::MenuKeysHeld,
+};
 
 /// A rebindable action.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,10 +64,12 @@ pub enum BindAction {
     FireMode,
     FoldStock,
     StockLength,
+    /// A key or a mouse button.
+    Aim,
 }
 
 impl BindAction {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::Forward,
         Self::Back,
         Self::Left,
@@ -94,6 +105,7 @@ impl BindAction {
         Self::FireMode,
         Self::FoldStock,
         Self::StockLength,
+        Self::Aim,
     ];
 
     /// A key of the driving seat: it is live only there, where the keys
@@ -116,6 +128,11 @@ impl BindAction {
         self.driving() == other.driving()
             || (self.everywhere() && other.driving())
             || (self.driving() && other.everywhere())
+    }
+
+    /// It may be bound to a mouse button as well as to a key.
+    pub fn takes_mouse(self) -> bool {
+        matches!(self, Self::Aim)
     }
 
     pub fn label(self) -> &'static str {
@@ -155,6 +172,7 @@ impl BindAction {
             Self::FireMode => "Fire selector",
             Self::FoldStock => "Fold stock",
             Self::StockLength => "Stock length",
+            Self::Aim => "Aim",
         }
     }
 
@@ -193,14 +211,27 @@ impl BindAction {
             Self::FireMode => "Steps the selector of the weapon in the hands: safe, semi, auto.",
             Self::FoldStock => "Folds the stock to the side, or swings it out.",
             Self::StockLength => "Draws the stock out a position; from the longest, back in.",
+            Self::Aim => {
+                "Brings the weapon in the hands to the eye. A key or a mouse button; Esc cancels."
+            }
             _ => "Choose, then press the new key. Esc cancels.",
         }
     }
 
-    pub fn key(self, controls: &ControlSettings) -> KeyCode {
+    /// What it is bound to.
+    pub fn bound(self, controls: &ControlSettings) -> Bind {
+        match self {
+            Self::Aim => controls.weapon_keys.aim,
+            _ => Bind::Key(self.key(controls)),
+        }
+    }
+
+    /// The key of an action that takes keys only.
+    fn key(self, controls: &ControlSettings) -> KeyCode {
         let (keys, vehicle) = (&controls.keys, &controls.vehicle_keys);
         let weapon = &controls.weapon_keys;
         match self {
+            Self::Aim => unreachable!("aim is answered by `bound`"),
             Self::Forward => keys.forward,
             Self::Back => keys.back,
             Self::Left => keys.left,
@@ -239,10 +270,25 @@ impl BindAction {
         }
     }
 
+    /// Whether it can be bound to this.
+    fn takes(self, to: Bind) -> bool {
+        matches!(to, Bind::Key(_)) || self.takes_mouse()
+    }
+
+    /// Binds it, if it takes that.
+    fn set(self, controls: &mut ControlSettings, to: Bind) {
+        match (self, to) {
+            (Self::Aim, to) => controls.weapon_keys.aim = to,
+            (_, Bind::Key(key)) => *self.key_mut(controls) = key,
+            (_, Bind::Mouse(_)) => {}
+        }
+    }
+
     fn key_mut(self, controls: &mut ControlSettings) -> &mut KeyCode {
         let weapon = &mut controls.weapon_keys;
         let (keys, vehicle) = (&mut controls.keys, &mut controls.vehicle_keys);
         match self {
+            Self::Aim => unreachable!("aim is set by `set`"),
             Self::Forward => &mut keys.forward,
             Self::Back => &mut keys.back,
             Self::Left => &mut keys.left,
@@ -286,19 +332,38 @@ impl BindAction {
 #[derive(Resource, Default, Debug)]
 pub struct Rebinding(pub Option<BindAction>);
 
-/// Binds `key` to `action`; an action that had `key` and could be asked
-/// for by the same press takes the old key and is returned. Walking and
-/// driving keep their own keys: W is forward and the throttle.
-pub fn bind(keys: &mut ControlSettings, action: BindAction, key: KeyCode) -> Option<BindAction> {
-    let old = action.key(keys);
+/// The mouse button that has just bound an action: until it is let go,
+/// its click does not choose a binding.
+#[derive(Resource, Default, Debug)]
+pub struct MouseBound(pub Option<MouseButton>);
+
+/// Binds `action` to a key or a mouse button; an action that had it and
+/// could be asked for by the same press takes the old one and is
+/// returned. Walking and driving keep their own keys: W is forward and
+/// the throttle. Refused, with the action that has it, where that
+/// action cannot take the old one (a key-only action offered a mouse
+/// button), or where `action` itself does not take a mouse button.
+pub fn bind(
+    keys: &mut ControlSettings,
+    action: BindAction,
+    to: impl Into<Bind>,
+) -> Result<Option<BindAction>, BindAction> {
+    let to = to.into();
+    if !action.takes(to) {
+        return Err(action);
+    }
+    let old = action.bound(keys);
     let other = BindAction::ALL
         .into_iter()
-        .find(|&other| other != action && other.meets(action) && other.key(keys) == key);
+        .find(|&other| other != action && other.meets(action) && other.bound(keys) == to);
     if let Some(other) = other {
-        *other.key_mut(keys) = old;
+        if !other.takes(old) {
+            return Err(other);
+        }
+        other.set(keys, old);
     }
-    *action.key_mut(keys) = key;
-    other
+    action.set(keys, to);
+    Ok(other)
 }
 
 /// True if `action` may be bound to `key`: not one the game keeps, except
@@ -315,14 +380,24 @@ fn free_for(fixed: &KeyBindings, action: BindAction, key: KeyCode) -> bool {
 /// menu's Esc handling and swallows the Esc that cancels.
 pub(super) fn capture_key(
     mut rebinding: ResMut<Rebinding>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
+    (mut keys, buttons): (ResMut<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
     fixed: Res<KeyBindings>,
     pending: Option<ResMut<PendingSettings>>,
     mut held: ResMut<MenuKeysHeld>,
     mut notice: ResMut<SettingsNotice>,
+    (mut mouse_bound, mut buttons_were_up): (ResMut<MouseBound>, Local<bool>),
 ) {
     held.set_if_neq(MenuKeysHeld(rebinding.0.is_some()));
+    // The click that bound a button is over the frame after the button
+    // is let go.
+    if mouse_bound
+        .0
+        .is_some_and(|button| !buttons.pressed(button) && !buttons.just_released(button))
+    {
+        mouse_bound.0 = None;
+    }
     let Some(action) = rebinding.0 else {
+        *buttons_were_up = false;
         return;
     };
     let Some(mut pending) = pending else {
@@ -334,30 +409,73 @@ pub(super) fn capture_key(
         rebinding.0 = None;
         return;
     }
-    let Some(&key) = keys.get_just_pressed().next() else {
-        return;
+    // A mouse button counts once every button has been up since the
+    // binding was chosen: the click that chose it is not the answer.
+    let button = buttons
+        .get_just_pressed()
+        .next()
+        .copied()
+        .filter(|_| action.takes_mouse() && *buttons_were_up);
+    if buttons.get_pressed().next().is_none() {
+        *buttons_were_up = true;
+    }
+    let to = match (keys.get_just_pressed().next().copied(), button) {
+        (Some(key), _) => Bind::Key(key),
+        (None, Some(button)) => Bind::Mouse(button),
+        (None, None) => return,
     };
-    if !free_for(&fixed, action, key) {
+    if let Bind::Key(key) = to
+        && !free_for(&fixed, action, key)
+    {
         notice.say(format!(
             "{} is reserved by the game. Press another key, or Esc to cancel.",
             key_name(key)
         ));
         return;
     }
-    let old = action.key(&pending.0.controls);
-    match bind(&mut pending.0.controls, action, key) {
-        Some(other) => notice.say(format!(
+    let old = action.bound(&pending.0.controls);
+    match bind(&mut pending.0.controls, action, to) {
+        Ok(Some(other)) => notice.say(format!(
             "{} was on {}: {} now has {}.",
-            key_name(key),
+            bind_name(to),
             other.label(),
             other.label(),
-            key_name(old)
+            bind_name(old)
         )),
-        None => notice.clear(),
+        Ok(None) => notice.clear(),
+        Err(other) => {
+            notice.say(format!(
+                "{} is on {}, which cannot take {}. Rebind {} first, or press another key.",
+                bind_name(to),
+                other.label(),
+                bind_name(old),
+                other.label()
+            ));
+            return;
+        }
     }
     rebinding.0 = None;
-    // The key that was just bound is still down: it is not a menu key.
-    keys.clear_just_pressed(key);
+    *buttons_were_up = false;
+    match to {
+        // The key that was just bound is still down: it is not a menu key.
+        Bind::Key(key) => {
+            keys.clear_just_pressed(key);
+        }
+        Bind::Mouse(button) => mouse_bound.0 = Some(button),
+    }
+}
+
+/// A short upper-case name for what an action is bound to.
+pub fn bind_name(bound: Bind) -> String {
+    match bound {
+        Bind::Key(key) => key_name(key),
+        Bind::Mouse(MouseButton::Left) => "LEFT MOUSE".to_owned(),
+        Bind::Mouse(MouseButton::Right) => "RIGHT MOUSE".to_owned(),
+        Bind::Mouse(MouseButton::Middle) => "MIDDLE MOUSE".to_owned(),
+        Bind::Mouse(MouseButton::Back) => "MOUSE 4".to_owned(),
+        Bind::Mouse(MouseButton::Forward) => "MOUSE 5".to_owned(),
+        Bind::Mouse(MouseButton::Other(n)) => format!("MOUSE {n}"),
+    }
 }
 
 /// A short upper-case name for a key.
@@ -406,12 +524,15 @@ mod tests {
     #[test]
     fn taking_a_used_key_swaps() {
         let mut controls = ControlSettings::default();
-        let swapped = bind(&mut controls, BindAction::Forward, KeyCode::KeyS);
+        let swapped = bind(&mut controls, BindAction::Forward, KeyCode::KeyS).unwrap();
         assert_eq!(swapped, Some(BindAction::Back));
         assert_eq!(controls.keys.forward, KeyCode::KeyS);
         assert_eq!(controls.keys.back, KeyCode::KeyW);
         // G is the front axle's at the wheel: on foot it is free.
-        assert_eq!(bind(&mut controls, BindAction::Jump, KeyCode::KeyG), None);
+        assert_eq!(
+            bind(&mut controls, BindAction::Jump, KeyCode::KeyG).unwrap(),
+            None
+        );
         assert_eq!(controls.keys.jump, KeyCode::KeyG);
         assert_eq!(controls.vehicle_keys.front_axle, KeyCode::KeyG);
     }
@@ -422,17 +543,20 @@ mod tests {
     fn driving_keys_are_a_set_of_their_own() {
         let mut controls = ControlSettings::default();
         assert_eq!(controls.vehicle_keys.throttle, controls.keys.forward);
-        let swapped = bind(&mut controls, BindAction::Horn, KeyCode::KeyL);
+        let swapped = bind(&mut controls, BindAction::Horn, KeyCode::KeyL).unwrap();
         assert_eq!(swapped, Some(BindAction::Lights));
         assert_eq!(controls.vehicle_keys.horn, KeyCode::KeyL);
         assert_eq!(controls.vehicle_keys.lights, KeyCode::KeyH);
         // Sprint keeps Left Shift when the clutch moves off it.
-        assert_eq!(bind(&mut controls, BindAction::Clutch, KeyCode::KeyC), None);
+        assert_eq!(
+            bind(&mut controls, BindAction::Clutch, KeyCode::KeyC).unwrap(),
+            None
+        );
         assert_eq!(controls.keys.sprint, KeyCode::ShiftLeft);
         assert_eq!(controls.keys.crouch, KeyCode::KeyC);
         // Interact works at the wheel: a driving key that takes F hands
         // it the key it had.
-        let swapped = bind(&mut controls, BindAction::Wipers, KeyCode::KeyF);
+        let swapped = bind(&mut controls, BindAction::Wipers, KeyCode::KeyF).unwrap();
         assert_eq!(swapped, Some(BindAction::Interact));
         assert_eq!(controls.keys.interact, KeyCode::KeyO);
         assert_eq!(BindAction::ALL.iter().filter(|a| a.driving()).count(), 15);
@@ -441,10 +565,57 @@ mod tests {
         // foot swaps with it.
         assert!(!BindAction::LeanSmooth.driving());
         assert_eq!(controls.keys.lean_smooth, controls.vehicle_keys.shifter);
-        let swapped = bind(&mut controls, BindAction::LeanLeft, KeyCode::KeyC);
+        let swapped = bind(&mut controls, BindAction::LeanLeft, KeyCode::KeyC).unwrap();
         assert_eq!(swapped, Some(BindAction::Crouch));
         assert_eq!(controls.keys.lean_left, KeyCode::KeyC);
         assert_eq!(controls.keys.crouch, KeyCode::KeyQ);
+    }
+
+    /// Aim takes a mouse button or a key, swaps with the keys on foot,
+    /// and no key-only action is left holding a mouse button.
+    #[test]
+    fn aim_takes_a_mouse_button() {
+        let mut controls = ControlSettings::default();
+        assert_eq!(
+            BindAction::Aim.bound(&controls),
+            Bind::Mouse(MouseButton::Right)
+        );
+        assert!(BindAction::Aim.takes_mouse() && !BindAction::Aim.driving());
+        assert_eq!(
+            bind(&mut controls, BindAction::Aim, MouseButton::Middle),
+            Ok(None)
+        );
+        assert_eq!(controls.weapon_keys.aim, Bind::Mouse(MouseButton::Middle));
+        // Crouch cannot take the mouse button aim would hand it.
+        assert_eq!(
+            bind(&mut controls, BindAction::Aim, KeyCode::KeyC),
+            Err(BindAction::Crouch)
+        );
+        assert_eq!(controls.keys.crouch, KeyCode::KeyC);
+        // A free key is taken, and then it swaps like any key on foot.
+        assert_eq!(
+            bind(&mut controls, BindAction::Aim, KeyCode::KeyZ),
+            Ok(None)
+        );
+        assert_eq!(
+            bind(&mut controls, BindAction::Crouch, KeyCode::KeyZ),
+            Ok(Some(BindAction::Aim))
+        );
+        assert_eq!(controls.weapon_keys.aim, Bind::Key(KeyCode::KeyC));
+        // A key-only action is not bound to a mouse button.
+        assert_eq!(
+            bind(&mut controls, BindAction::Jump, MouseButton::Left),
+            Err(BindAction::Jump)
+        );
+        assert_eq!(controls.keys.jump, KeyCode::Space);
+        assert_eq!(bind_name(Bind::Mouse(MouseButton::Right)), "RIGHT MOUSE");
+        assert_eq!(bind_name(Bind::Key(KeyCode::KeyW)), "W");
+        // It is written to the settings file and read back.
+        let text = ron::to_string(&controls.weapon_keys).unwrap();
+        assert!(text.contains("aim:Key(KeyC)"), "{text}");
+        let read: crate::core::WeaponKeys = ron::from_str("(aim: Mouse(Left))").unwrap();
+        assert_eq!(read.aim, Bind::Mouse(MouseButton::Left));
+        assert_eq!(read.sling, KeyCode::Digit2);
     }
 
     #[test]
@@ -478,16 +649,16 @@ mod tests {
     fn weapon_keys_are_keys_on_foot() {
         let mut controls = ControlSettings::default();
         assert!(!BindAction::FireMode.driving());
-        let swapped = bind(&mut controls, BindAction::FireMode, KeyCode::KeyC);
+        let swapped = bind(&mut controls, BindAction::FireMode, KeyCode::KeyC).unwrap();
         assert_eq!(swapped, Some(BindAction::Crouch));
         assert_eq!(controls.keys.crouch, KeyCode::KeyB);
         // H is the horn's at the wheel.
         assert_eq!(
-            bind(&mut controls, BindAction::FoldStock, KeyCode::KeyH),
+            bind(&mut controls, BindAction::FoldStock, KeyCode::KeyH).unwrap(),
             None
         );
         assert_eq!(controls.vehicle_keys.horn, KeyCode::KeyH);
-        let swapped = bind(&mut controls, BindAction::WeaponSling, KeyCode::Digit3);
+        let swapped = bind(&mut controls, BindAction::WeaponSling, KeyCode::Digit3).unwrap();
         assert_eq!(swapped, Some(BindAction::WeaponBack));
         assert_eq!(controls.weapon_keys.back, KeyCode::Digit2);
     }

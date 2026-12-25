@@ -63,7 +63,7 @@ use crate::{
     },
 };
 pub(crate) use keys::key_name;
-use keys::{BindAction, Rebinding};
+use keys::{BindAction, MouseBound, Rebinding, bind_name};
 use options::{Choice, Control, Resolutions};
 
 const PANEL_WIDTH: f32 = 900.0;
@@ -289,10 +289,11 @@ impl SettingsTab {
             ],
             Self::Weapons => [
                 (
-                    "Carry and selector",
+                    "Carry, aim and selector",
                     keys(&[
                         BindAction::WeaponSling,
                         BindAction::WeaponBack,
+                        BindAction::Aim,
                         BindAction::FireMode,
                     ]),
                 ),
@@ -483,6 +484,7 @@ impl Plugin for SettingsMenuPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActiveSettingsTab>()
             .init_resource::<Rebinding>()
+            .init_resource::<MouseBound>()
             .init_resource::<Resolutions>()
             .init_resource::<SettingsNotice>()
             .init_resource::<VideoTrial>()
@@ -1020,9 +1022,14 @@ fn binding(column: &mut ChildSpawnerCommands, ui: &UiAssets, action: BindAction,
         .spawn((
             option_row(ui, action.label(), order),
             action,
-            observe(move |_: On<Activate>, mut rebinding: ResMut<Rebinding>| {
-                rebinding.0 = Some(action);
-            }),
+            observe(
+                move |_: On<Activate>, mut rebinding: ResMut<Rebinding>, bound: Res<MouseBound>| {
+                    // Not by the click that has just bound a mouse button.
+                    if bound.0.is_none() {
+                        rebinding.0 = Some(action);
+                    }
+                },
+            ),
         ))
         .with_child(field(ui, false, (action, FieldBox), (action, ValueText)));
 }
@@ -1293,10 +1300,12 @@ fn show_bindings(
 ) {
     for (action, mut text, mut colour) in &mut values {
         let waiting = rebinding.0 == Some(*action);
-        let label = if waiting {
+        let label = if waiting && action.takes_mouse() {
+            "KEY OR BUTTON".to_string()
+        } else if waiting {
             "PRESS A KEY".to_string()
         } else {
-            key_name(action.key(&pending.0.controls))
+            bind_name(action.bound(&pending.0.controls))
         };
         if text.0 != label {
             text.0 = label;

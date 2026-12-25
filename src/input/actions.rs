@@ -75,11 +75,9 @@ pub struct KeyBindings {
     /// on foot (movement, sprint, jump) are theirs alone.
     pub vehicle: VehicleKeys,
     /// The keys of a weapon (handoff W3): on foot only. A slot's key
-    /// that is also a Quick Use key is the slot's.
+    /// that is also a Quick Use key is the slot's. Aim is among them,
+    /// a key or a mouse button.
     pub weapon: WeaponKeys,
-    /// Aims the weapon in the hands. A mouse button, so not rebound by
-    /// the menu.
-    pub aim: MouseButton,
     /// The map key. Held, the scroll wheel zooms the minimap; on its own
     /// it will open the full map once there is one.
     pub map: KeyCode,
@@ -130,7 +128,6 @@ impl Default for KeyBindings {
             toggle_debug_panel: KeyCode::F4,
             vehicle: VehicleKeys::default(),
             weapon: WeaponKeys::default(),
-            aim: MouseButton::Right,
             map: KeyCode::KeyM,
             view: KeyCode::KeyV,
             screenshot: KeyCode::F12,
@@ -526,8 +523,8 @@ pub(super) fn collect_actions(
     actions.weapon = WeaponActions {
         sling: tapped(weapon.sling),
         back: tapped(weapon.back),
-        aim: hands && grab.0 && buttons.pressed(bindings.aim),
-        aim_pressed: hands && grab.0 && buttons.just_pressed(bindings.aim),
+        aim: hands && grab.0 && weapon.aim.pressed(&keys, &buttons),
+        aim_pressed: hands && grab.0 && weapon.aim.just_pressed(&keys, &buttons),
         fire_mode: tapped(weapon.fire_mode),
         fold_stock: tapped(weapon.fold_stock),
         stock_length: tapped(weapon.stock_length),

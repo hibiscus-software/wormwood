@@ -287,9 +287,50 @@ impl Default for VehicleKeys {
     }
 }
 
-/// The keys of a weapon (handoff W3). They act on foot only; aiming is the
-/// right mouse button, which the menu does not rebind. Bound on the
-/// menu's Weapons page.
+/// What an action that takes either is bound to: a key or a mouse
+/// button (handoff W3a). In `settings.ron`: `Key(KeyC)`, `Mouse(Right)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Bind {
+    Key(KeyCode),
+    Mouse(MouseButton),
+}
+
+impl Bind {
+    /// It is down.
+    pub fn pressed(self, keys: &ButtonInput<KeyCode>, buttons: &ButtonInput<MouseButton>) -> bool {
+        match self {
+            Self::Key(key) => keys.pressed(key),
+            Self::Mouse(button) => buttons.pressed(button),
+        }
+    }
+
+    /// It went down this frame.
+    pub fn just_pressed(
+        self,
+        keys: &ButtonInput<KeyCode>,
+        buttons: &ButtonInput<MouseButton>,
+    ) -> bool {
+        match self {
+            Self::Key(key) => keys.just_pressed(key),
+            Self::Mouse(button) => buttons.just_pressed(button),
+        }
+    }
+}
+
+impl From<KeyCode> for Bind {
+    fn from(key: KeyCode) -> Self {
+        Self::Key(key)
+    }
+}
+
+impl From<MouseButton> for Bind {
+    fn from(button: MouseButton) -> Self {
+        Self::Mouse(button)
+    }
+}
+
+/// The keys of a weapon (handoff W3). They act on foot only. Bound on
+/// the menu's Weapons page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WeaponKeys {
@@ -299,6 +340,8 @@ pub struct WeaponKeys {
     pub back: KeyCode,
     /// Steps the selector of the weapon in the hands.
     pub fire_mode: KeyCode,
+    /// Aims the weapon in the hands: a key or a mouse button.
+    pub aim: Bind,
     /// Fold or unfold the stock, and draw it out or push it in.
     pub fold_stock: KeyCode,
     pub stock_length: KeyCode,
@@ -312,6 +355,7 @@ impl Default for WeaponKeys {
             sling: KeyCode::Digit2,
             back: KeyCode::Digit3,
             fire_mode: KeyCode::KeyB,
+            aim: Bind::Mouse(MouseButton::Right),
             fold_stock: KeyCode::KeyJ,
             stock_length: KeyCode::KeyK,
         }
