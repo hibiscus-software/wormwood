@@ -8,7 +8,7 @@
 //! test course (`super::course`): the vehicle is put at the check's station, a
 //! driver works its controls each physics step, and what it did is
 //! measured into the run's `values`. The same runs are filmed in the game
-//! (the panel's "Run check" row, or the film command `check <name>`) and
+//! (the Vehicle tab's Checks page, or the film command `check <name>`) and
 //! measured headless (`vehicle::tests`), so a film and a number are of the
 //! same thing.
 //!

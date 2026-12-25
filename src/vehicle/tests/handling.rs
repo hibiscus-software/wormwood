@@ -129,7 +129,6 @@ impl Sample {
     }
 }
 
-/// What the scripted driver holds.
 thread_local! {
     /// How the next rig's plain is tilted, degrees up towards -Z, and
     /// whether its gearbox is the automatic one.
@@ -139,6 +138,7 @@ thread_local! {
     static TYRES: std::cell::Cell<[f32; 4]> = const { std::cell::Cell::new([1.0; 4]) };
 }
 
+/// What the scripted driver holds.
 #[derive(Clone, Copy, Debug, Default)]
 struct Script {
     throttle: f32,

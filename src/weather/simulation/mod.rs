@@ -37,10 +37,7 @@ use super::{
     WeatherPreset, WeatherState, WeatherSystems,
     climate::{Climate, ClimateNow, ClimateTable},
 };
-use crate::{
-    core::{Settings, time::WorldClock},
-    input::Actions,
-};
+use crate::core::{Settings, time::WorldClock};
 use regimes::{EPOCH_JULIAN_DAY, Place, RegimeChain};
 
 /// Real seconds a forced regime (or the release back to the simulation)
@@ -340,30 +337,7 @@ pub(super) fn build(app: &mut App) {
         .insert_resource(report)
         .insert_resource(simulation)
         .insert_resource(control)
-        .add_systems(
-            Update,
-            (follow_keys, simulate)
-                .chain()
-                .in_set(WeatherSystems::Simulate),
-        );
-}
-
-fn follow_keys(
-    actions: Res<Actions>,
-    simulation: Res<WeatherSimulation>,
-    mut control: ResMut<WeatherControl>,
-) {
-    if let Some(regime) = actions
-        .weather_preset
-        .and_then(|index| WeatherPreset::ALL.get(index))
-    {
-        control.force(simulation.regime_values(), *regime, FORCE_BLEND_SECONDS);
-        info!("weather: forcing {regime}");
-    }
-    if actions.weather_release && control.forced().is_some() {
-        control.release(simulation.regime_values(), FORCE_BLEND_SECONDS);
-        info!("weather: back to the simulation");
-    }
+        .add_systems(Update, simulate.in_set(WeatherSystems::Simulate));
 }
 
 fn simulate(

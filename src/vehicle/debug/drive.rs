@@ -6,8 +6,10 @@
 
 //! The debug drive: driving an empty vehicle without getting in.
 //!
-//! While the panel's "Debug drive" row is on and the camera is not in
-//! free-fly, the vehicle nearest the camera is driven by the same keys,
+//! While the Vehicle tab's "Debug drive" box is ticked (`panel::Panel`,
+//! which keeps it with the debug window open or shut) and the camera is
+//! not in free-fly, the vehicle nearest the camera is driven by the same
+//! keys,
 //! through the same code, as from its driving seat
 //! (`vehicle::controls`): this only says which vehicle
 //! ([`AtTheWheel::debug`]). The player stands still for as long. It

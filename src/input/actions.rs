@@ -69,12 +69,6 @@ pub struct KeyBindings {
     /// The debug panel (`debug::panel`): one window, a tab for each
     /// category's panel.
     pub toggle_debug_panel: KeyCode,
-    pub toggle_weather_panel: KeyCode,
-    pub toggle_character_panel: KeyCode,
-    pub toggle_spawn_panel: KeyCode,
-    pub toggle_vitals_panel: KeyCode,
-    pub toggle_vehicle_panel: KeyCode,
-    pub toggle_weapon_panel: KeyCode,
     /// The keys of whoever drives a vehicle (handoff V5): they act only
     /// while [`Driving`] is set, from the driving seat or by the vehicle
     /// panel's debug drive, and then the keys they share with the player
@@ -94,15 +88,6 @@ pub struct KeyBindings {
     pub summon_storm: KeyCode,
     /// Strikes lightning in front of the camera.
     pub strike_lightning: KeyCode,
-    /// The open debug panel: select a row, change it, clear its override,
-    /// clear every override, do what the row does.
-    pub panel_up: KeyCode,
-    pub panel_down: KeyCode,
-    pub panel_left: KeyCode,
-    pub panel_right: KeyCode,
-    pub panel_clear: KeyCode,
-    pub panel_clear_all: KeyCode,
-    pub panel_accept: KeyCode,
     pub time_back: KeyCode,
     pub time_forward: KeyCode,
     pub time_pause: KeyCode,
@@ -110,12 +95,6 @@ pub struct KeyBindings {
     pub time_faster: KeyCode,
     pub day_back: KeyCode,
     pub day_forward: KeyCode,
-    /// Weather presets: clear, scattered, broken, overcast, low overcast.
-    /// Only while the weather panel is open: in play the number keys are
-    /// Quick Use.
-    pub weather_presets: [KeyCode; 5],
-    /// Hands the weather back to the simulation. Also only with the panel.
-    pub weather_release: KeyCode,
 }
 
 impl Default for KeyBindings {
@@ -143,25 +122,12 @@ impl Default for KeyBindings {
             toggle_physics_debug: KeyCode::F2,
             toggle_overlay: KeyCode::F3,
             toggle_debug_panel: KeyCode::F4,
-            toggle_weather_panel: KeyCode::F4,
-            toggle_character_panel: KeyCode::F5,
-            toggle_spawn_panel: KeyCode::F8,
-            toggle_vitals_panel: KeyCode::F9,
-            toggle_vehicle_panel: KeyCode::F10,
-            toggle_weapon_panel: KeyCode::F11,
             vehicle: VehicleKeys::default(),
             map: KeyCode::KeyM,
             view: KeyCode::KeyV,
             screenshot: KeyCode::F12,
             summon_storm: KeyCode::F6,
             strike_lightning: KeyCode::F7,
-            panel_up: KeyCode::ArrowUp,
-            panel_down: KeyCode::ArrowDown,
-            panel_left: KeyCode::ArrowLeft,
-            panel_right: KeyCode::ArrowRight,
-            panel_clear: KeyCode::Delete,
-            panel_clear_all: KeyCode::Backspace,
-            panel_accept: KeyCode::Enter,
             time_back: KeyCode::BracketLeft,
             time_forward: KeyCode::BracketRight,
             time_pause: KeyCode::KeyP,
@@ -169,35 +135,27 @@ impl Default for KeyBindings {
             time_faster: KeyCode::Equal,
             day_back: KeyCode::PageDown,
             day_forward: KeyCode::PageUp,
-            weather_presets: [
-                KeyCode::Digit1,
-                KeyCode::Digit2,
-                KeyCode::Digit3,
-                KeyCode::Digit4,
-                KeyCode::Digit5,
-            ],
-            weather_release: KeyCode::Digit0,
         }
     }
 }
 
-/// The debug panel that is open. The panels share the arrow keys, so
-/// opening one closes the others.
+/// The tab of the debug panel (`debug::panel`) that shows; `None` while
+/// the panel is shut.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OpenPanel {
     #[default]
     None,
-    /// `weather::debug` (F4).
+    /// `weather::debug`.
     Weather,
-    /// `character::debug` (F5).
+    /// `character::debug`.
     Character,
-    /// `inventory::debug` (F8).
+    /// `inventory::debug`.
     Spawn,
-    /// `player::vitals::debug` (F9).
+    /// `player::vitals::debug`.
     Vitals,
-    /// `vehicle::debug` (F10).
+    /// `vehicle::debug`.
     Vehicle,
-    /// `weapon::debug` (F11).
+    /// `weapon::debug`.
     Weapon,
 }
 
@@ -307,12 +265,6 @@ pub struct Actions {
     pub toggle_physics_debug: bool,
     pub toggle_overlay: bool,
     pub toggle_debug_panel: bool,
-    pub toggle_weather_panel: bool,
-    pub toggle_character_panel: bool,
-    pub toggle_spawn_panel: bool,
-    pub toggle_vitals_panel: bool,
-    pub toggle_vehicle_panel: bool,
-    pub toggle_weapon_panel: bool,
     /// The vehicle keys, while a vehicle is driven ([`Driving`]).
     pub vehicle: VehicleActions,
     /// Scroll wheel notches turned while the map key is held: up is
@@ -320,12 +272,6 @@ pub struct Actions {
     pub map_zoom: f32,
     pub summon_storm: bool,
     pub strike_lightning: bool,
-    /// Debug panel arrows held: x left (-1) / right (1), y down (-1) /
-    /// up (1). The panel repeats held keys itself.
-    pub panel_axis: IVec2,
-    pub panel_clear: bool,
-    pub panel_clear_all: bool,
-    pub panel_accept: bool,
     /// -1, 0 or 1 while `[` or `]` is held.
     pub time_scrub: f32,
     pub toggle_time_pause: bool,
@@ -333,17 +279,12 @@ pub struct Actions {
     pub time_faster: bool,
     /// Whole days to jump this frame (PageUp / PageDown).
     pub day_step: i32,
-    /// Weather preset key pressed this frame (index into the presets).
-    pub weather_preset: Option<usize>,
-    /// The weather release key was pressed this frame.
-    pub weather_release: bool,
 }
 
 impl KeyBindings {
     /// True if `key` drives one of the fixed actions (free-fly descend,
     /// debug and time keys, Quick Use), so it cannot be rebound to
-    /// another. The debug panels' keys are left out: they act only while
-    /// a panel is open, and movement may well be bound to the arrows.
+    /// another.
     pub fn is_fixed(&self, key: KeyCode) -> bool {
         [
             self.rotate_item,
@@ -351,12 +292,7 @@ impl KeyBindings {
             self.toggle_free_fly,
             self.toggle_physics_debug,
             self.toggle_overlay,
-            self.toggle_weather_panel,
-            self.toggle_character_panel,
-            self.toggle_spawn_panel,
-            self.toggle_vitals_panel,
-            self.toggle_vehicle_panel,
-            self.toggle_weapon_panel,
+            self.toggle_debug_panel,
             // The vehicle keys are left out: they act only at the wheel,
             // and there the keys on foot do not.
             self.map,
@@ -426,7 +362,6 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
 type Routing<'w> = (
     Res<'w, KeyBindings>,
     Res<'w, CursorGrab>,
-    Res<'w, OpenPanel>,
     Res<'w, PointerFree>,
     Res<'w, Driving>,
     Res<'w, KeysTaken>,
@@ -435,7 +370,7 @@ type Routing<'w> = (
 pub(super) fn collect_actions(
     keys: Res<ButtonInput<KeyCode>>,
     (mouse_motion, mouse_scroll): (Res<AccumulatedMouseMotion>, Res<AccumulatedMouseScroll>),
-    (bindings, grab, panel, pointer, driving, typing): Routing,
+    (bindings, grab, pointer, driving, typing): Routing,
     time: Res<Time>,
     play: Play,
     mut actions: ResMut<Actions>,
@@ -560,12 +495,6 @@ pub(super) fn collect_actions(
     actions.toggle_physics_debug = keys.just_pressed(bindings.toggle_physics_debug);
     actions.toggle_overlay = keys.just_pressed(bindings.toggle_overlay);
     actions.toggle_debug_panel = keys.just_pressed(bindings.toggle_debug_panel);
-    actions.toggle_weather_panel = keys.just_pressed(bindings.toggle_weather_panel);
-    actions.toggle_character_panel = keys.just_pressed(bindings.toggle_character_panel);
-    actions.toggle_spawn_panel = keys.just_pressed(bindings.toggle_spawn_panel);
-    actions.toggle_vitals_panel = keys.just_pressed(bindings.toggle_vitals_panel);
-    actions.toggle_vehicle_panel = keys.just_pressed(bindings.toggle_vehicle_panel);
-    actions.toggle_weapon_panel = keys.just_pressed(bindings.toggle_weapon_panel);
     actions.map_held = keys.pressed(bindings.map);
     actions.map_zoom = if keys.pressed(bindings.map) {
         notches
@@ -579,29 +508,10 @@ pub(super) fn collect_actions(
     };
     actions.summon_storm = keys.just_pressed(bindings.summon_storm);
     actions.strike_lightning = keys.just_pressed(bindings.strike_lightning);
-    actions.panel_axis = IVec2::new(
-        axis(bindings.panel_right, bindings.panel_left) as i32,
-        axis(bindings.panel_up, bindings.panel_down) as i32,
-    );
-    actions.panel_clear = keys.just_pressed(bindings.panel_clear);
-    actions.panel_clear_all = keys.just_pressed(bindings.panel_clear_all);
-    actions.panel_accept = keys.just_pressed(bindings.panel_accept);
     actions.time_scrub = axis(bindings.time_forward, bindings.time_back);
     actions.toggle_time_pause = keys.just_pressed(bindings.time_pause);
     actions.time_slower = keys.just_pressed(bindings.time_slower);
     actions.time_faster = keys.just_pressed(bindings.time_faster);
     actions.day_step = keys.just_pressed(bindings.day_forward) as i32
         - keys.just_pressed(bindings.day_back) as i32;
-    // The number keys are the weather's only while its panel is open, and
-    // then they are not Quick Use.
-    let weather = *panel == OpenPanel::Weather;
-    actions.weather_preset = bindings
-        .weather_presets
-        .iter()
-        .position(|&key| keys.just_pressed(key))
-        .filter(|_| weather);
-    actions.weather_release = weather && keys.just_pressed(bindings.weather_release);
-    if weather {
-        actions.quick_use = None;
-    }
 }

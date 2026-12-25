@@ -18,7 +18,7 @@
 //! - [`storm`]: thunderstorm cells, which travel across the country and
 //!   bring their own wind, cold and rain where they pass.
 //! - [`precipitation`]: the rain that falls, from its rate.
-//! - [`debug`]: the weather panel (`F4`).
+//! - [`debug`]: the Weather tab of the debug panel.
 
 pub mod climate;
 pub mod debug;

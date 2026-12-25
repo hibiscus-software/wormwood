@@ -4,14 +4,13 @@
  * root directory of this project.
  */
 
-//! The upper body rows of the character panel (handoff 12): each
+//! The upper body section of the character tab (handoff 12): each
 //! procedural layer and each solver on or off, lines drawn for what the
 //! feet and hands are doing, and a hand target that can be moved about
 //! to try the arm solver on either body.
 
-use std::fmt::Write as _;
-
 use bevy::prelude::*;
+use imgui::{SliderFlags, Ui};
 
 use super::Inspected;
 use crate::character::{
@@ -19,32 +18,32 @@ use crate::character::{
         Footing,
         hands::{HandNote, HandTarget, HandTargets, HandsReached},
     },
-    procedural::{PoseTuning, Posed, UpperBody},
+    procedural::{Layers, PoseTuning, Posed, UpperBody},
     skeleton::{BodyMeasurements, Side},
 };
 
-/// One press on a row that moves the hand target, metres.
-const TARGET_STEP: f32 = 0.02;
+/// How far from the chest the hand target can be put along an axis,
+/// metres.
+const TARGET_REACH: f32 = 1.0;
 /// Half the length of a mark, metres.
 const MARK: f32 = 0.04;
 
-/// A row of the upper body's part of the panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UpperRow {
-    Lean,
-    Aim,
-    Breathing,
-    Feet,
-    Hands,
-    Lines,
-    Target,
-    /// The target along an axis of the character's own space.
-    TargetAt(usize),
+/// What a change to the section's controls asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Asked {
+    /// These layers and solvers on.
+    Layers(Layers),
+    /// The lines drawn, or not.
+    Lines(bool),
+    /// The hand target for these hands.
+    Target(TargetFor),
+    /// The hand target here, from the chest.
+    At(Vec3),
 }
 
 /// The hands the debug target is for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum TargetFor {
+pub(super) enum TargetFor {
     #[default]
     Off,
     Left,
@@ -93,82 +92,86 @@ fn set_up_gizmos(mut store: ResMut<GizmoConfigStore>) {
     config.line.width = 2.0;
 }
 
-fn on(value: bool) -> String {
-    if value { "on" } else { "off" }.to_owned()
-}
-
-pub(super) fn row(
+/// The section's controls: the layers and solvers, the lines, and the
+/// hand target. `lines` is whether the lines are drawn now.
+pub(super) fn controls(
+    ui: &Ui,
     review: &UpperReview,
     upper: Option<&UpperBody>,
     lines: bool,
-    row: UpperRow,
-) -> (&'static str, String) {
-    let layers = upper.map(|upper| upper.layers).unwrap_or_default();
-    match row {
-        UpperRow::Lean => ("layer: lean", on(layers.lean)),
-        UpperRow::Aim => ("layer: aim", on(layers.aim)),
-        UpperRow::Breathing => ("layer: breathing", on(layers.breathing)),
-        UpperRow::Feet => ("solver: feet", on(layers.feet)),
-        UpperRow::Hands => ("solver: hands", on(layers.hands)),
-        UpperRow::Lines => (
-            "upper body lines",
-            if lines { "drawn" } else { "off" }.to_owned(),
-        ),
-        UpperRow::Target => (
-            "hand target",
-            match review.target {
-                TargetFor::Off => "off",
-                TargetFor::Left => "left hand",
-                TargetFor::Right => "right hand",
-                TargetFor::Both => "both hands",
+) -> Option<Asked> {
+    let mut asked = None;
+    let _id = ui.push_id("upper");
+    match upper {
+        Some(upper) => {
+            let mut layers = upper.layers;
+            ui.text("layers");
+            ui.same_line();
+            ui.checkbox("lean", &mut layers.lean);
+            ui.same_line();
+            ui.checkbox("aim", &mut layers.aim);
+            ui.same_line();
+            ui.checkbox("breathing", &mut layers.breathing);
+            ui.text("solvers");
+            ui.same_line();
+            ui.checkbox("feet", &mut layers.feet);
+            ui.same_line();
+            ui.checkbox("hands", &mut layers.hands);
+            if layers != upper.layers {
+                asked = Some(Asked::Layers(layers));
             }
-            .to_owned(),
-        ),
-        UpperRow::TargetAt(axis) => (
-            ["target to the side", "target up", "target forward"][axis],
-            format!("{:+.2} m from the chest", review.at[axis]),
-        ),
+        }
+        None => ui.text_disabled("this character has no upper body layers"),
     }
+    let mut drawn = lines;
+    if ui.checkbox("lines of the feet and hands drawn", &mut drawn) {
+        asked = Some(Asked::Lines(drawn));
+    }
+    ui.text("hand target");
+    for (name, target) in [
+        ("off", TargetFor::Off),
+        ("left hand", TargetFor::Left),
+        ("right hand", TargetFor::Right),
+        ("both hands", TargetFor::Both),
+    ] {
+        ui.same_line();
+        if ui.radio_button_bool(name, review.target == target) {
+            asked = Some(Asked::Target(target));
+        }
+    }
+    let mut at = review.at;
+    for (axis, name) in ["target to the side", "target up", "target forward"]
+        .into_iter()
+        .enumerate()
+    {
+        ui.slider_config(name, -TARGET_REACH, TARGET_REACH)
+            .display_format("%+.2f m from the chest")
+            .flags(SliderFlags::ALWAYS_CLAMP)
+            .build(&mut at[axis]);
+    }
+    if at != review.at {
+        asked = Some(Asked::At(at));
+    }
+    asked
 }
 
-pub(super) fn steer(
+/// Does what was asked of the section.
+pub(super) fn apply(
     review: &mut UpperReview,
     upper: Option<Mut<UpperBody>>,
     store: &mut GizmoConfigStore,
-    row: UpperRow,
-    step: i32,
+    asked: Asked,
 ) {
-    let flip = |upper: Option<Mut<UpperBody>>, pick: fn(&mut UpperBody) -> &mut bool| {
-        if let Some(mut upper) = upper {
-            let layer = pick(&mut upper);
-            *layer = !*layer;
+    match asked {
+        Asked::Layers(layers) => {
+            if let Some(mut upper) = upper {
+                upper.layers = layers;
+            }
         }
-    };
-    match row {
-        UpperRow::Lean => flip(upper, |upper| &mut upper.layers.lean),
-        UpperRow::Aim => flip(upper, |upper| &mut upper.layers.aim),
-        UpperRow::Breathing => flip(upper, |upper| &mut upper.layers.breathing),
-        UpperRow::Feet => flip(upper, |upper| &mut upper.layers.feet),
-        UpperRow::Hands => flip(upper, |upper| &mut upper.layers.hands),
-        UpperRow::Lines => {
-            let config = store.config_mut::<UpperGizmos>().0;
-            config.enabled = !config.enabled;
-        }
-        UpperRow::Target => {
-            const ORDER: [TargetFor; 4] = [
-                TargetFor::Off,
-                TargetFor::Left,
-                TargetFor::Right,
-                TargetFor::Both,
-            ];
-            let now = ORDER
-                .iter()
-                .position(|of| *of == review.target)
-                .unwrap_or(0);
-            review.target = ORDER[(now as i32 + step).rem_euclid(4) as usize];
-        }
-        UpperRow::TargetAt(axis) => {
-            review.at[axis] = (review.at[axis] + TARGET_STEP * step as f32).clamp(-1.0, 1.0);
+        Asked::Lines(drawn) => store.config_mut::<UpperGizmos>().0.enabled = drawn,
+        Asked::Target(target) => review.target = target,
+        Asked::At(at) => {
+            review.at = at.clamp(Vec3::splat(-TARGET_REACH), Vec3::splat(TARGET_REACH));
         }
     }
 }
@@ -279,64 +282,76 @@ fn draw(mut gizmos: Gizmos<UpperGizmos>, inspected: Query<Drawn, With<Inspected>
     }
 }
 
-/// The lines the panel writes under its rows.
+/// What the upper body is doing: a label and what to say of it, for
+/// each line.
 pub(super) fn describe(
-    out: &mut String,
     tuning: Option<&PoseTuning>,
     (upper, posed): (Option<&UpperBody>, Option<&Posed>),
     footing: Option<&Footing>,
     (reached, note): (Option<&HandsReached>, Option<&HandNote>),
-) {
-    out.push('\n');
+) -> Vec<(&'static str, String)> {
+    let mut lines = Vec::new();
     if let Some(upper) = upper {
-        let _ = writeln!(
-            out,
-            "upper body         lean {:+.1} deg for {:.2} m, look {:+.1} up {:+.1} left, breath {:.0}/min",
-            upper.lean.to_degrees(),
-            upper.lean_reach,
-            upper.pitch.to_degrees(),
-            upper.yaw.to_degrees(),
-            upper.breath_rate
-        );
+        lines.push((
+            "upper body",
+            format!(
+                "lean {:+.1} deg for {:.2} m, look {:+.1} up {:+.1} left, breath {:.0}/min",
+                upper.lean.to_degrees(),
+                upper.lean_reach,
+                upper.pitch.to_degrees(),
+                upper.yaw.to_degrees(),
+                upper.breath_rate
+            ),
+        ));
     }
     if let (Some(tuning), Some(upper)) = (tuning, upper) {
         let pitch = tuning.aim.pitch.at(upper.crouch, upper.lying);
         let spine: f32 = pitch.spine.iter().sum();
         let held: f32 = tuning.aim.held.at(upper.crouch, upper.lying).iter().sum();
-        let _ = writeln!(
-            out,
-            "aim shares         spine {spine:.2}, neck {:.2}, head {:.2} (a rifle: spine {held:.2}, the rest the head's and the arms')",
-            pitch.neck, pitch.head
-        );
+        lines.push((
+            "aim shares",
+            format!(
+                "spine {spine:.2}, neck {:.2}, head {:.2} (a rifle: spine {held:.2}, the rest the head's and the arms')",
+                pitch.neck, pitch.head
+            ),
+        ));
     }
     if let Some(posed) = posed {
         let shift = posed.lean_shift;
-        let _ = writeln!(
-            out,
-            "lean moved eyes    {:+.3} m to its left, {:+.3} up, {:+.3} forward",
-            shift.x, shift.y, shift.z
-        );
+        lines.push((
+            "lean moved eyes",
+            format!(
+                "{:+.3} m to its left, {:+.3} up, {:+.3} forward",
+                shift.x, shift.y, shift.z
+            ),
+        ));
         let shift = posed.settled;
-        let _ = writeln!(
-            out,
-            "eyes settled       {:+.3} m to its left, {:+.3} up, {:+.3} forward",
-            shift.x, shift.y, shift.z
-        );
+        lines.push((
+            "eyes settled",
+            format!(
+                "{:+.3} m to its left, {:+.3} up, {:+.3} forward",
+                shift.x, shift.y, shift.z
+            ),
+        ));
         let shift = posed.aim_shift;
         let kept = tuning.map_or(shift, |tuning| tuning.aim.eye.cap(shift));
-        let _ = writeln!(
-            out,
-            "look carried eyes  {:+.3} m to its left, {:+.3} up, {:+.3} forward; the view takes {:+.3}, {:+.3}, {:+.3}",
-            shift.x, shift.y, shift.z, kept.x, kept.y, kept.z
-        );
+        lines.push((
+            "look carried eyes",
+            format!(
+                "{:+.3} m to its left, {:+.3} up, {:+.3} forward; the view takes {:+.3}, {:+.3}, {:+.3}",
+                shift.x, shift.y, shift.z, kept.x, kept.y, kept.z
+            ),
+        ));
     }
     if let Some(footing) = footing {
-        let _ = writeln!(
-            out,
-            "feet               weight {:.2}, hips {:+.3} m",
-            footing.weight, footing.pelvis
-        );
-        for (name, foot) in ["  left", "  right"].into_iter().zip(&footing.feet) {
+        lines.push((
+            "feet",
+            format!(
+                "weight {:.2}, hips {:+.3} m",
+                footing.weight, footing.pelvis
+            ),
+        ));
+        for (name, foot) in ["left foot", "right foot"].into_iter().zip(&footing.feet) {
             let ground = foot.ground.map_or_else(
                 || "no ground in reach".to_owned(),
                 |ground| {
@@ -347,32 +362,76 @@ pub(super) fn describe(
                     )
                 },
             );
-            let _ = writeln!(
-                out,
-                "{name:<18} {ground}, moved {:+.3} m, planted {:.2}{}",
-                foot.offset,
-                foot.planted,
-                if foot.short > 0.005 {
-                    ", NOT REACHED"
-                } else {
-                    ""
-                }
-            );
+            lines.push((
+                name,
+                format!(
+                    "{ground}, moved {:+.3} m, planted {:.2}{}",
+                    foot.offset,
+                    foot.planted,
+                    if foot.short > 0.005 {
+                        ", NOT REACHED"
+                    } else {
+                        ""
+                    }
+                ),
+            ));
         }
     }
     if let Some(reached) = reached {
         for (name, hand) in [("left hand", reached.left), ("right hand", reached.right)] {
             if let Some(hand) = hand {
-                let _ = writeln!(
-                    out,
-                    "{name:<18} {:.1} mm from its target, {:.1} deg off its grip",
-                    hand.short * 1000.0,
-                    hand.turned_short.to_degrees()
-                );
+                lines.push((
+                    name,
+                    format!(
+                        "{:.1} mm from its target, {:.1} deg off its grip",
+                        hand.short * 1000.0,
+                        hand.turned_short.to_degrees()
+                    ),
+                ));
             }
         }
     }
     if let Some(note) = note {
-        let _ = writeln!(out, "hands              {}", note.0);
+        lines.push(("hands", note.0.clone()));
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::gizmos::config::GizmoConfig;
+
+    use super::*;
+
+    /// A change is made where it was asked for and nowhere else, and the
+    /// hand target stays in reach of the chest.
+    #[test]
+    fn what_is_asked_is_done() {
+        let mut review = UpperReview::default();
+        let mut store = GizmoConfigStore::default();
+        store.insert(GizmoConfig::default(), UpperGizmos);
+
+        apply(&mut review, None, &mut store, Asked::Lines(true));
+        assert!(store.config::<UpperGizmos>().0.enabled);
+        apply(&mut review, None, &mut store, Asked::Lines(false));
+        assert!(!store.config::<UpperGizmos>().0.enabled);
+
+        apply(
+            &mut review,
+            None,
+            &mut store,
+            Asked::Target(TargetFor::Both),
+        );
+        assert_eq!(review.target, TargetFor::Both);
+
+        let before = review.at;
+        apply(
+            &mut review,
+            None,
+            &mut store,
+            Asked::At(Vec3::new(0.3, -4.0, 4.0)),
+        );
+        assert_ne!(review.at, before);
+        assert_eq!(review.at, Vec3::new(0.3, -TARGET_REACH, TARGET_REACH));
     }
 }

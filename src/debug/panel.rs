@@ -15,7 +15,7 @@
 
 use bevy::prelude::*;
 use bevy_mod_imgui::{ImguiContext, ImguiPlugin};
-use imgui::{Condition, TabBarFlags, Ui};
+use imgui::{Condition, TabBarFlags, TabItem, TabItemFlags, Ui};
 
 use crate::input::{Actions, KeysTaken, OpenPanel};
 
@@ -54,21 +54,27 @@ pub(super) fn build(app: &mut App) {
 }
 
 /// Opens and shuts the window on its key, and draws it with its tabs.
+/// A tab that something else has asked for (a run that starts with a
+/// panel open, by its environment variable) is turned to.
 fn shell(
     actions: Res<Actions>,
     mut open: ResMut<OpenPanel>,
     mut typing: ResMut<KeysTaken>,
     mut context: NonSendMut<ImguiContext>,
+    (mut drawn, mut last): (Local<OpenPanel>, Local<OpenPanel>),
 ) {
     let mut wanted = *open;
     if actions.toggle_debug_panel {
         wanted = match wanted {
-            // The tab bar remembers which tab it was at.
-            OpenPanel::None => TABS[0].0,
+            // Back at the tab it was shut on.
+            OpenPanel::None if *last == OpenPanel::None => TABS[0].0,
+            OpenPanel::None => *last,
             _ => OpenPanel::None,
         };
     }
     if wanted != OpenPanel::None {
+        // Not the tab that was drawn last: it is turned to.
+        let turn_to = (wanted != *drawn).then_some(wanted);
         let ui: &Ui = context.ui();
         let mut shown = true;
         ui.window(WINDOW)
@@ -80,16 +86,29 @@ fn shell(
                 let flags = TabBarFlags::FITTING_POLICY_SCROLL | TabBarFlags::TAB_LIST_POPUP_BUTTON;
                 if let Some(_bar) = ui.tab_bar_with_flags("tabs", flags) {
                     for (tab, name) in TABS {
-                        if let Some(_item) = ui.tab_item(name) {
+                        let flags = if turn_to == Some(tab) {
+                            TabItemFlags::SET_SELECTED
+                        } else {
+                            TabItemFlags::empty()
+                        };
+                        if let Some(_item) = TabItem::new(name).flags(flags).begin(ui) {
                             wanted = tab;
                         }
                     }
                 }
             });
+        // The tab that is turned to shows from the next frame.
+        if let Some(tab) = turn_to {
+            wanted = tab;
+        }
         if !shown {
             wanted = OpenPanel::None;
         }
     }
+    if wanted != OpenPanel::None {
+        *last = wanted;
+    }
+    *drawn = wanted;
     // A text field that is being typed in has the keys (as of the frame
     // before, which is when the field was drawn).
     let taken = wanted != OpenPanel::None && context.ui().io().want_text_input;
