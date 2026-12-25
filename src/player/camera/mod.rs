@@ -21,7 +21,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::{camera::visibility::RenderLayers, prelude::*};
 
-use super::Player;
+use super::{Movement, Player, Posture};
 
 use crate::{
     character::debug::{DrawHead, ReviewCamera, RifleReview},
@@ -45,6 +45,7 @@ pub(super) const HEAD_PITCH_SHARE: f32 = 0.6;
 /// Free-fly speed in m/s (multiplied while sprinting).
 const FLY_SPEED: f32 = 12.0;
 const FLY_SPRINT_MULTIPLIER: f32 = 6.0;
+/// The free camera's; the body's are in `movement.ron` (`look`).
 const PITCH_LIMIT: f32 = FRAC_PI_2 - 0.01;
 /// Radians of view rotation per pixel of mouse motion at sensitivity 1.
 pub(super) const LOOK_RATE: f32 = 0.0025;
@@ -174,6 +175,8 @@ pub(super) fn toggle_free_fly(
 pub(super) fn mouse_look(
     actions: Res<Actions>,
     settings: Res<Settings>,
+    (mode, movement): (Res<CameraMode>, Res<Movement>),
+    posture: Single<&Posture, With<Player>>,
     mut look: ResMut<PlayerLook>,
     mut camera: Single<&mut Transform, With<PlayerCamera>>,
 ) {
@@ -183,7 +186,14 @@ pub(super) fn mouse_look(
         delta.y = -delta.y;
     }
     look.yaw = (look.yaw - delta.x).rem_euclid(std::f32::consts::TAU);
-    look.pitch = (look.pitch - delta.y).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    // Out of the body's eyes the view goes as far as the body can look:
+    // less far lying down. The limit comes in with the posture, so going
+    // prone brings the view inside it as the body goes down.
+    let (lowest, highest) = match *mode {
+        CameraMode::FirstPerson => movement.look.pitch(posture.lying()),
+        CameraMode::FreeFly | CameraMode::ThirdPerson => (-PITCH_LIMIT, PITCH_LIMIT),
+    };
+    look.pitch = (look.pitch - delta.y).clamp(lowest, highest);
     // The player body never rotates, so the local rotation is the view.
     camera.rotation = look.rotation();
 }

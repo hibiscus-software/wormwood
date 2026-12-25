@@ -141,6 +141,19 @@
         margin: 0.04,
     ),
 
+    // How far up and down the view goes, degrees: on its feet, and lying
+    // down, where the back does not bend far and the ground is under the
+    // chin.
+    look: (
+        up: 89.4,
+        down: 89.4,
+        prone_up: 40.0,
+        prone_down: 25.0,
+        // The furthest the head and upper body turn to a side of the way
+        // the body faces: past it the body turns.
+        turn: 70.0,
+    ),
+
     // How the procedural layers are shared out over the body's joints
     // (handoff 12; `character::procedural`).
     pose: (
@@ -159,6 +172,29 @@
             // far against the lean, and this far with it, metres.
             hips_back: 0.05,
             hips_out: 0.12,
+        ),
+        // The upper body follows where the player looks. Each list is the
+        // share of the look that the five spine joints (from the lowest
+        // up), the neck and the head make; each comes to 1, so the head
+        // looks exactly where the player does. Most of it is the neck's
+        // and the head's: what the spine makes swings the head, and the
+        // view with it, a long way.
+        aim: (
+            // Up and down.
+            pitch: (spine: (0.01, 0.01, 0.02, 0.03, 0.03), neck: 0.30, head: 0.60),
+            // To a side of the way the body faces: the head and the upper
+            // spine first.
+            yaw: (spine: (0.01, 0.03, 0.06, 0.10, 0.10), neck: 0.25, head: 0.45),
+            // With a rifle in the hands the spine makes all of either,
+            // and the head and arms go with the chest, so the sights
+            // stay lined up and point where the player looks. Most of it
+            // is high, under the shoulders.
+            held: (0.06, 0.12, 0.22, 0.30, 0.30),
+            // A back bent to a look swings the head off over the feet;
+            // the hips go the other way and take back this share of it,
+            // as far as this, metres.
+            balance: 0.7,
+            balance_reach: 0.30,
         ),
     ),
 )

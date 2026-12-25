@@ -31,11 +31,13 @@
     reason = "the camera reads what was done from handoff 12's camera step on"
 )]
 
+pub mod aim;
 pub mod lean;
 
 use bevy::prelude::*;
 use serde::Deserialize;
 
+pub use aim::AimPose;
 pub use lean::LeanPose;
 
 use super::{
@@ -48,11 +50,13 @@ use super::{
 #[serde(deny_unknown_fields)]
 pub struct PoseTuning {
     pub lean: LeanPose,
+    pub aim: AimPose,
 }
 
 impl PoseTuning {
     pub fn check(&self) -> Result<(), String> {
-        self.lean.check()
+        self.lean.check()?;
+        self.aim.check()
     }
 }
 
@@ -61,11 +65,15 @@ impl PoseTuning {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layers {
     pub lean: bool,
+    pub aim: bool,
 }
 
 impl Default for Layers {
     fn default() -> Self {
-        Self { lean: true }
+        Self {
+            lean: true,
+            aim: true,
+        }
     }
 }
 
@@ -81,6 +89,10 @@ pub struct UpperBody {
     /// How much of the hips' part of a lean is made, 0 to 1: all of it
     /// on its feet, none lying down.
     pub hips: f32,
+    /// Where it looks, from the way the body faces: radians up, and
+    /// radians to its left.
+    pub pitch: f32,
+    pub yaw: f32,
     pub layers: Layers,
 }
 
@@ -123,6 +135,17 @@ pub fn pose(
             upper.lean_reach,
             upper.hips,
             1.0 - held,
+        )?;
+    }
+    // After the lean, which is about the way the body faces: a look is
+    // where it is whatever the lean.
+    if upper.layers.aim {
+        aim::aim(
+            joints,
+            &tuning.aim,
+            (upper.pitch, upper.yaw),
+            held,
+            upper.hips,
         )?;
     }
     Some(Posed {
@@ -259,11 +282,123 @@ mod tests {
             // Off, it does nothing.
             let mut posed = clips.pose(body, "idle", 0.0);
             let off = UpperBody {
-                layers: Layers { lean: false },
+                layers: Layers {
+                    lean: false,
+                    ..default()
+                },
                 ..upper
             };
             let done = pose(&mut posed, &tuning, &off, 0.0).unwrap();
             assert_eq!(done.eye_shift, Vec3::ZERO);
+        }
+    }
+
+    /// A look, up and down and to the side, with and without a lean, on
+    /// both bodies standing, crouched and walking: the head turns by
+    /// exactly the look, the spine bends a share of it and no joint more
+    /// than a back can, and held to a rifle the chest makes the whole
+    /// look, so what a take lined up along the way the body faces points
+    /// where the character looks, to well inside half a degree.
+    #[test]
+    fn the_upper_body_looks_where_the_character_does() {
+        let Some((bodies, clips)) = bench::bodies() else {
+            eprintln!("skipped: the bodies or clips are not on disk (git lfs pull)");
+            return;
+        };
+        let tuning = PoseTuning::from_repository();
+        let turned = |from: Quat, to: Quat| to * from.inverse();
+        for (name, body) in &bodies {
+            for clip in ["idle", "crouch_idle", "walk_f"] {
+                for (pitch, yaw, lean) in [
+                    (60.0_f32, 0.0_f32, 0.0_f32),
+                    (-60.0, 0.0, 0.0),
+                    (85.0, 0.0, 0.0),
+                    (-85.0, 0.0, 22.0),
+                    (30.0, 50.0, 0.0),
+                    (-40.0, -70.0, -22.0),
+                    (60.0, 0.0, 22.0),
+                    (-60.0, 0.0, -22.0),
+                ] {
+                    let upper = UpperBody {
+                        lean: lean.to_radians(),
+                        lean_reach: 0.19 * lean.signum() * lean.abs().min(1.0),
+                        hips: 1.0,
+                        pitch: pitch.to_radians(),
+                        yaw: yaw.to_radians(),
+                        ..default()
+                    };
+                    let whole = aim::look(upper.pitch, upper.yaw);
+                    let was = clips.pose(body, clip, 0.3);
+
+                    // Free: the head looks exactly there, whatever the
+                    // lean (the neck takes some of the roll back).
+                    let mut free = was.clone();
+                    let done = pose(&mut free, &tuning, &upper, 0.0).unwrap();
+                    let head = turned(
+                        was.rotation(Bone::Head).unwrap(),
+                        free.rotation(Bone::Head).unwrap(),
+                    );
+                    let ahead = head * Vec3::Z;
+                    let off = ahead.angle_between(whole * Vec3::Z).to_degrees();
+                    assert!(off < 0.05, "{name} {clip}: the head is {off} degrees off");
+                    // The chest has made its share and no more.
+                    let chest = turned(
+                        was.rotation(Bone::Spine(5)).unwrap(),
+                        free.rotation(Bone::Spine(5)).unwrap(),
+                    );
+                    let bent = (chest * Vec3::Z).angle_between(Vec3::Z).to_degrees();
+                    assert!(bent < 0.35 * pitch.abs().max(yaw.abs()) + 0.01, "{bent}");
+                    // Looking down carries the eyes forward and down.
+                    if lean == 0.0 && yaw == 0.0 {
+                        let shift = done.eye_shift;
+                        println!(
+                            "{name} {clip} look {pitch:+}: eyes {:+.3} m up, {:+.3} m forward",
+                            shift.y, shift.z
+                        );
+                        if clip != "crouch_idle" {
+                            assert!(shift.z * -pitch.signum() > 0.01, "{name} {clip}: {shift}");
+                            assert!(shift.length() < 0.2, "{name} {clip}: {shift}");
+                        }
+                    }
+
+                    // Held to a rifle: the chest, and the head with it,
+                    // make the whole look after the lean's roll.
+                    let mut held = was.clone();
+                    let done = pose(&mut held, &tuning, &upper, 1.0).unwrap();
+                    if lean == 0.0 && yaw == 0.0 {
+                        let shift = done.eye_shift;
+                        println!(
+                            "    held to a rifle: eyes {:+.3} m up, {:+.3} m forward",
+                            shift.y, shift.z
+                        );
+                    }
+                    for bone in [Bone::Spine(5), Bone::Head, Bone::Hand(Side::Right)] {
+                        let made =
+                            turned(was.rotation(bone).unwrap(), held.rotation(bone).unwrap());
+                        let line = made * Vec3::Z;
+                        let off = line.angle_between(whole * Vec3::Z).to_degrees();
+                        assert!(off < 0.05, "{name} {clip} {bone:?}: {off} degrees off");
+                        let rolled = made.angle_between(whole * Quat::from_rotation_z(upper.lean));
+                        assert!(
+                            rolled.to_degrees() < 0.2,
+                            "{name} {clip} {bone:?} look {pitch} {yaw} lean {lean}: {}",
+                            rolled.to_degrees()
+                        );
+                    }
+                    // No joint of the back makes more than a third of
+                    // the largest look there is.
+                    for n in 1..=5 {
+                        let mut under = was.rotation(Bone::Spine(n)).unwrap();
+                        let mut over = held.rotation(Bone::Spine(n)).unwrap();
+                        if n > 1 {
+                            under = was.rotation(Bone::Spine(n - 1)).unwrap().inverse() * under;
+                            over = held.rotation(Bone::Spine(n - 1)).unwrap().inverse() * over;
+                        }
+                        let own = under.angle_between(over).to_degrees();
+                        assert!(own < 32.0, "{name} {clip}: spine {n} bends {own}");
+                    }
+                }
+            }
         }
     }
 }

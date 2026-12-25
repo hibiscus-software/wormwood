@@ -41,6 +41,7 @@ pub struct Movement {
     pub air: Air,
     pub stance: StanceTuning,
     pub lean: LeanTuning,
+    pub look: LookTuning,
     /// How the procedural layers are shared out over the body's joints
     /// (`character::procedural`).
     pub pose: PoseTuning,
@@ -158,6 +159,31 @@ pub struct LeanLimit {
     pub head_offset: f32,
 }
 
+/// How far up and down the view goes, degrees (handoff 12).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LookTuning {
+    pub up: f32,
+    pub down: f32,
+    /// Lying down.
+    pub prone_up: f32,
+    pub prone_down: f32,
+    /// The furthest the upper body turns to a side of the way the body
+    /// faces.
+    pub turn: f32,
+}
+
+impl LookTuning {
+    /// The lowest and the highest pitch of the view, radians, for a body
+    /// that is `lying` (0 upright, 1 prone).
+    pub fn pitch(&self, lying: f32) -> (f32, f32) {
+        let lying = lying.clamp(0.0, 1.0);
+        let up = self.up + (self.prone_up - self.up) * lying;
+        let down = self.down + (self.prone_down - self.down) * lying;
+        (-down.to_radians(), up.to_radians())
+    }
+}
+
 /// Leaning to the side (handoff 12).
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -256,6 +282,14 @@ impl Movement {
                 (0.0..=60.0).contains(&limit.angle) && limit.head_offset > 0.0,
                 "{MOVEMENT_FILE}: a lean is 0 to 60 degrees and moves the head"
             );
+        }
+        let look = self.look;
+        if [look.up, look.down, look.prone_up, look.prone_down]
+            .iter()
+            .any(|limit| !(1.0..90.0).contains(limit))
+            || !(0.0..=90.0).contains(&look.turn)
+        {
+            panic!("{MOVEMENT_FILE}: the view's limits are 1 to 90 degrees, short of straight up");
         }
         if let Err(error) = self.pose.check() {
             panic!("{MOVEMENT_FILE}: {error}");

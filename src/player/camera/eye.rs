@@ -21,9 +21,9 @@
 //! Down the sights of a rifle the eye is not steadied: it is where the
 //! take being played has it, on the sight line behind the rear sight,
 //! carried by the head as it is posed, and the view takes the take's
-//! sway (`character::animation::rifle`). The body's rifle points the way
-//! the body faces, level: looking up or down leaves the sights, until
-//! the spine follows the aim (handoff 12).
+//! sway (`character::animation::rifle`). The chest that carries the
+//! rifle and the head follows the view (`character::procedural`), so the
+//! sights stay in front of the eye wherever the player looks.
 //!
 //! This runs after the frame's pose is on the joints
 //! ([`AnimationStages::Camera`]), and reads the head from the joints'
@@ -36,6 +36,7 @@ use super::{CameraMode, HEAD_PITCH_SHARE, PlayerCamera, PlayerLook};
 use crate::{
     character::{
         animation::{ClipSet, rifle::RifleLayer},
+        procedural::Posed,
         skeleton::{BodyMeasurements, Bone, CharacterSkeleton, Side},
     },
     core::Settings,
@@ -150,13 +151,13 @@ pub(in crate::player) fn place_eye(
     (mode, look): (Res<CameraMode>, Res<PlayerLook>),
     (settings, movement, set): (Res<Settings>, Res<Movement>, Res<ClipSet>),
     player: Single<Looking, With<Player>>,
-    body: Single<(Entity, &CharacterSkeleton, Option<&RifleLayer>), With<PlayerBody>>,
+    body: Single<(Entity, &CharacterSkeleton, &Posed, Option<&RifleLayer>), With<PlayerBody>>,
     parents: Query<&ChildOf>,
     transforms: Query<&Transform, Without<PlayerCamera>>,
     mut camera: Single<&mut Transform, With<PlayerCamera>>,
 ) {
     let (measurements, stance, posture, facing, lie, locomotion, mut eye) = player.into_inner();
-    let (body, skeleton, rifle) = *body;
+    let (body, skeleton, posed, rifle) = *body;
 
     let wanted = steady_eye(&set, measurements, stance.height, *posture);
     let follow = 1.0 - (-time.delta_secs() / SETTLE_S).exp();
@@ -166,13 +167,15 @@ pub(in crate::player) fn place_eye(
     let turned = body_rotation(*facing, *posture, *lie);
     let mut point = turned * nodded(steady, measurements, look.pitch);
 
-    // A share of the head's own motion: how far the posed eyes are from
-    // where the steady eye has them (both with the head level).
+    // A share of the head's own motion: how far the eyes are, as the
+    // clips left them, from where the steady eye has them (both with
+    // the head level: the lean and the look are not the clips').
     let share = settings.video.head_motion.clamp(0.0, 1.0);
     if share > 0.0
-        && let Some(posed) = posed_eyes(skeleton, body, &parents, &transforms)
+        && let Some(animated) = posed.animated_eye
+        && let Ok(placed) = transforms.get(body)
     {
-        point += (posed - turned * steady) * share;
+        point += (placed.transform_point(animated) - turned * steady) * share;
     }
 
     // A landing dips the view. Landings are timed on the fixed step; the
