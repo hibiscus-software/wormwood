@@ -25,4 +25,17 @@
     // and seconds it stays there while the part moves.
     part_reach_s: 0.3,
     part_hold_s: 0.25,
+    // The muzzle and the world (`src/weapon/muzzle.rs`). A ball of this
+    // radius (half the handguard's width) is cast along the bore. What
+    // is in the way draws the rifle back, as far as `max_back`, and tips
+    // it up for the rest. With more than `refuse_aim` of the fore-end
+    // blocked the aim is refused, until less than `allow_aim` is. A
+    // block that has gone eases out in `clear_s`.
+    muzzle: (
+        radius: 0.02,
+        max_back: 0.10,
+        refuse_aim: 0.25,
+        allow_aim: 0.15,
+        clear_s: 0.12,
+    ),
 )

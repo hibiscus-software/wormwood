@@ -37,6 +37,7 @@ use bevy::prelude::*;
 use super::{
     aim::{AimTuning, AimView, SightLine, aimed, brought},
     carry::{CarryTuning, Torso, on_the_way},
+    muzzle::{Bore, HeldFree, MuzzleBlock, cleared},
 };
 use crate::{
     character::{
@@ -71,6 +72,7 @@ pub struct HeldPlaced;
 /// The model of a rifle on a character: in its hands, in one of its
 /// weapon slots, or on the way between them.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[require(HeldFree)]
 pub struct HeldRifle {
     /// The character that has it.
     pub holder: Entity,
@@ -434,23 +436,34 @@ type Placing<'w> = (
     Res<'w, Items>,
 );
 
+type PlacedOn<'a> = (
+    &'a CharacterSkeleton,
+    &'a RifleLayer,
+    Option<&'a Bearer>,
+    Option<&'a AimView>,
+    Option<&'a MuzzleBlock>,
+);
+
+type Placed<'a> = (
+    Entity,
+    &'a HeldRifle,
+    Option<&'a SightLine>,
+    Option<&'a Bore>,
+    &'a mut HeldFree,
+);
+
 /// Puts each rifle where it is on its character, in the character's own
 /// space: in the hands, in its slot or between the two.
 fn place(
     (motion, handling, tuning, defs, items): Placing,
     aim: Res<AimTuning>,
-    bodies: Query<(
-        &CharacterSkeleton,
-        &RifleLayer,
-        Option<&Bearer>,
-        Option<&AimView>,
-    )>,
-    rifles: Query<(Entity, &HeldRifle, Option<&SightLine>)>,
+    bodies: Query<PlacedOn>,
+    mut rifles: Query<Placed>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&'static mut Transform>,
 ) {
-    for (rifle, held, line) in &rifles {
-        let Ok((skeleton, layer, bearer, view)) = bodies.get(held.holder) else {
+    for (rifle, held, line, bore, mut free) in &mut rifles {
+        let Ok((skeleton, layer, bearer, view, block)) = bodies.get(held.holder) else {
             continue;
         };
         let Some(joints) = BodyJoints::new(held.holder, skeleton, &parents, &mut transforms) else {
@@ -466,6 +479,18 @@ fn place(
             (Some(view), Some(line)) if view.blend > 0.0 && held.up >= 1.0 => {
                 let relief = aim.relief(bearer.map_or("", |bearer| bearer.body.as_str()));
                 brought(in_hands, aimed(in_hands, line, view, relief), view.blend)
+            }
+            _ => in_hands,
+        };
+        // Where it would be with nothing in the way is kept for the
+        // muzzle's cast; what is in the way draws it back and tips it.
+        let wanted = (held.up >= 1.0).then_some(in_hands);
+        if free.0 != wanted {
+            free.0 = wanted;
+        }
+        let in_hands = match (block, bore) {
+            (Some(block), Some(bore)) if held.up >= 1.0 => {
+                cleared(in_hands, bore.pivot, block.back, block.tip)
             }
             _ => in_hands,
         };
@@ -741,5 +766,6 @@ pub fn check_systems(world: &mut World) {
     IntoSystem::into_system(carry).initialize(world);
     IntoSystem::into_system(place).initialize(world);
     super::grip::check_systems(world);
+    super::muzzle::check_systems(world);
     super::aim::check_systems(world);
 }

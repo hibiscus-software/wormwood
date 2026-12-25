@@ -32,7 +32,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use super::{carry::ease, held::HeldRifle};
+use super::{carry::ease, held::HeldRifle, muzzle::MuzzleTuning};
 use crate::{
     core::tiered_textures::on_disk,
     inventory::{
@@ -75,6 +75,8 @@ pub struct AimTuning {
     pub part_reach_s: f32,
     /// Seconds it stays on the part.
     pub part_hold_s: f32,
+    /// The muzzle and the world.
+    pub muzzle: MuzzleTuning,
 }
 
 impl AimTuning {
@@ -94,6 +96,7 @@ impl AimTuning {
                 && tuning.part_hold_s >= 0.0,
             "{AIM_FILE}: lowering a weapon and changing its sight line take time"
         );
+        tuning.muzzle.check(AIM_FILE);
         assert!(
             (0.1..=1.0).contains(&tuning.fov),
             "{AIM_FILE}: fov is a share of the view, 0.1 to 1"

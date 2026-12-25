@@ -20,6 +20,7 @@ pub mod held;
 #[cfg(test)]
 mod measure;
 pub mod modding;
+pub mod muzzle;
 
 use bevy::prelude::*;
 
@@ -88,6 +89,14 @@ pub struct FireModeChanged {
     pub mode: FireMode,
 }
 
+/// Something came so far into the way of the muzzle of the weapon in a
+/// holder's hands that it cannot be aimed (handoff W3).
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MuzzleBlocked {
+    pub holder: Holder,
+    pub weapon: ItemId,
+}
+
 /// When what moved is told.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WeaponSystems;
@@ -102,11 +111,13 @@ impl Plugin for WeaponPlugin {
             .add_message::<AimStarted>()
             .add_message::<AimEnded>()
             .add_message::<FireModeChanged>()
+            .add_message::<MuzzleBlocked>()
             .insert_resource(carry::CarryTuning::load())
             .add_systems(Update, tell.in_set(WeaponSystems).before(ModelSystems));
         modding::build(app);
         aim::build(app);
         held::build(app);
+        muzzle::build(app);
         grip::build(app);
         debug::build(app);
     }

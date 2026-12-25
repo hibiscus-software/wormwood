@@ -1595,3 +1595,31 @@ fn the_sights_are_on_the_view_at_the_eye() {
         }
     }
 }
+
+/// Handoff W3, step 7. The bore that is cast along runs from the butt
+/// to the muzzle end of what is fitted: a suppressor makes it longer,
+/// and it is the line the sights look along, a little under them.
+#[test]
+fn the_bore_is_as_long_as_what_is_fitted() {
+    use crate::weapon::muzzle::Bore;
+    let defs = Definitions::from_repository();
+    let builds = Builds::from_repository(&defs);
+    let bare = Bore::of(&built(&defs, &builds, "BRN-180 default", true), &defs).unwrap();
+    let full = Bore::of(&built(&defs, &builds, "BRN-180 full", true), &defs).unwrap();
+    eprintln!(
+        "bore: default butt {:.3} muzzle {:.3} (fore {:.3} m); full muzzle {:.3} (fore {:.3} m); height {:.3}",
+        bare.butt.z,
+        bare.muzzle.z,
+        bare.fore(),
+        full.muzzle.z,
+        full.fore(),
+        bare.muzzle.y,
+    );
+    assert!(bare.butt.z > 0.15, "the butt is behind the receiver");
+    assert!((0.3..0.7).contains(&bare.fore()), "{}", bare.fore());
+    assert!(
+        full.fore() > bare.fore() + 0.05,
+        "the suppressor adds length"
+    );
+    assert!(bare.muzzle.x.abs() < 0.01 && (bare.muzzle.y - full.muzzle.y).abs() < 0.005);
+}

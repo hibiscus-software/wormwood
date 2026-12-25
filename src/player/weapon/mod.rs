@@ -71,6 +71,7 @@ use crate::{
         carry::{CarryTuning, ease},
         grip::{LeftReach, SelectorThumb},
         held::{Bearer, HeldRifle},
+        muzzle::MuzzleBlock,
     },
 };
 
@@ -644,6 +645,9 @@ pub fn aim_on(
     *latched
 }
 
+/// The player's body, whose muzzle may be blocked.
+type Blockable<'a> = Option<&'a MuzzleBlock>;
+
 type Aimer<'a> = (
     &'a Holder,
     &'a WeaponHands,
@@ -659,13 +663,21 @@ pub(super) fn aim(
     (actions, settings): (Res<Actions>, Res<Settings>),
     (tuning, defs, items): (Res<AimTuning>, Res<Definitions>, Res<Items>),
     mut player: Single<Aimer, With<Player>>,
+    body: Query<Blockable, With<PlayerBody>>,
     mut latched: Local<bool>,
     (mut started, mut ended): (MessageWriter<AimStarted>, MessageWriter<AimEnded>),
 ) {
     let (holder, hands, blend, locomotion, state, posture) = &mut *player;
     let weapon = items.raised(**holder).map(|(id, _)| id);
     let up = weapon.is_some() && hands.settle <= 0.0;
-    let free = state.grounded && !locomotion.sprinting && **posture != Posture::Airborne;
+    // Something in the muzzle's way refuses the aim (`weapon::muzzle`).
+    let blocked = body
+        .iter()
+        .next()
+        .flatten()
+        .is_some_and(|block| block.blocked);
+    let free =
+        state.grounded && !locomotion.sprinting && **posture != Posture::Airborne && !blocked;
     let on = aim_on(
         &mut latched,
         settings.controls.aim_toggle,

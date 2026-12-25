@@ -48,6 +48,7 @@ use super::{
     aim::AimView,
     carry::ease,
     held::{self, HeldRifle},
+    muzzle::MuzzleBlock,
 };
 use crate::{
     character::{
@@ -364,6 +365,7 @@ type Holding<'a> = (
     Option<&'a AimView>,
     Option<&'a LeftReach>,
     Option<&'a SelectorThumb>,
+    Option<&'a MuzzleBlock>,
 );
 
 /// Fills the hand targets of every character with a rifle, and gives
@@ -375,7 +377,7 @@ fn fill(
     mut holders: Query<Holding>,
     mut commands: Commands,
 ) {
-    for (holder, layer, grip, hands, reached, view, reach, thumb) in &mut holders {
+    for (holder, layer, grip, hands, reached, view, reach, thumb, block) in &mut holders {
         let rifle = held::in_hands(holder, rifles.iter().map(|(rifle, held, _)| (rifle, held)))
             .map(|(rifle, held)| {
                 let shift = rifles
@@ -433,7 +435,11 @@ fn fill(
             (
                 rifle.0,
                 rifle.1,
-                view.map_or(0.0, |view| view.blend),
+                // A rifle moved out of the way of something is not
+                // where the right hand has it either: the hand is held
+                // to it as it is at the eye.
+                view.map_or(0.0, |view| view.blend)
+                    .max(block.map_or(0.0, |block| (block.share * 8.0).min(1.0))),
                 &rifle.2,
             ),
             &layer.shares,
