@@ -1,7 +1,7 @@
-# 0011 — Animation sources (stage 11)
+# 0037 — Animation sources (stage 11)
 
-Where the locomotion clips come from. (The number follows the handoff;
-`0011-weather-simulation.md` is a different note.)
+Where the locomotion clips come from. (It was `0011-animation-sources.md`
+until handoff 12, which shared a number with the weather note.)
 
 **Decided by Cody on 2026-12-22:** Quaternius is the base set. Sources need
 not be CC0: whatever is best may be used, within what each licence allows.

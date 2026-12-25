@@ -20,7 +20,7 @@
 //! (`drive`): clips are held paused and sought, never left to run, so
 //! strides stay in step and nothing depends on when a clip was started.
 //!
-//! Update order, in `PostUpdate` (docs/decisions/0011-update-order.md):
+//! Update order, in `PostUpdate` (docs/decisions/0038-update-order.md):
 //! [`AnimationStages::Drive`], Bevy's animation, [`AnimationStages::Fit`],
 //! [`AnimationStages::Procedural`], [`AnimationStages::Ik`],
 //! [`AnimationStages::Camera`], transform propagation.
@@ -77,14 +77,27 @@ pub enum AnimationStages {
     Camera,
 }
 
-/// A foot came down: the pose passed one of the marks of the stride clip
-/// it is mostly made of (`footfalls` in the clip manifest). Upright strides
-/// only: a crawl drags the body and its clips are not marked.
+/// What came down on the ground.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Contact {
+    /// A foot, in an upright stride.
+    #[default]
+    Foot,
+    /// A hand, in a crawl.
+    Hand,
+    /// A knee, in a crawl.
+    Knee,
+}
+
+/// A foot came down, or in a crawl a hand or a knee: the pose passed one
+/// of the marks of the clip it is mostly made of (`footfalls` and `crawl`
+/// in the clip manifest).
 #[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub struct Footfall {
     pub character: Entity,
-    /// The left foot; otherwise the right.
+    /// The left one; otherwise the right.
     pub left: bool,
+    pub kind: Contact,
 }
 
 /// The graph every character plays: a node for each clip. The pose clips

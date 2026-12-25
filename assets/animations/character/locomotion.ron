@@ -10,7 +10,8 @@
 // the character's space (x left, z forward), on the reference body;
 // `turn` in radians over the clip, counter-clockwise from above;
 // `footfalls`: when the left and the right foot come down, as shares
-// of the clip's length.
+// of the clip's length; `crawl`: when each hand and knee comes down in
+// a crawl, likewise.
 (
     file: "animations/character/locomotion.glb",
     reference: (
@@ -31,6 +32,7 @@
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "crawl_b": (
             index: 1,
@@ -39,6 +41,7 @@
             travel: (0.0000, -1.3392),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [0.4133], right_hand: [0.8533], left_knee: [0.4133, 0.8800], right_knee: [0.4000, 0.8933]),
         ),
         "crawl_f": (
             index: 2,
@@ -47,6 +50,7 @@
             travel: (0.0000, 1.3392),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [0.8462], right_hand: [0.3846], left_knee: [0.4615, 0.8923], right_knee: [0.4769, 0.9385]),
         ),
         "crawl_l": (
             index: 3,
@@ -55,6 +59,7 @@
             travel: (0.5151, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [0.3684], right_hand: [0.8947], left_knee: [0.6316], right_knee: [0.8684]),
         ),
         "crawl_r": (
             index: 4,
@@ -63,6 +68,7 @@
             travel: (-0.4628, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [0.8947], right_hand: [0.5000], left_knee: [0.9474], right_knee: [0.8684]),
         ),
         "crouch_idle": (
             index: 5,
@@ -71,6 +77,7 @@
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "crouch_to_prone": (
             index: 6,
@@ -79,6 +86,7 @@
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "crouch_walk_b": (
             index: 7,
@@ -87,6 +95,7 @@
             travel: (0.0000, -1.4820),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "crouch_walk_bl": (
             index: 8,
@@ -95,6 +104,7 @@
             travel: (1.1726, -1.1726),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "crouch_walk_br": (
             index: 9,
@@ -103,6 +113,7 @@
             travel: (-1.1726, -1.1726),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "crouch_walk_f": (
             index: 10,
@@ -111,6 +122,7 @@
             travel: (0.0000, 1.5100),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5667]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "crouch_walk_fl": (
             index: 11,
@@ -119,6 +131,7 @@
             travel: (1.1503, 1.1503),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5667]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "crouch_walk_fr": (
             index: 12,
@@ -127,6 +140,7 @@
             travel: (-1.0483, 1.0483),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "crouch_walk_l": (
             index: 13,
@@ -135,6 +149,7 @@
             travel: (1.0694, 0.0000),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5167]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "crouch_walk_r": (
             index: 14,
@@ -143,6 +158,7 @@
             travel: (-0.8581, 0.0000),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5500]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "idle": (
             index: 15,
@@ -151,6 +167,7 @@
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "jog_b": (
             index: 16,
@@ -159,6 +176,7 @@
             travel: (0.0000, -4.8084),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "jog_bl": (
             index: 17,
@@ -167,6 +185,7 @@
             travel: (3.5313, -3.5313),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "jog_br": (
             index: 18,
@@ -175,6 +194,7 @@
             travel: (-3.1795, -3.1795),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "jog_f": (
             index: 19,
@@ -183,6 +203,7 @@
             travel: (0.0000, 5.6714),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "jog_fl": (
             index: 20,
@@ -191,6 +212,7 @@
             travel: (4.0375, 4.0375),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "jog_fr": (
             index: 21,
@@ -199,6 +221,7 @@
             travel: (-4.0375, 4.0375),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "jog_l": (
             index: 22,
@@ -207,6 +230,7 @@
             travel: (1.9015, 0.0000),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5357]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "jog_r": (
             index: 23,
@@ -215,6 +239,7 @@
             travel: (-2.3414, 0.0000),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.4643]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "jump_start": (
             index: 24,
@@ -223,6 +248,7 @@
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "land_bend": (
             index: 25,
@@ -231,6 +257,7 @@
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "prone_idle": (
             index: 26,
@@ -239,6 +266,7 @@
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "prone_to_crouch": (
             index: 27,
@@ -247,6 +275,7 @@
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "prone_to_stand": (
             index: 28,
@@ -255,6 +284,7 @@
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "sit_idle": (
             index: 29,
@@ -263,6 +293,7 @@
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "sprint": (
             index: 30,
@@ -271,6 +302,7 @@
             travel: (0.0000, 6.1154),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5500]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "stand_to_prone": (
             index: 31,
@@ -279,6 +311,7 @@
             travel: (0.0000, 0.0000),
             turn: 0.0000,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "turn_l": (
             index: 32,
@@ -287,6 +320,7 @@
             travel: (0.0000, 0.0000),
             turn: 1.5708,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "turn_r": (
             index: 33,
@@ -295,6 +329,7 @@
             travel: (0.0000, 0.0000),
             turn: -1.5708,
             footfalls: (left: [], right: []),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "walk_b": (
             index: 34,
@@ -303,6 +338,7 @@
             travel: (0.0000, -1.5591),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "walk_bl": (
             index: 35,
@@ -311,6 +347,7 @@
             travel: (1.1024, -1.1024),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "walk_br": (
             index: 36,
@@ -319,6 +356,7 @@
             travel: (-1.1024, -1.1024),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "walk_f": (
             index: 37,
@@ -327,6 +365,7 @@
             travel: (0.0000, 1.3452),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5250]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "walk_fl": (
             index: 38,
@@ -335,6 +374,7 @@
             travel: (0.9512, 0.9512),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5250]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "walk_fr": (
             index: 39,
@@ -343,6 +383,7 @@
             travel: (-0.9512, 0.9512),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5250]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "walk_l": (
             index: 40,
@@ -351,6 +392,7 @@
             travel: (0.8242, 0.0000),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
         "walk_r": (
             index: 41,
@@ -359,6 +401,7 @@
             travel: (-0.8241, 0.0000),
             turn: 0.0000,
             footfalls: (left: [0.0000], right: [0.5000]),
+            crawl: (left_hand: [], right_hand: [], left_knee: [], right_knee: []),
         ),
     },
 )

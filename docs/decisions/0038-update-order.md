@@ -1,8 +1,9 @@
-# 0011 — Update order: stance, pose, camera
+# 0038 — Update order: stance, pose, camera
 
 Stage 11. The order in which a frame moves the player, poses the body and
-places the camera, and the slots stage 12 gets. (The number is the
-handoff's; `0011-weather.md` and `0011-animation-sources.md` share it.)
+places the camera, and the slots stage 12 gets. (It was
+`0011-update-order.md` until handoff 12, which shared a number with the
+weather note. What stage 12 put in its slots is in `0039-upper-body.md`.)
 
 ## The order
 

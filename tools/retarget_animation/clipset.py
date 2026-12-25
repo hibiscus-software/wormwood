@@ -57,6 +57,14 @@ CLIPS["crouch_walk_br"] = ("ual1", "Crouch_Bwd_L_Loop", True, "mirror")
 # (prone: the body is dragged, the feet are not what holds the ground).
 FEET_AS_STATED = ("crawl_f", "crawl_b", "crawl_l", "crawl_r")
 
+# What comes down in a crawl, and the source joint that says when: the
+# hands and the knees (the knee is where the calf starts).
+CRAWL_CONTACTS = (
+    ("left_hand", "hand_l"),
+    ("right_hand", "hand_r"),
+    ("left_knee", "calf_l"),
+    ("right_knee", "calf_r"),
+)
 # Clips made here from the ones above (see `derive` in retarget.py).
 DERIVED = ("crouch_to_prone", "prone_to_crouch", "land_heavy", "land_bend")
 

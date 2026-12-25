@@ -341,6 +341,32 @@ def stance(skeleton, world_p, loops):
     return out
 
 
+def touches(skeleton, world_p, joint):
+    """The frames on which a joint comes down to the ground in a looping
+    clip, as shares of its length: each time it goes from well above its
+    lowest (more than 0.6 of the way to its highest) to near it (less than
+    0.3). Nothing for a joint that hardly leaves the ground (under 2 cm).
+    """
+    height = world_p[:-1, skeleton.index[joint], 1]
+    low, high = float(height.min()), float(height.max())
+    if high - low < 0.02:
+        return []
+    down, up = low + 0.3 * (high - low), low + 0.6 * (high - low)
+    count = len(height)
+    # Start from a frame on which the joint is up, so the first time it is
+    # down after that is a coming down.
+    start = int(np.argmax(height))
+    lifted, marks = True, []
+    for step in range(count):
+        frame = (start + step) % count
+        if lifted and height[frame] < down:
+            lifted = False
+            marks.append(frame / count)
+        elif not lifted and height[frame] > up:
+            lifted = True
+    return sorted(marks)
+
+
 def roll(local, root, start):
     """A closed loop started on another of its frames."""
     order = np.concatenate([np.arange(start, local.shape[0] - 1), np.arange(0, start + 1)])
@@ -473,7 +499,8 @@ def write_manifest(path, reference, order, info):
         "// the character's space (x left, z forward), on the reference body;",
         "// `turn` in radians over the clip, counter-clockwise from above;",
         "// `footfalls`: when the left and the right foot come down, as shares",
-        "// of the clip's length.",
+        "// of the clip's length; `crawl`: when each hand and knee comes down in",
+        "// a crawl, likewise.",
         "(",
         f"    file: \"animations/character/locomotion.glb\",",
         "    reference: (",
@@ -498,6 +525,12 @@ def write_manifest(path, reference, order, info):
             f"            travel: ({number(clip['travel'][0])}, {number(clip['travel'][1])}),",
             f"            turn: {number(clip['turn'])},",
             f"            footfalls: (left: [{left}], right: [{right}]),",
+            "            crawl: ("
+            + ", ".join(
+                f"{part}: [{', '.join(number(t) for t in clip['crawl'].get(part, []))}]"
+                for part, _ in clipset.CRAWL_CONTACTS
+            )
+            + "),",
             "        ),",
         ]
     lines += ["    },", ")", ""]
@@ -588,6 +621,11 @@ def main():
             right = [right_at / (frames - 1)] if right_at is not None else []
         elif distance <= 0.05:
             travel = travel * 0.0
+        # A crawl takes no steps, but its hands and knees come down.
+        crawl = {}
+        if name in clipset.FEET_AS_STATED:
+            for part, joint in clipset.CRAWL_CONTACTS:
+                crawl[part] = touches(skeleton, source_p, joint)
         clips[name] = (local, root)
 
         # The other bodies play the same rotations with the pelvis's travel
@@ -609,11 +647,13 @@ def main():
             "turn": turn,
             "left": left,
             "right": right,
+            "crawl": crawl,
         }
         speed = np.linalg.norm(info[name]["travel"]) / duration if duration > 0 else 0.0
         log(
             f"{name:<16} {clip:<20} {duration:5.2f} s  {speed:5.2f} m/s  turn {np.degrees(turn):6.1f}"
             f"  feet L{left} R{right}"
+            + (f"  crawl {crawl}" if crawl else "")
         )
 
     for name, (local, root) in derive(clips, retargeters["ual1"][0]).items():
@@ -625,6 +665,7 @@ def main():
             "turn": 0.0,
             "left": [],
             "right": [],
+            "crawl": {},
         }
         log(f"{name:<16} made here            {info[name]['duration']:5.2f} s")
 

@@ -12,7 +12,7 @@ Quaternius, Universal Animation Library 1 and 2 (CC0). The full libraries
 also mirrored publicly, and that mirror is what is read here, pinned to one
 commit and checked against the checksums below. The 86 clips the mirror
 shares with the author's own free downloads were compared and are the same
-bytes (docs/decisions/0011-animation-sources.md).
+bytes (docs/decisions/0037-animation-sources.md).
 
 A file already there with the right checksum is left alone.
 """

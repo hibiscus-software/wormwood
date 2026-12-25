@@ -19,7 +19,7 @@ use bevy::prelude::*;
 
 use super::Locomotion;
 use crate::{
-    character::animation::Footfall,
+    character::animation::{Contact, Footfall},
     player::{CharacterState, Player, Posture, Stance, body::PlayerBody},
     world::terrain::{
         Heightmap, Surface,
@@ -55,10 +55,12 @@ pub struct LocomotionState {
     pub last_step: Option<Footstep>,
 }
 
-/// One of the player's feet came down. A crawl takes no steps: what it
-/// sounds like is for its reader to make of the posture and the speed.
+/// One of the player's feet came down, or in a crawl a hand or a knee
+/// (`kind` tells them apart).
 #[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub struct Footstep {
+    /// What came down: a foot, or a hand or a knee of a crawl.
+    pub kind: Contact,
     /// The left one; otherwise the right.
     pub left: bool,
     /// Where, in the world.
@@ -124,6 +126,7 @@ pub(in crate::player) fn footsteps(
             continue;
         }
         let step = Footstep {
+            kind: footfall.kind,
             left: footfall.left,
             at: transform.translation,
             speed: state.speed,

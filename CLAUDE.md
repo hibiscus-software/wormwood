@@ -183,7 +183,7 @@ stage and take precedence over any tool default.
   set serves the male and female bodies, which share a rig. Retargeting must
   account for their different proportions so that neither body shows sliding
   feet, clipping arms or broken poses.
-- See `docs/decisions/0011-animation-sources.md`.
+- See `docs/decisions/0037-animation-sources.md`.
 
 ## Art direction
 

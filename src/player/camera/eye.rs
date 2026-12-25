@@ -28,7 +28,7 @@
 //! This runs after the frame's pose is on the joints
 //! ([`AnimationStages::Camera`]), and reads the head from the joints'
 //! own transforms, so the camera is never a frame behind the body. See
-//! `docs/decisions/0011-update-order.md`.
+//! `docs/decisions/0038-update-order.md`.
 
 use bevy::{ecs::query::QueryFilter, prelude::*};
 

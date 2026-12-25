@@ -17,7 +17,7 @@
 use bevy::prelude::*;
 
 use super::{
-    AnimationRig, Footfall, LocomotionGraph,
+    AnimationRig, Contact, Footfall, LocomotionGraph,
     blend::{self, Stride, ease},
     clips::{ClipId, ClipSet},
     rifle::RifleLayer,
@@ -221,6 +221,30 @@ fn steps(set: &ClipSet, stride: &Stride, before: f32, after: f32) -> Vec<bool> {
     feet
 }
 
+/// The hands and knees that came down as a crawl's phase went from
+/// `before` to `after`, by the marks of its heaviest clip: what it was,
+/// and true for a left one.
+fn crawl_steps(set: &ClipSet, crawl: &Stride, before: f32, after: f32) -> Vec<(Contact, bool)> {
+    let Some(share) = crawl
+        .shares
+        .iter()
+        .max_by(|a, b| a.weight.total_cmp(&b.weight))
+    else {
+        return Vec::new();
+    };
+    let marks = &set.info(share.clip).crawl;
+    [
+        (Contact::Hand, true, &marks.left_hand),
+        (Contact::Hand, false, &marks.right_hand),
+        (Contact::Knee, true, &marks.left_knee),
+        (Contact::Knee, false, &marks.right_knee),
+    ]
+    .into_iter()
+    .filter(|(_, _, marks)| marks.iter().any(|&mark| passed(before, after, mark)))
+    .map(|(kind, left, _)| (kind, left))
+    .collect()
+}
+
 type Driven<'a> = (
     Entity,
     &'a AnimationRig,
@@ -298,6 +322,7 @@ pub(super) fn drive(
                 footfalls.write(Footfall {
                     character: entity,
                     left,
+                    kind: Contact::Foot,
                 });
             }
         }
@@ -349,7 +374,18 @@ pub(super) fn drive(
 
         // Prone.
         let crawling = blend::single(&set, set.prone_idle, &set.crawl, velocity, scale);
+        let before = state.crawl;
         state.crawl = (state.crawl + crawling.cadence * dt).fract();
+        // A crawl is heard where its hands and knees come down.
+        if drive.grounded && state.groups[PRONE] > 0.5 && crawling.moving > FOOTFALL_MOVING {
+            for (kind, left) in crawl_steps(&set, &crawling, before, state.crawl) {
+                footfalls.write(Footfall {
+                    character: entity,
+                    left,
+                    kind,
+                });
+            }
+        }
         pose.add_stride(
             &crawling,
             set.prone_idle,
@@ -481,6 +517,33 @@ mod tests {
             assert_eq!(feet, [false, true], "{frames} frames a stride");
         }
         let still = blend::standing(&set, Vec2::ZERO, 1.0);
+        assert!(still.moving < FOOTFALL_MOVING);
+    }
+
+    /// A crawl puts each hand down once a cycle and each knee once or
+    /// twice, and nothing lying still.
+    #[test]
+    fn a_crawl_is_hands_and_knees() {
+        let set = ClipSet::from_repository();
+        let crawl = blend::single(&set, set.prone_idle, &set.crawl, Vec2::new(0.0, 0.7), 1.0);
+        assert!(crawl.moving > FOOTFALL_MOVING);
+        for frames in [9, 60, 200] {
+            let mut down = Vec::new();
+            for frame in 0..frames {
+                let before = frame as f32 / frames as f32;
+                let after = ((frame + 1) as f32 / frames as f32).fract();
+                down.extend(crawl_steps(&set, &crawl, before, after));
+            }
+            let count = |kind: Contact, left: bool| {
+                down.iter().filter(|step| **step == (kind, left)).count()
+            };
+            assert_eq!(count(Contact::Hand, true), 1, "{frames} frames");
+            assert_eq!(count(Contact::Hand, false), 1, "{frames} frames");
+            assert!((1..=2).contains(&count(Contact::Knee, true)));
+            assert!((1..=2).contains(&count(Contact::Knee, false)));
+            assert_eq!(count(Contact::Foot, true), 0);
+        }
+        let still = blend::single(&set, set.prone_idle, &set.crawl, Vec2::ZERO, 1.0);
         assert!(still.moving < FOOTFALL_MOVING);
     }
 }

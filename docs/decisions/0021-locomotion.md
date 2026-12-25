@@ -1,8 +1,8 @@
 # 0021 — Locomotion and stance (stage 11)
 
 What stage 11 built and why it is shaped the way it is. The clip sources
-are in `0011-animation-sources.md`, the order of a frame in
-`0011-update-order.md`; this note is the rest.
+are in `0037-animation-sources.md`, the order of a frame in
+`0038-update-order.md`; this note is the rest.
 
 ## One stance value
 
@@ -82,8 +82,9 @@ a test reproduce it.
   each foot comes down in each stride (`footfalls` in the manifest), the
   driver sends a `character::animation::Footfall` when the pose passes
   the mark of the stride clip it is mostly made of, and the player passes
-  its own on with the ground. The crawl clips are not marked (the body is
-  dragged), so a crawl sends none.
+  its own on with the ground. The crawl clips are marked where each hand
+  and knee comes down (`crawl` in the manifest, handoff 12), and a crawl
+  sends those with `kind` saying which: `Foot`, `Hand` or `Knee`.
 - "Ground material" is the terrain's `GroundCell` (grass cover, trampled,
   wetness, dead grass) when the feet are on the terrain, and `None` in the
   air or on anything built: nothing in the world says what a floor or a
@@ -148,7 +149,7 @@ into); borderless gives the true size.
   game's 3.6 m/s jog is a blend of the two and reads as stylised. The
   crouch walk clip is slower (0.74 m/s) than the crouch speed and is
   played fast. A motion-captured set would fix both; see the
-  recommendation in `0011-animation-sources.md`.
+  recommendation in `0037-animation-sources.md`.
 - No foot IK: on slopes the feet follow the clip, not the ground, and
   the female body's feet are within 2.7 cm of the ground, not on it.
   Stage 12.

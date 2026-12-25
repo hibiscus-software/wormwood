@@ -64,6 +64,8 @@ pub struct ClipInfo {
     /// Radians over the clip, counter-clockwise from above.
     pub turn: f32,
     pub footfalls: Footfalls,
+    /// When the hands and knees come down in a crawl.
+    pub crawl: CrawlContacts,
 }
 
 /// When each foot comes down, as shares of the clip's length. Empty for a
@@ -72,6 +74,16 @@ pub struct ClipInfo {
 pub struct Footfalls {
     pub left: Vec<f32>,
     pub right: Vec<f32>,
+}
+
+/// When each hand and knee comes down in a crawl, as shares of the clip's
+/// length. Empty for every clip that is not a crawl.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct CrawlContacts {
+    pub left_hand: Vec<f32>,
+    pub right_hand: Vec<f32>,
+    pub left_knee: Vec<f32>,
+    pub right_knee: Vec<f32>,
 }
 
 impl ClipInfo {
@@ -239,8 +251,22 @@ mod tests {
             );
         }
         assert!(set.info(set.idle).footfalls.left.is_empty());
-        // A crawl drags the body: no feet to mark.
-        assert!(set.info(set.crawl[0]).footfalls.left.is_empty());
+        // A crawl drags the body: no feet to mark, but each hand comes
+        // down once a cycle and each knee once or twice.
+        for &clip in &set.crawl {
+            let info = set.info(clip);
+            assert!(info.footfalls.left.is_empty(), "{}", set.name(clip));
+            let crawl = &info.crawl;
+            assert_eq!(crawl.left_hand.len(), 1, "{}", set.name(clip));
+            assert_eq!(crawl.right_hand.len(), 1, "{}", set.name(clip));
+            for knee in [&crawl.left_knee, &crawl.right_knee] {
+                assert!((1..=2).contains(&knee.len()), "{}", set.name(clip));
+            }
+            // The hands take turns.
+            let apart = (crawl.left_hand[0] - crawl.right_hand[0]).abs();
+            assert!((0.25..0.75).contains(&apart), "{}", set.name(clip));
+        }
+        assert!(set.info(set.idle).crawl.left_hand.is_empty());
         assert!(set.info(set.turn_left).turn > 1.0);
         assert!(set.info(set.turn_right).turn < -1.0);
         assert!(set.eyes.crouch_idle.y < set.eyes.idle.y);
