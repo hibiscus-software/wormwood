@@ -308,11 +308,18 @@ pub(super) fn describe(
         );
     }
     if let Some(posed) = posed {
-        let shift = posed.eye_shift;
+        let shift = posed.lean_shift;
         let _ = writeln!(
             out,
-            "eyes moved         {:+.3} m to its left, {:+.3} up, {:+.3} forward",
+            "lean moved eyes    {:+.3} m to its left, {:+.3} up, {:+.3} forward",
             shift.x, shift.y, shift.z
+        );
+        let shift = posed.aim_shift;
+        let kept = tuning.map_or(shift, |tuning| tuning.aim.eye.cap(shift));
+        let _ = writeln!(
+            out,
+            "look carried eyes  {:+.3} m to its left, {:+.3} up, {:+.3} forward; the view takes {:+.3}, {:+.3}, {:+.3}",
+            shift.x, shift.y, shift.z, kept.x, kept.y, kept.z
         );
     }
     if let Some(footing) = footing {

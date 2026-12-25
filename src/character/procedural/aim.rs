@@ -83,6 +83,28 @@ impl Shares {
     }
 }
 
+/// How far a look may carry the first-person eye from where the stance
+/// and the lean have it, metres (`pose.aim.eye` in `movement.ron`). The
+/// eye is the authority: what the posed head moves beyond this stays in
+/// the body, and the view does not go with it.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EyeReach {
+    /// Over the ground, in any direction.
+    pub aside: f32,
+    /// Up or down.
+    pub up: f32,
+}
+
+impl EyeReach {
+    /// A shift of the eyes, in the character's own space, held inside
+    /// the reach.
+    pub fn cap(&self, shift: Vec3) -> Vec3 {
+        let flat = Vec2::new(shift.x, shift.z).clamp_length_max(self.aside);
+        Vec3::new(flat.x, shift.y.clamp(-self.up, self.up), flat.y)
+    }
+}
+
 /// The joints that make the look, from the lowest up.
 const CHAIN: [Bone; 8] = [
     Bone::Spine(1),
@@ -110,6 +132,8 @@ pub struct AimPose {
     /// that the hips take back, and the furthest they go for it, metres.
     pub balance: f32,
     pub balance_reach: f32,
+    /// How far the look may carry the first-person eye.
+    pub eye: EyeReach,
 }
 
 impl AimPose {
@@ -122,6 +146,9 @@ impl AimPose {
         }
         if !(0.0..=1.0).contains(&self.balance) || self.balance_reach < 0.0 {
             return Err("pose.aim.balance is a share and its reach a length".to_owned());
+        }
+        if self.eye.aside < 0.0 || self.eye.up < 0.0 {
+            return Err("pose.aim.eye is two lengths".to_owned());
         }
         Ok(())
     }
@@ -188,6 +215,17 @@ mod tests {
         for made in [free, held, shares.so_far(&alone, 0.5)] {
             assert!(made.windows(2).all(|pair| pair[1] >= pair[0] - 1e-6));
         }
+        // The eye's reach is a disc over the ground and a span up and
+        // down; inside it nothing is changed.
+        let reach = EyeReach {
+            aside: 0.06,
+            up: 0.04,
+        };
+        let capped = reach.cap(Vec3::new(0.3, -0.5, 0.4));
+        assert!((capped.xz().length() - 0.06).abs() < 1e-6 && capped.y == -0.04);
+        assert!((capped.x / capped.z - 0.75).abs() < 1e-5);
+        let small = Vec3::new(0.01, 0.02, -0.03);
+        assert_eq!(reach.cap(small), small);
         // Up is up and left is left.
         assert!((look(0.5, 0.0) * Vec3::Z).y > 0.4);
         assert!((look(0.0, 0.5) * Vec3::Z).x > 0.4);

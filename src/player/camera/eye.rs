@@ -13,17 +13,25 @@
 //! change has gone. The head nods about the base of the neck with the
 //! view's pitch, as in stage 10.
 //!
+//! The eye point is the authority (handoff 12a): it is that steady place,
+//! plus how far a lean carried the head to the side, plus how far the
+//! look carried it, and of the look no more than a reach
+//! (`pose.aim.eye` in `movement.ron`: 0.06 m over the ground, 0.04 m up
+//! or down), in every stance, armed or not. The body is posed under it;
+//! what the posed head moves beyond the reach stays in the body, whose
+//! own head the first-person view does not draw. See [`first_person_eye`].
+//!
 //! On top of that the camera takes a share of how far the animated head
 //! is from its steady place this frame (the `head_motion` setting): at 0
 //! the view is perfectly steady, at 1 it is the head's own. A landing
 //! dips it (`movement.ron`). Rotation is the mouse's alone.
 //!
-//! Down the sights of a rifle the eye is not steadied: it is where the
-//! take being played has it, on the sight line behind the rear sight,
-//! carried by the head as it is posed, and the view takes the take's
-//! sway (`character::animation::rifle`). The chest that carries the
-//! rifle and the head follows the view (`character::procedural`), so the
-//! sights stay in front of the eye wherever the player looks.
+//! Down the sights of a rifle the steady place is where the take being
+//! played has the eye with the view level, on the sight line behind the
+//! rear sight, and the view takes the take's sway
+//! (`character::animation::rifle`). A look carries it no further than
+//! the same reach: the camera is not moved to keep the sights on it
+//! (the weapons series places the rifle from the camera).
 //!
 //! This runs after the frame's pose is on the joints
 //! ([`AnimationStages::Camera`]), and reads the head from the joints'
@@ -36,7 +44,7 @@ use super::{CameraMode, PlayerCamera, PlayerLook};
 use crate::{
     character::{
         animation::{ClipSet, rifle::RifleLayer},
-        procedural::{Posed, UpperBody},
+        procedural::{EyeReach, Posed, UpperBody},
         skeleton::{BodyMeasurements, Bone, CharacterSkeleton, Side},
     },
     core::Settings,
@@ -76,6 +84,18 @@ pub fn steady_eye(
     upright.lerp(set.eyes.prone_idle, posture.lying()) * scale
 }
 
+/// The first-person eye of a body, in the body's own space: its steady
+/// place, by the share `sighted` of the view where a take down the
+/// sights has it, with the lean in full and no more of the look than
+/// `reach`.
+pub fn first_person_eye(steady: Vec3, posed: &Posed, reach: &EyeReach, sighted: f32) -> Vec3 {
+    let mut point = steady + posed.lean_shift;
+    if let Some(sight) = posed.sight {
+        point = point.lerp(sight, sighted.clamp(0.0, 1.0));
+    }
+    point + reach.cap(posed.aim_shift)
+}
+
 /// Where a joint of the posed body is, from the point under the player's
 /// feet: down the joints from it to the body.
 pub(in crate::player) fn posed_point<F: QueryFilter>(
@@ -85,21 +105,8 @@ pub(in crate::player) fn posed_point<F: QueryFilter>(
     parents: &Query<&ChildOf>,
     transforms: &Query<&Transform, F>,
 ) -> Option<Vec3> {
-    posed_place(skeleton, bone, Vec3::ZERO, body, parents, transforms)
-}
-
-/// Where a point in the space of a joint of the posed body is, from the
-/// point under the player's feet.
-fn posed_place<F: QueryFilter>(
-    skeleton: &CharacterSkeleton,
-    bone: Bone,
-    local: Vec3,
-    body: Entity,
-    parents: &Query<&ChildOf>,
-    transforms: &Query<&Transform, F>,
-) -> Option<Vec3> {
     let mut at = skeleton.get(bone)?;
-    let mut point = local;
+    let mut point = Vec3::ZERO;
     loop {
         point = transforms.get(at).ok()?.transform_point(point);
         if at == body {
@@ -125,13 +132,7 @@ pub(in crate::player) fn posed_eyes<F: QueryFilter>(
     Some(eyes * 0.5)
 }
 
-type Body<'a> = (
-    Entity,
-    &'a CharacterSkeleton,
-    &'a Posed,
-    &'a UpperBody,
-    Option<&'a RifleLayer>,
-);
+type Body<'a> = (Entity, &'a Posed, &'a UpperBody, Option<&'a RifleLayer>);
 
 type Looking<'a> = (
     &'a BodyMeasurements,
@@ -151,12 +152,11 @@ pub(in crate::player) fn place_eye(
     (settings, movement, set): (Res<Settings>, Res<Movement>, Res<ClipSet>),
     player: Single<Looking, With<Player>>,
     body: Single<Body, With<PlayerBody>>,
-    parents: Query<&ChildOf>,
     transforms: Query<&Transform, Without<PlayerCamera>>,
     mut camera: Single<&mut Transform, With<PlayerCamera>>,
 ) {
     let (measurements, stance, posture, facing, lie, locomotion, mut eye) = player.into_inner();
-    let (body, skeleton, posed, upper, rifle) = *body;
+    let (body, posed, upper, rifle) = *body;
 
     let wanted = steady_eye(&set, measurements, stance.height, *posture);
     let follow = 1.0 - (-time.delta_secs() / SETTLE_S).exp();
@@ -164,21 +164,24 @@ pub(in crate::player) fn place_eye(
     eye.steady = Some(steady);
 
     let turned = body_rotation(*facing, *posture, *lie);
-    let mut point = turned * steady;
     let placed = transforms.get(body).ok();
 
-    // The lean and the look move the head, and the eye goes with it by
-    // exactly as far as they moved it: to the side with a lean, forward
-    // and down with a look at the ground. This is the whole of it
-    // whatever the share of the head's own motion below.
+    // The eye in the body's own space: steady, out to the side with a
+    // lean, down the sights where the take has it, and carried by the
+    // look no further than its reach.
+    let sighted = rifle.filter(|rifle| rifle.sighted > 0.0);
+    let down_sights = sighted.map_or(0.0, |rifle| rifle.sighted.min(1.0));
+    let own = first_person_eye(steady, posed, &movement.pose.aim.eye, down_sights);
+    let mut point = turned * steady;
     if let Some(placed) = placed {
-        point += placed.rotation * posed.eye_shift;
+        point += placed.rotation * (own - steady) + placed.translation * down_sights;
     }
 
     // A share of the head's own motion: how far the eyes are, as the
     // clips left them, from where the steady eye has them (both with
-    // the head level: the lean and the look are not the clips').
-    let share = settings.video.head_motion.clamp(0.0, 1.0);
+    // the head level: the lean and the look are not the clips'). Not
+    // down the sights, where the take has the eye.
+    let share = settings.video.head_motion.clamp(0.0, 1.0) * (1.0 - down_sights);
     if share > 0.0
         && let Some(animated) = posed.animated_eye
         && let Some(placed) = placed
@@ -192,17 +195,7 @@ pub(in crate::player) fn place_eye(
     // frame is some way past the last one.
     let now = fixed.elapsed_secs() + fixed.overstep().as_secs_f32();
     if let Some(landed) = locomotion.landed {
-        point.y -= landed.dip(&movement.air, now - landed.at);
-    }
-
-    // Down the sights the eye is where the take has it, behind the rear
-    // sight, and the view sways as the take does.
-    let sighted = rifle.filter(|rifle| rifle.sighted > 0.0);
-    if let Some(rifle) = sighted
-        && let Some(behind_sight) =
-            posed_place(skeleton, Bone::Head, rifle.eye, body, &parents, &transforms)
-    {
-        point = point.lerp(behind_sight, rifle.sighted.min(1.0));
+        point.y -= landed.dip(&movement.air, now - landed.at) * (1.0 - down_sights);
     }
 
     eye.point = point;

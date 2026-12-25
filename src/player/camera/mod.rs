@@ -9,14 +9,14 @@
 //! detached camera round the vehicle (`seat::orbit`).
 //!
 //! In first person the camera sits at the body's eye point (`eye`): the
-//! point between the eye joints, carried by the head, at the height of the
-//! stance. The body's head follows the view and leans with the body
-//! (`character::procedural`), and the eye goes with it by as far as that
-//! moved it: forward and down looking at the ground, far enough to see
-//! one's feet past one's chest, and out to the side with a lean, with a
-//! share of the lean's roll.
+//! steady place of the eyes at the height of the stance, out to the side
+//! with a lean (with a share of the lean's roll), and carried by a look
+//! up or down by no more than a few centimetres. The eye point is the
+//! authority and the body is posed under it (`character::procedural`).
 
 mod eye;
+#[cfg(test)]
+mod tests;
 
 use std::f32::consts::FRAC_PI_2;
 
