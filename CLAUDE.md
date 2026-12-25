@@ -99,6 +99,17 @@ stage and take precedence over any tool default.
   under `assets/source/weapons/`. `tools/weapons/import_weapons.py` brings an archive in;
   credits in `assets/models/weapons/CREDITS.md`. See
   `docs/decisions/0033-weapon-parts.md`.
+- Exception (Cody, handoff M4): the meadow plants (`assets/models/meadow/`,
+  `assets/textures/meadow/`) are cut from one Sketchfab model, "grass" by
+  Georgeous, under Sketchfab's Free Standard licence. It is not CC0 and
+  not from either site. Cody decided on 2026-12-25 that it may be used in
+  the engine and committed through LFS (models as glTF without linked
+  images, maps as tiered KTX2), with the untouched download local under
+  `assets/source/meadow/`. The author and the link must stay in
+  `assets/models/meadow/CREDITS.md` and in each file's `asset.extras`.
+  `tools/meadow/import_meadow.py` brings the download in. This covers
+  that one model only; any other model from that site needs Cody's own
+  decision. See `docs/decisions/0044-meadow-plants.md`.
 - `tools/fetch_textures` downloads the assets listed in
   `assets/textures/manifest.ron` by ID so the set is reproducible. Cody runs
   it; do not download assets unprompted.

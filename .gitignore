@@ -37,6 +37,11 @@ Thumbs.db
 # And the weapons' maps: Cody's own (CLAUDE.md, Textures;
 # docs/decisions/0033-weapon-parts.md).
 !/assets/textures/weapons/**/*.ktx2
+# And the meadow plants' maps: one Sketchfab model under the Free
+# Standard licence, which Cody decided may be committed (CLAUDE.md,
+# Textures; assets/models/meadow/CREDITS.md). The arrays only: the
+# single sheets they are stacked from stay local.
+!/assets/textures/meadow/*.ktx2
 /assets/textures/**/*.calibration.ron
 
 # Generated plant models stay local (rebuilt with
