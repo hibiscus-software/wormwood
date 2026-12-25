@@ -28,6 +28,7 @@ use serde::Deserialize;
 use super::{
     Locomotion, Movement, Player, Posture, Stance,
     carry::{CarryRules, Carrying},
+    seat::Seated,
 };
 use crate::{
     character::health::{Condition, Health, HealthRules, VITALS_FILE, Zone},
@@ -227,9 +228,37 @@ type Body<'a> = (
     &'a LinearVelocity,
     &'a Boosts,
     &'a Burden,
+    Has<Seated>,
     &'a mut Vitals,
     &'a mut Health,
 );
+
+/// What the body is doing, for a step of its needs. `jumps` are those
+/// made since the last step. A `carried` body (in a vehicle's seat, or on
+/// the way into or out of one) is at rest whatever its controller last
+/// said and however fast it is taken along: the controller does not run
+/// while it is carried, so what it last wrote is stale.
+fn doing(
+    locomotion: &Locomotion,
+    stance: &Stance,
+    posture: &Posture,
+    velocity: Vec3,
+    burden: &Burden,
+    jumps: u32,
+    carried: bool,
+) -> Doing {
+    let own = !carried;
+    Doing {
+        sprinting: own && locomotion.sprinting,
+        moving: own && Vec2::new(velocity.x, velocity.z).length() > MOVING,
+        low: own && (posture.low() || stance.height >= CROUCHED),
+        jumps: if own { jumps } else { 0 },
+        load: burden.weight,
+        load_recovery: burden.recovery,
+        load_sprint_drain: burden.sprint_drain,
+        load_walk_drain: burden.walk_drain,
+    }
+}
 
 /// Runs hydration, energy and stamina.
 pub(super) fn need(
@@ -239,17 +268,17 @@ pub(super) fn need(
     mut player: Single<Body, With<Player>>,
     mut jumps: Local<u32>,
 ) {
-    let (locomotion, stance, posture, velocity, boosts, burden, vitals, health) = &mut *player;
-    let doing = Doing {
-        sprinting: locomotion.sprinting,
-        moving: Vec2::new(velocity.x, velocity.z).length() > MOVING,
-        low: posture.low() || stance.height >= CROUCHED,
-        jumps: locomotion.jumps.saturating_sub(*jumps),
-        load: burden.weight,
-        load_recovery: burden.recovery,
-        load_sprint_drain: burden.sprint_drain,
-        load_walk_drain: burden.walk_drain,
-    };
+    let (locomotion, stance, posture, velocity, boosts, burden, carried, vitals, health) =
+        &mut *player;
+    let doing = doing(
+        locomotion,
+        stance,
+        posture,
+        velocity.0,
+        burden,
+        locomotion.jumps.saturating_sub(*jumps),
+        *carried,
+    );
     *jumps = locomotion.jumps;
     let mut now = **vitals;
     now.step(
@@ -398,6 +427,74 @@ mod tests {
         let limits = health_limits(&health, &rules);
         assert!(limits.can_sprint, "painkillers lift the block");
         assert_eq!(limits.walk, rules.fracture_walk);
+    }
+
+    /// Handoff V6b, step 0: a body in a seat spends nothing, whatever the
+    /// controller last said of it and however fast the vehicle goes. The
+    /// seat does not matter (driver and passenger are carried alike), and
+    /// out of it the next step is the body's own again.
+    #[test]
+    fn a_carried_body_is_at_rest() {
+        let rules = VitalsRules::from_repository();
+        let health_rules = HealthRules::from_repository();
+        // As the controller left it: in a sprint, crouched and overloaded,
+        // and now going at the jeep's 80 km/h.
+        let mut locomotion = Locomotion::default();
+        locomotion.sprinting = true;
+        let mut stance = Stance::default();
+        stance.height = 1.0;
+        let burden = Burden::of(&rules.load, rules.load.soft + 5.0, 0.0);
+        let speed = Vec3::new(0.0, 0.0, -80.0 / 3.6);
+        let now = |carried: bool| {
+            doing(
+                &locomotion,
+                &stance,
+                &Posture::default(),
+                speed,
+                &burden,
+                1,
+                carried,
+            )
+        };
+        let seated = now(true);
+        assert!(!seated.sprinting && !seated.moving && !seated.low);
+        assert_eq!(seated.jumps, 0);
+
+        // Five minutes of it against five minutes standing still.
+        let run = |doing: Doing, from: f32| {
+            let mut health = Health::full(&health_rules);
+            let mut vitals = Vitals::full(rules.needs());
+            vitals.stamina = from;
+            for _ in 0..3000 {
+                let boosts = Boosts::default();
+                vitals.step(
+                    rules.needs(),
+                    &health_rules,
+                    &mut health,
+                    &boosts,
+                    doing,
+                    0.1,
+                );
+            }
+            vitals
+        };
+        let still = Doing {
+            load: burden.weight,
+            load_recovery: burden.recovery,
+            load_sprint_drain: burden.sprint_drain,
+            load_walk_drain: burden.walk_drain,
+            ..default()
+        };
+        let most = rules.stamina.most;
+        assert_eq!(run(seated, most).stamina, most, "no stamina is lost");
+        assert_eq!(run(seated, most), run(still, most), "the resting rates");
+        assert_eq!(run(seated, 10.0), run(still, 10.0), "and it comes back");
+
+        // Out of the seat the same body is sprinting again.
+        let afoot = now(false);
+        assert!(afoot.sprinting && afoot.moving && afoot.low);
+        assert_eq!(afoot.jumps, 1);
+        assert!(run(afoot, most).stamina < most);
     }
 
     #[test]

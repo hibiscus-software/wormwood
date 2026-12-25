@@ -24,7 +24,7 @@ use bevy::{ecs::query::QueryFilter, prelude::*};
 
 use super::carry::Carrying;
 use super::{
-    CameraMode, Eye, Facing, Player, PlayerCamera, PlayerLook, Posture,
+    CameraMode, Eye, Facing, Locomotion, Player, PlayerCamera, PlayerLook, Posture,
     body::PlayerBody,
     camera::posed_point,
     interact::{self, InteractTuning},
@@ -299,6 +299,11 @@ pub fn board(world: &mut World, who: Entity, vehicle: Entity, seat: usize) -> Re
     }
     if let Some(mut velocity) = world.get_mut::<LinearVelocity>(who) {
         velocity.0 = Vec3::ZERO;
+    }
+    // The controller stops running here: a sprint it was in the middle of
+    // would otherwise stay on for the whole ride.
+    if let Some(mut locomotion) = world.get_mut::<Locomotion>(who) {
+        locomotion.sprinting = false;
     }
     if let Some(mut root) = world.get_mut::<Transform>(who) {
         root.rotation = turned;
