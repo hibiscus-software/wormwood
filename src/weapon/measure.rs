@@ -1384,7 +1384,7 @@ fn the_sights_are_on_the_view_at_the_eye() {
         character::{ik::hands::place_hand, procedural::aim::look, skeleton::Joints},
         inventory::model::contacts,
         weapon::{
-            aim::{AimTuning, AimView, SightLine, aimed},
+            aim::{AimView, SightLine, aimed},
             grip::GripShift,
             held::in_hands_at,
         },
@@ -1396,7 +1396,6 @@ fn the_sights_are_on_the_view_at_the_eye() {
     };
     let defs = Definitions::from_repository();
     let builds = Builds::from_repository(&defs);
-    let tuning = AimTuning::from_repository();
     let movement = crate::player::Movement::from_repository();
     let made_on =
         spec_of_takes(&stand.motion, stand.grips.build.as_deref(), &defs, &builds).unwrap();
@@ -1466,7 +1465,8 @@ fn the_sights_are_on_the_view_at_the_eye() {
                 .translation,
         );
         for (name, body) in &stand.bodies {
-            let relief = tuning.relief(name);
+            let relief = line.relief;
+            assert_eq!(relief, 0.09, "the BRN-180's, on {name}");
             for with_offset in [true, false] {
                 for (what, take_name, crouch) in stances {
                     let take = stand.motion.find(take_name).unwrap();
@@ -1526,7 +1526,7 @@ fn the_sights_are_on_the_view_at_the_eye() {
                                 .inverse()
                                 .transform_point3(shoulder)
                                 - butt;
-                            let rifle = aimed(carried, &line, &view, relief);
+                            let rifle = aimed(carried, &line, &view);
                             let now =
                                 rifle.compute_affine().inverse().transform_point3(shoulder) - butt;
                             opened = opened.max((now - was).length());
@@ -1683,14 +1683,13 @@ fn the_hold_costs_little() {
             turn: look(20.0_f32.to_radians(), 0.0) * Quat::from_rotation_y(PI),
             blend: 1.0,
         };
-        let relief = tuning.relief(name);
         let frames = 2000;
         let began = std::time::Instant::now();
         let mut sum = 0.0;
         for _ in 0..frames {
             let hand = pose.placed(Bone::Hand(Side::Right)).unwrap();
             let carried = in_hands_at(hand, Transform::from_matrix(in_hand.into()));
-            let rifle = brought(carried, aimed(carried, &line, &view, relief), view.blend);
+            let rifle = brought(carried, aimed(carried, &line, &view), view.blend);
             let (back, tip) = response(bore.fore(), bore.fore() * 0.8, tuning.muzzle.max_back);
             let rifle = cleared(rifle, bore.pivot, back, tip);
             for side in [Side::Right, Side::Left] {

@@ -24,10 +24,9 @@
 //! ([`SightLine`]: from the rear aperture through the front post, or
 //! along the top rail when a sight is folded or missing) is laid on the
 //! line through the eye along the view ([`AimView`]), the rear sight the
-//! eye relief in front of the eye. The hands are then solved to it
+//! weapon's own eye relief in front of the eye (`eye_relief_m` in
+//! `items/weapons.ron`, the same on every body). The hands are then solved to it
 //! (`weapon::grip`). The view is never moved to the rifle.
-
-use std::collections::HashMap;
 
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -64,9 +63,6 @@ pub struct AimTuning {
     /// The field of view through raised sights, as a share of the
     /// setting's.
     pub fov: f32,
-    /// How far in front of the eye the rear sight is held, metres, by
-    /// the body's key in `characters.ron`.
-    pub eye_relief: HashMap<String, f32>,
     /// Seconds the sight line takes to change when a sight is folded
     /// or raised.
     pub line_s: f32,
@@ -101,23 +97,7 @@ impl AimTuning {
             (0.1..=1.0).contains(&tuning.fov),
             "{AIM_FILE}: fov is a share of the view, 0.1 to 1"
         );
-        assert!(
-            tuning.eye_relief.values().all(|relief| *relief > 0.0),
-            "{AIM_FILE}: the rear sight is in front of the eye"
-        );
         tuning
-    }
-
-    /// The eye relief of a body, by its key; the nearest there is for
-    /// one that has none.
-    pub fn relief(&self, body: &str) -> f32 {
-        self.eye_relief.get(body).copied().unwrap_or_else(|| {
-            self.eye_relief
-                .values()
-                .copied()
-                .fold(f32::MAX, f32::min)
-                .min(0.1)
-        })
     }
 }
 
@@ -170,7 +150,13 @@ pub struct SightLine {
     /// How much it is the line of raised sights, 0 to 1; the rest is the
     /// rail's.
     pub sights: f32,
+    /// How far in front of the eye `eye` is held, metres: the weapon's
+    /// own.
+    pub relief: f32,
 }
+
+/// The eye relief of a thing that is not a weapon, metres.
+const RELIEF: f32 = 0.09;
 
 impl SightLine {
     /// The line of a thing put together so, once nothing on it is
@@ -180,6 +166,11 @@ impl SightLine {
     pub fn of(spec: &Spec, defs: &Definitions) -> Option<Self> {
         let all = contacts(spec, defs);
         let find = |name: &str| all.iter().find(|reach| reach.name == name);
+        let relief = spec
+            .parts
+            .first()
+            .and_then(|root| defs.get(root.def).weapon.as_ref())
+            .map_or(RELIEF, |weapon| weapon.eye_relief_m);
         // A sight is up unless it has a leaf and the leaf is down.
         let up = |part: usize| {
             let part = &spec.parts[part];
@@ -197,6 +188,7 @@ impl SightLine {
                 eye,
                 along,
                 sights: 1.0,
+                relief,
             });
         }
         let rail = find(RAIL_LINE)?;
@@ -204,6 +196,7 @@ impl SightLine {
             eye: rail.at.translation.into(),
             along: rail.at.transform_vector3(Vec3::NEG_Z).try_normalize()?,
             sights: 0.0,
+            relief,
         })
     }
 
@@ -213,6 +206,7 @@ impl SightLine {
             eye: self.eye.lerp(to.eye, share),
             along: self.along.lerp(to.along, share).normalize_or(to.along),
             sights: self.sights + (to.sights - self.sights) * share,
+            relief: self.relief + (to.relief - self.relief) * share,
         }
     }
 }
@@ -235,16 +229,16 @@ pub struct AimView {
 }
 
 /// Where a rifle that is in the hands at `in_hands` is at the eye: its
-/// sight line on the view's, the near end of it `relief` metres in
+/// sight line on the view's, the near end of it the line's relief in
 /// front of the eye, and otherwise turned as the hands have it (a rifle
 /// canted with a lean stays canted). Everything in the character's own
 /// space.
-pub fn aimed(in_hands: Transform, line: &SightLine, view: &AimView, relief: f32) -> Transform {
+pub fn aimed(in_hands: Transform, line: &SightLine, view: &AimView) -> Transform {
     let ahead = view.turn * Vec3::NEG_Z;
     let now = in_hands.rotation * line.along;
     let rotation = (Quat::from_rotation_arc(now, ahead) * in_hands.rotation).normalize();
     Transform {
-        translation: view.eye + ahead * relief - rotation * line.eye,
+        translation: view.eye + ahead * line.relief - rotation * line.eye,
         rotation,
         scale: Vec3::ONE,
     }

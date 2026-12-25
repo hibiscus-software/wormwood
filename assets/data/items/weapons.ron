@@ -50,6 +50,9 @@
             selector: Some("selector"),
             // Seconds from the ready to the eye (handoff W3).
             aim_seconds: 0.25,
+            // How far in front of the eye the rear sight is held, metres
+            // (handoff W3a): with the iron sights, on every body.
+            eye_relief_m: 0.09,
             states: [
                 (
                     id: "selector",

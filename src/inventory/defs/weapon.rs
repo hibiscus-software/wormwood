@@ -227,10 +227,18 @@ pub struct WeaponDef {
     /// The weapon's own, so that a heavy build can be slower (W5).
     #[serde(default = "aim_seconds")]
     pub aim_seconds: f32,
+    /// How far in front of the eye the near end of its sight line is
+    /// held at the eye, metres (handoff W3a): the same on every body.
+    #[serde(default = "eye_relief_m")]
+    pub eye_relief_m: f32,
 }
 
 fn aim_seconds() -> f32 {
     0.25
+}
+
+fn eye_relief_m() -> f32 {
+    0.09
 }
 
 /// A point the Modding window joins a slot's cell to (handoff W2): a

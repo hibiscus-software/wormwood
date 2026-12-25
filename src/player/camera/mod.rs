@@ -36,7 +36,7 @@ pub(super) use eye::{find_eye, place_eye, posed_eyes, posed_point, steady_eye};
 /// The near plane, metres: near enough that the body's own hands and
 /// chest are not cut open when they come close to the eyes (it was 0.05
 /// while there was no body).
-pub(super) const NEAR_PLANE: f32 = 0.03;
+pub(in crate::player) const NEAR_PLANE: f32 = 0.03;
 /// How far from the eye point a free camera is clear of the head, metres.
 const OWN_HEAD_CLEARANCE: f32 = 0.5;
 

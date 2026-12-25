@@ -1034,6 +1034,62 @@ mod tests {
         crate::weapon::held::check_systems(&mut world);
     }
 
+    /// Handoff W3a: at the eye the rear sight is the weapon's eye relief
+    /// in front of the eye, and no part of it is nearer than the
+    /// camera's near plane, raised or folded.
+    #[test]
+    fn the_rear_sight_is_outside_the_near_plane() {
+        use crate::{
+            inventory::model::Spec,
+            player::camera::NEAR_PLANE,
+            weapon::aim::{AimView, SightLine, aimed},
+        };
+        let mut bench = Bench::new();
+        let rifle = bench.rifle(WeaponSlot::Sling);
+        let view = AimView {
+            eye: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            blend: 1.0,
+        };
+        for raised in [1, 0] {
+            let mut spec = Spec::of(&bench.items, &bench.defs, rifle);
+            for part in &mut spec.parts {
+                if let Some(state) = bench.defs.get(part.def).state("leaf") {
+                    part.states[usize::from(state)] = raised;
+                }
+            }
+            let line = SightLine::of(&spec, &bench.defs).unwrap();
+            assert_eq!(line.relief, 0.09);
+            let at = aimed(Transform::IDENTITY, &line, &view).compute_affine();
+            let index = spec
+                .parts
+                .iter()
+                .position(|part| bench.defs.get(part.def).id.ends_with("PRO_LR_REAR"))
+                .unwrap();
+            let placed = &spec.places(&bench.defs)[index];
+            let bounds = bench
+                .defs
+                .rig_of(bench.defs.get(spec.parts[index].def))
+                .zip(placed.pose.as_ref())
+                .and_then(|(rig, pose)| rig.bounds(pose, &placed.hidden));
+            let Some(bounds) = bounds else {
+                eprintln!("skipped: the weapon models are not on disk (git lfs pull)");
+                return;
+            };
+            // The view looks down -Z: how far ahead the nearest of the
+            // sight is.
+            let seen = bounds.moved(&(at * placed.at));
+            let nearest = -seen.max.z;
+            println!(
+                "rear sight {}: nearest {:.0} mm ahead of the eye (near plane {:.0} mm)",
+                if raised == 1 { "raised" } else { "folded" },
+                nearest * 1000.0,
+                NEAR_PLANE * 1000.0
+            );
+            assert!(nearest > NEAR_PLANE + 0.01, "{nearest} m");
+        }
+    }
+
     /// The state tells every moving part of the weapon, the selector
     /// among them, and the HUD shows the weapon by its name with its
     /// selector and a dash for the rounds nothing counts yet.
