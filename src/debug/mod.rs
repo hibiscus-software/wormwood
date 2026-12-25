@@ -18,6 +18,7 @@ mod loading;
 mod overlay;
 pub mod panel;
 mod profile;
+mod route;
 mod shelter;
 
 use bevy::{diagnostic::FrameTimeDiagnosticsPlugin, prelude::*};

@@ -1,0 +1,79 @@
+// The benchmark route across the first slice (handoff 08e):
+// `WORMWOOD_CAPTURE_SHOT=route`, read by `src/debug/route/`. See
+// docs/decisions/0018-performance.md, "Slice baseline".
+//
+// A camera on a path, not a played game. Points are world X, Z in metres
+// (+X east, +Z south); the camera rides `eye` metres over the terrain, or
+// over `floor` where that is higher (the river's surface at 0 by default,
+// the bridge's deck at 7). Legs of one name are reported as one. A leg
+// that begins where the last did not end is a cut: the camera stands
+// there for `settle` seconds, unmeasured, before it goes on.
+//
+// The points on roads are those of `assets/maps/slice01/roads.json`:
+// Bridge Street, the Tysna bridge, and the lodge's river path walked
+// from the river to the lodge.
+(
+    map: "slice01",
+    seed: 1986,
+    settle: 5.0,
+    look_ahead: 12.0,
+    turn_rate: 90.0,
+    legs: [
+        // Six metres north of the spawn point, so the camera is not
+        // inside the player, who stands there the whole run.
+        Turn(name: "turn_spawn", at: (300.0, 6.0), eye: 1.4, seconds: 10.0, from: 0.0),
+        // Plant Road through the south gate and up Bridge Street to the
+        // bridge's south end, at a jeep's eye height.
+        Path(
+            name: "town",
+            speed: 12.0,
+            eye: 1.4,
+            points: [(300.0, 6.0), (300.0, -486.0)],
+        ),
+        // Over the bridge.
+        Path(
+            name: "river",
+            speed: 12.0,
+            eye: 1.4,
+            floor: 7.0,
+            points: [(300.0, -486.0), (300.0, -572.0)],
+        ),
+        // Down off the checkpoint's yard and 200 m west along the north
+        // bank, looking back over the water at Market Square.
+        Path(
+            name: "river",
+            speed: 12.0,
+            eye: 1.4,
+            look: At(300.0, -267.0),
+            points: [(300.0, -572.0), (296.0, -590.0), (220.0, -590.0), (100.0, -592.0)],
+        ),
+        // A cut to the south bank east of the town, then the river path
+        // through wet meadow and meadow to the edge of the pine forest.
+        Path(
+            name: "open",
+            speed: 12.0,
+            eye: 1.4,
+            points: [
+                (800.0, -452.0), (802.5, -428.1), (804.8, -404.2), (807.2, -380.4),
+                (809.8, -356.5), (813.0, -332.7), (817.0, -309.1), (822.4, -285.7),
+                (828.5, -262.5), (834.9, -239.3), (840.9, -216.1), (845.9, -192.6),
+                (849.3, -168.9), (850.3, -144.9), (848.6, -121.0), (845.3, -97.2),
+                (841.3, -73.5), (837.6, -49.8), (835.1, -26.0), (834.9, -2.0),
+                (837.9, 21.8), (843.5, 45.1), (850.4, 68.1), (857.7, 91.0),
+                (864.3, 114.0), (868.0, 131.7),
+            ],
+        ),
+        // On foot into the forest, to the forester's lodge.
+        Path(
+            name: "forest",
+            speed: 2.5,
+            eye: 1.65,
+            points: [
+                (868.0, 131.7), (869.9, 147.5), (870.2, 163.5), (869.3, 179.5),
+                (867.5, 195.4), (865.0, 211.2), (862.0, 226.9), (858.9, 242.6),
+                (855.9, 258.3), (853.2, 274.1), (852.0, 282.0),
+            ],
+        ),
+        Turn(name: "turn_forest", at: (852.0, 282.0), eye: 1.65, seconds: 10.0, from: 188.0),
+    ],
+)

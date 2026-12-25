@@ -80,7 +80,10 @@
 //!   the forest), `farbank` (on the slice, from the south bank of the
 //!   Tysna across the river to forest 360 m off) and `walk` (60 s at eye height from the field into the
 //!   forest; the measurement lasts the walk, not a frame count, and with
-//!   `WORMWOOD_CAPTURE_WARMUP=0` it starts as play does).
+//!   `WORMWOOD_CAPTURE_WARMUP=0` it starts as play does). `route` is the
+//!   benchmark route across the slice (`debug::route`): it lasts the
+//!   route, and where the run does not say otherwise it sets its own
+//!   standard conditions.
 //! - `WORMWOOD_CAPTURE_EV=<stops>` offsets the exposure (−1 is a stop
 //!   darker).
 //! - `WORMWOOD_CAPTURE_QUALITY=<tier>[,<feature>:<tier>…]` sets every
@@ -106,6 +109,7 @@ use bevy::{
     camera::RenderTarget,
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
     diagnostic::{DiagnosticPath, DiagnosticsStore},
+    ecs::system::SystemParam,
     platform::time::Instant,
     prelude::*,
     render::{
@@ -119,7 +123,12 @@ use bevy::{
 
 use bevy_seedling::diagnostics::AudioDiagnosticsPlugin;
 
-use super::{film, overlay::DebugOverlay, profile::FrameReport};
+use super::{
+    film,
+    overlay::DebugOverlay,
+    profile::FrameReport,
+    route::{self, RouteRun},
+};
 use crate::{
     app::{PauseState, Play},
     core::{
@@ -145,6 +154,7 @@ use crate::{
         wetness::DriedFor,
     },
     world::grass::render::stats::GrassReport,
+    world::map::MapChoice,
     world::terrain::Heightmap,
 };
 
@@ -175,6 +185,29 @@ const RESOLUTION_ENV_VAR: &str = "WORMWOOD_CAPTURE_RESOLUTION";
 const VSYNC_ENV_VAR: &str = "WORMWOOD_CAPTURE_VSYNC";
 const TRACE_ENV_VAR: &str = "WORMWOOD_CAPTURE_TRACE";
 const RAW_ENV_VAR: &str = "WORMWOOD_CAPTURE_RAW";
+
+/// The benchmark route's shot, and the conditions it is run under where
+/// the run does not set them (handoff 08e).
+const ROUTE_SHOT: &str = "route";
+const ROUTE_CONDITIONS: [(&str, &str); 7] = [
+    (QUALITY_ENV_VAR, "High"),
+    (DISPLAY_ENV_VAR, "borderless"),
+    (RESOLUTION_ENV_VAR, "1920x1080"),
+    (VSYNC_ENV_VAR, "0"),
+    (TIME_ENV_VAR, "13"),
+    (WEATHER_ENV_VAR, "clear"),
+    (OVERLAY_ENV_VAR, "0"),
+];
+
+/// A variable of the run, or on the benchmark route its standard value.
+fn condition(var: &str, routed: bool) -> Option<String> {
+    std::env::var(var).ok().or_else(|| {
+        ROUTE_CONDITIONS
+            .iter()
+            .find(|(name, _)| routed && *name == var)
+            .map(|(_, value)| (*value).to_owned())
+    })
+}
 
 /// Azimuth of the fixed shots, degrees: away from the October sun all day.
 const SHOT_AZIMUTH: f32 = 30.0;
@@ -262,7 +295,7 @@ fn shot(name: &str) -> Shot {
         },
         _ => panic!(
             "{SHOT_ENV_VAR} must be ground10, ground45, zenith, above, bench, field, edge, \
-             forest, farbank or walk, got {name:?}"
+             forest, farbank, walk or route, got {name:?}"
         ),
     }
 }
@@ -307,9 +340,9 @@ fn override_quality(app: &mut App, spec: &str) {
 }
 
 /// Applies the window variables to the video settings.
-fn override_video(app: &mut App) {
+fn override_video(app: &mut App, routed: bool) {
     let mut settings = app.world_mut().resource_mut::<Settings>();
-    if let Ok(mode) = std::env::var(DISPLAY_ENV_VAR) {
+    if let Some(mode) = condition(DISPLAY_ENV_VAR, routed) {
         settings.video.display_mode = match mode.trim() {
             "windowed" => DisplayMode::Windowed,
             "borderless" => DisplayMode::Borderless,
@@ -317,7 +350,7 @@ fn override_video(app: &mut App) {
             _ => panic!("{DISPLAY_ENV_VAR} must be windowed, borderless or fullscreen"),
         };
     }
-    if let Ok(size) = std::env::var(RESOLUTION_ENV_VAR) {
+    if let Some(size) = condition(RESOLUTION_ENV_VAR, routed) {
         let parsed: Vec<u32> = size
             .split('x')
             .map(|part| {
@@ -328,7 +361,7 @@ fn override_video(app: &mut App) {
             .collect();
         settings.video.resolution = UVec2::new(parsed[0], parsed[1]);
     }
-    if let Ok(vsync) = std::env::var(VSYNC_ENV_VAR) {
+    if let Some(vsync) = condition(VSYNC_ENV_VAR, routed) {
         settings.video.vsync = vsync.trim() == "1";
     }
 }
@@ -433,13 +466,15 @@ pub(super) fn build(app: &mut App) {
     let Some(path) = std::env::var_os(ENV_VAR) else {
         return;
     };
-    let time_of_day = std::env::var(TIME_ENV_VAR).ok().map(|hours| {
+    let shot_name = std::env::var(SHOT_ENV_VAR).ok();
+    let routed = shot_name.as_deref().map(str::trim) == Some(ROUTE_SHOT);
+    let time_of_day = condition(TIME_ENV_VAR, routed).map(|hours| {
         hours
             .trim()
             .parse::<f64>()
             .unwrap_or_else(|_| panic!("{TIME_ENV_VAR} must be hours, got {hours:?}"))
     });
-    let shot = std::env::var(SHOT_ENV_VAR).ok().map(|name| shot(&name));
+    let shot = shot_name.filter(|_| !routed).map(|name| shot(&name));
     let view = std::env::var(VIEW_ENV_VAR).ok().map(|view| {
         let parsed: Vec<f32> = view
             .split(',')
@@ -475,10 +510,10 @@ pub(super) fn build(app: &mut App) {
         settings.graphics.vignette = false;
         app.add_systems(Update, raw_camera);
     }
-    if let Ok(spec) = std::env::var(QUALITY_ENV_VAR) {
+    if let Some(spec) = condition(QUALITY_ENV_VAR, routed) {
         override_quality(app, &spec);
     }
-    override_video(app);
+    override_video(app, routed);
     let warmup = env_count(WARMUP_ENV_VAR, WARMUP_FRAMES);
     let measured = env_count(FRAMES_ENV_VAR, MEASURED_FRAMES).max(1);
     let position = std::env::var(POS_ENV_VAR).ok().map(|pos| {
@@ -503,7 +538,7 @@ pub(super) fn build(app: &mut App) {
             _ => panic!("{SIZE_ENV_VAR} must be <width>x<height>, got {size:?}"),
         }
     });
-    let weather = std::env::var(WEATHER_ENV_VAR).ok().map(|name| {
+    let weather = condition(WEATHER_ENV_VAR, routed).map(|name| {
         WeatherPreset::from_name(&name)
             .unwrap_or_else(|| panic!("{WEATHER_ENV_VAR} must name a weather preset, got {name:?}"))
     });
@@ -628,7 +663,11 @@ pub(super) fn build(app: &mut App) {
         })
         .add_systems(
             PreUpdate,
-            (hold_input, film::act)
+            (
+                hold_input,
+                route::steer.run_if(resource_exists::<RouteRun>),
+                film::act,
+            )
                 .chain()
                 .in_set(InputOverrideSystems)
                 .before(TimeSystems::Advance),
@@ -636,11 +675,35 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Last, run_capture)
         .add_systems(
             Update,
-            (place_camera, offscreen_target, place_storm, hold_flash),
+            (
+                place_camera,
+                route::place.run_if(resource_exists::<RouteRun>),
+                offscreen_target,
+                place_storm,
+                hold_flash,
+            ),
         );
+    if routed {
+        app.insert_resource(RouteRun::load())
+            .insert_resource(ShowOverlay(
+                condition(OVERLAY_ENV_VAR, routed).as_deref() != Some("0"),
+            ));
+    }
     if let Some(film) = film::from_env() {
         film::build(app, film, warmed_up);
     }
+}
+
+/// Whether a run of the benchmark route shows the F3 overlay.
+#[derive(Resource, Clone, Copy, Debug)]
+struct ShowOverlay(bool);
+
+/// What a run of the benchmark route adds to the capture.
+#[derive(SystemParam)]
+struct Routed<'w> {
+    route: Option<ResMut<'w, RouteRun>>,
+    show_overlay: Option<Res<'w, ShowOverlay>>,
+    map: Option<Res<'w, MapChoice>>,
 }
 
 /// True once the warm-up frames have gone by.
@@ -873,13 +936,22 @@ fn run_capture(
     mut exit: MessageWriter<AppExit>,
     mut overlay: Query<&mut Visibility, With<DebugOverlay>>,
     (mut clock, mut weather): (ResMut<WorldClock>, ResMut<WeatherControl>),
-    (diagnostics, play, mut prepared): (Res<DiagnosticsStore>, Play, Local<bool>),
+    (diagnostics, play, mut prepared, routed): (Res<DiagnosticsStore>, Play, Local<bool>, Routed),
 ) {
+    let Routed {
+        mut route,
+        show_overlay,
+        map,
+    } = routed;
     // The run is set up on the very first frame; its frames are counted
     // from the first frame of play, so the warm-up is not spent behind
     // the loading screen.
     if !std::mem::replace(&mut *prepared, true) {
-        if std::env::var(OVERLAY_ENV_VAR).as_deref() != Ok("0") {
+        let shown = show_overlay.map_or_else(
+            || std::env::var(OVERLAY_ENV_VAR).as_deref() != Ok("0"),
+            |show| show.0,
+        );
+        if shown {
             for mut visibility in &mut overlay {
                 *visibility = Visibility::Inherited;
             }
@@ -901,6 +973,15 @@ fn run_capture(
         if let Some(wetness) = run.wetness {
             weather.overrides.set(Field::Wetness, Some(wetness));
         }
+        if let Some(route) = &route {
+            let on = map.map_or("no map", |map| map.name());
+            assert!(
+                on == route.map(),
+                "the benchmark route is on {}, and this run is on {on}",
+                route.map()
+            );
+            weather.seed = route.seed();
+        }
     }
     if !play.begun() {
         return;
@@ -908,9 +989,13 @@ fn run_capture(
     run.frame += 1;
     let frame = run.frame;
     let warmup = run.warmup;
-    // A walk is measured for as long as it lasts, anything else for a
-    // number of frames.
-    if let Some(walk) = run.walk
+    // The route and a walk are measured for as long as they last, anything
+    // else for a number of frames.
+    if let Some(route) = route.as_deref_mut() {
+        if frame > warmup && run.finished_at.is_none() && route.tick(time.elapsed_secs_f64()) {
+            run.finished_at = Some(frame);
+        }
+    } else if let Some(walk) = run.walk
         && frame > warmup
         && run.finished_at.is_none()
     {
