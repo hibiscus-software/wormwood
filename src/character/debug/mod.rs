@@ -27,6 +27,7 @@
 //! head row only sets [`DrawHead`], which the owner of the camera reads.
 
 pub mod rifle;
+mod upper;
 
 use std::fmt::Write;
 
@@ -34,14 +35,20 @@ use bevy::prelude::*;
 
 use rifle::RifleRow;
 pub use rifle::{ReviewCamera, RifleReview};
+use upper::{UpperGizmos, UpperReview, UpperRow};
 
 use super::{
     animation::{
         AnimationReport,
         rifle::{Grips, HandPoses, RifleDrive, RifleLayer, RifleMotion},
     },
+    ik::{
+        Footing,
+        hands::{HandNote, HandsReached},
+    },
     materials::CharacterColours,
     model::{Character, CharacterLibrary, CharacterLod},
+    procedural::{PoseTuning, Posed, UpperBody},
     skeleton::{BodyMeasurements, Bone, CharacterSkeleton},
     wearables::{Bald, Wearing},
 };
@@ -103,9 +110,11 @@ enum Row {
     Iris(usize),
     /// A row of the rifle review.
     Rifle(RifleRow),
+    /// A row of the upper body's layers and solvers.
+    Upper(UpperRow),
 }
 
-const ROWS: [Row; 19] = [
+const ROWS: [Row; 29] = [
     Row::Character,
     Row::Garment,
     Row::Hair,
@@ -125,6 +134,16 @@ const ROWS: [Row; 19] = [
     Row::Rifle(RifleRow::Speed),
     Row::Rifle(RifleRow::Pose),
     Row::Rifle(RifleRow::Camera),
+    Row::Upper(UpperRow::Lean),
+    Row::Upper(UpperRow::Aim),
+    Row::Upper(UpperRow::Breathing),
+    Row::Upper(UpperRow::Feet),
+    Row::Upper(UpperRow::Hands),
+    Row::Upper(UpperRow::Lines),
+    Row::Upper(UpperRow::Target),
+    Row::Upper(UpperRow::TargetAt(0)),
+    Row::Upper(UpperRow::TargetAt(1)),
+    Row::Upper(UpperRow::TargetAt(2)),
 ];
 
 const CHANNELS: [&str; 3] = ["red", "green", "blue"];
@@ -148,6 +167,7 @@ pub(super) fn build(app: &mut App) {
             (toggle_panel, steer, show_panel, draw_skeleton).chain(),
         );
     rifle::build(app);
+    upper::build(app);
 }
 
 fn set_up_gizmos(mut store: ResMut<GizmoConfigStore>) {
@@ -238,6 +258,7 @@ type Steered<'a> = (
     Option<&'a CharacterLod>,
     Option<&'a mut CharacterColours>,
     Option<&'a mut RifleDrive>,
+    Option<&'a mut UpperBody>,
 );
 
 /// What the garment row steps through: everything the character's entry
@@ -280,7 +301,7 @@ fn steer(
     (motion, poses): (Res<RifleMotion>, Res<HandPoses>),
     mut cursor: ResMut<PanelCursor>,
     mut draw_head: ResMut<DrawHead>,
-    mut review: ResMut<RifleReview>,
+    (mut review, mut upper_review): (ResMut<RifleReview>, ResMut<UpperReview>),
     mut gizmos: ResMut<GizmoConfigStore>,
     mut inspected: Query<Steered, With<Inspected>>,
 ) {
@@ -291,7 +312,7 @@ fn steer(
     if press.y != 0 {
         cursor.row = (cursor.row as i32 - press.y).rem_euclid(ROWS.len() as i32) as usize;
     }
-    let Some((entity, mut character, wearing, bald, lod, colours, mut rifle)) =
+    let Some((entity, mut character, wearing, bald, lod, colours, mut rifle, upper)) =
         inspected.iter_mut().next()
     else {
         return;
@@ -374,6 +395,7 @@ fn steer(
                 rifle::steer(&mut review, &mut rifle, &motion, &poses, row, press.x);
             }
         }
+        Row::Upper(row) => upper::steer(&mut upper_review, upper, &mut gizmos, row, press.x),
     }
 }
 
@@ -389,13 +411,19 @@ type Shown<'a> = (
     Option<&'a OwnerNotes>,
     Option<&'a AnimationReport>,
     Option<&'a RifleLayer>,
+    (
+        Option<&'a UpperBody>,
+        Option<&'a Posed>,
+        Option<&'a Footing>,
+    ),
+    (Option<&'a HandsReached>, Option<&'a HandNote>),
 );
 
 fn show_panel(
     panel: Single<(&Visibility, &Children), With<CharacterPanel>>,
-    cursor: Res<PanelCursor>,
-    draw_head: Res<DrawHead>,
+    (cursor, draw_head): (Res<PanelCursor>, Res<DrawHead>),
     gizmos: Res<GizmoConfigStore>,
+    (upper_review, tuning): (Res<UpperReview>, Option<Res<PoseTuning>>),
     (review, motion, poses, grips): (
         Res<RifleReview>,
         Res<RifleMotion>,
@@ -427,6 +455,8 @@ fn show_panel(
         notes,
         report,
         layer,
+        (upper, posed, footing),
+        hands,
     )) = inspected.iter().next()
     else {
         out.push_str("no character to look at");
@@ -499,6 +529,11 @@ fn show_panel(
                 let (label, value) = rifle::row(&review, &motion, &poses, row);
                 (label.to_owned(), value)
             }
+            Row::Upper(row) => {
+                let lines = gizmos.config::<UpperGizmos>().0.enabled;
+                let (label, value) = upper::row(&upper_review, upper, lines, row);
+                (label.to_owned(), value)
+            }
         };
         let _ = writeln!(out, "{mark} {label:<18} {value}");
     }
@@ -554,6 +589,9 @@ fn show_panel(
     }
     if let Some(layer) = layer {
         rifle::describe(&mut out, &review, layer, &motion, &grips);
+    }
+    if !review.on() {
+        upper::describe(&mut out, tuning.as_deref(), (upper, posed), footing, hands);
     }
     if **text != out {
         **text = out;

@@ -24,4 +24,4 @@ pub mod feet;
 pub mod hands;
 pub mod two_bone;
 
-pub use feet::{FootPlacement, FootTuning};
+pub use feet::{FootPlacement, FootTuning, Footing};

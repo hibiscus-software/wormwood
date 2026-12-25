@@ -39,7 +39,7 @@ use serde::Deserialize;
 use super::two_bone::{Bend, reach};
 use crate::character::{
     animation::AnimationRig,
-    procedural::{PoseTuning, Posed},
+    procedural::{PoseTuning, Posed, UpperBody},
     skeleton::{BodyJoints, Bone, CharacterSkeleton, Joints, Side, in_world},
 };
 
@@ -145,10 +145,6 @@ impl Default for Foot {
 
 impl Foot {
     /// It stands on something.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the state hooks of handoff 12 read it")
-    )]
     pub fn in_contact(&self) -> bool {
         self.ground.is_some() && self.planted > 0.5
     }
@@ -278,6 +274,7 @@ type Standing<'a> = (
     &'a CharacterSkeleton,
     &'a AnimationRig,
     &'a Posed,
+    &'a UpperBody,
     &'a FootPlacement,
     &'a mut Footing,
 );
@@ -295,11 +292,17 @@ pub(in crate::character) fn plant(
         return;
     };
     let tuning = &tuning.feet;
-    for (body, skeleton, rig, posed, placement, mut footing) in &mut bodies {
+    for (body, skeleton, rig, posed, upper, placement, mut footing) in &mut bodies {
+        // Switched off (a debug view), it fades out as if not asked for.
+        let wanted = if upper.layers.feet {
+            placement.weight
+        } else {
+            0.0
+        };
         let Some(animated) = posed.animated_feet else {
             continue;
         };
-        if placement.weight <= 0.0 && footing.weight <= 0.0 {
+        if wanted <= 0.0 && footing.weight <= 0.0 {
             // Off and faded out: nothing to look for.
             if *footing != Footing::default() {
                 *footing = Footing::default();
@@ -322,7 +325,7 @@ pub(in crate::character) fn plant(
             animated,
             ground,
             &mut next,
-            placement.weight,
+            wanted,
             time.delta_secs(),
         );
         if *footing != next {

@@ -69,6 +69,10 @@ pub struct Layers {
     pub lean: bool,
     pub aim: bool,
     pub breathing: bool,
+    /// The solvers of `character::ik`: the feet on the ground and the
+    /// hands on their targets.
+    pub feet: bool,
+    pub hands: bool,
 }
 
 impl Default for Layers {
@@ -77,6 +81,8 @@ impl Default for Layers {
             lean: true,
             aim: true,
             breathing: true,
+            feet: true,
+            hands: true,
         }
     }
 }

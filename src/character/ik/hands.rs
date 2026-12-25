@@ -37,6 +37,7 @@ use bevy::{math::Affine3A, prelude::*};
 use super::two_bone::{Bend, reach};
 use crate::character::{
     animation::rifle::HandPoses,
+    procedural::UpperBody,
     skeleton::{BodyJoints, Bone, CharacterSkeleton, Finger, Joints, Side, in_world},
 };
 
@@ -78,6 +79,12 @@ impl HandTargets {
         }
     }
 }
+
+/// Something to say about a character's hands in the character panel:
+/// whoever fills its targets writes it (a grip that could not be
+/// reached, in which take and when).
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct HandNote(pub String);
 
 /// How near a hand came to its target.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -245,6 +252,7 @@ type Reaching<'a> = (
     &'a CharacterSkeleton,
     &'a HandTargets,
     &'a mut HandsReached,
+    Option<&'a UpperBody>,
 );
 
 /// Bends each character's arms to its hand targets.
@@ -254,11 +262,16 @@ pub(in crate::character) fn reach_hands(
     parents: Query<&ChildOf>,
     mut transforms: Query<&'static mut Transform>,
 ) {
-    for (body, skeleton, targets, mut reached) in &mut bodies {
+    for (body, skeleton, targets, mut reached, upper) in &mut bodies {
         let mut next = HandsReached::default();
+        // Switched off (a debug view): the arms are the clips'.
+        let off = upper.is_some_and(|upper| !upper.layers.hands);
         // The right hand first: what it holds moves with it.
         for side in [Side::Right, Side::Left] {
-            let Some(target) = targets.of(side).filter(|target| target.weight > 0.0) else {
+            let Some(target) = targets
+                .of(side)
+                .filter(|target| target.weight > 0.0 && !off)
+            else {
                 continue;
             };
             let Some(grip) = in_character(body, target, &parents, &transforms) else {

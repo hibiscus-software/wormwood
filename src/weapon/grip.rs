@@ -32,7 +32,7 @@ use crate::character::{
     animation::rifle::{
         Grips, HandPoses, RifleLayer, RifleMotion, RifleSystems, TakeId, layer::Share,
     },
-    ik::hands::{HandTarget, HandTargets, HandsReached},
+    ik::hands::{HandNote, HandTarget, HandTargets, HandsReached},
     skeleton::Side,
 };
 
@@ -167,12 +167,14 @@ fn fill(
             .map_or(0.0, |left| left.short);
         if next.left >= 1.0 && short > REACHED {
             if next.unreached.is_none_or(|(take, ..)| take != share.take) {
-                warn!(
-                    "rifle grip: the left hand is {:.0} mm short of its grip in {} at {:.2} s",
+                let note = format!(
+                    "the left hand was {:.0} mm short of its grip in {} at {:.2} s",
                     short * 1000.0,
                     motion.get(share.take).name,
                     share.time
                 );
+                warn!("rifle grip: {note}");
+                commands.entity(holder).insert(HandNote(note));
             }
             next.unreached = Some((share.take, share.time, short));
         }
