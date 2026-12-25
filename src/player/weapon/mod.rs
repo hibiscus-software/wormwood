@@ -104,11 +104,35 @@ pub enum Change {
 /// Whether the hands are at something a weapon cannot be held through.
 /// Every such thing is named here and nowhere else.
 pub fn hands_busy(carrying: &Carrying, interact: &Interact, using: &Using, seated: bool) -> bool {
-    carrying.0.is_some()
-        || interact.pick_up.is_some()
-        || interact.work.is_some()
-        || using.0.is_some()
-        || seated
+    Jobs {
+        carrying: carrying.0.is_some(),
+        picking_up: interact.pick_up.is_some(),
+        working: interact.work.is_some(),
+        using: using.0.is_some(),
+        seated,
+    }
+    .busy()
+}
+
+/// The jobs that take both hands, each going on or not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Jobs {
+    /// Something is carried in both hands.
+    pub carrying: bool,
+    /// The body stoops to pick something up.
+    pub picking_up: bool,
+    /// Work on a vehicle's parts.
+    pub working: bool,
+    /// An item is being used (eaten, drunk, bandaged with).
+    pub using: bool,
+    /// In a vehicle's seat.
+    pub seated: bool,
+}
+
+impl Jobs {
+    pub fn busy(self) -> bool {
+        self.carrying || self.picking_up || self.working || self.using || self.seated
+    }
 }
 
 /// Takes the weapon of a slot up, if there is one and it is whole.
@@ -1214,5 +1238,43 @@ mod tests {
             weight_kg: 1.0,
         }));
         assert!(hands_busy(&carrying, &free.1, &free.2, false));
+        // Each two-hand job alone is enough, and none of them is none.
+        assert!(!Jobs::default().busy());
+        let each = [
+            Jobs {
+                carrying: true,
+                ..default()
+            },
+            Jobs {
+                picking_up: true,
+                ..default()
+            },
+            Jobs {
+                working: true,
+                ..default()
+            },
+            Jobs {
+                using: true,
+                ..default()
+            },
+            Jobs {
+                seated: true,
+                ..default()
+            },
+        ];
+        for job in each {
+            assert!(job.busy(), "{job:?}");
+            // And with it the weapon comes down and stays down.
+            let mut bench = Bench::new();
+            let rifle = bench.rifle(WeaponSlot::Back);
+            bench.frame(false, Some(WeaponSlot::Back), 0.016);
+            assert_eq!(bench.up(), Some(rifle));
+            bench.frame(job.busy(), None, 0.016);
+            assert_eq!(bench.up(), None);
+            assert_eq!(
+                bench.frame(job.busy(), Some(WeaponSlot::Back), 0.016),
+                [Change::Refused(Reject::HandsBusy)]
+            );
+        }
     }
 }

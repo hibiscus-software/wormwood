@@ -1623,3 +1623,80 @@ fn the_bore_is_as_long_as_what_is_fitted() {
     );
     assert!(bare.muzzle.x.abs() < 0.01 && (bare.muzzle.y - full.muzzle.y).abs() < 0.005);
 }
+
+/// Handoff W3: what this stage adds for a character in a frame, on top
+/// of handoff 12's pose: the rifle placed from the view, drawn back
+/// from a wall, both grips moved to the fitted parts and both arms
+/// solved. (The muzzle's shape cast is the physics engine's and is not
+/// in it.) Against 0.15 ms.
+#[test]
+fn the_hold_costs_little() {
+    use crate::{
+        character::{ik::hands::place_hand, procedural::aim::look, skeleton::Joints},
+        weapon::{
+            aim::{AimTuning, AimView, SightLine, aimed, brought},
+            grip::GripShift,
+            held::in_hands_at,
+            muzzle::{Bore, cleared, response},
+        },
+    };
+    let Some(stand) = Stand::new() else {
+        eprintln!("skipped: the bodies, clips or takes are not on disk (git lfs pull)");
+        return;
+    };
+    let defs = Definitions::from_repository();
+    let builds = Builds::from_repository(&defs);
+    let tuning = AimTuning::from_repository();
+    let made_on =
+        spec_of_takes(&stand.motion, stand.grips.build.as_deref(), &defs, &builds).unwrap();
+    let spec = built(&defs, &builds, "BRN-180 full", true);
+    let line = SightLine::of(&spec, &defs).unwrap();
+    let bore = Bore::of(&spec, &defs).unwrap();
+    let shift = GripShift::between(&made_on, &spec, &defs, stand.grips.reach);
+    for (name, body) in &stand.bodies {
+        let take = stand.motion.find("Sight").unwrap();
+        let (mut pose, in_hand, posed) = stand.pose(
+            body,
+            Standing {
+                legs: "idle",
+                crouch: 0.0,
+                take,
+                seconds: 0.0,
+                stride: 0.0,
+                lean: 10.0,
+                pitch: 20.0,
+                sighted: false,
+            },
+        );
+        let steady = stand.clips.set.still_eye(body.measurements.eye.y, 0.0, 0.0);
+        let view = AimView {
+            eye: posed.first_person_eye(steady, &stand.tuning.aim.eye, 0.0, 0.0),
+            turn: look(20.0_f32.to_radians(), 0.0) * Quat::from_rotation_y(PI),
+            blend: 1.0,
+        };
+        let relief = tuning.relief(name);
+        let frames = 2000;
+        let began = std::time::Instant::now();
+        let mut sum = 0.0;
+        for _ in 0..frames {
+            let hand = pose.placed(Bone::Hand(Side::Right)).unwrap();
+            let carried = in_hands_at(hand, Transform::from_matrix(in_hand.into()));
+            let rifle = brought(carried, aimed(carried, &line, &view, relief), view.blend);
+            let (back, tip) = response(bore.fore(), bore.fore() * 0.8, tuning.muzzle.max_back);
+            let rifle = cleared(rifle, bore.pivot, back, tip);
+            for side in [Side::Right, Side::Left] {
+                let wrist = stand.grips.wrist(&stand.motion, take, side, 0.0);
+                let on_rifle = shift.moved(side, wrist);
+                let (_, turn, at) = (rifle.compute_affine() * on_rifle.compute_affine())
+                    .to_scale_rotation_translation();
+                place_hand(&mut pose, side, (at, turn), 1.0).unwrap();
+            }
+            sum += pose.position(Bone::Hand(Side::Left)).unwrap().x;
+        }
+        let each = began.elapsed().as_secs_f64() * 1000.0 / f64::from(frames);
+        eprintln!("{name}: the hold costs {each:.4} ms a frame ({sum:.1})");
+        // Loose: the machine may be busy. The figure printed is the one
+        // that is reported.
+        assert!(each < 0.5, "{each} ms");
+    }
+}
