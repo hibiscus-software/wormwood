@@ -278,10 +278,13 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     let eye = view.world_position;
 
     // View ray from the unjittered matrices: the clouds stay still under
-    // TAA's jitter.
+    // TAA's jitter. The matrix is the eye's own (`CloudView`): a point of
+    // the near plane less the eye, both in world metres, is good to about
+    // a pixel a kilometre from the origin, and the sky hopped with every
+    // breath.
     let ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let near = cloud_view.world_from_clip * vec4(ndc, 1.0, 1.0);
-    let ray = normalize(near.xyz / near.w - eye);
+    let near = cloud_view.ray_from_clip * vec4(ndc, 1.0, 1.0);
+    let ray = normalize(near.xyz / near.w);
     // A ray that climbs is marched as sky whatever stands in it: a tree, a
     // roof, a far hill. The scene's depth along a tree's edge is different
     // every frame under TAA's jitter, and a march that ended at the tree

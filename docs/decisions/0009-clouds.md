@@ -333,3 +333,12 @@ Time-lapse (broken, every two game hours): `docs/screenshots/04/`.
 - Known limit: rain haze under the cloud is not drawn in front of things
   that stand above the horizon line (it is still drawn in front of the
   ground). A cloud that a surface cuts through is all or nothing.
+- The clouds still hopped to and fro, with the eye's sway on foot and with
+  every turn of the free camera, and the high layer with them (measured in
+  Cody's clip: 0.3 to 0.5 px a frame). The view ray was a point of the near
+  plane less the eye, both in world metres through the inverse
+  view-projection: a kilometre from the origin that difference is good to
+  about a pixel. `CloudView::ray_from_clip` is now the inverse projection
+  turned by the camera, without its place, and the ray is its direction.
+  `sky::fog` still makes its ray the old way (`fog_resolve.wesl`); its haze
+  is too smooth to show it.

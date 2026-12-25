@@ -99,7 +99,7 @@ struct CloudFrame {
 
 struct CloudView {
     clip_from_world: mat4x4<f32>,
-    world_from_clip: mat4x4<f32>,
+    ray_from_clip: mat4x4<f32>,
     previous_clip_from_world: mat4x4<f32>,
     target_size: vec2<f32>,
     trace_size: vec2<f32>,

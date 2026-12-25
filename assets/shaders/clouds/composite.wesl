@@ -202,8 +202,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     let eye = view.world_position;
     let ndc = vec2(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
-    let near = cloud_view.world_from_clip * vec4(ndc, 1.0, 1.0);
-    let ray = normalize(near.xyz / near.w - eye);
+    let near = cloud_view.ray_from_clip * vec4(ndc, 1.0, 1.0);
+    let ray = normalize(near.xyz / near.w);
     let sky = textureSampleLevel(sky_map, linear_sampler, vec3(ray.xy, -ray.z), 0.0).rgb * view.exposure;
     var light = vec3(0.0);
     var transmittance = 1.0;

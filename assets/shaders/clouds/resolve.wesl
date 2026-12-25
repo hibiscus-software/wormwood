@@ -105,8 +105,8 @@ fn fragment(in: FullscreenVertexOutput) -> ResolveOutput {
     // Where this pixel's clouds were last frame.
     let uv = (floor(in.position.xy) + 0.5) / cloud_view.trace_size;
     let ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let near = cloud_view.world_from_clip * vec4(ndc, 1.0, 1.0);
-    let ray = normalize(near.xyz / near.w - view.world_position);
+    let near = cloud_view.ray_from_clip * vec4(ndc, 1.0, 1.0);
+    let ray = normalize(near.xyz / near.w);
     var point = view.world_position + ray * current_depth.x;
     if (current.a < 0.999) {
         // The weather offset wraps by its tile; take the short way round.

@@ -162,9 +162,16 @@ pub struct CloudFrame {
 #[derive(Component, Clone, Copy, Debug, Default, ShaderType, ExtractComponent)]
 #[extract_app(RenderApp)]
 pub struct CloudView {
-    /// Unjittered view-projection now, its inverse, and last frame's.
+    /// Unjittered view-projection now.
     pub clip_from_world: Mat4,
-    pub world_from_clip: Mat4,
+    /// From clip space to a point of the view ray, in the world's axes but
+    /// from the eye: the inverse of the projection turned by the camera,
+    /// without its place. The ray is that point's direction. (Through the
+    /// inverse view-projection the ray is the small difference of two
+    /// places a kilometre from the origin, and it moves by a pixel as the
+    /// eye sways.)
+    pub ray_from_clip: Mat4,
+    /// Last frame's unjittered view-projection.
     pub previous_clip_from_world: Mat4,
     /// Render target and trace sizes, pixels.
     pub target_size: Vec2,
@@ -378,6 +385,11 @@ fn update_frame(
     };
 }
 
+/// [`CloudView::ray_from_clip`] of a projection and the camera's turn.
+fn ray_from_clip(clip_from_view: Mat4, rotation: Quat) -> Mat4 {
+    Mat4::from_quat(rotation) * clip_from_view.inverse()
+}
+
 /// Unjittered matrices and sizes of each cloud view, keeping last frame's.
 fn update_views(
     quality: Res<CloudQuality>,
@@ -399,7 +411,7 @@ fn update_views(
         };
         *view = CloudView {
             clip_from_world,
-            world_from_clip: clip_from_world.inverse(),
+            ray_from_clip: ray_from_clip(camera.clip_from_view(), transform.rotation()),
             previous_clip_from_world: previous,
             target_size: size.as_vec2(),
             trace_size: trace.as_vec2(),
@@ -862,4 +874,49 @@ fn overwrite(view: &TextureView) -> Option<RenderPassColorAttachment<'_>> {
             store: StoreOp::Store,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The ray of a pixel the way the shaders make it.
+    fn ray(ray_from_clip: Mat4, ndc: Vec2) -> Vec3 {
+        let near = ray_from_clip * ndc.extend(1.0).extend(1.0);
+        (near.truncate() / near.w).normalize()
+    }
+
+    /// The same ray through the inverse view-projection, as it was made
+    /// before: a point of the near plane less the eye.
+    fn ray_through_the_world(clip_from_view: Mat4, eye: Transform, ndc: Vec2) -> Vec3 {
+        let world_from_clip = (clip_from_view * eye.to_matrix().inverse()).inverse();
+        let near = world_from_clip * ndc.extend(1.0).extend(1.0);
+        (near.truncate() / near.w - eye.translation).normalize()
+    }
+
+    #[test]
+    fn a_swaying_eye_does_not_move_the_cloud_rays() {
+        // Bevy's default perspective: 45 degrees, near plane at 0.1 m.
+        let clip_from_view =
+            Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_4, 16.0 / 9.0, 0.1);
+        let rotation = Quat::from_euler(EulerRot::YXZ, 0.7, 0.2, 0.0);
+        let pixel = 2.0 / (clip_from_view.y_axis.y * 1080.0);
+        let ndc = Vec2::new(0.4, 0.3);
+        let steady = ray(ray_from_clip(clip_from_view, rotation), ndc);
+        // The eye a breath's worth to and fro, far from the origin.
+        let mut worst = 0.0_f32;
+        for step in 0..200 {
+            let sway = 0.004 * (step as f32 * 0.37).sin();
+            let place = Vec3::new(1262.0 + sway, 9.0 + 0.5 * sway, -1643.0 - sway);
+            let eye = Transform::from_translation(place).with_rotation(rotation);
+            let old = ray_through_the_world(clip_from_view, eye, ndc);
+            worst = worst.max(old.angle_between(steady));
+        }
+        // What was wrong: the old ray is out by a good part of a pixel.
+        assert!(worst > 0.2 * pixel, "old error {} pixels", worst / pixel);
+        // The ray is the camera's own direction through that pixel.
+        let view = clip_from_view.inverse() * ndc.extend(1.0).extend(1.0);
+        let truth = rotation * (view.truncate() / view.w).normalize();
+        assert!(steady.angle_between(truth) < 0.01 * pixel);
+    }
 }
