@@ -339,6 +339,47 @@ while accelerating or climbing (0.6 to 1.3 either way), fractions of a
 millimetre a second while parked, hundredths of a degree of yaw while
 braking straight.
 
+## After the handoff: hills
+
+Cody's report (2026-12-25): "I can't seem to drive up hills or turn to
+the left up a hill". Measured on the keys, first gear, the throttle key
+held for ten seconds from a standstill on a tilted plain
+(`loose_hills_want_the_front_axle`):
+
+| Ground, slope | Rear wheels driving | Front axle in |
+| --- | --- | --- |
+| Gravel, 10 degrees | 39.9 m | 53.3 m |
+| Gravel, 15 degrees | 3.4 m | 38.4 m |
+| Dry grass, 10 degrees | 0.1 m | 49.9 m |
+| Dry grass, 15 degrees | slides back 15 m | 27.7 m |
+| Wet grass, 10 degrees | 0 m | 48.3 m |
+| Wet grass, 15 degrees | slides back 27 m | 21.1 m |
+| Tarmac, 15 degrees | 31 m | |
+
+So nothing is broken, and nothing was changed: a key is the whole
+throttle, the rear wheels spin away their grip (slip ratio 16) and the
+jeep stands or slides back, which is what the V6 grass hill check
+records for rear drive. With the front axle in (G) the same key climbs
+15 degrees of gravel and grass; 20 degrees of gravel goes at a crawl,
+20 degrees of grass does not. Left and right are the same to within a
+metre in every case measured; a steering key held on a slope turns the
+jeep across it and down, either way.
+
+Two things were tried and taken out again. A foot on the throttle key
+that eases when a wheel spins (as the brake key's does when one locks):
+by slip ratio it lifted at every pull-away, by slip speed it lugged the
+engine under the automatic clutch, and both climbed less than no help
+at all. It wants the clutch helper's take-up worked together with it,
+which is its own piece of work. And one thing to know: the gearbox
+takes first only below 1.7 m/s, so a jeep that has started to roll
+back has to be braked to a stop before first goes in again; with the
+key held meanwhile the engine only revs.
+
+Open, for Cody: whether the jeep should start with the front axle in,
+whether the HUD should say "front axle" when the rear wheels spin on a
+slope, or whether the throttle key should get the easing foot done
+properly.
+
 ## For Cody to check in the game
 
 - Dry tarmac at 40 to 70 km/h: tap and hold A and D, lane changes. It
