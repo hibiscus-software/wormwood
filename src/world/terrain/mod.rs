@@ -12,6 +12,7 @@ pub mod ground;
 mod heightmap;
 pub mod lod;
 mod mesh;
+mod ribbons;
 pub mod surface;
 
 use avian3d::prelude::*;
@@ -59,6 +60,7 @@ pub(super) struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         ground::build(app);
+        ribbons::build(app);
         app.add_systems(Startup, spawn_terrain).add_systems(
             Update,
             lod::pick_levels.run_if(resource_exists::<Heightmap>),
