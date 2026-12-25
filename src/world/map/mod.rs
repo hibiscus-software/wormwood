@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 
 pub use raster::{ForestDepth, LandClass, LandUse};
 #[allow(unused_imports, reason = "read from handoff M2's next commit points")]
-pub use roads::{Road, RoadAt, RoadClass, RoadKind, RoadSurface, Roads};
+pub use roads::{Road, RoadAt, RoadClass, RoadKind, RoadSurface, Roads, WHEEL_OFFSET};
 
 use crate::world::terrain::Heightmap;
 

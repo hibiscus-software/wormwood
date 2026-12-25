@@ -27,7 +27,7 @@ use noise::{NoiseFn, Perlin};
 
 use crate::world::{
     grass::generation::hash::{pcg3d, unit},
-    map::{LandClass, MapDef},
+    map::{LandClass, MapDef, Road},
     terrain::{Heightmap, ground::GroundMap},
 };
 
@@ -282,10 +282,23 @@ impl Land {
         self.ground.cell_at(p.x, p.y).trampled
     }
 
-    /// Whether a place is clear of the roads. M2 lays the roads; until
-    /// then every place is.
-    pub fn clear_of_roads(&self, _p: Vec2) -> bool {
-        true
+    /// Whether a plant may stand this near a road. A tree or a shrub keeps
+    /// its class of road's clearance from the shoulder's outer edge
+    /// (`RoadClass::tree_clearance`); a `low` plant (a sapling, a weed, a
+    /// reed) may come up to that edge, as they do along any road nobody
+    /// mows.
+    pub fn clear_of_roads(&self, p: Vec2, low: bool) -> bool {
+        let Some(map) = &self.map else {
+            return true;
+        };
+        let margin = |road: &Road| {
+            if low {
+                0.0
+            } else {
+                road.class.tree_clearance()
+            }
+        };
+        map.roads.clearance(p, margin) > 0.0
     }
 
     /// Whether a plant of a species and age may stand at a place, by what
@@ -299,7 +312,8 @@ impl Land {
         let Some(map) = &self.map else {
             return true;
         };
-        if !self.clear_of_roads(p) {
+        let low = age == "sapling" || species == "dead_weed" || species == "common_reed";
+        if !self.clear_of_roads(p, low) {
             return false;
         }
         match map.land_use.class_at(p) {

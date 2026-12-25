@@ -32,7 +32,7 @@ use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 use super::super::heightmap::Heightmap;
 use crate::world::{
     grass::generation::hash::{pcg3d, unit},
-    map::{LandClass, LandUse, MapDef},
+    map::{LandClass, LandUse, MapDef, RoadKind},
 };
 
 /// Ground map texels per metre.
@@ -320,6 +320,54 @@ impl Layers {
     }
 }
 
+/// The grass of a track's crown, between its wheel strips: thin, at most
+/// this coverage.
+const CROWN_COVER: f32 = 0.4;
+/// The grass is back to what the land gives it this far outside a road's
+/// shoulder, metres.
+const VERGE: f32 = 1.0;
+
+/// A texel of the land where a road runs over it or beside it. Nothing
+/// grows on asphalt, on a gravel shoulder or in a wheel strip; a track's
+/// crown keeps thin grass; and the strips of tracks and footpaths are
+/// trodden bare. Wetness and the dead share stay the land's.
+fn road_cell(cell: [f32; 4], map: &MapDef, at: Vec2) -> [f32; 4] {
+    let beyond = map.roads.clearance(at, |_| 0.0);
+    if beyond >= VERGE {
+        return cell;
+    }
+    let road = map.road_surface.at(at);
+    let strip = road.strip();
+    let on = road.inside > 0.0 || road.shoulder > 0.5;
+    let cover = match road.kind {
+        // Under the deck and where no surface is laid the land is as it was.
+        RoadKind::None | RoadKind::Bridge => return cell,
+        RoadKind::AsphaltMain | RoadKind::AsphaltStreet => {
+            if on {
+                0.0
+            } else {
+                cell[0]
+            }
+        }
+        RoadKind::Dirt | RoadKind::Sand => {
+            if on {
+                cell[0].min(CROWN_COVER) * (1.0 - strip)
+            } else {
+                cell[0]
+            }
+        }
+        RoadKind::Footpath => cell[0] * (1.0 - strip),
+    };
+    // Outside the shoulder the verge grows back over a metre.
+    let back = smoothstep(0.0, VERGE, beyond);
+    [
+        cover * (1.0 - back) + cell[0] * back,
+        cell[1],
+        cell[2].max(strip),
+        cell[3],
+    ]
+}
+
 /// Fills a square of `side` rows of `side` values, row by row with
 /// `fill(row, values)`, the rows shared out over the machine's threads.
 /// The caller waits for it; the work is done off its thread.
@@ -360,7 +408,11 @@ impl GroundMap {
                 let x = origin.x + (col as f32 + 0.5) * texel;
                 let place = layers.place(heightmap, &hollows, x, z);
                 let cell = match map {
-                    Some(map) => layers.land_cell(&map.land_use, &place),
+                    Some(map) => road_cell(
+                        layers.land_cell(&map.land_use, &place),
+                        map,
+                        Vec2::new(x, z),
+                    ),
                     None => layers.generated(&place),
                 };
                 *out = cell.map(unorm8);
@@ -624,7 +676,10 @@ pub(crate) mod tests {
     use std::sync::OnceLock;
 
     use super::*;
-    use crate::world::{map::tests::slice01, terrain::ground::GROUND_SEED};
+    use crate::world::{
+        map::{WHEEL_OFFSET, tests::slice01},
+        terrain::ground::GROUND_SEED,
+    };
 
     /// The first slice's ground map, generated once for every test that
     /// wants it.
@@ -643,10 +698,16 @@ pub(crate) mod tests {
         })
     }
 
+    /// Whether a place is beyond the reach of every road: these tests
+    /// are about the land as the roads found it.
+    fn off_the_roads(map: &MapDef, at: Vec2) -> bool {
+        map.roads.clearance(at, |_| 0.0) > VERGE + 1.0
+    }
+
     /// The lowest, the mean and the highest of each channel over the
     /// texels of one kind of land that have nothing else within 8 m, which
     /// is farther than the blend at a boundary reaches (every 7th texel
-    /// each way).
+    /// each way), and no road.
     fn inside(class: LandClass) -> [(f32, f32, f32); 4] {
         let (map, _) = slice01();
         let ground = slice01_ground();
@@ -661,7 +722,7 @@ pub(crate) mod tests {
                         map.land_use.class_at(near) == class
                     })
                 });
-                if !alone {
+                if !alone || !off_the_roads(map, at) {
                     continue;
                 }
                 count += 1;
@@ -751,7 +812,7 @@ pub(crate) mod tests {
                             assert_eq!(ground.cell_at(beside.x, beside.y).coverage, 0.0);
                         }
                     }
-                    LandClass::Field => {
+                    LandClass::Field if off_the_roads(map, at) => {
                         field += 1;
                         assert!(
                             (0.497..=0.803).contains(&cell.coverage) && cell.trampled == 0.0,
@@ -803,6 +864,47 @@ pub(crate) mod tests {
             (lo.min(c.dead), hi.max(c.dead))
         });
         assert!(lo < 0.3 && hi > 0.7, "dead share {lo}..{hi}");
+    }
+
+    /// Handoff M2: nothing grows on asphalt or in a wheel strip, a track's
+    /// crown keeps thin grass, the strips are trodden, and the verge is
+    /// the land's again a metre outside the shoulder.
+    #[test]
+    fn the_ground_follows_the_roads() {
+        let (map, _) = slice01();
+        let ground = slice01_ground();
+        let cell = |at: Vec2| ground.cell_at(at.x, at.y);
+        // Plant Road south of the town: its asphalt and its shoulder.
+        for x in [297.0, 300.0, 303.0, 304.5] {
+            assert_eq!(cell(Vec2::new(x, -200.0)).coverage, 0.0, "x = {x}");
+        }
+        // Along the Kalynivka track.
+        let track = map.roads.named("kalynivka_track").unwrap();
+        let (mut strips, mut crowns) = (0, 0);
+        for pair in track.points.windows(2).step_by(5) {
+            if pair[0].gap || pair[1].gap {
+                continue;
+            }
+            let (a, b) = (pair[0].at.xz(), pair[1].at.xz());
+            let across = (b - a).normalize().perp();
+            let strip = cell(a + across * WHEEL_OFFSET);
+            let crown = cell(a);
+            if map.road_surface.at(a + across * WHEEL_OFFSET).strip() > 0.9 {
+                strips += 1;
+                assert!(
+                    strip.coverage < 0.08 && strip.trampled > 0.85,
+                    "{a}: {strip:?}"
+                );
+            }
+            if map.road_surface.at(a).kind == RoadKind::Dirt {
+                crowns += 1;
+                assert!(crown.coverage <= CROWN_COVER + 0.02, "{a}: {crown:?}");
+            }
+        }
+        assert!(
+            strips > 50 && crowns > 50,
+            "{strips} strips, {crowns} crowns"
+        );
     }
 
     #[test]
