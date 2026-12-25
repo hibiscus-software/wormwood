@@ -7,12 +7,11 @@
 // Cloud composite: the resolved clouds over the scene, at full resolution.
 // The blend state computes scene * transmittance + light.
 //
-// Upsampling is depth-aware: of the four trace pixels around this pixel,
-// each counts by its bilinear weight times how well its march limit (the
-// scene or the sky behind it) matches this pixel's scene distance, so a
-// hill's silhouette does not bleed cloud onto the hill or hill onto the
-// sky. When none match (a thin blade against the sky), the best-matching
-// one is used.
+// Upsampling is bilinear over the four trace pixels around this pixel. The
+// trace marches every climbing ray as sky (`march.wesl`), so the cloud
+// image does not know the scene; here each pixel decides for itself. On a
+// surface, a cloud farther away than the surface is left off. On the sky,
+// trace pixels that ended at the ground (below the horizon) do not count.
 //
 // Aerial perspective: between the eye and the cloud the atmosphere takes
 // away part of the cloud's light (transmittance T_ap, from ratios of the
@@ -63,9 +62,8 @@ const HIGH_MIN_SINE: f32 = 0.25;
 
 // Distances over which aerial perspective fades in, metres.
 const AERIAL_FADE: vec2<f32> = vec2(1000.0, 4000.0);
-// How fast a trace pixel's weight falls with the relative mismatch of its
-// march limit: e^(-40 * 0.05) = 0.14 at 5%.
-const DEPTH_SHARPNESS: f32 = 40.0;
+// A trace pixel marched at least this far was marched as sky, metres.
+const SKY_LIMIT: f32 = 0.999 * MAX_DISTANCE;
 
 // Transmittance of the atmosphere from `position` along `direction` out to
 // space (the LUT is only valid for rays that miss the ground).
@@ -171,31 +169,27 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let f = position - floor(position);
     var sum = vec4(0.0);
     var weight_sum = 0.0;
-    var best = vec4(0.0, 0.0, 0.0, 1.0);
-    var best_mismatch = 1e30;
     for (var i = 0; i < 4; i++) {
         let offset = vec2(i & 1, i >> 1u);
         let q = clamp(base + offset, vec2(0), size - 1);
         let bilinear = select(1.0 - f.x, f.x, offset.x == 1) * select(1.0 - f.y, f.y, offset.y == 1);
         var c = textureLoad(cloud_light, q, 0);
         let traced = textureLoad(cloud_depth, q, 0);
-        let limit = traced.y;
-        // A trace pixel marched past this pixel's surface (it held sky as
-        // well) has its cloud behind the surface: nothing of it is seen
-        // here.
-        if (depth > 0.0 && traced.x > BEHIND * distance) {
-            c = vec4(0.0, 0.0, 0.0, 1.0);
+        var w = bilinear;
+        if (depth > 0.0) {
+            // A surface: a cloud farther than it is behind it.
+            if (traced.x > BEHIND * distance) {
+                c = vec4(0.0, 0.0, 0.0, 1.0);
+            }
+        } else if (traced.y < SKY_LIMIT) {
+            // The sky: a trace pixel that ended at the ground says nothing
+            // about it.
+            w = 0.0;
         }
-        let mismatch = abs(limit - distance) / max(distance, 1.0);
-        let w = (bilinear + 1e-3) * exp(-DEPTH_SHARPNESS * mismatch);
         sum += c * w;
         weight_sum += w;
-        if (mismatch < best_mismatch) {
-            best = c;
-            best_mismatch = mismatch;
-        }
     }
-    let clouds_here = select(best, sum / weight_sum, weight_sum > 1e-4);
+    let clouds_here = select(vec4(0.0, 0.0, 0.0, 1.0), sum / weight_sum, weight_sum > 1e-4);
     let has_clouds = clouds_here.a < 0.999;
     if (is_grey_view(clouds.debug_view)) {
         return select(vec4(0.0, 0.0, 0.0, 1.0), clouds_here, has_clouds);

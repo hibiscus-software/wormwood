@@ -275,20 +275,6 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     // much each frame: the resolve's clip let it through, and it showed as
     // a shake.)
     let uv = (floor(in.position.xy) + 0.5) / cloud_view.trace_size;
-    // The march ends at the farthest thing in the pixel's footprint
-    // (reversed depth: the least), from a fixed 3 x 3 of its texels. A
-    // pixel that holds any sky is marched as sky, the same every frame, so
-    // the history holds along a tree's edge; the composite leaves the
-    // cloud off the pixels of the tree itself.
-    let texels = cloud_view.target_size / cloud_view.trace_size;
-    let last_texel = vec2<i32>(cloud_view.target_size) - 1;
-    var depth = 1.0;
-    for (var dy = -1; dy <= 1; dy++) {
-        for (var dx = -1; dx <= 1; dx++) {
-            let at = (floor(in.position.xy) + 0.5 + vec2<f32>(f32(dx), f32(dy)) / 3.0) * texels;
-            depth = min(depth, textureLoad(depth_texture, clamp(vec2<i32>(at), vec2(0), last_texel), 0));
-        }
-    }
     let eye = view.world_position;
 
     // View ray from the unjittered matrices: the clouds stay still under
@@ -296,10 +282,31 @@ fn fragment(in: FullscreenVertexOutput) -> MarchOutput {
     let ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let near = cloud_view.world_from_clip * vec4(ndc, 1.0, 1.0);
     let ray = normalize(near.xyz / near.w - eye);
+    // A ray that climbs is marched as sky whatever stands in it: a tree, a
+    // roof, a far hill. The scene's depth along a tree's edge is different
+    // every frame under TAA's jitter, and a march that ended at the tree
+    // in one frame and at the sky in the next left holes in the cloud
+    // beside the leaves, with the bright clear sky in them. The composite
+    // keeps the cloud off the pixels of the thing itself.
+    //
+    // A ray that falls ends at the ground: the farthest thing in the
+    // pixel's footprint (reversed depth: the least), from a fixed 3 x 3 of
+    // its texels.
     var limit = MAX_DISTANCE;
-    if (depth > 0.0) {
-        let hit = view.world_from_clip * vec4(ndc, depth, 1.0);
-        limit = min(limit, length(hit.xyz / hit.w - eye));
+    if (ray.y <= 0.0) {
+        let texels = cloud_view.target_size / cloud_view.trace_size;
+        let last_texel = vec2<i32>(cloud_view.target_size) - 1;
+        var depth = 1.0;
+        for (var dy = -1; dy <= 1; dy++) {
+            for (var dx = -1; dx <= 1; dx++) {
+                let at = (floor(in.position.xy) + 0.5 + vec2<f32>(f32(dx), f32(dy)) / 3.0) * texels;
+                depth = min(depth, textureLoad(depth_texture, clamp(vec2<i32>(at), vec2(0), last_texel), 0));
+            }
+        }
+        if (depth > 0.0) {
+            let hit = view.world_from_clip * vec4(ndc, depth, 1.0);
+            limit = min(limit, length(hit.xyz / hit.w - eye));
+        }
     }
 
     var out: MarchOutput;

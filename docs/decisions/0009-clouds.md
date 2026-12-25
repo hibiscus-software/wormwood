@@ -310,3 +310,26 @@ Time-lapse (broken, every two game hours): `docs/screenshots/04/`.
   inside the shadow cascades (02b found the same wall).
 - **A cloud pass inside the sky LUTs**: the sky-view LUT is low resolution
   and has no depth; clouds need their own parallax when flying.
+
+## Later: the trace no longer knows the trees (2026-12-24)
+
+- Seen by Cody: bright white specks round trees that stand against cloud,
+  flickering, worst on the distant impostor trees; and the whole sky shaking.
+- The shake was the trace's ray moving to a different point of its pixel
+  each frame (removed: the ray goes through the pixel's middle).
+- The specks were holes in the cloud. A trace pixel on a tree's edge ended
+  its march at the tree, so the sky pixels beside the leaves got no cloud and
+  showed the bright clear sky behind; under TAA the depth along the edge is
+  different every frame, so the holes flickered and the resolve dropped its
+  history there.
+- Now a ray that climbs is marched as sky whatever stands in it, and only a
+  ray that falls ends at the scene (the ground). The composite is a plain
+  bilinear upsample in which each pixel decides for itself: on a surface a
+  cloud farther than the surface is left off; on the sky, trace pixels that
+  ended at the ground do not count. This replaces the depth-matched weights
+  described under "Composite" above.
+- Cost: rays behind trees and roofs are marched where they were skipped, at
+  most what an open sky costs. Not measured.
+- Known limit: rain haze under the cloud is not drawn in front of things
+  that stand above the horizon line (it is still drawn in front of the
+  ground). A cloud that a surface cuts through is all or nothing.
