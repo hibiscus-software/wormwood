@@ -28,6 +28,7 @@ use crate::{
     core::TextureQuality,
     world::{
         map::MapDef,
+        water::{Water, shore},
         wind::{Wind, WindSystems},
     },
 };
@@ -141,6 +142,7 @@ pub(super) fn create(
     name: &str,
     heightmap: &Heightmap,
     def: Option<&MapDef>,
+    water: &Water,
     commands: &mut Commands,
     images: &mut Assets<Image>,
     materials: &mut Assets<GroundMaterial>,
@@ -179,6 +181,7 @@ pub(super) fn create(
         pack: arrays.pack,
         road_map: images.add(road_map),
         floor_map: images.add(floor_map),
+        shore_map: images.add(shore::image(water, map.origin(), map.size())),
     };
     let handle = materials.add(material);
     commands.insert_resource(GroundMaterialHandle(handle.clone()));

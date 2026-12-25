@@ -30,6 +30,11 @@ pub const RIVER_MARGIN: f32 = 6.0;
 const BAND_SLACK: f32 = 12.0;
 /// And the brook's this far.
 pub const BROOK_MARGIN: f32 = 1.0;
+/// The shore's wet reaches this far beyond where the water can lie,
+/// metres, and a line is found from this much further still (so the shore
+/// map knows the surface's height in the texels round the last wet one).
+pub const SHORE_FADE: f32 = 4.0;
+const SHORE_SLACK: f32 = 4.0;
 /// The flow raster's velocities span this either way, m/s.
 const FLOW_RANGE: f32 = 1.5;
 /// The brook runs between these speeds, m/s: the slower where it is
@@ -56,6 +61,18 @@ pub struct WaterAt {
     pub depth: f32,
     /// Velocity of the surface, world XZ, m/s.
     pub flow: Vec2,
+}
+
+/// The water beside a place, whether or not the ground there is under it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shore {
+    pub body: WaterBody,
+    /// Height of that water's surface, metres.
+    pub surface: f32,
+    /// 1 where the water can lie, falling to 0 over [`SHORE_FADE`] beyond.
+    pub presence: f32,
+    /// The water's speed, m/s.
+    pub speed: f32,
 }
 
 /// The nearest point of a line to a place.
@@ -355,7 +372,11 @@ impl Water {
         let widest = half.iter().copied().fold(0.0, f32::max);
         let brook = Brook {
             speed: brook_speeds(&points, &surface),
-            line: Line::new(points, widest + BROOK_MARGIN, 16.0),
+            line: Line::new(
+                points,
+                widest + BROOK_MARGIN + SHORE_FADE + SHORE_SLACK,
+                16.0,
+            ),
             surface,
             half,
         };
@@ -409,6 +430,35 @@ impl Water {
             depth: surface - ground,
             flow: brook.line.direction(near) * Line::between(&brook.speed, near),
         })
+    }
+
+    /// The water beside world XZ: the river's if it is as near as the
+    /// brook's, and none far from both.
+    pub fn shore(&self, p: Vec2) -> Option<Shore> {
+        let data = self.data.as_deref()?;
+        let presence = |beyond: f32| {
+            let t = (beyond / SHORE_FADE).clamp(0.0, 1.0);
+            1.0 - t * t * (3.0 - 2.0 * t)
+        };
+        let river = &data.river;
+        let by_river = river.line.nearest(p).map(|near| Shore {
+            body: WaterBody::River,
+            surface: river.level,
+            presence: presence(near.distance - Line::between(&river.half, near) - RIVER_MARGIN),
+            speed: river.flow.at(p).length(),
+        });
+        let brook = &data.brook;
+        let by_brook = brook.line.nearest(p).map(|near| Shore {
+            body: WaterBody::Brook,
+            surface: Line::between(&brook.surface, near),
+            presence: presence(near.distance - Line::between(&brook.half, near) - BROOK_MARGIN),
+            speed: Line::between(&brook.speed, near),
+        });
+        match (by_river, by_brook) {
+            (Some(river), Some(brook)) if brook.presence > river.presence => Some(brook),
+            (Some(river), _) => Some(river),
+            (None, brook) => brook,
+        }
     }
 
     /// How deep the water is at world XZ, metres; zero where there is none.

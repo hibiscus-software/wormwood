@@ -14,6 +14,7 @@
 mod data;
 mod mesh;
 mod ripples;
+pub mod shore;
 mod surface;
 
 use bevy::prelude::*;

@@ -80,6 +80,9 @@ pub struct GroundMaterial {
     pub road_map: Handle<Image>,
     #[texture(9)]
     pub floor_map: Handle<Image>,
+    /// See `world::water::shore`: the water beside the ground.
+    #[texture(10)]
+    pub shore_map: Handle<Image>,
 }
 
 impl Material for GroundMaterial {

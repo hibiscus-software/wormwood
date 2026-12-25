@@ -116,6 +116,9 @@ struct GroundParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var puddle_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var road_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(9) var floor_map: texture_2d<f32>;
+// The water beside the ground (`world::water::shore`): R the height of
+// its surface, G how near it is, B its speed in m/s, A 1 for the brook.
+@group(constants::MATERIAL_BIND_GROUP) @binding(10) var shore_map: texture_2d<f32>;
 
 // What the ground map would say on the apron round a map: thick turf,
 // barely damp, untrodden, half dead (coverage, wetness, trampled, dead).
@@ -140,6 +143,10 @@ const PUDDLE_RELIEF: f32 = 0.12;
 // The rim above the water that it keeps wet and muddy, in units of the
 // level.
 const PUDDLE_SHORE: f32 = 0.16;
+// The river and the brook keep the ground wet and dark this far above
+// their waterline, metres; the band is nowhere quite that high, and its
+// top wanders.
+const WATERLINE_BAND: f32 = 0.3;
 // Muddy water: what it scatters back, and how fast it hides its bed, 1/m.
 const MURK_ALBEDO: vec3<f32> = vec3<f32>(0.085, 0.075, 0.06);
 const MURK_PER_METRE: f32 = 45.0;
@@ -381,6 +388,27 @@ struct Weights {
     bare: f32,
 }
 
+// The bed of the river and the brook at a place: the shares of sand, of
+// stones and of silt, adding up to how far the place is under water.
+// Stones where shallow water runs fast (the ford, the riffles, most of the
+// brook), silt where it is slow or deep (the pools, the backwaters), sand
+// between. `shore` is the shore map's texel and `depth` the water over the
+// ground, metres.
+fn bed_shares(shore: vec4<f32>, depth: f32, xz: vec2<f32>) -> vec3<f32> {
+    let under = smoothstep(0.3, 0.7, shore.g) * smoothstep(-0.02, 0.06, depth);
+    if under <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    // Patches a few metres across, so no kind of bed ends in a line.
+    let mottle = 0.6 * value_noise(xz / 3.7 + 53.0) + 0.4 * value_noise(xz / 0.9 + 11.0);
+    let fast = smoothstep(0.38, 0.7, shore.b + 0.25 * (mottle - 0.5));
+    let shallow = 1.0 - smoothstep(0.8, 1.6, depth);
+    let stones = mix(fast * shallow, 0.45 + 0.5 * smoothstep(0.35, 0.65, mottle), shore.a);
+    let slow = 1.0 - smoothstep(0.12, 0.32, shore.b + 0.15 * (mottle - 0.5));
+    let silt = (1.0 - stones) * max(slow, smoothstep(0.9, 1.8, depth)) * (1.0 - 0.8 * shore.a);
+    return under * vec3<f32>(1.0 - stones - silt, stones, silt);
+}
+
 // Lays `share` of `layer` over what is there.
 fn lay(w: ptr<function, array<f32, 16>>, layer: u32, share: f32) {
     for (var i = 0u; i < LAYERS; i += 1u) {
@@ -478,7 +506,7 @@ fn roads_over(w: ptr<function, array<f32, 16>>, road: Road, xz: vec2<f32>, wetne
 // ground map makes of turf, soil and mud, with the rim of a puddle (`rim`,
 // 0 to 1) turned to mud; the land's own floor in place of bare soil; and
 // the roads over both.
-fn layer_weights(cell: vec4<f32>, rim: f32, floors: vec4<f32>, road: Road, xz: vec2<f32>) -> Weights {
+fn layer_weights(cell: vec4<f32>, rim: f32, floors: vec4<f32>, road: Road, bed: vec3<f32>, xz: vec2<f32>) -> Weights {
     var w = array<f32, 16>();
     let base = mix(base_weights(cell), vec3<f32>(0.0, 0.0, 1.0), 0.85 * rim);
     // Litter lies over half of a forest's thin grass as well.
@@ -501,7 +529,18 @@ fn layer_weights(cell: vec4<f32>, rim: f32, floors: vec4<f32>, road: Road, xz: v
     w[LAYER_LEAVES] = mixed * drift;
     w[LAYER_FIELD] = floors.b * base.y;
     w[LAYER_SAND] = floors.a * base.y;
-    let bare = roads_over(&w, road, xz, cell.g);
+    var bare = roads_over(&w, road, xz, cell.g);
+    // The bed of the river and the brook, in place of all of it.
+    let under = bed.x + bed.y + bed.z;
+    if under > 0.0 {
+        for (var i = 0u; i < LAYERS; i += 1u) {
+            w[i] *= 1.0 - under;
+        }
+        w[LAYER_SAND] += bed.x;
+        w[LAYER_GRAVEL] += bed.y;
+        w[LAYER_MUD] += bed.z;
+        bare = max(bare, under);
+    }
     return Weights(w, bare);
 }
 
@@ -584,7 +623,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // The rim of a puddle is mud.
     let rim = (1.0 - smoothstep(0.0, PUDDLE_SHORE, bed - level)) * smoothstep(0.0, 0.05, level);
     let floors = select(textureSampleLevel(floor_map, ground_map_sampler, map_uv, 0.0), vec4<f32>(0.0), off_map);
-    let weights = layer_weights(cell, rim, floors, road_at(map_uv, off_map), world.xz);
+    // The river or the brook beside the place, and how far the ground
+    // lies under its surface (negative: above it).
+    let beside = select(textureSampleLevel(shore_map, ground_map_sampler, map_uv, 0.0), vec4<f32>(0.0), off_map);
+    let flooded = beside.r - world.y;
+    let bed_of = bed_shares(beside, flooded, world.xz);
+    let river = bed_of.x + bed_of.y + bed_of.z;
+    let weights = layer_weights(cell, rim, floors, road_at(map_uv, off_map), bed_of, world.xz);
     let picks = pick_layers(weights.layer);
 
     // Relief: parallax on the heaviest set within range, fading its depth
@@ -649,12 +694,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // Wet ground. The hollows hold water when the rest has dried; even
     // dry weather leaves the ground a little damp.
     let shore = (1.0 - smoothstep(0.0, PUDDLE_SHORE, -over)) * step(1e-4, level);
-    let wet = max(clamp(mix(0.1, 1.0, ground.water.x) + 0.6 * cell.g, 0.0, 1.0), shore);
+    // The river and the brook wet their beds and a band above their
+    // waterline, where the water has lapped and the ground draws it up.
+    let band = WATERLINE_BAND * mix(0.55, 1.0, value_noise(world.xz / 1.7 + 23.0));
+    let lapped = smoothstep(0.3, 0.7, beside.g) * (1.0 - smoothstep(0.0, band, -flooded));
+    let wet = max(max(clamp(mix(0.1, 1.0, ground.water.x) + 0.6 * cell.g, 0.0, 1.0), shore), lapped);
     albedo *= mix(1.0, soaked_albedo, wet);
     roughness = mix(roughness, roughness * 0.85, wet * wet);
     // The film stands on ground that cannot take it in, least on turf,
     // whose litter holds it between the stalks.
-    let film = max(ground.water.y, shore) * smoothstep(0.35, 0.9, wet) * film_share;
+    let film = max(max(ground.water.y, shore), lapped * lapped) * smoothstep(0.35, 0.9, wet) * film_share;
     roughness = mix(roughness, FILM_ROUGHNESS, 0.2 * film);
 
     // Tangent frame of the world-aligned UVs: U along +X, image up (+Y of the
@@ -665,7 +714,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     var N = normalize(T * nt.x + B * nt.y + geometric_n * nz);
 
     // Standing water. Far grass hides it, as it hides the ground.
-    let water = smoothstep(0.0, 0.03, over) * (1.0 - canopy) * step(1e-4, level);
+    // None under the river: that has its own surface.
+    let water = smoothstep(0.0, 0.03, over) * (1.0 - canopy) * step(1e-4, level) * (1.0 - river);
     var reflectance = 0.5;
     if water > 0.0 {
         // Its bed shows through the shallows; deeper, its own murk.

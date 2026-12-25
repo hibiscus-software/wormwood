@@ -835,6 +835,24 @@ mod tests {
                     assert_eq!(plant.species, "common_reed", "{what} is in the water");
                     let depth = -heightmap.height_at(at.x, at.y);
                     assert!(depth < 0.4, "{what} stands in {depth} m of water");
+                    // Handoff M3: along a bank of reed ground only, so
+                    // not below the town, nor where the ford comes down.
+                    let banked = (0..16).any(|i| {
+                        let d = Vec2::from_angle(i as f32 * std::f32::consts::TAU / 16.0);
+                        map.land_use.class_at(at + d * 3.5) == LandClass::Riparian
+                    });
+                    assert!(banked, "{what} stands off a bank that is not reed ground");
+                    let ford = &map.roads.named("ford_crossing").unwrap().points;
+                    let from_ford = ford
+                        .windows(2)
+                        .map(|pair| {
+                            let (a, b) = (pair[0].at.xz(), pair[1].at.xz());
+                            let t =
+                                ((at - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+                            at.distance(a + (b - a) * t)
+                        })
+                        .fold(f32::MAX, f32::min);
+                    assert!(from_ford > 1.5, "{what} stands in the ford");
                 }
                 class @ (LandClass::Yard
                 | LandClass::Sandbar
