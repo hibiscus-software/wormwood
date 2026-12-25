@@ -30,6 +30,9 @@ pub enum BindAction {
     CheckHud,
     Interact,
     Inventory,
+    LeanLeft,
+    LeanRight,
+    LeanSmooth,
     // At the wheel (the Driving page).
     Throttle,
     Brake,
@@ -49,7 +52,7 @@ pub enum BindAction {
 }
 
 impl BindAction {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 30] = [
         Self::Forward,
         Self::Back,
         Self::Left,
@@ -62,6 +65,9 @@ impl BindAction {
         Self::CheckHud,
         Self::Interact,
         Self::Inventory,
+        Self::LeanLeft,
+        Self::LeanRight,
+        Self::LeanSmooth,
         Self::Throttle,
         Self::Brake,
         Self::SteerLeft,
@@ -85,7 +91,7 @@ impl BindAction {
         Self::ALL
             .iter()
             .position(|&action| action == self)
-            .is_some_and(|at| at >= 12)
+            .is_some_and(|at| at >= 15)
     }
 
     /// On foot, but live in a seat as well: no driving key may share its
@@ -115,6 +121,9 @@ impl BindAction {
             Self::CheckHud => "Check HUD",
             Self::Interact => "Interact",
             Self::Inventory => "Inventory",
+            Self::LeanLeft => "Lean left",
+            Self::LeanRight => "Lean right",
+            Self::LeanSmooth => "Smooth lean",
             Self::Throttle => "Throttle",
             Self::Brake => "Brake",
             Self::SteerLeft => "Steer left",
@@ -143,6 +152,12 @@ impl BindAction {
             Self::CheckHud => "Hold or tap to show the hidden parts of the HUD and the bearing.",
             Self::Interact => "Picks up what is under the crosshair.",
             Self::Inventory => "Opens and closes the inventory.",
+            Self::LeanLeft | Self::LeanRight => {
+                "Leans while held, or until pressed again with Lean toggle. A sprint ends it."
+            }
+            Self::LeanSmooth => {
+                "Held, Left and Right lean by degrees and do not strafe. The lean stays."
+            }
             Self::Brake => "The foot brake. It never selects reverse.",
             Self::Clutch => "The clutch pedal. A foot on it takes the clutch from the helper.",
             Self::Handbrake => "Sets the handbrake, or lets it off.",
@@ -175,6 +190,9 @@ impl BindAction {
             Self::CheckHud => keys.check_hud,
             Self::Interact => keys.interact,
             Self::Inventory => keys.inventory,
+            Self::LeanLeft => keys.lean_left,
+            Self::LeanRight => keys.lean_right,
+            Self::LeanSmooth => keys.lean_smooth,
             Self::Throttle => vehicle.throttle,
             Self::Brake => vehicle.brake,
             Self::SteerLeft => vehicle.steer_left,
@@ -208,6 +226,9 @@ impl BindAction {
             Self::CheckHud => &mut keys.check_hud,
             Self::Interact => &mut keys.interact,
             Self::Inventory => &mut keys.inventory,
+            Self::LeanLeft => &mut keys.lean_left,
+            Self::LeanRight => &mut keys.lean_right,
+            Self::LeanSmooth => &mut keys.lean_smooth,
             Self::Throttle => &mut vehicle.throttle,
             Self::Brake => &mut vehicle.brake,
             Self::SteerLeft => &mut vehicle.steer_left,
@@ -377,6 +398,15 @@ mod tests {
         assert_eq!(swapped, Some(BindAction::Interact));
         assert_eq!(controls.keys.interact, KeyCode::KeyO);
         assert_eq!(BindAction::ALL.iter().filter(|a| a.driving()).count(), 15);
+        // The lean keys are keys on foot: the smooth lean and the
+        // shifter share Left Alt, and a lean key that takes a key on
+        // foot swaps with it.
+        assert!(!BindAction::LeanSmooth.driving());
+        assert_eq!(controls.keys.lean_smooth, controls.vehicle_keys.shifter);
+        let swapped = bind(&mut controls, BindAction::LeanLeft, KeyCode::KeyC);
+        assert_eq!(swapped, Some(BindAction::Crouch));
+        assert_eq!(controls.keys.lean_left, KeyCode::KeyC);
+        assert_eq!(controls.keys.crouch, KeyCode::KeyQ);
     }
 
     #[test]

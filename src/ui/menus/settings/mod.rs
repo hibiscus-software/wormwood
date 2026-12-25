@@ -167,7 +167,9 @@ impl SettingsTab {
             Self::Driving => {
                 "The keys of the driving seat. They are their own set: W can be forward and throttle."
             }
-            Self::Assists => "What the game does for the driver, and how the gear lever answers.",
+            Self::Assists => {
+                "What the game does for the driver, and how the mouse and the lean answer."
+            }
             Self::Interface => {
                 "What the HUD shows and when. Contextual parts appear when they matter."
             }
@@ -226,14 +228,17 @@ impl SettingsTab {
                 ("", Vec::new()),
             ],
             Self::Controls => {
-                let mut right: Vec<Row> = keys(&[
-                    BindAction::Crouch,
-                    BindAction::Prone,
+                // Fifteen keys fill the page: the mouse and the lean
+                // toggle are on the Assists page.
+                let right: Vec<Row> = keys(&[
+                    BindAction::Walk,
+                    BindAction::LeanLeft,
+                    BindAction::LeanRight,
+                    BindAction::LeanSmooth,
                     BindAction::CheckHud,
                     BindAction::Interact,
                     BindAction::Inventory,
                 ]);
-                right.extend([Row::Option(C::Sensitivity), Row::Option(C::InvertY)]);
                 [
                     (
                         "Movement",
@@ -244,10 +249,11 @@ impl SettingsTab {
                             BindAction::Right,
                             BindAction::Sprint,
                             BindAction::Jump,
-                            BindAction::Walk,
+                            BindAction::Crouch,
+                            BindAction::Prone,
                         ]),
                     ),
-                    ("Actions and mouse", right),
+                    ("Lean and actions", right),
                 ]
             }
             Self::Assists => [
@@ -259,7 +265,10 @@ impl SettingsTab {
                         C::ShifterSensitivity,
                     ]),
                 ),
-                ("", Vec::new()),
+                (
+                    "Mouse and lean",
+                    options(&[C::Sensitivity, C::InvertY, C::LeanToggle]),
+                ),
             ],
             Self::Driving => {
                 let right: Vec<Row> = keys(&[
@@ -325,15 +334,10 @@ impl SettingsTab {
             Self::Video => settings.video = VideoSettings::default(),
             Self::Graphics => settings.graphics = GraphicsSettings::default(),
             Self::Audio => settings.audio = AudioSettings::default(),
-            // The walking keys and the mouse; the driving seat's are
-            // the Driving page's and the driver's helps the Assists
-            // page's.
-            Self::Controls => {
-                let fresh = ControlSettings::default();
-                settings.controls.keys = fresh.keys;
-                settings.controls.mouse_sensitivity = fresh.mouse_sensitivity;
-                settings.controls.invert_y = fresh.invert_y;
-            }
+            // The walking keys; the driving seat's are the Driving
+            // page's, and the driver's helps, the mouse and the lean
+            // toggle the Assists page's.
+            Self::Controls => settings.controls.keys = ControlSettings::default().keys,
             Self::Driving => {
                 settings.controls.vehicle_keys = ControlSettings::default().vehicle_keys;
             }
@@ -342,6 +346,9 @@ impl SettingsTab {
                 settings.controls.automatic_clutch_always = fresh.automatic_clutch_always;
                 settings.controls.automatic_gearbox = fresh.automatic_gearbox;
                 settings.controls.shifter_sensitivity = fresh.shifter_sensitivity;
+                settings.controls.mouse_sensitivity = fresh.mouse_sensitivity;
+                settings.controls.invert_y = fresh.invert_y;
+                settings.controls.lean_toggle = fresh.lean_toggle;
             }
             Self::Interface => settings.interface = InterfaceSettings::default(),
         }
