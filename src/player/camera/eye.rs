@@ -29,8 +29,8 @@
 //!
 //! With a rifle at the eye the base is a choice (`sight.base` in
 //! `movement.ron`, handoff W3). `StanceEye`: the eye stays where the
-//! stance has it, moved only by a small offset from data as the aim
-//! comes up, and the rifle is brought to it. `TakeEye`: the steady place
+//! stance has it, moved by no more than 30 mm from data as the aim
+//! comes up (handoff W3a), and the rifle is brought to it. `TakeEye`: the steady place
 //! goes to where the take being played has the eye with the view level,
 //! on the sight line behind the rear sight, and the view takes the
 //! take's sway (`character::animation::rifle`), both by the aim blend.
@@ -59,7 +59,7 @@ use crate::{
     player::{
         Facing, Lie, Locomotion, Movement, Player, Posture, Stance, body::PlayerBody, body_rotation,
     },
-    weapon::{Corrections, aim::AimBlend, held::Bearer},
+    weapon::{Corrections, aim::AimBlend},
 };
 
 /// How long the steady eye takes to follow the stance, seconds: the
@@ -145,7 +145,6 @@ type Body<'a> = (
     &'a UpperBody,
     Option<&'a RifleLayer>,
     Option<&'a Footing>,
-    Option<&'a Bearer>,
 );
 
 type Looking<'a> = (
@@ -171,7 +170,7 @@ pub(in crate::player) fn find_eye(
 ) {
     let (measurements, stance, posture, facing, lie, locomotion, aim, mut eye) =
         player.into_inner();
-    let (body, posed, upper, rifle, footing, bearer) = *body;
+    let (body, posed, upper, rifle, footing) = *body;
 
     let wanted = steady_eye(&set, measurements, stance.height, *posture);
     let follow = 1.0 - (-time.delta_secs() / SETTLE_S).exp();
@@ -226,10 +225,10 @@ pub(in crate::player) fn find_eye(
     // With a weapon at the eye and the eye the stance's, the aiming eye
     // is a little way from the point between the eyes: the view goes
     // there as the aim comes up, in its own frame. Not lying down.
-    if let (Some(aim), Some(bearer)) = (aim, bearer) {
+    if let Some(aim) = aim {
         let share = aim.blend() * (1.0 - posture.lying());
         if share > 0.0 && corrections.is_none_or(|on| on.view_offset) {
-            point += turn * movement.sight.offset(&bearer.body, stance.height) * share;
+            point += turn * movement.sight.offset(stance.height) * share;
         }
     }
 

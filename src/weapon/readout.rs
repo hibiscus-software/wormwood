@@ -26,7 +26,9 @@ use crate::{
     debug::panel::{self, PanelSystems},
     input::OpenPanel,
     inventory::instance::Holder,
-    player::{Movement, Player, PlayerCamera, Stance, weapon::state::WeaponState},
+    player::{
+        Movement, Player, PlayerCamera, SIGHT_OFFSET_MOST, Stance, weapon::state::WeaponState,
+    },
     weapon::held::Bearer,
 };
 
@@ -83,7 +85,7 @@ fn draw(
                 ""
             },
         ));
-        let Some((body, posed, reached, block, bearer)) =
+        let Some((body, posed, reached, block, _)) =
             body.iter().find(|(.., bearer)| bearer.holder == *holder)
         else {
             ui.text_disabled("no body");
@@ -113,9 +115,9 @@ fn draw(
         // what the aiming eye adds.
         let reach = &movement.pose.aim.eye;
         let shift = posed.aim_shift;
-        let offset = movement.sight.offset(&bearer.body, stance.height) * state.aim;
+        let offset = movement.sight.offset(stance.height) * state.aim;
         ui.text(format!(
-            "camera: aside {:.0} of {:.0} mm, up {:+.0} of {:.0} mm; aiming eye right {:+.0} up {:+.0} back {:+.0} mm",
+            "camera: aside {:.0} of {:.0} mm, up {:+.0} of {:.0} mm; aiming eye right {:+.0} up {:+.0} back {:+.0} mm (at most {:.0})",
             shift.with_y(0.0).length() * 1000.0,
             reach.aside * 1000.0,
             shift.y * 1000.0,
@@ -123,6 +125,7 @@ fn draw(
             offset.x * 1000.0,
             offset.y * 1000.0,
             offset.z * 1000.0,
+            SIGHT_OFFSET_MOST * 1000.0,
         ));
         let hand = |name: &str, hand: Option<crate::character::ik::hands::Reached>| match hand {
             Some(hand) => format!(

@@ -45,7 +45,7 @@ pub use locomotion::{
     Locomotion,
     state::{Footstep, LocomotionState},
 };
-pub use movement::Movement;
+pub use movement::{Movement, SIGHT_OFFSET_MOST};
 pub use stance::{Facing, Lie, Posture, Stance, body_rotation};
 
 /// Marks the player. Its transform is the point under its feet; its

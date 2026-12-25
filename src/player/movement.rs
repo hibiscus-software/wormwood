@@ -279,28 +279,26 @@ impl SightOffsets {
     }
 }
 
+/// The most the eye is moved as the aim comes up, metres (handoff W3a).
+pub const SIGHT_OFFSET_MOST: f32 = 0.03;
+
 /// The view with a weapon at the eye (`sight` in `movement.ron`).
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SightTuning {
     pub base: SightBase,
-    pub male: SightOffsets,
-    pub female: SightOffsets,
+    /// The same on every body.
+    pub offset: SightOffsets,
 }
 
 impl SightTuning {
-    /// How far the eye is moved with the aim all the way up, for a body
-    /// by its key in `characters.ron`, at a stance; nothing with
-    /// `TakeEye`, where the take has the eye.
-    pub fn offset(&self, body: &str, stance: f32) -> Vec3 {
+    /// How far the eye is moved with the aim all the way up, at a
+    /// stance; nothing with `TakeEye`, where the take has the eye.
+    pub fn offset(&self, stance: f32) -> Vec3 {
         if self.base == SightBase::TakeEye {
             return Vec3::ZERO;
         }
-        match body {
-            "male" => self.male.at(stance),
-            "female" => self.female.at(stance),
-            _ => Vec3::ZERO,
-        }
+        self.offset.at(stance)
     }
 }
 
@@ -402,6 +400,13 @@ impl Movement {
         assert!(
             self.air.light_landing < self.air.heavy_landing && self.air.recovery > 0.0,
             "{MOVEMENT_FILE}: a heavy landing is faster than a light one"
+        );
+        let sight = &self.sight.offset;
+        assert!(
+            [sight.standing, sight.half, sight.crouched]
+                .iter()
+                .all(|offset| offset.length() <= SIGHT_OFFSET_MOST),
+            "{MOVEMENT_FILE}: sight: aiming moves the eye by no more than 30 mm"
         );
         let wading = &self.wading;
         assert!(

@@ -1474,6 +1474,7 @@ fn the_sights_are_on_the_view_at_the_eye() {
                     let (mut left, mut right) =
                         ((0.0_f32, String::new()), (0.0_f32, String::new()));
                     let (mut opened, mut from_base) = (0.0_f32, 0.0_f32);
+                    let mut opened_level = 0.0_f32;
                     for step in 0..=6 {
                         let pitch = -60.0 + 20.0 * step as f32;
                         for lean in [0.0_f32, 22.0, -22.0] {
@@ -1505,7 +1506,7 @@ fn the_sights_are_on_the_view_at_the_eye() {
                                     -lean.to_radians() * movement.lean.view_roll,
                                 );
                             let by = if with_offset {
-                                movement.sight.offset(name, crouch)
+                                movement.sight.offset(crouch)
                             } else {
                                 Vec3::ZERO
                             };
@@ -1529,6 +1530,9 @@ fn the_sights_are_on_the_view_at_the_eye() {
                             let now =
                                 rifle.compute_affine().inverse().transform_point3(shoulder) - butt;
                             opened = opened.max((now - was).length());
+                            if pitch == 0.0 {
+                                opened_level = opened_level.max((now - was).length());
+                            }
 
                             let ahead = turn * Vec3::NEG_Z;
                             let along = rifle.rotation * line.along;
@@ -1558,18 +1562,16 @@ fn the_sights_are_on_the_view_at_the_eye() {
                                 if short > worst.0 {
                                     *worst = (short, format!("look {pitch:+}, lean {lean:+}"));
                                 }
-                                // Looking level the arms reach, and the
-                                // butt is about where the take has it
-                                // from the shoulder.
+                                // Looking level the arms reach. Where
+                                // the butt is from the shoulder is told
+                                // and not held to: the eye no longer
+                                // drops to the take's (handoff W3a), and
+                                // the shoulder is brought to the butt by
+                                // the body's pose (handoff 12c).
                                 if pitch == 0.0 && with_offset {
                                     assert!(
                                         short < 0.005,
                                         "{which}, {name} {what}, lean {lean}: {side:?} {short} m short"
-                                    );
-                                    assert!(
-                                        (now - was).length() < 0.1,
-                                        "{which}, {name} {what}, lean {lean}: the butt {} m off",
-                                        (now - was).length()
                                     );
                                 }
                             }
@@ -1578,7 +1580,8 @@ fn the_sights_are_on_the_view_at_the_eye() {
                     println!(
                         "{which}, {name} {what}{}: sight line {off:.3} deg and {:.2} mm off the view; \
                          the eye {:.0} mm from the stance's; right hand at most {:.0} mm short ({}), \
-                         left {:.0} mm ({}); the butt up to {:.0} mm from where the take has it",
+                         left {:.0} mm ({}); the butt up to {:.0} mm from where the take has it, {:.0} mm at a \
+                         level look",
                         if with_offset { "" } else { ", no eye offset" },
                         aside * 1000.0,
                         from_base * 1000.0,
@@ -1586,10 +1589,16 @@ fn the_sights_are_on_the_view_at_the_eye() {
                         right.1,
                         left.0 * 1000.0,
                         left.1,
-                        opened * 1000.0
+                        opened * 1000.0,
+                        opened_level * 1000.0
                     );
                     assert!(off < 0.2, "{which}, {name} {what}: {off} degrees");
                     assert!(aside < 0.003, "{which}, {name} {what}: {aside} m");
+                    // Aiming hardly moves the view (handoff W3a).
+                    assert!(
+                        from_base <= crate::player::SIGHT_OFFSET_MOST + 1e-5,
+                        "{which}, {name} {what}: the view moves {from_base} m"
+                    );
                 }
             }
         }
