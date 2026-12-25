@@ -27,12 +27,14 @@
 //! [`AnimationStages::Procedural`]: super::animation::AnimationStages::Procedural
 
 pub mod aim;
+pub mod breathing;
 pub mod lean;
 
 use bevy::prelude::*;
 use serde::Deserialize;
 
 pub use aim::AimPose;
+pub use breathing::{Breath, BreathPose};
 pub use lean::LeanPose;
 
 use super::{
@@ -47,6 +49,7 @@ use super::{
 pub struct PoseTuning {
     pub lean: LeanPose,
     pub aim: AimPose,
+    pub breathing: BreathPose,
     pub feet: FootTuning,
 }
 
@@ -54,6 +57,7 @@ impl PoseTuning {
     pub fn check(&self) -> Result<(), String> {
         self.lean.check()?;
         self.aim.check()?;
+        self.breathing.check()?;
         self.feet.check()
     }
 }
@@ -64,6 +68,7 @@ impl PoseTuning {
 pub struct Layers {
     pub lean: bool,
     pub aim: bool,
+    pub breathing: bool,
 }
 
 impl Default for Layers {
@@ -71,6 +76,7 @@ impl Default for Layers {
         Self {
             lean: true,
             aim: true,
+            breathing: true,
         }
     }
 }
@@ -91,6 +97,9 @@ pub struct UpperBody {
     /// radians to its left.
     pub pitch: f32,
     pub yaw: f32,
+    /// Its breathing: breaths a minute, and how deep, 0 to 1.
+    pub breath_rate: f32,
+    pub breath_depth: f32,
     pub layers: Layers,
 }
 
@@ -105,6 +114,11 @@ pub struct Posed {
     /// The ankles, left and right, as the clips left them: where the
     /// feet are to stay whatever the layers do to the hips.
     pub animated_feet: Option<[Vec3; 2]>,
+    /// How far breathing and the sway moved the point between the
+    /// eyes: the head's own motion, of which the view takes a share.
+    pub eye_sway: Vec3,
+    /// Where it is in its breath, carried from frame to frame.
+    pub breath: Breath,
 }
 
 /// The point between the eyes of a pose, in the character's own space.
@@ -126,6 +140,7 @@ pub fn pose(
     tuning: &PoseTuning,
     upper: &UpperBody,
     held: f32,
+    breath: Breath,
 ) -> Option<Posed> {
     let before = eyes(joints)?;
     let feet = [Side::Left, Side::Right].map(|side| joints.position(Bone::Foot(side)));
@@ -150,9 +165,22 @@ pub fn pose(
             upper.hips,
         )?;
     }
+    let aimed = eyes(joints)?;
+    // Not over a rifle take: the takes breathe themselves.
+    if upper.layers.breathing {
+        breathing::breathe(
+            joints,
+            &tuning.breathing,
+            breath,
+            upper.breath_depth,
+            1.0 - held,
+        )?;
+    }
     Some(Posed {
         animated_eye: Some(before),
-        eye_shift: eyes(joints)? - before,
+        eye_shift: aimed - before,
+        eye_sway: eyes(joints)? - aimed,
+        breath,
         animated_feet: feet[0].zip(feet[1]).map(|(left, right)| [left, right]),
     })
 }
@@ -166,6 +194,7 @@ type Posing<'a> = (
 );
 
 pub(in crate::character) fn lay(
+    time: Res<Time>,
     tuning: Option<Res<PoseTuning>>,
     mut rigs: Query<Posing, With<AnimationRig>>,
     parents: Query<&ChildOf>,
@@ -179,7 +208,9 @@ pub(in crate::character) fn lay(
         let Some(mut joints) = BodyJoints::new(body, skeleton, &parents, &mut transforms) else {
             continue;
         };
-        let Some(done) = pose(&mut joints, &tuning, upper, held_to_sights(rifle)) else {
+        let mut breath = posed.breath;
+        breath.advance(&tuning.breathing, upper.breath_rate, time.delta_secs());
+        let Some(done) = pose(&mut joints, &tuning, upper, held_to_sights(rifle), breath) else {
             continue;
         };
         if *posed != done {
@@ -235,7 +266,7 @@ mod tests {
                         hips: 1.0,
                         ..default()
                     };
-                    let done = pose(&mut posed, &tuning, &upper, 0.0).unwrap();
+                    let done = pose(&mut posed, &tuning, &upper, 0.0, Breath::default()).unwrap();
                     println!(
                         "{name} {clip} lean {side:+}: eyes {:.3} m to the side, {:.3} m down, \
                          {:.3} m forward (movement.ron: {:.3})",
@@ -279,7 +310,7 @@ mod tests {
                 hips: 1.0,
                 ..default()
             };
-            pose(&mut posed, &tuning, &upper, 1.0).unwrap();
+            pose(&mut posed, &tuning, &upper, 1.0, Breath::default()).unwrap();
             let rolled = head.angle_between(posed.rotation(Bone::Head).unwrap());
             assert!((rolled - 0.3).abs() < 1e-3, "{rolled}");
             // Off, it does nothing.
@@ -291,9 +322,74 @@ mod tests {
                 },
                 ..upper
             };
-            let done = pose(&mut posed, &tuning, &off, 0.0).unwrap();
+            let done = pose(&mut posed, &tuning, &off, 0.0, Breath::default()).unwrap();
             assert_eq!(done.eye_shift, Vec3::ZERO);
         }
+    }
+
+    /// Breathing moves the chest and the shoulders and leaves the head
+    /// as it was, the eyes within a few millimetres; over a rifle take
+    /// it does nothing; and a breath comes round to where it began.
+    #[test]
+    fn breathing_moves_the_chest_and_not_the_head() {
+        let Some((bodies, clips)) = bench::bodies() else {
+            eprintln!("skipped: the bodies or clips are not on disk (git lfs pull)");
+            return;
+        };
+        let tuning = PoseTuning::from_repository();
+        let upper = UpperBody {
+            hips: 1.0,
+            breath_rate: 14.0,
+            breath_depth: 1.0,
+            ..default()
+        };
+        for (name, body) in &bodies {
+            let was = clips.pose(body, "idle", 0.0);
+            let mut breath = Breath::default();
+            let (mut chest, mut shoulder, mut eye, mut head) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+            for _ in 0..600 {
+                breath.advance(&tuning.breathing, upper.breath_rate, 1.0 / 60.0);
+                let mut posed = was.clone();
+                let done = pose(&mut posed, &tuning, &upper, 0.0, breath).unwrap();
+                let turned = |bone| {
+                    posed
+                        .rotation(bone)
+                        .unwrap()
+                        .angle_between(was.rotation(bone).unwrap())
+                        .to_degrees()
+                };
+                chest = chest.max(turned(Bone::Spine(5)));
+                head = head.max(turned(Bone::Head));
+                let lifted = posed.position(Bone::UpperArm(Side::Left)).unwrap().y
+                    - was.position(Bone::UpperArm(Side::Left)).unwrap().y;
+                shoulder = shoulder.max(lifted);
+                eye = eye.max(done.eye_sway.length());
+                assert_eq!(done.eye_shift, Vec3::ZERO, "{name}");
+
+                let mut held = was.clone();
+                let done = pose(&mut held, &tuning, &upper, 1.0, breath).unwrap();
+                assert_eq!(done.eye_sway, Vec3::ZERO, "{name}");
+                assert_eq!(held.rotation(Bone::Spine(5)), was.rotation(Bone::Spine(5)));
+            }
+            println!(
+                "{name} breathing: chest {chest:.2} deg, shoulder {:.1} mm up, head {head:.3} \
+                 deg, eyes {:.1} mm",
+                shoulder * 1000.0,
+                eye * 1000.0
+            );
+            assert!(chest > 1.0 && chest < 3.0, "{name}: {chest}");
+            assert!(shoulder > 0.001 && shoulder < 0.02, "{name}: {shoulder}");
+            assert!(head < 0.1, "{name}: the head turns {head} degrees");
+            assert!(eye < 0.008, "{name}: the eyes move {eye} m");
+        }
+        // Fourteen breaths a minute: one in 60/14 seconds.
+        let mut breath = Breath::default();
+        breath.advance(&tuning.breathing, 14.0, 60.0 / 14.0);
+        assert!(
+            breath.breath < 1e-4 || breath.breath > 1.0 - 1e-4,
+            "{}",
+            breath.breath
+        );
     }
 
     /// A look, up and down and to the side, with and without a lean, on
@@ -336,7 +432,7 @@ mod tests {
                     // Free: the head looks exactly there, whatever the
                     // lean (the neck takes some of the roll back).
                     let mut free = was.clone();
-                    let done = pose(&mut free, &tuning, &upper, 0.0).unwrap();
+                    let done = pose(&mut free, &tuning, &upper, 0.0, Breath::default()).unwrap();
                     let head = turned(
                         was.rotation(Bone::Head).unwrap(),
                         free.rotation(Bone::Head).unwrap(),
@@ -367,7 +463,7 @@ mod tests {
                     // Held to a rifle: the chest, and the head with it,
                     // make the whole look after the lean's roll.
                     let mut held = was.clone();
-                    let done = pose(&mut held, &tuning, &upper, 1.0).unwrap();
+                    let done = pose(&mut held, &tuning, &upper, 1.0, Breath::default()).unwrap();
                     if lean == 0.0 && yaw == 0.0 {
                         let shift = done.eye_shift;
                         println!(

@@ -696,7 +696,8 @@ fn the_left_hand_stays_on_the_rifle() {
                             pitch: pitch.to_radians(),
                             ..default()
                         };
-                        let posed = lay_layers(&mut pose, &tuning, &upper, 1.0).unwrap();
+                        let posed = lay_layers(&mut pose, &tuning, &upper, 1.0, Default::default())
+                            .unwrap();
                         let mut footing = Footing::default();
                         feet::place(
                             &mut pose,

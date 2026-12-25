@@ -42,6 +42,7 @@ pub struct Movement {
     pub stance: StanceTuning,
     pub lean: LeanTuning,
     pub look: LookTuning,
+    pub breath: BreathTuning,
     /// How the procedural layers are shared out over the body's joints
     /// (`character::procedural`).
     pub pose: PoseTuning,
@@ -157,6 +158,46 @@ pub struct LeanLimit {
     /// How far the head goes to the side at the full lean, metres: the
     /// room that is looked for beside the body.
     pub head_offset: f32,
+}
+
+/// How the player's body breathes (handoff 12): at rest, and worked
+/// hard, between the two by how hard it has been moving.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BreathTuning {
+    /// Breaths a minute and their depth, 0 to 1, at rest.
+    pub rest_rate: f32,
+    pub rest_depth: f32,
+    /// The same after moving at `hard_speed`, m/s, for a while.
+    pub hard_rate: f32,
+    pub hard_depth: f32,
+    pub hard_speed: f32,
+    /// Seconds the breath takes to quicken, and to settle again.
+    pub quicken_time: f32,
+    pub settle_time: f32,
+}
+
+impl BreathTuning {
+    /// How worked the body is, 0 to 1, after `dt` seconds more at
+    /// `speed`.
+    pub fn worked(&self, worked: f32, speed: f32, dt: f32) -> f32 {
+        let wanted = (speed / self.hard_speed).clamp(0.0, 1.0);
+        let time = if wanted > worked {
+            self.quicken_time
+        } else {
+            self.settle_time
+        };
+        worked + (wanted - worked) * (1.0 - (-dt / time).exp())
+    }
+
+    /// Breaths a minute and their depth for a body that worked.
+    pub fn breath(&self, worked: f32) -> (f32, f32) {
+        let worked = worked.clamp(0.0, 1.0);
+        (
+            self.rest_rate + (self.hard_rate - self.rest_rate) * worked,
+            self.rest_depth + (self.hard_depth - self.rest_depth) * worked,
+        )
+    }
 }
 
 /// How far up and down the view goes, degrees (handoff 12).
@@ -292,6 +333,15 @@ impl Movement {
                 (0.0..=60.0).contains(&limit.angle) && limit.head_offset > 0.0,
                 "{MOVEMENT_FILE}: a lean is 0 to 60 degrees and moves the head"
             );
+        }
+        let breath = self.breath;
+        if breath.rest_rate <= 0.0
+            || breath.hard_rate < breath.rest_rate
+            || breath.hard_speed <= 0.0
+            || breath.quicken_time <= 0.0
+            || breath.settle_time <= 0.0
+        {
+            panic!("{MOVEMENT_FILE}: breathing quickens with work, over a time above zero");
         }
         let look = self.look;
         if [look.up, look.down, look.prone_up, look.prone_down]

@@ -537,7 +537,8 @@ mod tests {
                         pitch: pitch.to_radians(),
                         ..default()
                     };
-                    let posed = lay(&mut leaned, &layers, &upper, held).unwrap();
+                    let posed =
+                        lay(&mut leaned, &layers, &upper, held, Default::default()).unwrap();
                     let animated = posed.animated_feet.unwrap();
                     assert_eq!(animated, ankles(&was));
                     let slid = ankles(&leaned)[0].distance(animated[0]);

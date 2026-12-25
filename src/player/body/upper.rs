@@ -9,6 +9,7 @@
 //! [`UpperBody`](crate::character::procedural::UpperBody). The view is
 //! the mouse's alone ([`PlayerLook`]); nothing here reads a key.
 
+use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
 
 use super::PlayerBody;
@@ -23,6 +24,7 @@ use crate::{
 
 type Holding<'a> = (
     Entity,
+    &'a LinearVelocity,
     &'a CharacterState,
     &'a Lean,
     &'a Stance,
@@ -40,14 +42,15 @@ pub(in crate::player) fn look_from(body: Quat, look: PlayerLook) -> (f32, f32) {
 }
 
 pub(super) fn drive(
-    movement: Res<Movement>,
+    (movement, time): (Res<Movement>, Res<Time>),
     look: Res<PlayerLook>,
     (mode, puppet): (Res<CameraMode>, Res<Puppet>),
     player: Single<Holding, With<Player>>,
     body: Single<(Entity, &mut UpperBody, Option<&mut FootPlacement>), With<PlayerBody>>,
     mut commands: Commands,
+    mut worked: Local<f32>,
 ) {
-    let (player, state, lean, stance, posture, facing, lie, seated) = *player;
+    let (player, velocity, state, lean, stance, posture, facing, lie, seated) = *player;
     let (body, mut upper, feet) = body.into_inner();
     let sitting = seated.is_some_and(Seated::sitting);
 
@@ -73,6 +76,11 @@ pub(super) fn drive(
     }
 
     let mut next = *upper;
+    // Moving fast for a while, the body breathes faster and deeper.
+    *worked = movement
+        .breath
+        .worked(*worked, velocity.0.xz().length(), time.delta_secs());
+    (next.breath_rate, next.breath_depth) = movement.breath.breath(*worked);
     if sitting {
         // In a seat the body is the seat's.
         next.lean = 0.0;

@@ -167,6 +167,19 @@
         still_below: 0.3,
     ),
 
+    // How the body breathes when no rifle take holds its chest: breaths a
+    // minute and their depth (0 to 1) at rest, and after moving at
+    // `hard_speed` m/s for a while; seconds to quicken and to settle.
+    breath: (
+        rest_rate: 14.0,
+        rest_depth: 0.45,
+        hard_rate: 36.0,
+        hard_depth: 1.0,
+        hard_speed: 5.5,
+        quicken_time: 6.0,
+        settle_time: 14.0,
+    ),
+
     // How the procedural layers are shared out over the body's joints
     // (handoff 12; `character::procedural`).
     pose: (
@@ -208,6 +221,19 @@
             // as far as this, metres.
             balance: 0.7,
             balance_reach: 0.30,
+        ),
+        // Breathing and the sway of a body standing still, laid over the
+        // chest and shoulders when no rifle take holds them. Degrees, at
+        // the deepest breath.
+        breathing: (
+            // How far the chest tips back breathing in.
+            chest: 1.6,
+            // How far each shoulder lifts.
+            shoulders: 1.2,
+            // How far the chest drifts to either side, and how many
+            // times a second.
+            sway: 0.5,
+            sway_rate: 0.11,
         ),
         // The feet on the ground (`character::ik::feet`).
         feet: (

@@ -184,6 +184,8 @@ pub(in crate::player) fn place_eye(
         && let Some(placed) = placed
     {
         point += (placed.transform_point(animated) - turned * steady) * share;
+        // Breathing is the head's own motion too.
+        point += placed.rotation * posed.eye_sway * share;
     }
 
     // A landing dips the view. Landings are timed on the fixed step; the
