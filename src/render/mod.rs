@@ -12,12 +12,14 @@ mod grading;
 mod layers;
 mod progress;
 pub mod scale;
+mod shadow_reach;
 pub mod studio;
 
 use bevy::prelude::*;
 
 pub use layers::{OWN_HEAD_LAYER, light_layers};
 pub use progress::RenderProgress;
+pub use shadow_reach::ShadowReach;
 
 /// Marks the camera that renders the game view. Render configuration (HDR,
 /// tonemapping, anti-aliasing, bloom, grading, vignette, grain) is attached
@@ -33,6 +35,7 @@ impl Plugin for RenderSetupPlugin {
         grading::build(app);
         scale::build(app);
         progress::build(app);
+        shadow_reach::build(app);
         studio::build(app);
     }
 }

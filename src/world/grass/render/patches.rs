@@ -24,7 +24,7 @@ use bevy::{
 use super::super::generation::{GrassField, PatchMeshes};
 use super::super::settings::GrassSettings;
 use super::GrassMaterialHandle;
-use crate::render::MainCamera;
+use crate::render::{MainCamera, ShadowReach};
 use crate::world::map::SpawnPoint;
 use crate::world::terrain::{Heightmap, TerrainChunk};
 
@@ -47,7 +47,9 @@ pub struct GrassPatch {
     pub world_max: Vec3,
     /// The mesh it has now: (slots, vertices per blade), (0, 0) for none.
     pub mesh: (u32, u32),
-    pub casts_shadows: bool,
+    /// Whether it casts shadows; none until it has been placed against
+    /// the camera with the settings as they are.
+    pub casts_shadows: Option<bool>,
     pub shown: bool,
 }
 
@@ -90,7 +92,7 @@ fn spawn(
                         world_min,
                         world_max,
                         mesh: (0, 0),
-                        casts_shadows: true,
+                        casts_shadows: None,
                         shown: false,
                     },
                     MeshMaterial3d(material.0.clone()),
@@ -195,10 +197,15 @@ pub fn place(
         }
 
         let casts = distance < settings.shadow_distance && !shadows_off();
-        if casts != patch.casts_shadows {
-            patch.casts_shadows = casts;
+        if Some(casts) != patch.casts_shadows {
+            patch.casts_shadows = Some(casts);
             if casts {
-                commands.entity(entity).remove::<NotShadowCaster>();
+                // Its blades shadow only the ground about them: the far
+                // cascades leave them out.
+                commands
+                    .entity(entity)
+                    .remove::<NotShadowCaster>()
+                    .insert(ShadowReach(settings.shadow_distance));
             } else {
                 commands.entity(entity).insert(NotShadowCaster);
             }
@@ -206,10 +213,11 @@ pub fn place(
     }
 }
 
-/// Forgets every patch's mesh, so `place` gives each a new one (the slot
-/// count changed).
+/// Forgets every patch's mesh and shadows, so `place` gives each new ones
+/// (the slot count and the shadow range changed).
 pub fn reset_meshes(patches: &mut Query<(Entity, &mut GrassPatch, &mut Visibility)>) {
     for (_, mut patch, _) in patches {
         patch.mesh = (0, 0);
+        patch.casts_shadows = None;
     }
 }
