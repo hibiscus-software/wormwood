@@ -737,9 +737,9 @@ fn a_lean_stops_at_a_wall() {
             }
             let (feet, _) = sim.player();
             // Facing -Z (yaw 0), the body's right is +X. A wall whose
-            // near face is 0.40 m from the body's middle: clear of the
+            // near face is 0.36 m from the body's middle: clear of the
             // capsule (0.35 m), in the way of a lean.
-            let face = 0.40;
+            let face = 0.36;
             sim.app.world_mut().spawn((
                 RigidBody::Static,
                 Collider::cuboid(0.4, 6.0, 6.0),
@@ -762,7 +762,7 @@ fn a_lean_stops_at_a_wall() {
             // may fit whole.
             assert!(lean.amount > 0.5, "{}", lean.amount);
             if !crouched {
-                assert!(lean.amount < 0.95, "{}", lean.amount);
+                assert!(lean.amount < 0.99, "{}", lean.amount);
                 assert!(lean.stopped());
             }
             // The ball round the head is short of the wall by the margin.

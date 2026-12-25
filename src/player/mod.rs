@@ -79,7 +79,9 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         vitals::panel(app);
         body::build(app);
-        app.insert_resource(Movement::load())
+        let movement = Movement::load();
+        app.insert_resource(movement.pose)
+            .insert_resource(movement)
             .insert_resource(interact::InteractTuning::load())
             .insert_resource(vitals::VitalsRules::load())
             .init_resource::<vitals::Chance>()

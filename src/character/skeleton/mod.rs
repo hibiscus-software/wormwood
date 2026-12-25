@@ -12,6 +12,7 @@
 //! character is whole; [`BodyMeasurements`] holds what the controller and
 //! the camera need to know about the body's size.
 
+mod joints;
 mod measurements;
 mod pose;
 
@@ -19,6 +20,7 @@ use std::collections::HashMap;
 
 use bevy::{math::Affine3A, prelude::*};
 
+pub use joints::{BodyJoints, Joints};
 pub use measurements::{BodyMeasurements, RestPose};
 
 use super::model::{Assembled, CharacterReady};

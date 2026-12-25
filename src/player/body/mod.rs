@@ -19,6 +19,7 @@
 mod animate;
 mod notes;
 mod pack;
+mod upper;
 
 use avian3d::prelude::*;
 use bevy::{
@@ -79,6 +80,7 @@ pub(super) fn build(app: &mut App) {
                 face_the_view,
                 animate::animate,
                 animate::fit_seat,
+                upper::drive,
                 notes::write_notes,
             )
                 .chain()

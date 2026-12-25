@@ -49,6 +49,7 @@ pub use sit::{LegPose, SitPose};
 
 use super::{
     model::Assembled,
+    procedural::{self, UpperBody},
     skeleton::{BodyMeasurements, Bone, CharacterSkeleton},
 };
 use crate::core::loading::required;
@@ -65,11 +66,12 @@ pub enum AnimationStages {
     Drive,
     /// After Bevy has applied the clips: the pose is fitted to the body.
     Fit,
-    /// Procedural layers: the legs fitted to a seat (`sit`) and the reach
-    /// for something (`reach`); stage 12 adds the spine following the aim
-    /// and the lean.
+    /// Procedural layers: the legs fitted to a seat (`sit`), the chest of
+    /// a rifle take, the lean, the spine following the view and breathing
+    /// (`character::procedural`), then what the hands hold and reach for.
     Procedural,
-    /// Stage 12: inverse kinematics (feet, hands).
+    /// Inverse kinematics (`character::ik`): the feet on the ground, then
+    /// the hands on their targets.
     Ik,
     /// The finished pose is read and the camera placed by it, before
     /// transforms are propagated: the camera is where this frame's head
@@ -131,7 +133,8 @@ struct ClipFile {
     hold::Held,
     SitPose,
     sit::Sat,
-    rifle::RifleDrive
+    rifle::RifleDrive,
+    UpperBody
 )]
 pub struct AnimationRig {
     /// The entity with the [`AnimationPlayer`].
@@ -176,7 +179,13 @@ pub(super) fn build(app: &mut App) {
         .add_systems(PostUpdate, fit_pelvis.in_set(AnimationStages::Fit))
         .add_systems(
             PostUpdate,
-            (sit::sit, rifle::layer::hold_chest, hold::hold, reach::reach)
+            (
+                sit::sit,
+                rifle::layer::hold_chest,
+                procedural::lay,
+                hold::hold,
+                reach::reach,
+            )
                 .chain()
                 .in_set(AnimationStages::Procedural),
         );

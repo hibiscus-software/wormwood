@@ -127,8 +127,8 @@
         // far that carries the head to the side, metres. Standing, at the
         // full crouch (between the two by the stance), and prone, where a
         // lean is a small roll of the upper body and nothing more.
-        standing: (angle: 15.0, head_offset: 0.25),
-        crouched: (angle: 15.0, head_offset: 0.20),
+        standing: (angle: 22.0, head_offset: 0.19),
+        crouched: (angle: 20.0, head_offset: 0.15),
         prone: (angle: 8.0, head_offset: 0.05),
         // How long a lean takes to follow the keys, seconds.
         ease_time: 0.14,
@@ -139,5 +139,26 @@
         // the side; the lean stops this far short of what it touches.
         head_radius: 0.14,
         margin: 0.04,
+    ),
+
+    // How the procedural layers are shared out over the body's joints
+    // (handoff 12; `character::procedural`).
+    pose: (
+        lean: (
+            // The share of the roll each of the five spine joints takes,
+            // from the lowest up. They come to 1: the chest, and a rifle
+            // in the hands, has the whole roll. Most of it is low, so the
+            // body bends at the waist.
+            spine: (0.40, 0.25, 0.15, 0.12, 0.08),
+            // The share of the roll the neck takes back, so the head is
+            // held more upright than the chest.
+            neck: 0.35,
+            // The roll alone carries the head further on a tall body than
+            // a short one and hardly at all in a crouch, so the hips make
+            // up the difference to the lean's `head_offset`: at most this
+            // far against the lean, and this far with it, metres.
+            hips_back: 0.05,
+            hips_out: 0.12,
+        ),
     ),
 )

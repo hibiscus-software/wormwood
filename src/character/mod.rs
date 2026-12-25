@@ -17,17 +17,24 @@
 //! - [`animation`]: the clip set, the graph every character shares and
 //!   the driver that poses a character from its velocity, stance and
 //!   posture.
+//! - [`procedural`]: the layers laid over the clips: the lean, the spine
+//!   following the view, breathing.
+//! - [`ik`]: the two-bone solver, the feet on the ground and the hands on
+//!   their targets.
 //! - [`morphs`]: morph targets by name.
 //! - [`wearables`]: the garment a character has on, and the skin it hides.
 //! - [`materials`]: the tiered textures a character's materials name.
 //! - [`debug`]: the character panel (F5) and the skeleton view.
 
 pub mod animation;
+#[cfg(test)]
+pub mod bench;
 pub mod debug;
 pub mod health;
 pub mod materials;
 pub mod model;
 pub mod morphs;
+pub mod procedural;
 pub mod skeleton;
 pub mod wearables;
 

@@ -12,7 +12,10 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use crate::{character::skeleton::BodyMeasurements, core::tiered_textures::on_disk};
+use crate::{
+    character::{procedural::PoseTuning, skeleton::BodyMeasurements},
+    core::tiered_textures::on_disk,
+};
 
 /// The data file, relative to the asset root.
 const MOVEMENT_FILE: &str = "data/movement.ron";
@@ -38,6 +41,9 @@ pub struct Movement {
     pub air: Air,
     pub stance: StanceTuning,
     pub lean: LeanTuning,
+    /// How the procedural layers are shared out over the body's joints
+    /// (`character::procedural`).
+    pub pose: PoseTuning,
 }
 
 /// Top speeds on level ground moving forward, m/s, and what takes from
@@ -250,6 +256,9 @@ impl Movement {
                 (0.0..=60.0).contains(&limit.angle) && limit.head_offset > 0.0,
                 "{MOVEMENT_FILE}: a lean is 0 to 60 degrees and moves the head"
             );
+        }
+        if let Err(error) = self.pose.check() {
+            panic!("{MOVEMENT_FILE}: {error}");
         }
     }
 
