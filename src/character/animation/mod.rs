@@ -48,6 +48,7 @@ pub use reach::Reach;
 pub use sit::{LegPose, SitPose};
 
 use super::{
+    ik,
     model::Assembled,
     procedural::{self, UpperBody},
     skeleton::{BodyMeasurements, Bone, CharacterSkeleton},
@@ -144,6 +145,8 @@ pub struct AnimationRig {
     pub leg_scale: f32,
     /// Where this body's pelvis rests.
     rest_pelvis: Vec3,
+    /// How high this body's ankles rest.
+    pub rest_ankle: f32,
     /// What [`fit_pelvis`] last wrote, to tell a pose that was applied
     /// this frame from its own work of the frame before.
     fitted: Vec3,
@@ -188,7 +191,8 @@ pub(super) fn build(app: &mut App) {
             )
                 .chain()
                 .in_set(AnimationStages::Procedural),
-        );
+        )
+        .add_systems(PostUpdate, ik::feet::plant.in_set(AnimationStages::Ik));
 }
 
 fn load_clips(
@@ -361,6 +365,7 @@ fn bind(
             pelvis,
             leg_scale: measurements.leg_length / set.reference.leg_length,
             rest_pelvis: measurements.pelvis,
+            rest_ankle: measurements.ankle_height,
             fitted: Vec3::NAN,
         });
     }

@@ -11,6 +11,7 @@
 //! its feet stand on and what its hands hold.
 //!
 //! - [`two_bone`]: the solver for an arm or a leg.
+//! - [`feet`]: the feet on the ground, and the hips over them.
 //!
 //! No crate is used: a two-bone limb has a closed answer in a few lines,
 //! and the solver must lay turns on the game's own joints, in the
@@ -18,6 +19,7 @@
 //!
 //! [`AnimationStages::Ik`]: super::animation::AnimationStages::Ik
 
-#![expect(dead_code, reason = "the feet and hands of handoff 12 use the solver")]
-
+pub mod feet;
 pub mod two_bone;
+
+pub use feet::{FootPlacement, FootTuning};

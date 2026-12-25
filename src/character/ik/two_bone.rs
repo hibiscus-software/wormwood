@@ -40,19 +40,6 @@ pub struct Limb {
     pub tip: Vec3,
 }
 
-impl Limb {
-    /// The side its middle joint is bent to: square to the line from
-    /// its root to its end. Nothing where it is straight. This is the
-    /// pole that keeps a limb bending the way its clip has it.
-    pub fn bent_to(&self) -> Option<Vec3> {
-        let along = (self.tip - self.root).try_normalize()?;
-        // A limb all but straight has no side to speak of.
-        let out = self.mid - self.root;
-        let side = out - along * out.dot(along);
-        (side.length() > 1e-3 * out.length()).then(|| side.normalize())
-    }
-}
-
 /// How far a limb opens and folds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bend {
@@ -65,6 +52,10 @@ pub struct Bend {
 
 impl Bend {
     /// An elbow: 0 to 145 degrees.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the hands of handoff 12 use it")
+    )]
     pub const ELBOW: Self = Self {
         straightest: 0.995,
         most: 145.0 * std::f32::consts::PI / 180.0,

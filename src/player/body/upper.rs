@@ -13,14 +13,17 @@ use bevy::prelude::*;
 
 use super::PlayerBody;
 use crate::{
-    character::procedural::UpperBody,
+    character::{ik::FootPlacement, procedural::UpperBody},
     player::{
-        CameraMode, Facing, Lean, Lie, Movement, Player, PlayerLook, Posture, Puppet, Stance,
-        body_rotation, in_control, lean::limit_now, seat::Seated,
+        CameraMode, CharacterState, Facing, Lean, Lie, Movement, Player, PlayerLook, Posture,
+        Puppet, Stance, body_rotation, controller::query_filter, in_control, lean::limit_now,
+        seat::Seated,
     },
 };
 
 type Holding<'a> = (
+    Entity,
+    &'a CharacterState,
     &'a Lean,
     &'a Stance,
     &'a Posture,
@@ -41,11 +44,36 @@ pub(super) fn drive(
     look: Res<PlayerLook>,
     (mode, puppet): (Res<CameraMode>, Res<Puppet>),
     player: Single<Holding, With<Player>>,
-    mut upper: Single<&mut UpperBody, With<PlayerBody>>,
+    body: Single<(Entity, &mut UpperBody, Option<&mut FootPlacement>), With<PlayerBody>>,
+    mut commands: Commands,
 ) {
-    let (lean, stance, posture, facing, lie, seated) = *player;
-    let mut next = **upper;
-    if seated.is_some_and(Seated::sitting) {
+    let (player, state, lean, stance, posture, facing, lie, seated) = *player;
+    let (body, mut upper, feet) = body.into_inner();
+    let sitting = seated.is_some_and(Seated::sitting);
+
+    // The feet are put on the ground while the body stands on it: not in
+    // the air, lying down or in a seat.
+    let standing = if state.grounded && !sitting {
+        1.0 - posture.lying()
+    } else {
+        0.0
+    };
+    match feet {
+        Some(mut feet) => {
+            if feet.weight != standing {
+                feet.weight = standing;
+            }
+        }
+        None => {
+            commands.entity(body).insert(FootPlacement {
+                weight: standing,
+                filter: query_filter(player),
+            });
+        }
+    }
+
+    let mut next = *upper;
+    if sitting {
         // In a seat the body is the seat's.
         next.lean = 0.0;
         next.lean_reach = 0.0;
@@ -68,7 +96,7 @@ pub(super) fn drive(
             next.yaw = yaw.clamp(-reach, reach);
         }
     }
-    if **upper != next {
-        **upper = next;
+    if *upper != next {
+        *upper = next;
     }
 }

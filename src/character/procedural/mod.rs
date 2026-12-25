@@ -37,6 +37,7 @@ pub use lean::LeanPose;
 
 use super::{
     animation::{AnimationRig, rifle::RifleLayer},
+    ik::FootTuning,
     skeleton::{BodyJoints, Bone, CharacterSkeleton, Joints, Side},
 };
 
@@ -46,12 +47,14 @@ use super::{
 pub struct PoseTuning {
     pub lean: LeanPose,
     pub aim: AimPose,
+    pub feet: FootTuning,
 }
 
 impl PoseTuning {
     pub fn check(&self) -> Result<(), String> {
         self.lean.check()?;
-        self.aim.check()
+        self.aim.check()?;
+        self.feet.check()
     }
 }
 
@@ -99,6 +102,9 @@ pub struct Posed {
     pub animated_eye: Option<Vec3>,
     /// How far the layers moved that point.
     pub eye_shift: Vec3,
+    /// The ankles, left and right, as the clips left them: where the
+    /// feet are to stay whatever the layers do to the hips.
+    pub animated_feet: Option<[Vec3; 2]>,
 }
 
 /// The point between the eyes of a pose, in the character's own space.
@@ -122,6 +128,7 @@ pub fn pose(
     held: f32,
 ) -> Option<Posed> {
     let before = eyes(joints)?;
+    let feet = [Side::Left, Side::Right].map(|side| joints.position(Bone::Foot(side)));
     if upper.layers.lean {
         lean::lean(
             joints,
@@ -146,6 +153,7 @@ pub fn pose(
     Some(Posed {
         animated_eye: Some(before),
         eye_shift: eyes(joints)? - before,
+        animated_feet: feet[0].zip(feet[1]).map(|(left, right)| [left, right]),
     })
 }
 
