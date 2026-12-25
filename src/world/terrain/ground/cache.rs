@@ -20,7 +20,7 @@ use super::{map::GroundMap, puddles::PuddleMap};
 use crate::world::{map::MapDef, terrain::heightmap::Heightmap};
 
 /// The version of the code that generates the two maps.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Set to `0` to generate the maps anew and leave the cache alone, to
 /// measure what generating them costs.

@@ -119,8 +119,8 @@ pub fn maps(name: &str, heightmap: &Heightmap, def: Option<&MapDef>) -> (GroundM
     let key = cache::key(heightmap, GROUND_SEED, def);
     {
         let _span = crate::core::profile::span("world::terrain::ground::read_cache");
-        if let Some(maps) = cache::read(name, key, heightmap) {
-            return maps;
+        if let Some((map, puddles)) = cache::read(name, key, heightmap) {
+            return (map.with_roads(def), puddles);
         }
     }
     let _span = crate::core::profile::span("world::terrain::ground::generate");

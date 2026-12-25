@@ -13,11 +13,6 @@
 //! the ground shader, the ground map and the grip all read it, through
 //! [`RoadAt`], so what is drawn, what grows and what a tyre holds agree.
 
-#![allow(
-    dead_code,
-    reason = "read by the ground map, the plants and the grip from handoff M2's next commit points"
-)]
-
 use std::{path::Path, sync::Arc};
 
 use bevy::prelude::*;
@@ -483,16 +478,6 @@ impl RoadSurface {
     /// Texels per side.
     pub fn side(&self) -> usize {
         self.side
-    }
-
-    /// World XZ of the raster's (0, 0) corner.
-    pub fn origin(&self) -> Vec2 {
-        self.origin
-    }
-
-    /// Edge length of the covered square, metres.
-    pub fn size(&self) -> f32 {
-        self.side as f32 * self.texel
     }
 
     /// The texels, `[kind, edge, shoulder]` row by row.

@@ -95,7 +95,7 @@ impl Ground<'_, '_> {
         } else if self.terrain.contains(entity) {
             self.map
                 .as_ref()
-                .map(|map| surface::of_cell(map.cell_at(point.x, point.z)))
+                .map(|map| map.surface_at(point.x, point.z))
         } else {
             None
         };

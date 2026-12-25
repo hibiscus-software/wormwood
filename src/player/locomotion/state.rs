@@ -110,7 +110,12 @@ pub(in crate::player) fn publish(
         .grounded
         .then(|| ground_under(transform.translation, heightmap.as_deref(), map.as_deref()))
         .flatten();
-    state.surface = state.ground.map(surface::of_cell);
+    // The road's answer where one runs, the ground map's cell elsewhere.
+    let feet = transform.translation;
+    state.surface = state.ground.map(|cell| match map.as_deref() {
+        Some(map) => map.surface_at(feet.x, feet.z),
+        None => surface::of_cell(cell),
+    });
 }
 
 /// Passes on the footfalls of the player's body, with where they fell.

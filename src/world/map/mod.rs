@@ -26,8 +26,9 @@ use bevy::{asset::io::file::FileAssetReader, prelude::*};
 use serde::{Deserialize, Serialize};
 
 pub use raster::{ForestDepth, LandClass, LandUse};
-#[allow(unused_imports, reason = "read from handoff M2's next commit points")]
-pub use roads::{Road, RoadAt, RoadClass, RoadKind, RoadSurface, Roads, WHEEL_OFFSET};
+#[cfg(test)]
+pub use roads::WHEEL_OFFSET;
+pub use roads::{Road, RoadAt, RoadClass, RoadKind, RoadSurface, Roads};
 
 use crate::world::terrain::Heightmap;
 

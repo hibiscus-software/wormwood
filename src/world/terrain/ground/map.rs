@@ -29,10 +29,13 @@ use bevy::{
 };
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 
-use super::super::heightmap::Heightmap;
+use super::super::{
+    heightmap::Heightmap,
+    surface::{self, Surface},
+};
 use crate::world::{
     grass::generation::hash::{pcg3d, unit},
-    map::{LandClass, LandUse, MapDef, RoadKind},
+    map::{LandClass, LandUse, MapDef, RoadAt, RoadKind, RoadSurface},
 };
 
 /// Ground map texels per metre.
@@ -58,6 +61,9 @@ pub struct GroundMap {
     /// Metres per texel.
     texel: f32,
     texels: Arc<[[u8; 4]]>,
+    /// The map's roads, which say what the ground is where they run; none
+    /// on the generated map.
+    roads: Option<RoadSurface>,
 }
 
 /// Seed offsets of the noise layers, so each layer is independent.
@@ -423,7 +429,33 @@ impl GroundMap {
             origin,
             texel,
             texels: texels.into(),
+            roads: map.map(|map| map.road_surface.clone()),
         }
+    }
+
+    /// The same map with a map's roads laid on it (a map read from the
+    /// cache has its texels only).
+    pub(super) fn with_roads(mut self, map: Option<&MapDef>) -> Self {
+        self.roads = map.map(|map| map.road_surface.clone());
+        self
+    }
+
+    /// What the map's road raster says at world XZ; nothing on the
+    /// generated map.
+    pub fn road_at(&self, x: f32, z: f32) -> RoadAt {
+        self.roads
+            .as_ref()
+            .map_or_else(RoadAt::default, |roads| roads.at(Vec2::new(x, z)))
+    }
+
+    /// What a foot or a tyre is on at world XZ: what the road says where
+    /// one runs, and otherwise what the ground map's cell makes it.
+    pub fn surface_at(&self, x: f32, z: f32) -> Surface {
+        let cell = self.cell_at(x, z);
+        self.roads
+            .as_ref()
+            .and_then(|roads| roads.at(Vec2::new(x, z)).surface(cell.wetness))
+            .unwrap_or_else(|| surface::of_cell(cell))
     }
 
     /// A map from its stored texels (`super::cache`).
@@ -435,6 +467,7 @@ impl GroundMap {
             origin: heightmap.origin(),
             texel: size / side as f32,
             texels: texels.into(),
+            roads: None,
         })
     }
 
@@ -864,6 +897,40 @@ pub(crate) mod tests {
             (lo.min(c.dead), hi.max(c.dead))
         });
         assert!(lo < 0.3 && hi > 0.7, "dead share {lo}..{hi}");
+    }
+
+    /// Handoff M2: Plant Road is tarmac on its centre line at ten places
+    /// and never 6 m to either side of it, where its shoulder has ended.
+    #[test]
+    fn plant_road_is_tarmac_and_its_verge_is_not() {
+        let (map, _) = slice01();
+        let ground = slice01_ground();
+        let road = map.roads.named("plant_road_south").unwrap();
+        let step = road.points.len() / 11;
+        let mut places = 0;
+        for i in (step..road.points.len() - 1).step_by(step).take(10) {
+            let (a, b) = (road.points[i].at.xz(), road.points[i + 1].at.xz());
+            assert!(!road.points[i].gap, "{a} is in a gap");
+            let across = (b - a).normalize().perp();
+            assert_eq!(ground.surface_at(a.x, a.y), Surface::Tarmac, "at {a}");
+            for side in [-6.0, 6.0] {
+                let beside = a + across * side;
+                assert_ne!(
+                    ground.surface_at(beside.x, beside.y),
+                    Surface::Tarmac,
+                    "{beside}, beside {a}"
+                );
+            }
+            places += 1;
+        }
+        assert_eq!(places, 10);
+        // A dirt track is gravel or mud, a footpath's strip gravel.
+        let track = map.roads.named("kalynivka_track").unwrap().points[300].at;
+        let across = Vec2::new(WHEEL_OFFSET, 0.0);
+        assert!(matches!(
+            ground.surface_at(track.x + across.x, track.z),
+            Surface::Gravel | Surface::Mud
+        ));
     }
 
     /// Handoff M2: nothing grows on asphalt or in a wheel strip, a track's

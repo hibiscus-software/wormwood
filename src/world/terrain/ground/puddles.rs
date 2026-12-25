@@ -13,12 +13,14 @@
 //! below it, to a depth of their difference. So puddles start in the
 //! lowest spots, spread as it keeps raining and shrink back the same way.
 //!
-//! Basins are of two kinds:
+//! Basins are of three kinds:
 //!
 //! - the terrain's hollows (the ground map's wetness: ground lying below
 //!   its surroundings), which hold the large, lasting pools;
 //! - small dips a metre or three across on level ground, deepest on worn
 //!   paths and bare soil, where the ground is packed and uneven.
+//!
+//! - on a road, the broken edges of the asphalt and the ruts of a track.
 //!
 //! Nothing stands on a slope. The ground shader adds the relief of the
 //! surface itself to the bed, so a waterline follows the clods.
@@ -82,9 +84,20 @@ impl PuddleMap {
                 let hollow = smoothstep(0.5, 0.95, cell.wetness);
                 // Dips: blobs of the noise, deep where the ground is worn
                 // and bare, shallow under thick turf.
-                let dip = smoothstep(0.05, 0.55, dips.get([f64::from(x), f64::from(z)]) as f32);
+                let wide = dips.get([f64::from(x), f64::from(z)]) as f32;
+                let dip = smoothstep(0.05, 0.55, wide);
                 let worn = (0.3 + 0.7 * cell.trampled) * (1.0 - 0.55 * cell.coverage);
-                let basin = hollow.max(0.85 * dip * worn) * level;
+                // Roads: asphalt is crowned and breaks up along its
+                // edges, so its water stands there; a track's wheel
+                // strips are ruts, which fill first of all.
+                let road = ground.road_at(x, z);
+                let gutter = if road.sealed() {
+                    0.75 * dip * (1.0 - smoothstep(0.3, 1.6, road.inside))
+                } else {
+                    0.0
+                };
+                let rut = 0.9 * road.strip() * smoothstep(-0.25, 0.3, wide);
+                let basin = hollow.max(0.85 * dip * worn).max(gutter).max(rut) * level;
                 *out = ((1.0 - basin).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
             }
         });
