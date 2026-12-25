@@ -7,13 +7,18 @@
 //! The terrain of the chosen map (`world::map`): chunked render meshes
 //! over a single heightfield collider, covered by the blended PBR ground.
 
+mod apron;
 pub mod ground;
 mod heightmap;
+pub mod lod;
 mod mesh;
 pub mod surface;
 
 use avian3d::prelude::*;
-use bevy::prelude::*;
+use bevy::{
+    camera::{primitives::Aabb, visibility::NoAutoAabb},
+    prelude::*,
+};
 
 use crate::{
     core::Settings,
@@ -24,12 +29,14 @@ use crate::{
 pub use heightmap::Heightmap;
 #[cfg(test)]
 pub use heightmap::HillParams;
+pub use lod::ChunkLevels;
 pub use surface::{Surface, SurfaceTag};
 
 /// Cells per chunk side: 64 m chunks at the maps' 1 m spacing.
 pub const CHUNK_CELLS: usize = 64;
 
-/// One render chunk of the terrain. Stage 03 attaches grass per chunk.
+/// One render chunk of the terrain, with its levels of detail in
+/// [`ChunkLevels`]. The grass attaches its patches per chunk.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct TerrainChunk {
     /// Chunk grid coordinate; (0, 0) is the -X, -Z corner.
@@ -52,7 +59,10 @@ pub(super) struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         ground::build(app);
-        app.add_systems(Startup, spawn_terrain);
+        app.add_systems(Startup, spawn_terrain).add_systems(
+            Update,
+            lod::pick_levels.run_if(resource_exists::<Heightmap>),
+        );
     }
 }
 
@@ -67,6 +77,16 @@ pub fn heightfield_collider(heightmap: &Heightmap) -> Collider {
         .map(|col| (0..side).map(|row| heightmap.sample(col, row)).collect())
         .collect();
     Collider::heightfield(heights, Vec3::new(heightmap.size(), 1.0, heightmap.size()))
+}
+
+/// The lowest and the highest sample of a chunk.
+fn chunk_heights(heightmap: &Heightmap, col0: usize, row0: usize) -> (f32, f32) {
+    (row0..=row0 + CHUNK_CELLS)
+        .flat_map(|row| (col0..=col0 + CHUNK_CELLS).map(move |col| (col, row)))
+        .map(|(col, row)| heightmap.sample(col, row))
+        .fold((f32::MAX, f32::MIN), |(low, high), y| {
+            (low.min(y), high.max(y))
+        })
 }
 
 /// The heights of the chosen map, and its definition if it is made from
@@ -101,7 +121,7 @@ fn spawn_terrain(
 
     let spacing = heightmap.spacing();
     let chunks_per_side = (heightmap.side() - 1) / CHUNK_CELLS;
-    commands
+    let terrain = commands
         .spawn((
             Terrain,
             Name::new("Terrain"),
@@ -113,25 +133,44 @@ fn spawn_terrain(
                 for cx in 0..chunks_per_side {
                     let (col0, row0) = (cx * CHUNK_CELLS, cz * CHUNK_CELLS);
                     let min = heightmap.sample_position(col0, row0).xz();
-                    let max = min + Vec2::splat(CHUNK_CELLS as f32 * spacing);
+                    let extent = CHUNK_CELLS as f32 * spacing;
+                    // Every chunk starts with its coarsest mesh; the finer
+                    // ones are built as the camera first comes near.
+                    let coarsest = meshes.add(mesh::build_chunk_mesh(
+                        &heightmap,
+                        col0,
+                        row0,
+                        CHUNK_CELLS,
+                        lod::LEVEL_STEPS[lod::COARSEST],
+                    ));
+                    // Bounds that hold every level, set by hand: the mesh
+                    // changes and the bounds must not wait for it.
+                    let (low, high) = chunk_heights(&heightmap, col0, row0);
                     parent.spawn((
                         TerrainChunk {
                             coord: UVec2::new(cx as u32, cz as u32),
-                            bounds: Rect::from_corners(min, max),
+                            bounds: Rect::from_corners(min, min + Vec2::splat(extent)),
                         },
                         Name::new(format!("Terrain chunk {cx},{cz}")),
-                        Mesh3d(meshes.add(mesh::build_chunk_mesh(
-                            &heightmap,
-                            col0,
-                            row0,
-                            CHUNK_CELLS,
-                        ))),
+                        Mesh3d(coarsest.clone()),
+                        ChunkLevels::new(col0, row0, coarsest),
                         MeshMaterial3d(material.clone()),
+                        Aabb::from_min_max(
+                            Vec3::new(0.0, low - mesh::SKIRT_DEPTH, 0.0),
+                            Vec3::new(extent, high, extent),
+                        ),
+                        NoAutoAabb,
                         Transform::from_xyz(min.x, 0.0, min.y),
                     ));
                 }
             }
-        });
+        })
+        .id();
+    // A map from data ends at its edge; the generated one is left as it
+    // always was.
+    if def.is_some() {
+        apron::spawn(&mut commands, terrain, &heightmap, material, &mut meshes);
+    }
 
     let centre = heightmap.centre();
     commands.spawn((

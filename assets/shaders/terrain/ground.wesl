@@ -66,6 +66,10 @@ struct GroundParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var mud_pack: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(13) var puddle_map: texture_2d<f32>;
 
+// What the ground map would say on the apron round a map: thick turf,
+// barely damp, untrodden, half dead (coverage, wetness, trampled, dead).
+const APRON_CELL: vec4<f32> = vec4<f32>(0.85, 0.12, 0.0, 0.5);
+
 // Hex cells per texture repeat (larger: more, smaller cells).
 const HEX_DENSITY: f32 = 1.6;
 // Sharpness of the hex-tap blend: higher keeps more of one tap's detail.
@@ -289,8 +293,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let dxz = dpdx(world.xz);
     let dyz = dpdy(world.xz);
     let map_uv = (world.xz - ground.map_origin) * ground.map_inv_size;
-    let cell = textureSample(ground_map, ground_map_sampler, map_uv);
-    let bed = textureSample(puddle_map, ground_map_sampler, map_uv).r;
+    // Off the ground map lies the apron round a map: plain meadow, with
+    // no hollow for water to stand in.
+    let off_map = any(map_uv < vec2<f32>(0.0)) || any(map_uv > vec2<f32>(1.0));
+    let cell = select(textureSample(ground_map, ground_map_sampler, map_uv), APRON_CELL, off_map);
+    let bed = select(textureSample(puddle_map, ground_map_sampler, map_uv).r, 1.0, off_map);
     let level = ground.water.z;
 
     let tiles = ground.tile_metres.xyz;

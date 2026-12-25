@@ -18,7 +18,7 @@ use crate::{
     player::{Player, PlayerMeasured},
     render::{MainCamera, RenderProgress},
     ui::menus::loader::Ready,
-    world::terrain::{Heightmap, TerrainChunk, TerrainCollider},
+    world::terrain::{ChunkLevels, Heightmap, TerrainChunk, TerrainCollider},
 };
 
 /// Frames the renderer must draw, with every check before it passed and
@@ -42,7 +42,7 @@ pub(super) struct World<'w, 's> {
     measured: Option<Res<'w, PlayerMeasured>>,
     required: Res<'w, RequiredAssets>,
     meshes: Res<'w, Assets<Mesh>>,
-    chunks: Query<'w, 's, &'static Mesh3d, With<TerrainChunk>>,
+    chunks: Query<'w, 's, (&'static Mesh3d, &'static ChunkLevels), With<TerrainChunk>>,
     colliders: Query<'w, 's, (), (With<TerrainCollider>, With<Collider>)>,
     players: Query<'w, 's, (Entity, &'static Transform), With<Player>>,
     bodies: Query<'w, 's, (&'static ChildOf, Has<Assembled>), With<Character>>,
@@ -63,12 +63,16 @@ impl World<'_, '_> {
         self.heightmap.is_some() && self.measured.is_some() && *self.app.get() == AppState::InGame
     }
 
-    /// The ground can be stood on and seen: every chunk has its mesh, the
-    /// heightfield collider is there, and the ground's and the grass's
-    /// maps have loaded.
+    /// The ground can be stood on and seen: every chunk has its mesh, at
+    /// the level of detail its distance asks for, the heightfield
+    /// collider is there, and the ground's and the grass's maps have
+    /// loaded.
     fn terrain(&self) -> bool {
         !self.chunks.is_empty()
-            && self.chunks.iter().all(|mesh| self.meshes.contains(&mesh.0))
+            && self
+                .chunks
+                .iter()
+                .all(|(mesh, levels)| self.meshes.contains(&mesh.0) && levels.settled())
             && !self.colliders.is_empty()
             && self.required.ready(Need::Terrain)
     }

@@ -56,6 +56,10 @@ pub struct QualityBudget {
     /// Whether the impostors of far plants cast shadows. In a wood they are
     /// the larger part of the cost of the sun's shadows.
     pub tree_far_shadows: bool,
+    /// Terrain: the distances (metres) at which a chunk goes from every
+    /// height sample to every 2nd, 4th and 8th. They follow the grass
+    /// tier. See `world::terrain::lod`.
+    pub terrain_levels: [f32; 3],
     /// Fog ray-march segments inside the shadow distance (light shafts).
     pub fog_near_steps: u32,
     /// Fog segments beyond the shadow distance (unshadowed, smooth light).
@@ -88,6 +92,7 @@ impl GraphicsQuality {
                 tree_near: 7.0,
                 tree_mesh: 30.0,
                 tree_far_shadows: false,
+                terrain_levels: [120.0, 300.0, 650.0],
                 fog_near_steps: 10,
                 fog_far_steps: 4,
                 fog_ambient_steps: 4,
@@ -107,6 +112,7 @@ impl GraphicsQuality {
                 tree_near: 9.0,
                 tree_mesh: 40.0,
                 tree_far_shadows: false,
+                terrain_levels: [160.0, 380.0, 800.0],
                 fog_near_steps: 16,
                 fog_far_steps: 6,
                 fog_ambient_steps: 6,
@@ -126,6 +132,7 @@ impl GraphicsQuality {
                 tree_near: 12.0,
                 tree_mesh: 50.0,
                 tree_far_shadows: false,
+                terrain_levels: [200.0, 450.0, 900.0],
                 fog_near_steps: 24,
                 fog_far_steps: 8,
                 fog_ambient_steps: 8,
@@ -145,6 +152,7 @@ impl GraphicsQuality {
                 tree_near: 20.0,
                 tree_mesh: 90.0,
                 tree_far_shadows: true,
+                terrain_levels: [300.0, 650.0, 1300.0],
                 fog_near_steps: 40,
                 fog_far_steps: 12,
                 fog_ambient_steps: 8,
