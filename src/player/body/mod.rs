@@ -197,7 +197,7 @@ pub(super) fn player_character(id: &str, look: PlayerLook) -> impl Bundle {
         // The body the camera looks out of is never seen from far away.
         CharacterLod::Fixed(0),
         // The player's transform is the point under the body's feet.
-        Transform::from_rotation(Facing { yaw: look.yaw }.rotation()),
+        Transform::from_rotation(Facing::toward(look.yaw).rotation()),
     )
 }
 

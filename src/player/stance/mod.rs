@@ -30,6 +30,7 @@ use super::carry::Carrying;
 use super::{
     CameraMode, Movement, Player, PlayerLook, Puppet,
     controller::{self, BodyShape, CharacterState, Form},
+    movement::LookTuning,
 };
 use crate::{
     character::skeleton::BodyMeasurements, input::Actions, world::terrain::TerrainCollider,
@@ -142,9 +143,53 @@ impl Posture {
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Facing {
     pub yaw: f32,
+    /// Standing still, the body is turning on the spot to the view.
+    pub turning: bool,
 }
 
 impl Facing {
+    /// A body facing `yaw`.
+    pub fn toward(yaw: f32) -> Self {
+        Self {
+            yaw,
+            turning: false,
+        }
+    }
+
+    /// How far the body turns in `dt` seconds toward a view `off`
+    /// radians round from the way it faces (to its left above zero).
+    ///
+    /// Moving, it turns to the view as fast as a body does. Standing
+    /// still (`still`) it stays as it is while the head and upper body
+    /// can make the look, and once the view is further round than they
+    /// start to turn at, it turns on the spot until it faces the view.
+    /// It is never left further behind than the upper body can turn.
+    pub fn follow(&mut self, off: f32, still: bool, tuning: &LookTuning, dt: f32) -> f32 {
+        let step = if still {
+            if off.abs() > tuning.turn_start.to_radians() {
+                self.turning = true;
+            }
+            if self.turning {
+                let reach = tuning.turn_rate.to_radians() * dt;
+                off.clamp(-reach, reach)
+            } else {
+                0.0
+            }
+        } else {
+            self.turning = false;
+            let reach = tuning.moving_turn_rate.to_radians() * dt;
+            off.clamp(-reach, reach)
+        };
+        // A view thrown round faster than that takes the body with it.
+        let limit = tuning.turn.to_radians();
+        let left = off - step;
+        let step = step + (left - left.clamp(-limit, limit));
+        if (off - step).abs() < 1e-3 {
+            self.turning = false;
+        }
+        step
+    }
+
     /// Characters face +Z; a yaw of 0 looks down -Z.
     pub fn rotation(self) -> Quat {
         Quat::from_rotation_y(self.yaw + std::f32::consts::PI)
@@ -405,10 +450,14 @@ type Turned<'a> = (
     &'a Lie,
     &'a mut Stance,
     &'a mut Facing,
+    &'a LinearVelocity,
 );
 
-/// Turns the body after the view. On its feet it faces the view; prone, it
-/// turns no faster than a body can and no further than there is room.
+/// Turns the body after the view. On its feet and moving it faces the
+/// view; standing still the head and upper body look first and the body
+/// turns on the spot when the view is far round ([`Facing::follow`]);
+/// prone, it turns no faster than a body can and no further than there
+/// is room.
 pub(super) fn turn(
     time: Res<Time>,
     (mode, puppet): (Res<CameraMode>, Res<Puppet>),
@@ -421,9 +470,20 @@ pub(super) fn turn(
     if !super::in_control(*mode, *puppet) {
         return;
     }
-    let (entity, transform, body, posture, lie, mut stance, mut facing) = player.into_inner();
+    let (entity, transform, body, posture, lie, mut stance, mut facing, velocity) =
+        player.into_inner();
     match *posture {
-        Posture::Upright | Posture::Airborne => facing.yaw = look.yaw,
+        Posture::Upright | Posture::Airborne => {
+            let off = angle_between(facing.yaw, look.yaw);
+            let still = *posture == Posture::Upright
+                && velocity.0.xz().length() < movement.look.still_below;
+            let mut next = *facing;
+            let step = next.follow(off, still, &movement.look, time.delta_secs());
+            next.yaw = (next.yaw + step).rem_euclid(std::f32::consts::TAU);
+            if next.yaw != facing.yaw || next.turning != facing.turning {
+                *facing = next;
+            }
+        }
         Posture::ToProne { .. } | Posture::FromProne { .. } => {}
         Posture::Prone => {
             let reach = movement.stance.prone_turn_rate.to_radians() * time.delta_secs();
@@ -431,9 +491,7 @@ pub(super) fn turn(
             if step.abs() < 1e-5 {
                 return;
             }
-            let turned = Facing {
-                yaw: (facing.yaw + step).rem_euclid(std::f32::consts::TAU),
-            };
+            let turned = Facing::toward((facing.yaw + step).rem_euclid(std::f32::consts::TAU));
             let room = Room {
                 spatial: &spatial,
                 entity,
@@ -607,6 +665,51 @@ pub fn smooth_damp(current: f32, target: f32, rate: &mut f32, time: f32, dt: f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Standing still the body leaves a small look to the head, turns on
+    /// the spot to a large one until it faces it, and is never left
+    /// further behind than the upper body turns; moving, it follows.
+    #[test]
+    fn the_body_turns_after_the_head() {
+        let tuning = Movement::from_repository().look;
+        let dt = 1.0 / 60.0;
+        let run = |facing: &mut Facing, view: f32, still: bool, frames: usize| {
+            let mut furthest = 0.0_f32;
+            for _ in 0..frames {
+                let off = angle_between(facing.yaw, view);
+                facing.yaw += facing.follow(off, still, &tuning, dt);
+                furthest = furthest.max(angle_between(facing.yaw, view).abs());
+            }
+            furthest
+        };
+        let mut facing = Facing::toward(0.0);
+        // A look inside the limit is the head's.
+        let near = (tuning.turn_start - 5.0).to_radians();
+        run(&mut facing, near, true, 120);
+        assert_eq!(facing.yaw, 0.0);
+        assert!(!facing.turning);
+        // Past it the body turns, at its rate, all the way.
+        let far = (tuning.turn_start + 10.0).to_radians();
+        run(&mut facing, far, true, 1);
+        assert!(facing.turning);
+        let step = tuning.turn_rate.to_radians() * dt;
+        assert!((facing.yaw - step).abs() < 1e-5, "{}", facing.yaw);
+        run(&mut facing, far, true, 120);
+        assert!((facing.yaw - far).abs() < 2e-3 && !facing.turning);
+        // And stays until the view is far round again, either way.
+        run(&mut facing, far - near, true, 60);
+        assert!((facing.yaw - far).abs() < 2e-3);
+        // A view thrown right round takes the body with it.
+        let mut facing = Facing::toward(0.0);
+        let furthest = run(&mut facing, -3.0, true, 1);
+        assert!(furthest <= tuning.turn.to_radians() + 1e-4, "{furthest}");
+        run(&mut facing, -3.0, true, 120);
+        assert!((facing.yaw + 3.0).abs() < 2e-3);
+        // Moving, it faces the view within a few frames.
+        let mut facing = Facing::toward(0.0);
+        run(&mut facing, 0.6, false, 10);
+        assert!((facing.yaw - 0.6).abs() < 2e-3 && !facing.turning);
+    }
 
     #[test]
     fn the_stance_eases_without_overshoot() {

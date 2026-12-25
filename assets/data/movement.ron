@@ -139,6 +139,9 @@
         // the side; the lean stops this far short of what it touches.
         head_radius: 0.14,
         margin: 0.04,
+        // The share of the lean's angle that the first-person view rolls
+        // with the head: 0 keeps the horizon level.
+        view_roll: 0.35,
     ),
 
     // How far up and down the view goes, degrees: on its feet, and lying
@@ -152,6 +155,16 @@
         // The furthest the head and upper body turn to a side of the way
         // the body faces: past it the body turns.
         turn: 70.0,
+        // Standing still, the head and upper body look first. Once the
+        // view is this far round, the body turns on the spot to face it,
+        // stepping round with the turn clips, at this many degrees a
+        // second.
+        turn_start: 50.0,
+        turn_rate: 200.0,
+        // Moving, the body turns to the view at this rate; below this
+        // speed over the ground it is standing still, m/s.
+        moving_turn_rate: 540.0,
+        still_below: 0.3,
     ),
 
     // How the procedural layers are shared out over the body's joints

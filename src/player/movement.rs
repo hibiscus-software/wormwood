@@ -171,6 +171,14 @@ pub struct LookTuning {
     /// The furthest the upper body turns to a side of the way the body
     /// faces.
     pub turn: f32,
+    /// Standing still, how far round the view goes before the body
+    /// turns on the spot, and how fast it then turns, degrees a second.
+    pub turn_start: f32,
+    pub turn_rate: f32,
+    /// How fast a moving body turns to the view, degrees a second.
+    pub moving_turn_rate: f32,
+    /// Below this speed over the ground the body is standing still, m/s.
+    pub still_below: f32,
 }
 
 impl LookTuning {
@@ -203,6 +211,8 @@ pub struct LeanTuning {
     /// the lean stops, metres.
     pub head_radius: f32,
     pub margin: f32,
+    /// The share of the lean's angle that the first-person view rolls.
+    pub view_roll: f32,
 }
 
 impl LeanTuning {
@@ -288,8 +298,13 @@ impl Movement {
             .iter()
             .any(|limit| !(1.0..90.0).contains(limit))
             || !(0.0..=90.0).contains(&look.turn)
+            || !(0.0..=look.turn).contains(&look.turn_start)
+            || look.turn_rate <= 0.0
+            || look.moving_turn_rate <= 0.0
         {
-            panic!("{MOVEMENT_FILE}: the view's limits are 1 to 90 degrees, short of straight up");
+            panic!(
+                "{MOVEMENT_FILE}: the view's limits are 1 to 90 degrees and the body turns before the upper body's limit"
+            );
         }
         if let Err(error) = self.pose.check() {
             panic!("{MOVEMENT_FILE}: {error}");
