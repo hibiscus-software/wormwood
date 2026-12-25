@@ -192,7 +192,12 @@ pub(super) fn build(app: &mut App) {
                 .chain()
                 .in_set(AnimationStages::Procedural),
         )
-        .add_systems(PostUpdate, ik::feet::plant.in_set(AnimationStages::Ik));
+        .add_systems(
+            PostUpdate,
+            (ik::feet::plant, ik::hands::reach_hands)
+                .chain()
+                .in_set(AnimationStages::Ik),
+        );
 }
 
 fn load_clips(
@@ -222,7 +227,7 @@ fn target_id(bone: Bone) -> AnimationTargetId {
 }
 
 /// True for the joints of the pelvis and legs.
-fn of_lower_body(bone: Bone) -> bool {
+pub fn of_lower_body(bone: Bone) -> bool {
     let mut at = bone;
     loop {
         match at {

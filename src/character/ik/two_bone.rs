@@ -52,10 +52,6 @@ pub struct Bend {
 
 impl Bend {
     /// An elbow: 0 to 145 degrees.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the hands of handoff 12 use it")
-    )]
     pub const ELBOW: Self = Self {
         straightest: 0.995,
         most: 145.0 * std::f32::consts::PI / 180.0,
