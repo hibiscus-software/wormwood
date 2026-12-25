@@ -31,6 +31,7 @@ pub mod animation;
 pub mod bench;
 pub mod debug;
 pub mod health;
+pub mod ik;
 pub mod materials;
 pub mod model;
 pub mod morphs;
