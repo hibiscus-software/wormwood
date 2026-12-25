@@ -25,9 +25,12 @@ use super::{render::PlantSpawner, species::SpeciesTable};
 use crate::{
     app::AppState,
     physics::GameLayer,
-    world::terrain::{
-        Heightmap,
-        ground::{GroundMap, GroundMapImage},
+    world::{
+        map::MapDef,
+        terrain::{
+            Heightmap,
+            ground::{GroundMap, GroundMapImage},
+        },
     },
 };
 
@@ -58,6 +61,12 @@ impl Plugin for PlacementPlugin {
     }
 }
 
+/// The seed of a map's plants: the generated map's own, or one made of
+/// that and the seed of a map made from data.
+pub fn seed_of(map: Option<&MapDef>) -> u32 {
+    map.map_or(VEGETATION_SEED, |map| VEGETATION_SEED ^ map.seed)
+}
+
 /// Share of the grass a crown takes at its middle. Pine lets the most
 /// light through; nothing much grows under hazel or a closed broadleaf
 /// crown.
@@ -73,15 +82,18 @@ fn shade_of(plant: &Placed) -> f32 {
 fn plan_stand(
     table: Res<SpeciesTable>,
     mut stand: ResMut<Stand>,
+    heightmap: Res<Heightmap>,
+    map: Option<Res<MapDef>>,
     mut ground: ResMut<GroundMap>,
     image: Res<GroundMapImage>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let _span = crate::core::profile::span("world::vegetation::placement::plan_stand");
+    let seed = seed_of(map.as_deref());
     let plants = plan::plan(
-        &land::Land::new(&ground, VEGETATION_SEED),
+        &land::Land::new(&heightmap, &ground, map.as_deref(), seed),
         &table,
-        VEGETATION_SEED,
+        seed,
     );
     ground.shade(
         plants

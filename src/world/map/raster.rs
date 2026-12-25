@@ -12,11 +12,6 @@
 //! them that way: the nearest sample for a class, bilinear between samples
 //! for a depth.
 
-#![allow(
-    dead_code,
-    reason = "the ground map and the plants read these from handoff M1's next steps on"
-)]
-
 use std::sync::Arc;
 
 use bevy::prelude::*;

@@ -7,43 +7,67 @@
 //! Where every plant stands: the same list for the same seed.
 //!
 //! Each kind of stand is scattered in turn, big plants first, over a
-//! jittered grid: a cell holds at most one candidate, placed and judged by
-//! hashes of the cell, the layer and the seed, and kept with a chance that
-//! follows the stand's density there. A plant is dropped if it would stand
-//! in another's space, on a path, at the spawn point or off the map.
+//! jittered grid that covers the whole map: a grid cell holds at most one
+//! candidate, placed and judged by hashes of that cell, the layer and the
+//! seed, and kept with a chance that follows the stand's density there. A
+//! candidate is dropped at once if its place will not have it (off the
+//! map, on a path, at the spawn point, on land that does not grow it).
+//!
+//! The map is planned in 64 m cells, any one of them alone
+//! ([`plan_cell`]). What keeps two plants out of each other's space is
+//! therefore decided from the candidates and not from what was planted
+//! before: a candidate gives way to every candidate before it in the
+//! order (layer by layer, then row by row) that stands in its space,
+//! whether or not that one was kept itself. That needs only the
+//! candidates within a few metres, so a cell is planned from itself and a
+//! margin, and two cells always agree about the plants along their seam.
 
 use std::f32::consts::TAU;
 
 use bevy::prelude::*;
 
-use super::land::{BELTS, CopseKind, Land};
+use super::land::{CopseKind, Land};
 use crate::world::{
     grass::generation::hash::{pcg3d, unit},
+    map::LandClass,
     vegetation::species::SpeciesTable,
 };
 
 /// Seed of the vegetation: change it and every plant moves.
 pub const VEGETATION_SEED: u32 = 0x0b1e_55ed;
 
+/// Edge of a cell of the plan, metres: the terrain's chunk.
+pub const CELL: f32 = 64.0;
+
 /// Trees keep this far from the spawn point, smaller plants a third of it.
 const SPAWN_CLEARING: f32 = 15.0;
 /// Nothing but weeds grows where the ground is worn more than this.
 const PATH: f32 = 0.4;
-/// Cell of the grid that keeps plants out of each other's space, metres.
+/// Cell of the grid that finds the candidates near a place, metres.
 const SPACE_CELL: f32 = 6.0;
 /// A plant's space, as a share of its crown's radius, and its bounds.
 const SPACE_SHARE: f32 = 0.42;
 const SPACE_RANGE: (f32, f32) = (0.2, 2.8);
-/// Wetness of the ground map over which the ground turns from dry to
-/// damp enough for alder and willow, and to wet enough for reed. The map's
-/// hollows rarely pass 0.5; open ground sits near 0.1.
+/// Wetness of the land over which the ground turns from dry to damp
+/// enough for alder and willow, and to wet enough for reed
+/// (`Land::wetness`). The generated map's hollows rarely pass 0.5; open
+/// ground sits near 0.1.
 const DAMP: (f32, f32) = (0.26, 0.36);
 const REED: (f32, f32) = (0.36, 0.48);
 /// A lone tree has no other tree within this distance, metres.
 const LONE_CLEARANCE: f32 = 24.0;
+/// Saplings that have seeded themselves on a fallow field, per square
+/// metre: the odd one.
+const FIELD_SAPLINGS: f32 = 0.0006;
+/// How far beyond a cell its plan reads, metres. Small plants: the
+/// widest two spaces. Trees: that, and a lone tree's clearance, since a
+/// lone tree in the margin stands or not by the trees round it.
+const SMALL_MARGIN: f32 = 2.0 * SPACE_RANGE.1 + 0.4;
+const TREE_MARGIN: f32 = SMALL_MARGIN + LONE_CLEARANCE;
 
-/// The scatter layers: each has its own hashes.
-#[derive(Clone, Copy)]
+/// The scatter layers, in the order they are planted: each has its own
+/// hashes.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Layer {
     Belt = 1,
     Forest,
@@ -83,59 +107,87 @@ impl Placed {
     }
 }
 
-/// Keeps plants out of each other's space.
-struct Spacing {
-    half: f32,
-    side: usize,
-    cells: Vec<Vec<(Vec2, f32, bool)>>,
+/// A plant's space: no other plant's space may overlap it, metres.
+pub fn space_of(plant: &Placed) -> f32 {
+    (plant.crown * SPACE_SHARE).clamp(SPACE_RANGE.0, SPACE_RANGE.1)
 }
 
-impl Spacing {
-    fn new(half: f32) -> Self {
-        let side = (2.0 * half / SPACE_CELL).ceil() as usize + 1;
+/// Where a candidate comes in the order of planting: its layer, then its
+/// place in the layer's scan.
+type Order = (Layer, u32, u32);
+
+/// A plant that its place would have, before its neighbours have a say.
+struct Candidate {
+    placed: Placed,
+    space: f32,
+    tree: bool,
+    order: Order,
+}
+
+/// A square of the map, world XZ: `min` inside, `max` outside.
+#[derive(Clone, Copy)]
+struct Region {
+    min: Vec2,
+    max: Vec2,
+}
+
+impl Region {
+    fn grown(self, by: f32) -> Self {
         Self {
-            half,
+            min: self.min - by,
+            max: self.max + by,
+        }
+    }
+
+    fn contains(self, p: Vec2) -> bool {
+        p.cmpge(self.min).all() && p.cmplt(self.max).all()
+    }
+}
+
+/// Finds the candidates near a place.
+struct Near {
+    min: Vec2,
+    side: usize,
+    cells: Vec<Vec<usize>>,
+}
+
+impl Near {
+    fn new(region: Region) -> Self {
+        let side = ((region.max.x - region.min.x) / SPACE_CELL).ceil() as usize + 1;
+        Self {
+            min: region.min,
             side,
             cells: vec![Vec::new(); side * side],
         }
     }
 
     fn cell(&self, p: Vec2) -> (usize, usize) {
-        let at = |v: f32| (((v + self.half) / SPACE_CELL).max(0.0) as usize).min(self.side - 1);
-        (at(p.x), at(p.y))
+        let at = |v: f32| ((v / SPACE_CELL).max(0.0) as usize).min(self.side - 1);
+        (at(p.x - self.min.x), at(p.y - self.min.y))
     }
 
-    /// The plants within `reach` metres of a point.
-    fn near(&self, p: Vec2, reach: f32) -> impl Iterator<Item = &(Vec2, f32, bool)> {
+    fn add(&mut self, p: Vec2, index: usize) {
+        let (c, r) = self.cell(p);
+        self.cells[r * self.side + c].push(index);
+    }
+
+    /// The candidates within `reach` metres of a point, and some beyond.
+    fn near(&self, p: Vec2, reach: f32) -> impl Iterator<Item = usize> + '_ {
         let (c0, r0) = self.cell(p - reach);
         let (c1, r1) = self.cell(p + reach);
         (r0..=r1)
             .flat_map(move |r| (c0..=c1).map(move |c| r * self.side + c))
-            .flat_map(|i| self.cells[i].iter())
-    }
-
-    fn free(&self, p: Vec2, space: f32) -> bool {
-        self.near(p, space + SPACE_RANGE.1)
-            .all(|(q, other, _)| p.distance(*q) >= space + other)
-    }
-
-    fn tree_within(&self, p: Vec2, reach: f32) -> bool {
-        self.near(p, reach)
-            .any(|(q, _, tree)| *tree && p.distance(*q) < reach)
-    }
-
-    fn add(&mut self, p: Vec2, space: f32, tree: bool) {
-        let (c, r) = self.cell(p);
-        self.cells[r * self.side + c].push((p, space, tree));
+            .flat_map(|i| self.cells[i].iter().copied())
     }
 }
 
+/// Gathers the candidates of a part of the map.
 struct Planter<'a> {
-    land: &'a Land<'a>,
+    land: &'a Land,
     table: &'a SpeciesTable,
     seed: u32,
-    spacing: Spacing,
-    plants: Vec<Placed>,
+    candidates: Vec<Candidate>,
+    near: Near,
 }
 
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
@@ -159,17 +211,22 @@ fn weighted<T: Copy>(choices: &[(T, f32)], u: f32) -> T {
 type Kind = (&'static str, &'static str);
 
 impl Planter<'_> {
-    /// Stands a plant at `p` if the place is free. `words` are its hashes.
-    fn place(&mut self, (species, age): Kind, p: Vec2, words: [u32; 3]) -> bool {
+    fn salt(&self, layer: Layer) -> u32 {
+        self.seed ^ (layer as u32).wrapping_mul(0x9e37_79b9)
+    }
+
+    /// Makes a plant at `p` a candidate if its place will have it.
+    /// `words` are its hashes; `planted` is a shelterbelt's own tree.
+    fn offer(&mut self, (species, age): Kind, p: Vec2, words: [u32; 3], order: Order) {
         let Some(kind) = self.table.get(species) else {
-            return false;
+            return;
         };
         let (Some(height), Some(crown), Some(trunk)) = (
             kind.height(age),
             kind.crown_radius(age),
             kind.trunk_radius(age),
         ) else {
-            return false;
+            return;
         };
         let r = pcg3d(words).map(unit);
         let scale = 0.85 + 0.3 * r[0];
@@ -191,57 +248,89 @@ impl Planter<'_> {
         } else {
             SPAWN_CLEARING / 3.0
         };
-        let space = (placed.crown * SPACE_SHARE).clamp(SPACE_RANGE.0, SPACE_RANGE.1);
-        if !self.land.inside(p)
-            || p.length() < clearing
-            || (!weed && self.land.trampled(p) > PATH)
-            || (weed && self.land.trampled(p) > 0.8)
-            || !self.spacing.free(p, space)
+        let land = self.land;
+        if !land.inside(p)
+            || p.distance(land.spawn()) < clearing
+            || (!weed && land.trampled(p) > PATH)
+            || (weed && land.trampled(p) > 0.8)
+            || !land.allows(p, species, age, order.0 == Layer::Belt)
         {
-            return false;
+            return;
         }
-        self.spacing.add(p, space, tree);
-        self.plants.push(placed);
-        true
+        self.near.add(p, self.candidates.len());
+        self.candidates.push(Candidate {
+            placed,
+            space: space_of(&placed),
+            tree,
+            order,
+        });
     }
 
-    /// Scatters one layer: a candidate per `cell`-metre cell, kept with
-    /// the chance `rule` gives for its place (plants per square metre and
-    /// what to plant, from two unit random numbers).
+    /// Whether a tree of the layers gathered so far would stand within
+    /// `reach` metres of a point.
+    fn tree_within(&self, p: Vec2, reach: f32) -> bool {
+        self.near.near(p, reach).any(|i| {
+            let other = &self.candidates[i];
+            other.tree && p.distance(other.placed.xz) < reach
+        })
+    }
+
+    /// The cells of a layer's grid of `cell` metres that reach into a
+    /// region, with each one's hashes and its candidate's place there.
+    fn grid(
+        &self,
+        layer: Layer,
+        cell: f32,
+        region: Region,
+    ) -> impl Iterator<Item = ((u32, u32), [u32; 3], Vec2)> + use<> {
+        let (min, salt) = (self.land.min(), self.salt(layer));
+        let cells = (self.land.size() / cell).ceil() as u32;
+        let range = |from: f32, to: f32| {
+            let at = |v: f32| ((v / cell).floor().max(0.0) as u32).min(cells.saturating_sub(1));
+            at(from)..=at(to)
+        };
+        let columns = range(region.min.x - min.x, region.max.x - min.x);
+        range(region.min.y - min.y, region.max.y - min.y)
+            .flat_map(move |cz| columns.clone().map(move |cx| (cx, cz)))
+            .filter_map(move |(cx, cz)| {
+                let h = pcg3d([cx, cz, salt]);
+                let p = Vec2::new(cx as f32 + unit(h[0]), cz as f32 + unit(h[1])) * cell + min;
+                region.contains(p).then_some(((cx, cz), h, p))
+            })
+    }
+
+    /// Scatters one layer over a region: a candidate per `cell`-metre
+    /// cell, offered with the chance `rule` gives for its place (plants
+    /// per square metre and what to plant, from two unit random numbers).
     fn scatter(
         &mut self,
         layer: Layer,
         cell: f32,
+        region: Region,
         rule: impl Fn(&Land, Vec2, f32, f32) -> Option<(f32, Kind)>,
     ) {
         let land = self.land;
-        let cells = (2.0 * land.half() / cell).ceil() as u32;
-        let salt = self.seed ^ (layer as u32).wrapping_mul(0x9e37_79b9);
-        for cz in 0..cells {
-            for cx in 0..cells {
-                let h = pcg3d([cx, cz, salt]);
-                let p =
-                    Vec2::new(cx as f32 + unit(h[0]), cz as f32 + unit(h[1])) * cell - land.half();
-                let k = pcg3d(h);
-                let Some((density, kind)) = rule(land, p, unit(k[0]), unit(k[1])) else {
-                    continue;
-                };
-                if unit(h[2]) < density * cell * cell {
-                    self.place(kind, p, k);
-                }
+        for ((cx, cz), h, p) in self.grid(layer, cell, region) {
+            let k = pcg3d(h);
+            let Some((density, kind)) = rule(land, p, unit(k[0]), unit(k[1])) else {
+                continue;
+            };
+            if unit(h[2]) < density * cell * cell {
+                self.offer(kind, p, k, (layer, cz, cx));
             }
         }
     }
 
     /// The shelterbelts: two rows of trees 3.6 m apart, planted in blocks
     /// of one species, with the gaps forty years leave.
-    fn belts(&mut self) {
+    fn belts(&mut self, region: Region) {
         const ROWS: f32 = 3.6;
         const STEP: f32 = 3.4;
         const BLOCK: f32 = 42.0;
-        for (index, belt) in BELTS.iter().enumerate() {
+        let land = self.land;
+        let salt = self.salt(Layer::Belt);
+        for (index, belt) in land.belts.iter().enumerate() {
             let (along, across) = belt.axes();
-            let salt = self.seed ^ (Layer::Belt as u32).wrapping_mul(0x9e37_79b9);
             let steps = (belt.length() / STEP) as u32;
             for step in 0..steps {
                 for row in 0..2u32 {
@@ -249,6 +338,16 @@ impl Planter<'_> {
                     let k = pcg3d(h);
                     // A gap: a tree that died and was not replaced.
                     if unit(h[2]) < 0.16 {
+                        continue;
+                    }
+                    let p = belt.from
+                        + along
+                            * ((step as f32 + 0.5 * row as f32 + 0.3 * (unit(h[0]) - 0.5)) * STEP)
+                        + across * ((row as f32 - 0.5) * ROWS + 0.7 * (unit(h[1]) - 0.5));
+                    if !region.contains(p)
+                        || land.forest_depth(p) > -6.0
+                        || land.wetness(p) > DAMP.1 + 0.15
+                    {
                         continue;
                     }
                     let block = (step as f32 * STEP / BLOCK) as u32;
@@ -262,24 +361,19 @@ impl Planter<'_> {
                         unit(b[0]),
                     );
                     let age = if unit(k[0]) < 0.78 { "mature" } else { "young" };
-                    let p = belt.from
-                        + along
-                            * ((step as f32 + 0.5 * row as f32 + 0.3 * (unit(h[0]) - 0.5)) * STEP)
-                        + across * ((row as f32 - 0.5) * ROWS + 0.7 * (unit(h[1]) - 0.5));
-                    if self.land.forest_depth(p) > -6.0 || self.land.wetness(p) > DAMP.1 + 0.15 {
-                        continue;
-                    }
-                    self.place((species, age), p, k);
+                    let order = (Layer::Belt, index as u32, 2 * step + row);
+                    self.offer((species, age), p, k, order);
                 }
             }
         }
     }
 
-    fn all(&mut self) {
-        self.belts();
+    /// The trees: belts, forest, copses and wet ground, over `region`.
+    fn trees(&mut self, region: Region) {
+        self.belts(region);
 
         // The forest's canopy trees.
-        self.scatter(Layer::Forest, 4.2, |land, p, u, v| {
+        self.scatter(Layer::Forest, 4.2, region, |land, p, u, v| {
             let depth = land.forest_depth(p);
             if depth < -3.0 {
                 return None;
@@ -306,7 +400,7 @@ impl Planter<'_> {
         });
 
         // The copses: thick in the middle, young at the rim.
-        self.scatter(Layer::Copse, 4.0, |land, p, u, v| {
+        self.scatter(Layer::Copse, 4.0, region, |land, p, u, v| {
             let (copse, inside) = land.copse(p)?;
             let species = match copse.kind {
                 CopseKind::Birch => weighted(
@@ -330,7 +424,7 @@ impl Planter<'_> {
 
         // Wet ground: alder where a carr has grown, willow at the fringes.
         // The standing water itself stays open.
-        self.scatter(Layer::Wet, 4.0, |land, p, u, v| {
+        self.scatter(Layer::Wet, 4.0, region, |land, p, u, v| {
             let wet = land.wetness(p);
             let ground = smoothstep(DAMP.0, DAMP.1, wet) * (1.0 - smoothstep(0.8, 0.95, wet));
             if ground <= 0.0 || land.forest_depth(p) > 0.0 {
@@ -345,40 +439,38 @@ impl Planter<'_> {
             };
             Some((ground * (0.012 + 0.03 * carr), (species, age)))
         });
+    }
 
-        // Lone trees in the open: old oaks left when the field was
-        // cleared, a birch or a pine that seeded itself.
+    /// Lone trees in the open: old oaks left when the field was cleared,
+    /// a birch or a pine that seeded itself. The trees have to have been
+    /// gathered for `LONE_CLEARANCE` round `region`.
+    fn lone(&mut self, region: Region) {
         let land = self.land;
-        let salt = self.seed ^ (Layer::Lone as u32).wrapping_mul(0x9e37_79b9);
-        let cell = 58.0;
-        let cells = (2.0 * land.half() / cell).ceil() as u32;
-        for cz in 0..cells {
-            for cx in 0..cells {
-                let h = pcg3d([cx, cz, salt]);
-                let k = pcg3d(h);
-                let p =
-                    Vec2::new(cx as f32 + unit(h[0]), cz as f32 + unit(h[1])) * cell - land.half();
-                if unit(h[2]) > 0.55
-                    || land.forest_depth(p) > -30.0
-                    || land.wetness(p) > DAMP.1
-                    || self.spacing.tree_within(p, LONE_CLEARANCE)
-                {
-                    continue;
-                }
-                let species = weighted(
-                    &[
-                        ("pedunculate_oak", 0.45),
-                        ("silver_birch", 0.3),
-                        ("scots_pine", 0.25),
-                    ],
-                    unit(k[0]),
-                );
-                self.place((species, "mature"), p, k);
+        for ((cx, cz), h, p) in self.grid(Layer::Lone, 58.0, region) {
+            let k = pcg3d(h);
+            if unit(h[2]) > 0.55
+                || land.forest_depth(p) > -30.0
+                || land.wetness(p) > DAMP.1
+                || self.tree_within(p, LONE_CLEARANCE)
+            {
+                continue;
             }
+            let species = weighted(
+                &[
+                    ("pedunculate_oak", 0.45),
+                    ("silver_birch", 0.3),
+                    ("scots_pine", 0.25),
+                ],
+                unit(k[0]),
+            );
+            self.offer((species, "mature"), p, k, (Layer::Lone, cz, cx));
         }
+    }
 
+    /// Everything smaller than a tree, over `region`.
+    fn undergrowth(&mut self, region: Region) {
         // Under the trees: hazel, and the saplings waiting for a gap.
-        self.scatter(Layer::Understory, 3.0, |land, p, u, v| {
+        self.scatter(Layer::Understory, 3.0, region, |land, p, u, v| {
             let depth = land.forest_depth(p);
             let (wood, pine) = if depth > 0.0 {
                 (1.0, land.pine_share(p))
@@ -409,8 +501,19 @@ impl Planter<'_> {
         });
 
         // The forest walking out over the old field: saplings and young
-        // birch and pine, thinning with distance from the edge.
-        self.scatter(Layer::Edge, 2.6, |land, p, u, v| {
+        // birch and pine, thinning with distance from the edge. And on a
+        // fallow field, the odd sapling that has seeded itself.
+        self.scatter(Layer::Edge, 2.6, region, |land, p, u, v| {
+            if land.class(p) == Some(LandClass::Field) {
+                let kind = weighted(
+                    &[
+                        (("silver_birch", "sapling"), 1.0),
+                        (("scots_pine", "sapling"), 0.5),
+                    ],
+                    u,
+                );
+                return Some((FIELD_SAPLINGS * (0.4 + v), kind));
+            }
             let depth = land.forest_depth(p);
             if !(-30.0..2.0).contains(&depth) || land.wetness(p) > DAMP.1 + 0.1 {
                 return None;
@@ -432,7 +535,7 @@ impl Planter<'_> {
         });
 
         // Reed in the wettest ground, standing in beds.
-        self.scatter(Layer::Reed, 1.1, |land, p, _, v| {
+        self.scatter(Layer::Reed, 1.1, region, |land, p, _, v| {
             let wet = land.wetness(p);
             let bed = smoothstep(REED.0, REED.1, wet);
             (bed > 0.0).then_some((0.45 * bed * (0.3 + v), ("common_reed", "mature")))
@@ -440,7 +543,7 @@ impl Planter<'_> {
 
         // Tall dead weeds: in patches of the field, along the belts and
         // at the forest's edge, never under closed trees.
-        self.scatter(Layer::Weed, 1.3, |land, p, _, v| {
+        self.scatter(Layer::Weed, 1.3, region, |land, p, _, v| {
             let depth = land.forest_depth(p);
             if depth > 4.0 || land.wetness(p) > REED.1 {
                 return None;
@@ -452,28 +555,94 @@ impl Planter<'_> {
             (density > 0.0).then_some((density * (0.3 + v), ("dead_weed", "mature")))
         });
     }
+
+    /// Whether a candidate stands: no candidate before it in the order
+    /// stands in its space.
+    fn stands(&self, candidate: &Candidate) -> bool {
+        let p = candidate.placed.xz;
+        self.near.near(p, candidate.space + SPACE_RANGE.1).all(|i| {
+            let other = &self.candidates[i];
+            other.order >= candidate.order
+                || p.distance(other.placed.xz) >= candidate.space + other.space
+        })
+    }
 }
 
-/// Every plant of the world, for a seed.
-pub fn plan(land: &Land, table: &SpeciesTable, seed: u32) -> Vec<Placed> {
+/// Cells of the plan along each side of the map.
+pub fn cells_per_side(land: &Land) -> i32 {
+    (land.size() / CELL).ceil() as i32
+}
+
+/// The cell of the plan a place lies in (not clamped to the map).
+#[allow(dead_code, reason = "the cells near the player, next step")]
+pub fn cell_of(land: &Land, p: Vec2) -> IVec2 {
+    ((p - land.min()) / CELL).floor().as_ivec2()
+}
+
+/// The square of the map a cell covers: its corners, world XZ.
+pub fn cell_bounds(land: &Land, cell: IVec2) -> (Vec2, Vec2) {
+    let min = land.min() + cell.as_vec2() * CELL;
+    (min, min + CELL)
+}
+
+/// Every plant of one cell of the map, for a seed: always the same, and
+/// never in the space of a plant of the cell next to it.
+pub fn plan_cell(land: &Land, table: &SpeciesTable, seed: u32, cell: IVec2) -> Vec<Placed> {
+    let (min, max) = cell_bounds(land, cell);
+    let own = Region { min, max };
     let mut planter = Planter {
         land,
         table,
         seed,
-        spacing: Spacing::new(land.half()),
-        plants: Vec::new(),
+        candidates: Vec::new(),
+        near: Near::new(own.grown(TREE_MARGIN)),
     };
-    planter.all();
-    planter.plants
+    planter.trees(own.grown(TREE_MARGIN));
+    planter.lone(own.grown(SMALL_MARGIN));
+    planter.undergrowth(own.grown(SMALL_MARGIN));
+    planter
+        .candidates
+        .iter()
+        .filter(|candidate| own.contains(candidate.placed.xz) && planter.stands(candidate))
+        .map(|candidate| candidate.placed)
+        .collect()
+}
+
+/// Every plant of the map, for a seed, cell by cell (row by row from the
+/// north-west), planned over the machine's threads.
+pub fn plan(land: &Land, table: &SpeciesTable, seed: u32) -> Vec<Placed> {
+    let side = cells_per_side(land);
+    let cells: Vec<IVec2> = (0..side)
+        .flat_map(|z| (0..side).map(move |x| IVec2::new(x, z)))
+        .collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let each = cells.len().div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let bands: Vec<_> = cells
+            .chunks(each)
+            .map(|band| {
+                scope.spawn(move || {
+                    band.iter()
+                        .flat_map(|cell| plan_cell(land, table, seed, *cell))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        bands
+            .into_iter()
+            .flat_map(|band| band.join().expect("a planning thread panicked"))
+            .collect()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::world::{
+        map::tests::slice01,
         terrain::{
             Heightmap,
-            ground::{GROUND_SEED, GroundMap},
+            ground::{GROUND_SEED, GroundMap, tests::slice01_ground},
         },
         vegetation::species,
     };
@@ -482,8 +651,27 @@ mod tests {
         let heightmap = Heightmap::test512();
         let ground = GroundMap::generate(&heightmap, GROUND_SEED, None);
         let table = species::load();
-        let plants = plan(&Land::new(&ground, seed), &table, seed);
+        let plants = plan(&Land::new(&heightmap, &ground, None, seed), &table, seed);
         (ground, plants)
+    }
+
+    /// The first slice's land and every plant on it, planned once.
+    fn slice01_planned() -> &'static (Land, Vec<Placed>) {
+        static PLAN: std::sync::OnceLock<(Land, Vec<Placed>)> = std::sync::OnceLock::new();
+        PLAN.get_or_init(|| {
+            let (map, heightmap) = slice01();
+            let seed = super::super::seed_of(Some(map));
+            let land = Land::new(heightmap, slice01_ground(), Some(map), seed);
+            let start = std::time::Instant::now();
+            let plants = plan(&land, &species::load(), seed);
+            println!(
+                "slice01: {} plants in {} cells planned in {:?}",
+                plants.len(),
+                cells_per_side(&land).pow(2),
+                start.elapsed()
+            );
+            (land, plants)
+        })
     }
 
     fn count(plants: &[Placed], f: impl Fn(&Placed) -> bool) -> usize {
@@ -580,5 +768,164 @@ mod tests {
         assert!((150..500).contains(&forest), "{forest} trees per hectare");
         let field = in_box(Vec2::new(20.0, -60.0), Vec2::new(120.0, 40.0));
         assert!(field < 60, "{field} trees in the field");
+    }
+
+    /// Handoff M1's rules for what grows where on the first slice.
+    #[test]
+    fn slice01_plants_keep_to_their_land() {
+        let (land, plants) = slice01_planned();
+        let (map, heightmap) = slice01();
+        let by = |name: &str| count(plants, |p| p.species == name);
+        println!(
+            "slice01: {} plants, {} trees: pine {}, birch {}, oak {}, aspen {}, alder {}, \
+             willow {}, hazel {}, reed {}, weed {}; {} copses",
+            plants.len(),
+            count(plants, Placed::is_tree),
+            by("scots_pine"),
+            by("silver_birch"),
+            by("pedunculate_oak"),
+            by("aspen"),
+            by("black_alder"),
+            by("white_willow"),
+            by("hazel"),
+            by("common_reed"),
+            by("dead_weed"),
+            land.copses.len(),
+        );
+        let (mut in_water, mut on_banks, mut bank_kinds, mut on_fields) = (0, 0, 0, 0);
+        for plant in plants {
+            let at = plant.xz;
+            let what = format!("{} {} at {at}", plant.species, plant.age);
+            assert!(!map.town.contains(at), "{what} is in the town");
+            assert!(!map.village.contains(at), "{what} is in the village");
+            match map.land_use.class_at(at) {
+                LandClass::River | LandClass::Brook => {
+                    in_water += 1;
+                    assert_eq!(plant.species, "common_reed", "{what} is in the water");
+                    let depth = -heightmap.height_at(at.x, at.y);
+                    assert!(depth < 0.4, "{what} stands in {depth} m of water");
+                }
+                class @ (LandClass::Yard
+                | LandClass::Sandbar
+                | LandClass::Town
+                | LandClass::Village) => panic!("{what} is on {class:?}"),
+                LandClass::Field => {
+                    on_fields += 1;
+                    assert!(
+                        plant.species == "dead_weed"
+                            || plant.age == "sapling"
+                            || land.belt_distance(at) < 3.0,
+                        "{what} is on a field"
+                    );
+                }
+                LandClass::Riparian => {
+                    on_banks += 1;
+                    let kinds = ["black_alder", "white_willow", "common_reed"];
+                    bank_kinds += usize::from(kinds.contains(&plant.species));
+                }
+                _ => {}
+            }
+        }
+        println!(
+            "{in_water} reeds in the shallows, {on_banks} plants on the banks \
+             ({bank_kinds} alder, willow or reed), {on_fields} on the fields"
+        );
+        assert!(in_water > 50, "{in_water} reeds in the shallows");
+        assert!(
+            bank_kinds * 10 > on_banks * 8,
+            "the banks grow other things"
+        );
+        assert!(on_fields > 500, "the fields are bare");
+        // A wood and a town: hundreds of trees a hectare in the pine
+        // forest, none on the market square.
+        let trees = count(plants, |p| {
+            p.is_tree() && map.land_use.class_at(p.xz) == LandClass::PineForest
+        });
+        let hectares = map
+            .land_use
+            .classes()
+            .iter()
+            .filter(|class| **class == LandClass::PineForest)
+            .count() as f32
+            / 10_000.0;
+        let density = trees as f32 / hectares;
+        assert!(
+            (150.0..500.0).contains(&density),
+            "{density} trees a hectare"
+        );
+        // Pine forest is mostly pine, mixed forest mostly not.
+        let pine_in = |class: LandClass| {
+            let of = |f: &dyn Fn(&Placed) -> bool| {
+                count(plants, |p| {
+                    p.is_tree() && map.land_use.class_at(p.xz) == class && f(p)
+                }) as f32
+            };
+            of(&|p| p.species == "scots_pine") / of(&|_| true)
+        };
+        let (pine, mixed) = (
+            pine_in(LandClass::PineForest),
+            pine_in(LandClass::MixedForest),
+        );
+        println!("pine among the trees: {pine:.2} in pine forest, {mixed:.2} in mixed");
+        assert!(pine > 0.5 && mixed < 0.4, "{pine} {mixed}");
+    }
+
+    /// A cell planned alone comes out the same every time, and as it does
+    /// in the plan of the whole map; and no two plants of the map stand in
+    /// each other's space, across the seams of the cells as within them.
+    #[test]
+    fn cells_plan_alone_and_agree_at_their_seams() {
+        let (land, plants) = slice01_planned();
+        let table = species::load();
+        let seed = super::super::seed_of(Some(&slice01().0));
+        for cell in [(0, 0), (20, 7), (3, 3), (31, 31), (5, 21), (17, 12)] {
+            let cell = IVec2::from(cell);
+            let alone = plan_cell(land, &table, seed, cell);
+            assert_eq!(alone, plan_cell(land, &table, seed, cell));
+            let in_whole: Vec<Placed> = plants
+                .iter()
+                .filter(|p| cell_of(land, p.xz) == cell)
+                .copied()
+                .collect();
+            assert_eq!(alone, in_whole, "cell {cell}");
+        }
+
+        let mut grid = std::collections::HashMap::<(i32, i32), Vec<usize>>::new();
+        let key = |p: Vec2| {
+            (
+                (p.x / SPACE_CELL).floor() as i32,
+                (p.y / SPACE_CELL).floor() as i32,
+            )
+        };
+        for (i, plant) in plants.iter().enumerate() {
+            grid.entry(key(plant.xz)).or_default().push(i);
+        }
+        let mut across = 0;
+        for (i, plant) in plants.iter().enumerate() {
+            let (kx, kz) = key(plant.xz);
+            for near in (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (kx + dx, kz + dz))) {
+                for &j in grid.get(&near).into_iter().flatten() {
+                    if j <= i {
+                        continue;
+                    }
+                    let other = &plants[j];
+                    let apart = plant.xz.distance(other.xz);
+                    assert!(
+                        apart >= space_of(plant) + space_of(other),
+                        "{} at {} and {} at {} are {apart} m apart",
+                        plant.species,
+                        plant.xz,
+                        other.species,
+                        other.xz
+                    );
+                    let seam = cell_of(land, plant.xz) != cell_of(land, other.xz);
+                    across += usize::from(seam && apart < 2.0 * SPACE_RANGE.1);
+                }
+            }
+        }
+        assert!(
+            across > 1000,
+            "only {across} pairs of plants face each other across a seam"
+        );
     }
 }

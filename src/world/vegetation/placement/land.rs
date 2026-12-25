@@ -5,27 +5,43 @@
  */
 
 //! The lay of the land as the plants see it: where the forest stands,
-//! where the copses and the shelterbelts are, how wet the ground is. All of
-//! it follows from the seed and the ground map.
+//! where the copses and the shelterbelts are, how wet the ground is, and
+//! what may grow on each kind of land.
 //!
-//! The picture is northern Polesia after the farms were left: mixed pine
-//! and birch forest closing the north and west of the map, its edge
+//! On a map made from data all of it is read from the data: the forest's
+//! depth from its raster, the kind of wood and of ground from the land
+//! use, the shelterbelts from the map's definition. On the generated map
+//! (`test512`) it follows from the seed and the ground map, as it always
+//! did: mixed pine and birch forest closing the north and west, its edge
 //! creeping out over the old fields in saplings; planted shelterbelts
-//! (лісосмуги) in straight double rows; a few copses and lone trees in the
-//! open; alder, willow and reed in the wet hollows.
+//! (лісосмуги) in straight double rows; a few copses and lone trees in
+//! the open; alder, willow and reed in the wet hollows.
+//!
+//! A `Land` owns what it reads (all of it shared, so a copy is cheap) and
+//! can be handed to another thread to plan a cell there.
+
+use std::sync::Arc;
 
 use bevy::prelude::*;
 use noise::{NoiseFn, Perlin};
 
 use crate::world::{
     grass::generation::hash::{pcg3d, unit},
-    terrain::ground::GroundMap,
+    map::{LandClass, MapDef},
+    terrain::{Heightmap, ground::GroundMap},
 };
 
 /// No plant stands closer than this to the edge of the map, metres.
 const BORDER: f32 = 3.0;
 /// Copses are tried on a grid of this many metres.
 const COPSE_GRID: f32 = 128.0;
+/// Reed stands in water no deeper than this, metres, and only within
+/// this far of a bank's riparian ground.
+const REED_DEPTH: f32 = 0.4;
+const REED_FROM_BANK: f32 = 3.0;
+/// Hazel and saplings under a shelterbelt may stand on a field's edge:
+/// this near the belt's centre line, metres.
+const BELT_STRIP: f32 = 3.0;
 
 /// Seed offsets of the noise layers.
 mod layer {
@@ -64,9 +80,9 @@ pub struct Belt {
     pub to: Vec2,
 }
 
-/// The shelterbelts: one across the fields south of the spawn point, one
-/// down the east side. They do not meet.
-pub const BELTS: [Belt; 2] = [
+/// The generated map's shelterbelts: one across the fields south of the
+/// spawn point, one down the east side. They do not meet.
+const GENERATED_BELTS: [Belt; 2] = [
     Belt {
         from: Vec2::new(-172.0, 78.0),
         to: Vec2::new(96.0, 112.0),
@@ -96,10 +112,19 @@ impl Belt {
     }
 }
 
-pub struct Land<'a> {
-    pub ground: &'a GroundMap,
-    pub copses: Vec<Copse>,
-    half: f32,
+#[derive(Clone)]
+pub struct Land {
+    pub ground: GroundMap,
+    heightmap: Heightmap,
+    /// The map's data; none on the generated map.
+    map: Option<MapDef>,
+    pub copses: Arc<[Copse]>,
+    pub belts: Arc<[Belt]>,
+    /// The map's -X, -Z corner and its edge length, metres.
+    min: Vec2,
+    size: f32,
+    /// Where the player starts: kept clear.
+    spawn: Vec2,
     edge: Perlin,
     stands: Perlin,
     aspen: Perlin,
@@ -113,12 +138,28 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-impl<'a> Land<'a> {
-    pub fn new(ground: &'a GroundMap, seed: u32) -> Self {
+impl Land {
+    pub fn new(heightmap: &Heightmap, ground: &GroundMap, map: Option<&MapDef>, seed: u32) -> Self {
+        let belts: Vec<Belt> = match map {
+            Some(map) => map
+                .shelterbelts
+                .iter()
+                .map(|belt| Belt {
+                    from: belt.from,
+                    to: belt.to,
+                })
+                .collect(),
+            None => GENERATED_BELTS.to_vec(),
+        };
         let mut land = Self {
-            ground,
-            copses: Vec::new(),
-            half: ground.size() * 0.5,
+            ground: ground.clone(),
+            heightmap: heightmap.clone(),
+            map: map.cloned(),
+            copses: Arc::default(),
+            belts: belts.into(),
+            min: heightmap.origin(),
+            size: heightmap.size(),
+            spawn: map.map_or(Vec2::ZERO, |map| map.spawn.xz),
             edge: Perlin::new(seed.wrapping_add(layer::EDGE)),
             stands: Perlin::new(seed.wrapping_add(layer::STANDS)),
             aspen: Perlin::new(seed.wrapping_add(layer::ASPEN)),
@@ -126,7 +167,7 @@ impl<'a> Land<'a> {
             weeds: Perlin::new(seed.wrapping_add(layer::WEEDS)),
             rim: Perlin::new(seed.wrapping_add(layer::RIM)),
         };
-        land.copses = land.find_copses(seed);
+        land.copses = land.find_copses(seed).into();
         land
     }
 
@@ -137,22 +178,47 @@ impl<'a> Land<'a> {
         ]) as f32
     }
 
-    /// Half the edge length of the map, metres.
-    pub fn half(&self) -> f32 {
-        self.half
+    /// The map's -X, -Z corner, world XZ.
+    pub fn min(&self) -> Vec2 {
+        self.min
+    }
+
+    /// Edge length of the map, metres.
+    pub fn size(&self) -> f32 {
+        self.size
+    }
+
+    /// Where the player starts, world XZ.
+    pub fn spawn(&self) -> Vec2 {
+        self.spawn
+    }
+
+    /// Height of the ground, metres.
+    pub fn height(&self, p: Vec2) -> f32 {
+        self.heightmap.height_at(p.x, p.y)
     }
 
     /// Whether a plant may stand here at all.
     pub fn inside(&self, p: Vec2) -> bool {
-        p.abs().max_element() < self.half - BORDER
+        let half = 0.5 * self.size;
+        (p - self.min - half).abs().max_element() < half - BORDER
+    }
+
+    /// What the land is used for here; none on the generated map.
+    pub fn class(&self, p: Vec2) -> Option<LandClass> {
+        self.map.as_ref().map(|map| map.land_use.class_at(p))
     }
 
     /// How far into the forest a point lies, metres: negative outside,
     /// by the distance to the forest's edge.
     ///
-    /// The forest closes the north (-Z) and the west (-X) of the map; its
-    /// edge wanders by a few tens of metres.
+    /// A map made from data says so itself (to 128 m either way). On the
+    /// generated map the forest closes the north (-Z) and the west (-X);
+    /// its edge wanders by a few tens of metres.
     pub fn forest_depth(&self, p: Vec2) -> f32 {
+        if let Some(map) = &self.map {
+            return map.forest_depth.at(p);
+        }
         let wander = |along: f32, offset: f32| {
             let q = Vec2::new(along, offset);
             26.0 * Self::noise(&self.edge, q, 110.0) + 9.0 * Self::noise(&self.edge, q, 27.0)
@@ -163,9 +229,25 @@ impl<'a> Land<'a> {
     }
 
     /// Share of pine in the forest here, 0 to 1: stands some 70 m across
-    /// lean to pine or to broadleaves.
+    /// lean to pine or to broadleaves. On a map made from data the land
+    /// use says which way a wood leans (pine forest against mixed), read
+    /// over 20 m and varied by the same stands, so one does not turn into
+    /// the other along a line.
     pub fn pine_share(&self, p: Vec2) -> f32 {
-        smoothstep(-0.3, 0.3, Self::noise(&self.stands, p, 70.0))
+        let stand = smoothstep(-0.3, 0.3, Self::noise(&self.stands, p, 70.0));
+        let Some(map) = &self.map else {
+            return stand;
+        };
+        let lean = [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+            .iter()
+            .map(|tap| match map.land_use.class_at(p + *tap * 10.0) {
+                LandClass::PineForest => 1.0,
+                LandClass::MixedForest => 0.0,
+                _ => 0.5,
+            })
+            .sum::<f32>()
+            / 5.0;
+        (0.15 + 0.7 * lean + 0.3 * (stand - 0.5)).clamp(0.0, 1.0)
     }
 
     /// Aspen comes in groups (it spreads by its roots), 0 to 1.
@@ -173,14 +255,83 @@ impl<'a> Land<'a> {
         smoothstep(0.25, 0.55, Self::noise(&self.aspen, p, 45.0))
     }
 
-    /// Wetness of the ground, 0 to 1, from the ground map.
+    /// Wetness of the ground as the plants take it, 0 to 1: about 0.1 on
+    /// open ground, over 0.26 damp enough for alder and willow, over 0.36
+    /// wet enough for reed.
+    ///
+    /// On the generated map, and in a data map's meadows and woods, that
+    /// is the ground map's wetness (its hollows). A wet meadow and a bank
+    /// are wet all over in the ground map, which tells mud from turf, not
+    /// alder from reed; there the ground map's range is laid over the
+    /// plants' scale: a wet meadow is damp, with reed only in its lowest
+    /// parts, and a bank is reed ground throughout.
     pub fn wetness(&self, p: Vec2) -> f32 {
-        self.ground.cell_at(p.x, p.y).wetness
+        let ground = self.ground.cell_at(p.x, p.y).wetness;
+        let over = |from: (f32, f32), to: (f32, f32)| {
+            to.0 + ((ground - from.0) / (from.1 - from.0)).clamp(0.0, 1.0) * (to.1 - to.0)
+        };
+        match self.class(p) {
+            Some(LandClass::WetMeadow) => over((0.5, 0.85), (0.28, 0.44)),
+            Some(LandClass::Riparian) => over((0.6, 0.9), (0.4, 0.52)),
+            _ => ground,
+        }
     }
 
     /// How worn the ground is, 0 to 1: paths and trodden spots.
     pub fn trampled(&self, p: Vec2) -> f32 {
         self.ground.cell_at(p.x, p.y).trampled
+    }
+
+    /// Whether a place is clear of the roads. M2 lays the roads; until
+    /// then every place is.
+    pub fn clear_of_roads(&self, _p: Vec2) -> bool {
+        true
+    }
+
+    /// Whether a plant of a species and age may stand at a place, by what
+    /// the land is used for. `planted` is a shelterbelt's own tree.
+    ///
+    /// Nothing grows in the river, the brook, a yard or on a sandbar, nor
+    /// in the town and the village (B6 plants those). A field grows only
+    /// weeds and the odd sapling, and the belts planted along it. Reed
+    /// alone stands in water, in the shallows along a bank.
+    pub fn allows(&self, p: Vec2, species: &str, age: &str, planted: bool) -> bool {
+        let Some(map) = &self.map else {
+            return true;
+        };
+        if !self.clear_of_roads(p) {
+            return false;
+        }
+        match map.land_use.class_at(p) {
+            LandClass::River | LandClass::Brook => {
+                species == "common_reed"
+                    && -self.height(p) < REED_DEPTH
+                    && [
+                        Vec2::X,
+                        Vec2::NEG_X,
+                        Vec2::Y,
+                        Vec2::NEG_Y,
+                        Vec2::ONE,
+                        Vec2::NEG_ONE,
+                        Vec2::new(1.0, -1.0),
+                        Vec2::new(-1.0, 1.0),
+                    ]
+                    .iter()
+                    .any(|d| {
+                        let bank = p + d.normalize() * REED_FROM_BANK;
+                        map.land_use.class_at(bank) == LandClass::Riparian
+                    })
+            }
+            LandClass::Yard | LandClass::Sandbar | LandClass::Town | LandClass::Village => false,
+            _ if map.town.contains(p) || map.village.contains(p) => false,
+            LandClass::Field => {
+                planted
+                    || species == "dead_weed"
+                    || age == "sapling"
+                    || self.belt_distance(p) < BELT_STRIP
+            }
+            _ => true,
+        }
     }
 
     /// Whether the wet ground here has grown over with alder (a carr), 0
@@ -207,14 +358,20 @@ impl<'a> Land<'a> {
 
     /// Distance to the nearest shelterbelt's centre line, metres.
     pub fn belt_distance(&self, p: Vec2) -> f32 {
-        BELTS.iter().map(|b| b.distance(p)).fold(f32::MAX, f32::min)
+        self.belts
+            .iter()
+            .map(|b| b.distance(p))
+            .fold(f32::MAX, f32::min)
     }
 
-    /// The copses: tried cell by cell on a coarse grid, kept where they
-    /// stand clear of the forest, the spawn point, the shelterbelts and
-    /// the wettest ground.
+    /// The copses: tried cell by cell on a coarse grid over the whole
+    /// map, kept where they stand clear of the forest, the spawn point,
+    /// the shelterbelts and the wettest ground, and, on a map made from
+    /// data, in open meadow. They are found once, from the map, so every
+    /// cell that plans a part of one agrees with its neighbours.
     fn find_copses(&self, seed: u32) -> Vec<Copse> {
-        let cells = (2.0 * self.half / COPSE_GRID).ceil() as u32;
+        let cells = (self.size / COPSE_GRID).ceil() as u32;
+        let half = 0.5 * self.size;
         let mut copses = Vec::new();
         for cz in 0..cells {
             for cx in 0..cells {
@@ -224,16 +381,23 @@ impl<'a> Land<'a> {
                     continue;
                 }
                 let centre = Vec2::new(
-                    (cx as f32 + 0.2 + 0.6 * unit(h[0])) * COPSE_GRID - self.half,
-                    (cz as f32 + 0.2 + 0.6 * unit(h[1])) * COPSE_GRID - self.half,
-                );
+                    (cx as f32 + 0.2 + 0.6 * unit(h[0])) * COPSE_GRID,
+                    (cz as f32 + 0.2 + 0.6 * unit(h[1])) * COPSE_GRID,
+                ) + self.min;
                 let radius = 11.0 + 13.0 * unit(h[2]);
+                let open = |p: Vec2| {
+                    self.class(p).is_none_or(|class| class == LandClass::Meadow)
+                        && self.allows(p, "silver_birch", "mature", false)
+                };
                 let clear = self.inside(centre)
-                    && centre.abs().max_element() < self.half - radius - 10.0
+                    && (centre - self.min - half).abs().max_element() < half - radius - 10.0
                     && self.forest_depth(centre) < -(radius + 35.0)
-                    && centre.length() > radius + 35.0
+                    && centre.distance(self.spawn) > radius + 35.0
                     && self.belt_distance(centre) > radius + 25.0
-                    && self.wetness(centre) < 0.3;
+                    && self.wetness(centre) < 0.3
+                    && [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+                        .iter()
+                        .all(|d| open(centre + *d * radius));
                 if !clear {
                     continue;
                 }

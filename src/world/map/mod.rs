@@ -14,11 +14,6 @@
 //!
 //! The choice is `Settings::map`, overridden by `WORMWOOD_MAP`.
 
-#![allow(
-    dead_code,
-    reason = "the plants read the rest from handoff M1's next step on"
-)]
-
 mod raster;
 
 use std::{
@@ -126,6 +121,10 @@ pub struct BeltLine {
 /// ground and the plants read, decoded and kept on the CPU. Cheap to clone
 /// (the rasters are shared).
 #[derive(Resource, Clone, Debug)]
+#[allow(
+    dead_code,
+    reason = "the name, fields, yards and places are for the roads and buildings to come"
+)]
 pub struct MapDef {
     pub name: String,
     pub seed: u32,
