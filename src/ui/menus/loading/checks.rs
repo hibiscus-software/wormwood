@@ -18,7 +18,10 @@ use crate::{
     player::{Player, PlayerMeasured},
     render::{MainCamera, RenderProgress},
     ui::menus::loader::Ready,
-    world::terrain::{ChunkLevels, Heightmap, TerrainChunk, TerrainCollider},
+    world::{
+        terrain::{ChunkLevels, Heightmap, TerrainChunk, TerrainCollider},
+        vegetation::placement::StandCells,
+    },
 };
 
 /// Frames the renderer must draw, with every check before it passed and
@@ -48,6 +51,7 @@ pub(super) struct World<'w, 's> {
     bodies: Query<'w, 's, (&'static ChildOf, Has<Assembled>), With<Character>>,
     cameras: Query<'w, 's, &'static Camera, With<MainCamera>>,
     progress: Res<'w, RenderProgress>,
+    stand: Option<Res<'w, StandCells>>,
 }
 
 impl World<'_, '_> {
@@ -78,9 +82,11 @@ impl World<'_, '_> {
     }
 
     /// Every file the world asked for has loaded (or failed, or is no
-    /// longer wanted): plants, bodies, clips, the sky's maps, sound.
+    /// longer wanted): plants, bodies, clips, the sky's maps, sound. The
+    /// plants ask for theirs as they are stood round the player, so those
+    /// have to stand first.
     fn objects(&self) -> bool {
-        self.required.all_ready()
+        self.stand.as_ref().is_none_or(|stand| stand.settled()) && self.required.all_ready()
     }
 
     /// The player stands on the ground, in a body that has been put

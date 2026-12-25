@@ -21,9 +21,8 @@ use super::settings::GrassSettings;
 use crate::core::TextureQuality;
 use crate::player::Player;
 use crate::render::MainCamera;
-use crate::world::terrain::{
-    Heightmap, TerrainChunk,
-    ground::{GroundMap, GroundMapImage, GroundMaterial, GroundMaterialHandle, SurfaceWater},
+use crate::world::terrain::ground::{
+    GroundMap, GroundMapImage, GroundMaterial, GroundMaterialHandle, SurfaceWater,
 };
 use crate::world::wind::{Wind, WindGusts, WindSystems};
 use material::{BodyPush, GrassMaterial, GrassParams, frame_data};
@@ -44,6 +43,7 @@ pub(super) fn build(app: &mut App) {
             Update,
             (
                 follow_settings.run_if(resource_exists_and_changed::<GrassSettings>),
+                patches::keep,
                 update,
             )
                 .chain()
@@ -96,7 +96,6 @@ fn params(field: &GrassField, map: &GroundMap, settings: &GrassSettings) -> Gras
 fn create(
     mut commands: Commands,
     field: Res<GrassField>,
-    heightmap: Res<Heightmap>,
     map: Res<GroundMap>,
     map_image: Res<GroundMapImage>,
     gusts: Res<WindGusts>,
@@ -107,7 +106,6 @@ fn create(
     mut images: ResMut<Assets<Image>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut materials: ResMut<Assets<GrassMaterial>>,
-    chunks: Query<(Entity, &TerrainChunk, &Transform)>,
 ) {
     let _span = crate::core::profile::span("world::grass::render::create");
     let blades = textures::load(quality.0, &asset_server, &mut images);
@@ -132,10 +130,7 @@ fn create(
         blade_normal: blades.normal,
         blade_pack: blades.pack,
     });
-    let handle = GrassMaterialHandle(material);
-    let count = patches::spawn(&mut commands, &chunks, &field, &heightmap, &handle);
-    info!("grass: {count} patches");
-    commands.insert_resource(handle);
+    commands.insert_resource(GrassMaterialHandle(material));
     commands.insert_resource(GrassFrameBuffer(frame));
 }
 

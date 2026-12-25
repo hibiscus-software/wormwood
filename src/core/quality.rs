@@ -53,6 +53,12 @@ pub struct QualityBudget {
     /// its grown size). See `world::vegetation::render::lod`.
     pub tree_near: f32,
     pub tree_mesh: f32,
+    /// How far from the camera the plants of a map made from data stand
+    /// at all, metres: the 64 m cells of the stand within it are spawned,
+    /// the rest wait (the far wood is handoff 08b's). Never less than the
+    /// reduced mesh's range and a cell. See
+    /// `world::vegetation::placement`.
+    pub stand_range: f32,
     /// Whether the impostors of far plants cast shadows. In a wood they are
     /// the larger part of the cost of the sun's shadows.
     pub tree_far_shadows: bool,
@@ -91,6 +97,7 @@ impl GraphicsQuality {
                 grass_shadow_distance: 8.0,
                 tree_near: 7.0,
                 tree_mesh: 30.0,
+                stand_range: 130.0,
                 tree_far_shadows: false,
                 terrain_levels: [120.0, 300.0, 650.0],
                 fog_near_steps: 10,
@@ -111,6 +118,7 @@ impl GraphicsQuality {
                 grass_shadow_distance: 12.0,
                 tree_near: 9.0,
                 tree_mesh: 40.0,
+                stand_range: 160.0,
                 tree_far_shadows: false,
                 terrain_levels: [160.0, 380.0, 800.0],
                 fog_near_steps: 16,
@@ -131,6 +139,7 @@ impl GraphicsQuality {
                 grass_shadow_distance: 16.0,
                 tree_near: 12.0,
                 tree_mesh: 50.0,
+                stand_range: 200.0,
                 tree_far_shadows: false,
                 terrain_levels: [200.0, 450.0, 900.0],
                 fog_near_steps: 24,
@@ -151,6 +160,7 @@ impl GraphicsQuality {
                 grass_shadow_distance: 24.0,
                 tree_near: 20.0,
                 tree_mesh: 90.0,
+                stand_range: 280.0,
                 tree_far_shadows: true,
                 terrain_levels: [300.0, 650.0, 1300.0],
                 fog_near_steps: 40,

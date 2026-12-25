@@ -24,6 +24,8 @@ use bevy::{
 use super::super::generation::{GrassField, PatchMeshes};
 use super::super::settings::GrassSettings;
 use super::GrassMaterialHandle;
+use crate::render::MainCamera;
+use crate::world::map::SpawnPoint;
 use crate::world::terrain::{Heightmap, TerrainChunk};
 
 /// Set to `0` to stop the grass casting shadows, to measure what its
@@ -56,17 +58,26 @@ impl GrassPatch {
     }
 }
 
-/// Spawns every patch, hidden, as children of the terrain chunks.
-pub fn spawn(
+/// A terrain chunk whose grass patches are there.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Grassed;
+
+/// A chunk gets its patches when the camera is within the grass's range
+/// and this of it, and loses them at twice this beyond, metres.
+const CHUNK_MARGIN: f32 = 12.0;
+
+/// Spawns a chunk's patches, hidden, as its children.
+fn spawn(
     commands: &mut Commands,
-    chunks: &Query<(Entity, &TerrainChunk, &Transform)>,
+    (entity, chunk, chunk_transform): (Entity, &TerrainChunk, &Transform),
     field: &GrassField,
     heightmap: &Heightmap,
     material: &GrassMaterialHandle,
-) -> usize {
-    let mut count = 0;
-    for (entity, chunk, chunk_transform) in chunks {
-        commands.entity(entity).with_children(|parent| {
+) {
+    commands
+        .entity(entity)
+        .insert(Grassed)
+        .with_children(|parent| {
             for patch in field.grid.patches_in(chunk.bounds) {
                 let corner = field.grid.corner(patch);
                 let aabb = field.grid.local_aabb(heightmap, patch);
@@ -89,11 +100,60 @@ pub fn spawn(
                     TransmittedShadowReceiver,
                     Visibility::Hidden,
                 ));
-                count += 1;
             }
         });
+}
+
+/// What `keep` reads of a chunk.
+type Chunk = (
+    Entity,
+    &'static TerrainChunk,
+    &'static Transform,
+    Has<Grassed>,
+    Option<&'static Children>,
+);
+
+/// Keeps patches under the chunks the grass can reach from the camera
+/// (from the spawn point before there is one) and nowhere else: a map of
+/// four square kilometres has a quarter of a million of them.
+#[expect(clippy::too_many_arguments, reason = "what a patch is made from")]
+pub fn keep(
+    mut commands: Commands,
+    camera: Query<&GlobalTransform, With<MainCamera>>,
+    spawn_point: Option<Res<SpawnPoint>>,
+    settings: Res<GrassSettings>,
+    field: Res<GrassField>,
+    heightmap: Res<Heightmap>,
+    material: Res<GrassMaterialHandle>,
+    chunks: Query<Chunk>,
+    patches: Query<(), With<GrassPatch>>,
+) {
+    let eye = match (camera.single(), spawn_point) {
+        (Ok(camera), _) => camera.translation().xz(),
+        (Err(_), Some(spawn_point)) => spawn_point.0,
+        (Err(_), None) => return,
+    };
+    let far = settings.distance;
+    for (entity, chunk, transform, grassed, children) in &chunks {
+        let bounds = chunk.bounds;
+        let distance = eye.clamp(bounds.min, bounds.max).distance(eye);
+        if !grassed && distance < far + CHUNK_MARGIN {
+            spawn(
+                &mut commands,
+                (entity, chunk, transform),
+                &field,
+                &heightmap,
+                &material,
+            );
+        } else if grassed && distance > far + 2.0 * CHUNK_MARGIN {
+            for child in children.into_iter().flatten() {
+                if patches.contains(*child) {
+                    commands.entity(*child).despawn();
+                }
+            }
+            commands.entity(entity).remove::<Grassed>();
+        }
     }
-    count
 }
 
 /// Places every patch against the camera: shown or hidden, mesh, shadows.

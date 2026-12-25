@@ -378,6 +378,9 @@ fn draw_sheet(
     let (Some(heightmap), Some(ground), Some(stand)) = (heightmap, ground, stand) else {
         return;
     };
+    if !stand.planned() {
+        return;
+    }
     let _span = crate::core::profile::span("ui::hud::feed::draw_sheet");
     hud.sheet = Some(map_sheet::sheet(
         &heightmap,

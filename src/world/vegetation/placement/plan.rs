@@ -574,7 +574,7 @@ pub fn cells_per_side(land: &Land) -> i32 {
 }
 
 /// The cell of the plan a place lies in (not clamped to the map).
-#[allow(dead_code, reason = "the cells near the player, next step")]
+#[cfg(test)]
 pub fn cell_of(land: &Land, p: Vec2) -> IVec2 {
     ((p - land.min()) / CELL).floor().as_ivec2()
 }
@@ -610,7 +610,7 @@ pub fn plan_cell(land: &Land, table: &SpeciesTable, seed: u32, cell: IVec2) -> V
 
 /// Every plant of the map, for a seed, cell by cell (row by row from the
 /// north-west), planned over the machine's threads.
-pub fn plan(land: &Land, table: &SpeciesTable, seed: u32) -> Vec<Placed> {
+pub fn plan_cells(land: &Land, table: &SpeciesTable, seed: u32) -> Vec<Vec<Placed>> {
     let side = cells_per_side(land);
     let cells: Vec<IVec2> = (0..side)
         .flat_map(|z| (0..side).map(move |x| IVec2::new(x, z)))
@@ -623,7 +623,7 @@ pub fn plan(land: &Land, table: &SpeciesTable, seed: u32) -> Vec<Placed> {
             .map(|band| {
                 scope.spawn(move || {
                     band.iter()
-                        .flat_map(|cell| plan_cell(land, table, seed, *cell))
+                        .map(|cell| plan_cell(land, table, seed, *cell))
                         .collect::<Vec<_>>()
                 })
             })
@@ -633,6 +633,15 @@ pub fn plan(land: &Land, table: &SpeciesTable, seed: u32) -> Vec<Placed> {
             .flat_map(|band| band.join().expect("a planning thread panicked"))
             .collect()
     })
+}
+
+/// Every plant of the map, for a seed, in the order of its cells.
+#[cfg(test)]
+pub fn plan(land: &Land, table: &SpeciesTable, seed: u32) -> Vec<Placed> {
+    plan_cells(land, table, seed)
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 #[cfg(test)]
