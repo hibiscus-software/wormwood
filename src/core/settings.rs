@@ -306,6 +306,12 @@ pub struct ControlSettings {
     /// where it is the throttle, and the engine cannot be stalled. Off
     /// by default (Cody, after handoff V6).
     pub automatic_gearbox: bool,
+    /// The hands help with a slide (handoff V6b): while the rear of a
+    /// vehicle slips sideways and a steering key is held into the turn,
+    /// the wheel goes no further that way and a little the other; a key
+    /// held against the slide may turn the wheel as far as the slide
+    /// goes. Off, a held key asks for its lock whatever the rear does.
+    pub steering_help: bool,
     /// How far the gear lever goes for the mouse's travel while the
     /// shifter is held, 1.0 is the default rate.
     pub shifter_sensitivity: f32,
@@ -322,6 +328,7 @@ impl Default for ControlSettings {
             invert_y: false,
             automatic_clutch_always: true,
             automatic_gearbox: false,
+            steering_help: true,
             shifter_sensitivity: 1.0,
             lean_toggle: false,
         }

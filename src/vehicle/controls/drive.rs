@@ -25,14 +25,46 @@ use crate::{
     vehicle::{
         AutoClutch, EngineState, Panels, RunningGear, Vehicle, VehicleControls,
         debug::checks::CheckRun,
-        definition::{Definitions, powertrain::Gear},
-        dynamics::{Turn, steering, wheel_shares},
+        definition::{
+            Definitions,
+            chassis::{Axle, Chassis},
+            powertrain::Gear,
+        },
+        dynamics::{Turn, WheelState, steering, wheel_shares},
         powertrain::engine,
     },
+    world::terrain::Surface,
 };
 
 /// The acceleration of gravity, m/s².
 const GRAVITY: f32 = 9.81;
+
+/// What an axle's tyres have where they stand: their side grip, the
+/// slip angle they are at their peak at and the slip angle they are at
+/// now (radians, positive drifting to the right), each the mean of the
+/// wheels that are down. With none down, as on dry tarmac and not
+/// slipping.
+pub(crate) fn standing(chassis: &Chassis, gear: &RunningGear, axle: &Axle) -> (f32, f32, f32) {
+    let down: Vec<&WheelState> = [axle.left, axle.right]
+        .into_iter()
+        .map(|at| &gear.wheels[at])
+        .filter(|wheel| wheel.fitted && wheel.grounded)
+        .collect();
+    if down.is_empty() {
+        let lat = axle.grip(&chassis.tyres.tarmac).lat;
+        return (lat.peak, (lat.peak / lat.stiffness).atan(), 0.0);
+    }
+    let (mut grip, mut peak, mut slip) = (0.0, 0.0, 0.0);
+    for wheel in &down {
+        let ground = chassis.tyres.grip(wheel.surface.unwrap_or(Surface::Tarmac));
+        let lat = axle.grip(ground).lat;
+        grip += lat.peak * (1.0 - wheel.wetness * (1.0 - ground.wet_grip));
+        peak += (lat.peak / lat.stiffness).atan();
+        slip += wheel.slip_angle;
+    }
+    let count = down.len() as f32;
+    (grip / count, peak / count, slip / count)
+}
 
 type Driven<'a> = (
     &'a Vehicle,
@@ -155,13 +187,30 @@ pub(super) fn drive(
     let (front, rear) = (&chassis.axles[0], &chassis.axles[1]);
     let wheelbase = (centres[rear.left].z - centres[front.left].z).abs();
     let track = (centres[front.right].x - centres[front.left].x).abs();
+    let (front_grip, ..) = standing(chassis, gear, front);
     let limit = hands::steer_limit(
         &chassis.steering,
         &data.steering,
-        gear.speed,
+        (gear.speed, front_grip),
         wheelbase,
         track,
     );
+    let tightest = steering::curvature(&chassis.steering, 1.0, wheelbase, track);
+    // A slide of the rear, going forward at more than a crawl.
+    let help = settings
+        .as_ref()
+        .is_none_or(|settings| settings.controls.steering_help);
+    let slide = if gear.speed > data.steering.line_speed {
+        let (_, peak, rear_slip) = standing(chassis, gear, rear);
+        hands::Slide::of(
+            &data.steering,
+            (rear_slip, peak),
+            help,
+            (wheelbase, tightest),
+        )
+    } else {
+        hands::Slide::default()
+    };
     let shares = wheel_shares(def);
     let at_rest = (shares[front.left] + shares[front.right]) * GRAVITY;
     let carried = gear.wheels[front.left].load + gear.wheels[front.right].load;
@@ -173,10 +222,7 @@ pub(super) fn drive(
         (next.steer, keys.steer),
         (gear.speed, carried / at_rest.max(1.0)),
         ((-ahead.x).atan2(-ahead.z), turning.y),
-        (
-            limit,
-            steering::curvature(&chassis.steering, 1.0, wheelbase, track),
-        ),
+        (limit, tightest, slide),
         dt,
     );
     if cab.line != line {

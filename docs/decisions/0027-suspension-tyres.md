@@ -236,3 +236,10 @@ and grip as arrows.
   cast finds them, the forces go on the jeep only.
 - The scripted driver's throttle easing is in `debug/checks.rs`, not in
   the vehicle.
+
+## Later
+
+- V6b (0044): each axle has its own share of the side grip
+  (`side_stiffness`, `side_peak`), and a wheel spinning or locked past
+  `tyres.spin_counts` peaks of forward slip keeps the side grip it has
+  there.

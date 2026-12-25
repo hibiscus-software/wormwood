@@ -154,7 +154,8 @@ const JACK_MOST: f32 = 3.0;
 /// A wheel on the ground, before its tyre is stepped.
 struct Tread<'a> {
     landing: &'a Landing,
-    grip: &'a Grip,
+    /// The ground's grip as this wheel's axle has it.
+    grip: Grip,
     /// What the grip is scaled by: wetness, load, the drum.
     scale: f32,
     /// Brake and rolling resistance, N m.
@@ -415,6 +416,11 @@ pub(super) fn step(
         // together with the engine.
         let brake = brakes(def, chassis, controls);
         let tyres = &chassis.tyres;
+        let mut axle_of = vec![&chassis.axles[0]; gear.wheels.len()];
+        for axle in &chassis.axles {
+            axle_of[axle.left] = axle;
+            axle_of[axle.right] = axle;
+        }
         let mut treads: Vec<Option<Tread>> = Vec::with_capacity(gear.wheels.len());
         for (at_wheel, wheel) in gear.wheels.iter_mut().enumerate() {
             let resting = shares[at_wheel] * GRAVITY;
@@ -455,7 +461,7 @@ pub(super) fn step(
                 let over_ground = forces.velocity_at_point(point);
                 Some(Tread {
                     landing,
-                    grip,
+                    grip: axle_of[at_wheel].grip(grip),
                     scale,
                     resist,
                     radius: contact_radius,
@@ -505,9 +511,10 @@ pub(super) fn step(
             .map(|(at_wheel, tread)| match tread {
                 Some(tread) => Wheel {
                     rolling: Some(Rolling {
-                        grip: tread.grip,
+                        grip: &tread.grip,
                         scale: tread.scale,
                         falloff: tyres.falloff,
+                        spin_counts: tyres.spin_counts,
                         forward: tread.forward,
                         sideways: tread.sideways,
                         floor: tyres.low_speed.max(0.1),

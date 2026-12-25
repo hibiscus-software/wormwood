@@ -323,3 +323,9 @@ still held at a standstill should take reverse.
   failures can cut one there. Bulbs are per lamp entity.
 - V9: the messages above; the horn has start and stop, the indicator
   relay a tick per change, the wipers a pass per end of sweep.
+
+## Later
+
+- V6b (0044): a held steering key also asks for no more than
+  `limit_grip` of the ground's side grip, a released wheel follows a
+  slide of the rear, and Steering help is a setting beside the others.

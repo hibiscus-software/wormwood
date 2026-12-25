@@ -81,6 +81,30 @@ pub struct Axle {
     pub roll_limit: f32,
     pub steered: bool,
     pub driven: Driven,
+    /// What this axle's tyres make of the ground's side grip (handoff
+    /// V6b): multiples of the surface's stiffness against slip angle and
+    /// of its peak and sliding grip. An axle with more of both than the
+    /// other reaches its peak at the same slip angle and holds more
+    /// there, so the other lets go first.
+    #[serde(default = "one")]
+    pub side_stiffness: f32,
+    #[serde(default = "one")]
+    pub side_peak: f32,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl Axle {
+    /// The ground's grip as this axle's tyres have it.
+    pub fn grip(&self, ground: &Grip) -> Grip {
+        let mut grip = *ground;
+        grip.lat.stiffness *= self.side_stiffness;
+        grip.lat.peak *= self.side_peak;
+        grip.lat.sliding *= self.side_peak;
+        grip
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -151,6 +175,10 @@ pub struct Tyres {
     pub load_sensitivity: f32,
     /// Grip has fallen to sliding at this many times the slip of the peak.
     pub falloff: f32,
+    /// The most a wheel's forward slip counts against its side grip, in
+    /// slips of the forward peak: a wheel spinning or locked past this
+    /// keeps the side grip it has here (`dynamics::tyre::combined`).
+    pub spin_counts: f32,
     /// Below about this speed (m/s) the tyre holds instead of slipping.
     pub low_speed: f32,
     /// A wheel that is not fitted leaves the corner on its brake drum.
@@ -296,12 +324,26 @@ pub fn tunables() -> Vec<Tunable> {
             axles[0].spring_track
         ),
         tune!("front axle", "roll centre (m)", 0.01, axles[0].roll_centre),
+        tune!(
+            "front axle",
+            "side stiffness (x)",
+            0.01,
+            axles[0].side_stiffness
+        ),
+        tune!("front axle", "side peak (x)", 0.01, axles[0].side_peak),
         tune!("rear axle", "frequency (Hz)", 0.05, axles[1].frequency_hz),
         tune!("rear axle", "anti-roll (N/m)", 500.0, axles[1].anti_roll),
         tune!("rear axle", "spring track (m)", 0.02, axles[1].spring_track),
         tune!("rear axle", "roll centre (m)", 0.01, axles[1].roll_centre),
         tune!("rear axle", "bump cut (m)", 0.005, axles[1].bump_cut),
         tune!("rear axle", "roll limit (m)", 0.005, axles[1].roll_limit),
+        tune!(
+            "rear axle",
+            "side stiffness (x)",
+            0.01,
+            axles[1].side_stiffness
+        ),
+        tune!("rear axle", "side peak (x)", 0.01, axles[1].side_peak),
         tune!("steering", "inner lock (deg)", 0.5, steering.max_angle),
         tune!("steering", "lock to lock (s)", 0.05, steering.lock_time),
         tune!("steering", "half rate at (m/s)", 0.5, steering.slow_speed),
@@ -314,6 +356,12 @@ pub fn tunables() -> Vec<Tunable> {
         tune!("tyres", "wheel inertia (kg m2)", 0.1, tyres.wheel_inertia),
         tune!("tyres", "load sensitivity", 0.01, tyres.load_sensitivity),
         tune!("tyres", "falloff (x peak slip)", 0.25, tyres.falloff),
+        tune!(
+            "tyres",
+            "spin counts (x peak slip)",
+            0.25,
+            tyres.spin_counts
+        ),
         tune!("tyres", "hold below (m/s)", 0.1, tyres.low_speed),
         tune!("tyres", "sink resistance", 0.005, tyres.sink_resistance),
     ];
@@ -569,6 +617,12 @@ impl Chassis {
                     axle.node
                 ));
             }
+            if axle.side_stiffness <= 0.0 || axle.side_peak <= 0.0 {
+                return Err(format!(
+                    "axle {}: the side grip's multiples must be above zero",
+                    axle.node
+                ));
+            }
             if axle.frequency_hz <= 0.0 || axle.spring_track <= 0.0 {
                 return Err(format!(
                     "axle {} needs a frequency and a spring track",
@@ -581,6 +635,9 @@ impl Chassis {
         }
         if self.tyres.wheel_inertia <= 0.0 || self.tyres.falloff <= 1.0 {
             return Err("tyres need a wheel inertia and a falloff above 1".into());
+        }
+        if self.tyres.spin_counts < 1.0 {
+            return Err("tyres: a forward slip counts up to its peak at least".into());
         }
         for surface in Surface::ALL {
             let grip = self.tyres.grip(surface);

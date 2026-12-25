@@ -11,6 +11,7 @@
 mod auto;
 mod course;
 mod engine;
+mod handling;
 mod pull;
 
 use std::time::Duration;

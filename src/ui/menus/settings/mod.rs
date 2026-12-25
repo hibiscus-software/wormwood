@@ -259,11 +259,12 @@ impl SettingsTab {
             }
             Self::Assists => [
                 (
-                    "Clutch and gears",
+                    "Clutch, gears and steering",
                     options(&[
                         C::AutomaticClutch,
                         C::AutomaticGearbox,
                         C::ShifterSensitivity,
+                        C::SteeringHelp,
                     ]),
                 ),
                 (
@@ -346,6 +347,7 @@ impl SettingsTab {
                 let fresh = ControlSettings::default();
                 settings.controls.automatic_clutch_always = fresh.automatic_clutch_always;
                 settings.controls.automatic_gearbox = fresh.automatic_gearbox;
+                settings.controls.steering_help = fresh.steering_help;
                 settings.controls.shifter_sensitivity = fresh.shifter_sensitivity;
                 settings.controls.mouse_sensitivity = fresh.mouse_sensitivity;
                 settings.controls.invert_y = fresh.invert_y;

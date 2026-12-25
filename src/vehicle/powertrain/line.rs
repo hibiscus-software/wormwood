@@ -384,6 +384,7 @@ mod tests {
             grip,
             scale: 1.0,
             falloff: FALLOFF,
+            spin_counts: f32::INFINITY,
             forward,
             sideways: 0.0,
             floor: 1.0,

@@ -36,7 +36,19 @@ pub fn grip_at(curve: &Curve, slip: f32, falloff: f32) -> f32 {
 /// and each direction gets its share of the result. Alone, either slip
 /// gives its own curve back; together they can never both be at their
 /// peaks, so braking in a corner gives up cornering grip.
-pub fn combined(grip: &Grip, ratio: f32, side: f32, falloff: f32) -> (f32, f32) {
+///
+/// Against the side grip the forward slip counts for no more than
+/// `spin_counts` times the slip of its peak. Without that a wheel
+/// spinning or locked far past its peak has no side grip left at all
+/// and the axle it is on goes wherever it is pushed; with it the tyre
+/// keeps a share (at 1.5, a little over half of it at its peak's slip
+/// angle), as a tread that still bites sideways while it spins does.
+pub fn combined(
+    grip: &Grip,
+    ratio: f32,
+    side: f32,
+    (falloff, spin_counts): (f32, f32),
+) -> (f32, f32) {
     let long_peak = grip.long.peak / grip.long.stiffness;
     let lat_peak = grip.lat.peak / grip.lat.stiffness;
     let (long, lat) = (ratio / long_peak, side / lat_peak);
@@ -44,9 +56,10 @@ pub fn combined(grip: &Grip, ratio: f32, side: f32, falloff: f32) -> (f32, f32) 
     if both < 1e-6 {
         return (0.0, 0.0);
     }
+    let beside = long.clamp(-spin_counts, spin_counts).hypot(lat);
     (
         grip_at(&grip.long, both * long_peak, falloff) * long / both,
-        grip_at(&grip.lat, both * lat_peak, falloff) * lat / both,
+        grip_at(&grip.lat, beside * lat_peak, falloff) * lat / beside.max(1e-6),
     )
 }
 
@@ -84,6 +97,9 @@ pub struct Rolling<'a> {
     /// What the grip is scaled by: wetness, load, the drum.
     pub scale: f32,
     pub falloff: f32,
+    /// The most a forward slip counts against the side grip, in slips
+    /// of its peak (see `combined`).
+    pub spin_counts: f32,
     /// Speed of the contact over the ground, forward and to the right,
     /// m/s.
     pub forward: f32,
@@ -120,6 +136,7 @@ pub fn feel(spin: f32, rolling: &Rolling) -> Felt {
         grip,
         scale,
         falloff,
+        spin_counts,
         forward,
         sideways,
         load,
@@ -131,7 +148,7 @@ pub fn feel(spin: f32, rolling: &Rolling) -> Felt {
     let long_peak = grip.long.peak / grip.long.stiffness;
     let lat_peak = grip.lat.peak / grip.lat.stiffness;
     let ratio = (spin * radius - forward) / against;
-    let (long, lat) = combined(grip, ratio, side, falloff);
+    let (long, lat) = combined(grip, ratio, side, (falloff, spin_counts));
     let rising = (ratio / long_peak).hypot(side / lat_peak) < 1.0;
     Felt {
         push: load * scale * long,
@@ -151,6 +168,8 @@ mod tests {
     use super::*;
 
     const FALLOFF: f32 = 4.0;
+    /// The whole friction circle: a forward slip counts in full.
+    const WHOLE: (f32, f32) = (FALLOFF, f32::INFINITY);
 
     /// Water drags a wheel against its way through it, by the square of
     /// the speed and by how much of the wheel is under; no more once the
@@ -218,13 +237,31 @@ mod tests {
     fn one_slip_alone_gives_its_own_curve() {
         let grip = tarmac();
         for slip in [0.02, 0.1, 0.3, 1.0] {
-            let (long, lat) = combined(&grip, slip, 0.0, FALLOFF);
+            let (long, lat) = combined(&grip, slip, 0.0, WHOLE);
             assert!((long - grip_at(&grip.long, slip, FALLOFF)).abs() < 1e-6);
             assert_eq!(lat, 0.0);
-            let (long, lat) = combined(&grip, 0.0, -slip, FALLOFF);
+            let (long, lat) = combined(&grip, 0.0, -slip, WHOLE);
             assert_eq!(long, 0.0);
             assert!((lat + grip_at(&grip.lat, slip, FALLOFF)).abs() < 1e-6);
         }
+    }
+
+    /// A wheel spinning far past its peak keeps the side grip it had at
+    /// `spin_counts` peaks of forward slip, and loses none of its push.
+    #[test]
+    fn a_spinning_wheel_keeps_some_side_grip() {
+        let grip = tarmac();
+        let at_peak = grip.lat.peak / grip.lat.stiffness;
+        let (push, whole) = combined(&grip, 3.0, at_peak, WHOLE);
+        let (same_push, kept) = combined(&grip, 3.0, at_peak, (FALLOFF, 1.5));
+        assert!(whole < 0.03, "{whole}");
+        assert!(kept > 0.4 && kept < 0.9, "{kept}");
+        assert_eq!(push, same_push);
+        // Below the cap nothing changes.
+        assert_eq!(
+            combined(&grip, 0.12, at_peak, WHOLE),
+            combined(&grip, 0.12, at_peak, (FALLOFF, 1.5))
+        );
     }
 
     /// The friction circle: whatever the two slips, the force is inside
@@ -235,14 +272,14 @@ mod tests {
         for i in 0..40 {
             for j in 0..40 {
                 let (ratio, side) = (i as f32 * 0.03 - 0.6, j as f32 * 0.03 - 0.6);
-                let (long, lat) = combined(&grip, ratio, side, FALLOFF);
+                let (long, lat) = combined(&grip, ratio, side, WHOLE);
                 assert!(long.hypot(lat) <= 0.9 + 1e-5, "{ratio} {side}");
             }
         }
         // Cornering at the peak's slip angle, then braking as well.
         let at_peak = grip.lat.peak / grip.lat.stiffness;
-        let (_, cornering) = combined(&grip, 0.0, at_peak, FALLOFF);
-        let (braking, with_braking) = combined(&grip, -0.1, at_peak, FALLOFF);
+        let (_, cornering) = combined(&grip, 0.0, at_peak, WHOLE);
+        let (braking, with_braking) = combined(&grip, -0.1, at_peak, WHOLE);
         assert!((cornering - 0.9).abs() < 1e-6);
         assert!(braking < 0.0);
         assert!(with_braking < 0.75 * cornering, "{with_braking}");

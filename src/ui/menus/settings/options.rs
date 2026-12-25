@@ -95,6 +95,7 @@ pub enum Choice {
     DiscordPresence,
     AutomaticClutch,
     AutomaticGearbox,
+    SteeringHelp,
     ShifterSensitivity,
     DrivingReadout,
     InteractionPlacement,
@@ -193,6 +194,7 @@ impl Choice {
             Self::ExactBearing => "Exact bearing",
             Self::AutomaticClutch => "Automatic clutch",
             Self::AutomaticGearbox => "Automatic gearbox",
+            Self::SteeringHelp => "Steering help",
             Self::ShifterSensitivity => "Shifter sensitivity",
             Self::DrivingReadout => "Driving readout",
             Self::InteractionPrompts => "Interaction prompts",
@@ -273,6 +275,11 @@ impl Choice {
                  of neutral. Hold the brake key at a standstill for reverse. \
                  The engine cannot be stalled."
             }
+            Self::SteeringHelp => {
+                "When the tail slides, a steering key held into the turn turns the wheel \
+                 no further and a little the other way, and a key held against the slide \
+                 may turn it as far as the slide goes. Off, the keys are all yours."
+            }
             Self::ShifterSensitivity => {
                 "How far the gear lever goes for the mouse's travel while the shifter is held."
             }
@@ -305,6 +312,7 @@ impl Choice {
             | Self::InteractionPrompts
             | Self::AutomaticClutch
             | Self::AutomaticGearbox
+            | Self::SteeringHelp
             | Self::DrivingReadout
             | Self::ShifterWithHudOff
             | Self::HighContrastIcons
@@ -407,6 +415,7 @@ impl Choice {
             Self::ExactBearing => &mut s.interface.exact_bearing,
             Self::AutomaticClutch => &mut s.controls.automatic_clutch_always,
             Self::AutomaticGearbox => &mut s.controls.automatic_gearbox,
+            Self::SteeringHelp => &mut s.controls.steering_help,
             Self::DrivingReadout => &mut s.interface.driving_readout,
             Self::ShifterWithHudOff => &mut s.interface.shifter_with_hud_off,
             Self::InteractionPrompts => &mut s.interface.interaction_prompts,

@@ -39,10 +39,13 @@ pub struct Pedals {
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct KeySteering {
-    /// A held key asks for the lock that would corner this hard on dry
-    /// tarmac, g, and never less than `least_angle` at the road wheels,
-    /// degrees.
+    /// A held key asks for the lock that would corner this hard, g, or
+    /// at `limit_grip` of the side grip the front tyres have on what
+    /// they stand on if that is less (handoff V6b: 0.6 g is more than
+    /// gravel, grass or mud have), and never less than `least_angle` at
+    /// the road wheels, degrees.
     pub limit_g: f32,
+    pub limit_grip: f32,
     pub least_angle: f32,
     /// Let go, the wheel comes back to the middle at this rate (locks a
     /// second) at `centre_speed` m/s with the front tyres carrying what
@@ -63,6 +66,21 @@ pub struct KeySteering {
     pub line_time: f32,
     pub line_most: f32,
     pub line_lost: f32,
+    /// A slide (handoff V6b). With no key held the wheel does not come
+    /// back to the middle of the body but to the way the rear axle is
+    /// going: once the rear tyres slip sideways by more than
+    /// `slide_from` of the slip angle of their peak, the wheel turns
+    /// into the slide by `slide_follow` of what they slip beyond that,
+    /// at the rate it comes back at, as caster does on a real car.
+    pub slide_from: f32,
+    pub slide_follow: f32,
+    /// The steering help (a setting): from `help_from` of that slip
+    /// angle on, a key held into the turn turns the wheel no further in
+    /// but `help_lock` of the slide's angle the other way, and a key
+    /// held against the slide may turn the wheel as far as the slide
+    /// goes.
+    pub help_from: f32,
+    pub help_lock: f32,
 }
 
 /// The gear lever's gate, worked by the mouse while the shifter is held.
@@ -385,6 +403,16 @@ impl Controls {
         ];
         if times.iter().any(|time| *time <= 0.0) {
             return Err("the controls' times are above zero".into());
+        }
+        let steering = &self.steering;
+        if steering.limit_g <= 0.0
+            || steering.limit_grip <= 0.0
+            || steering.slide_from < 0.0
+            || steering.help_from < 0.0
+            || !(0.0..=1.5).contains(&steering.slide_follow)
+            || !(0.0..=1.5).contains(&steering.help_lock)
+        {
+            return Err("key steering needs its limits, and a slide's shares from 0 to 1.5".into());
         }
         let gate = &self.gate;
         if gate.throw_cm <= 0.0

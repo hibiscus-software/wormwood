@@ -746,10 +746,11 @@ fn driving(
     let (front, rear) = (&chassis.axles[0], &chassis.axles[1]);
     let wheelbase = (centres[rear.left].z - centres[front.left].z).abs();
     let track = (centres[front.right].x - centres[front.left].x).abs();
+    let (front_grip, ..) = crate::vehicle::controls::standing(chassis, gear, front);
     let limit = hands::steer_limit(
         &chassis.steering,
         &chassis.controls.steering,
-        gear.speed,
+        (gear.speed, front_grip),
         wheelbase,
         track,
     );

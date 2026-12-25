@@ -171,7 +171,9 @@ at a standstill takes reverse, where S is the throttle and W the brake,
 and W held at a standstill takes first again; the engine cannot be
 stalled) and the shifter's sensitivity. A held brake key
 presses the pedal only as far as the front wheels still turn, so the
-vehicle can be steered while it brakes.
+vehicle can be steered while it brakes. Steering help, in the same
+place and on by default, turns the wheel a little against a slide while
+a steering key is held into the turn (`docs/decisions/0044-handling.md`).
 
 ### Parts and carrying
 

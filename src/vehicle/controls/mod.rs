@@ -36,6 +36,7 @@ use bevy::prelude::*;
 use super::{dynamics::Turn, lod::LevelSystems};
 
 pub use cab::Cab;
+pub(crate) use drive::standing;
 pub use hands::Key;
 pub use operate::{Operate, operate_in_world};
 

@@ -233,6 +233,8 @@ mod tests {
             roll_limit: 0.0,
             steered: false,
             driven: Driven::Never,
+            side_stiffness: 1.0,
+            side_peak: 1.0,
         }
     }
 

@@ -165,7 +165,11 @@ fn drive(aboard: &[(&str, f32)], label: &str, hands: bool) -> Run {
                 (steer, 0.0),
                 (speed, 1.0),
                 ((-ahead.x).atan2(-ahead.z), turning),
-                (1.0, tightest),
+                (
+                    1.0,
+                    tightest,
+                    crate::vehicle::controls::hands::Slide::default(),
+                ),
                 1.0 / FIXED_HZ as f32,
             );
             most = most.max(steer.abs());

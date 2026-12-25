@@ -87,19 +87,70 @@ impl BrakeFoot {
     }
 }
 
-/// The most lock (0 to 1) a key asks for at `speed` m/s: the lock that
-/// corners at `limit_g`, and never less than `least_angle` at the wheels.
+/// The most lock (0 to 1) a key asks for at `speed` m/s on ground that
+/// gives the front tyres a side grip of `grip`: the lock that corners at
+/// `limit_g`, or at `limit_grip` of that grip if it is less, and never
+/// less than `least_angle` at the wheels.
 pub fn steer_limit(
     steering: &Steering,
     keys: &KeySteering,
-    speed: f32,
+    (speed, grip): (f32, f32),
     wheelbase: f32,
     track: f32,
 ) -> f32 {
     let tightest = steering::curvature(steering, 1.0, wheelbase, track);
     let least = keys.least_angle.to_radians().tan() / wheelbase;
-    let cornering = keys.limit_g * GRAVITY / (speed * speed).max(1e-3);
+    let most_g = keys.limit_g.min(keys.limit_grip * grip);
+    let cornering = most_g * GRAVITY / (speed * speed).max(1e-3);
     (cornering.max(least) / tightest).min(1.0)
+}
+
+/// The most a slide is followed, radians at the road wheels.
+const SLIDE_MOST: f32 = 1.0;
+
+/// The lock (1 full left) that turns the front wheels the way the rear
+/// axle is going, for what its tyres slip beyond `from`. `rear_slip` is
+/// their slip angle, radians, positive drifting to the right, which the
+/// wheels then turn to; `tightest` is the curvature at full lock.
+pub fn slide_lock(rear_slip: f32, from: f32, wheelbase: f32, tightest: f32) -> f32 {
+    let beyond = (rear_slip - rear_slip.clamp(-from, from)).clamp(-SLIDE_MOST, SLIDE_MOST);
+    (-beyond.tan() / (wheelbase * tightest)).clamp(-1.0, 1.0)
+}
+
+/// What a slide of the rear asks of the hands, as locks (1 full left);
+/// all nothing while the rear grips.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Slide {
+    /// Where the wheel comes back to with no key held.
+    pub follow: f32,
+    /// The steering help's opposite lock under a key held into the turn;
+    /// nothing with the help off.
+    pub help: f32,
+    /// The lock that points the front wheels the way the rear is going.
+    pub whole: f32,
+}
+
+impl Slide {
+    /// For rear tyres that slip `rear_slip` radians (positive drifting
+    /// to the right) and are at their peak at `peak` radians. `help`:
+    /// the steering help is on.
+    pub fn of(
+        keys: &KeySteering,
+        (rear_slip, peak): (f32, f32),
+        help: bool,
+        (wheelbase, tightest): (f32, f32),
+    ) -> Self {
+        let lock = |from: f32| slide_lock(rear_slip, from * peak, wheelbase, tightest);
+        Self {
+            follow: keys.slide_follow * lock(keys.slide_from),
+            help: if help {
+                keys.help_lock * lock(keys.help_from)
+            } else {
+                0.0
+            },
+            whole: lock(0.0),
+        }
+    }
 }
 
 /// What the keys ask of the wheel after `dt`: `key` is 1 (left), -1 or 0;
@@ -107,21 +158,35 @@ pub fn steer_limit(
 /// steering's rate towards the limit for the speed; let go, it comes back
 /// to the middle at a rate that rises with the speed and with what the
 /// front tyres carry (`front_load`, 1 at rest), and stays where it is at
-/// a standstill.
+/// a standstill. In a slide the middle is where the slide puts it
+/// (`slide.follow`), and with the steering help a key held into the turn
+/// turns the wheel a little the other way, while one held against the
+/// slide may go as far as the slide does.
 pub fn steer_by_keys(
     steering: &Steering,
     keys: &KeySteering,
     (steer, key): (f32, f32),
     (speed, front_load): (f32, f32),
-    limit: f32,
+    (limit, slide): (f32, Slide),
     dt: f32,
 ) -> f32 {
     if key != 0.0 {
-        return steering::turn_towards(steering, steer, key.signum() * limit, speed, dt);
+        let wanted = if slide.help == 0.0 {
+            key.signum() * limit
+        } else if key.signum() == slide.help.signum() {
+            key.signum() * limit.max(slide.whole.abs())
+        } else {
+            slide.help
+        };
+        return steering::turn_towards(steering, steer, wanted, speed, dt);
     }
     let pace = (speed.abs() / keys.centre_speed.max(0.1)).min(keys.centre_most);
     let step = keys.centre_rate * pace * front_load.clamp(0.0, 1.5) * dt;
-    let centred = steer - steer.clamp(-step, step);
+    let centred = steer + (slide.follow - steer).clamp(-step, step);
+    if slide.follow != 0.0 {
+        // Into a slide the wheel goes as far as the slide does.
+        return steering::turn_towards(steering, steer, centred, speed, dt);
+    }
     // Faster than the limit allows, it is brought inside it all the same.
     steering::turn_towards(steering, centred, centred.clamp(-limit, limit), speed, dt)
 }
@@ -157,12 +222,21 @@ impl Line {
         (steer, key): (f32, f32),
         (speed, front_load): (f32, f32),
         (heading, yaw_rate): (f32, f32),
-        (limit, tightest): (f32, f32),
+        (limit, tightest, slide): (f32, f32, Slide),
         dt: f32,
     ) -> f32 {
-        let by_keys =
-            || steer_by_keys(steering, keys, (steer, key), (speed, front_load), limit, dt);
-        if key != 0.0 || speed < keys.line_speed {
+        let by_keys = || {
+            steer_by_keys(
+                steering,
+                keys,
+                (steer, key),
+                (speed, front_load),
+                (limit, slide),
+                dt,
+            )
+        };
+        // A slide is the hands' whole business while it lasts.
+        if key != 0.0 || speed < keys.line_speed || slide.follow != 0.0 {
             self.heading = None;
             return by_keys();
         }
@@ -302,6 +376,12 @@ mod tests {
     const DT: f32 = 1.0 / 60.0;
     const WHEELBASE: f32 = 2.380;
     const TRACK: f32 = 1.442;
+    /// The rear grips: no slide.
+    const GRIPPING: Slide = Slide {
+        follow: 0.0,
+        help: 0.0,
+        whole: 0.0,
+    };
 
     fn data() -> (&'static Steering, &'static KeySteering) {
         let chassis = jeep_def().chassis.as_ref().unwrap();
@@ -315,6 +395,71 @@ mod tests {
             steps += 1;
         }
         steps as f32 * DT
+    }
+
+    /// While the rear grips nothing is asked; in a slide the released
+    /// wheel goes the way the rear is going, further the further it
+    /// slides, and the help turns against a key held into the turn but
+    /// lets one held against the slide go past the limit.
+    #[test]
+    fn a_slide_of_the_rear_turns_the_wheel_into_it() {
+        let (steering, keys) = data();
+        let tightest = steering::curvature(steering, 1.0, WHEELBASE, TRACK);
+        let frame = (WHEELBASE, tightest);
+        let peak = 0.1;
+        let within = Slide::of(keys, (0.9 * keys.slide_from * peak, peak), true, frame);
+        assert!(within.follow == 0.0 && within.help == 0.0, "{within:?}");
+        // The tail out to the left (the rear drifting right) in a left
+        // turn: the wheel goes right.
+        let small = Slide::of(keys, (0.25, peak), false, frame);
+        let large = Slide::of(keys, (0.5, peak), false, frame);
+        assert!(
+            small.follow < 0.0 && large.follow < small.follow,
+            "{small:?} {large:?}"
+        );
+        assert_eq!(small.help, 0.0);
+        let mirrored = Slide::of(keys, (-0.25, peak), false, frame);
+        assert!((mirrored.follow + small.follow).abs() < 1e-6);
+
+        let helped = Slide::of(keys, (0.5, peak), true, frame);
+        assert!(helped.help < 0.0 && helped.help.abs() <= helped.whole.abs());
+        let limit = 0.2;
+        let (mut released, mut into, mut against) = (0.3f32, 0.3f32, 0.3f32);
+        for _ in 0..240 {
+            let at = (15.0, 1.0);
+            released = steer_by_keys(steering, keys, (released, 0.0), at, (limit, helped), DT);
+            into = steer_by_keys(steering, keys, (into, 1.0), at, (limit, helped), DT);
+            against = steer_by_keys(steering, keys, (against, -1.0), at, (limit, helped), DT);
+        }
+        assert!((released - helped.follow).abs() < 1e-3, "{released}");
+        assert!((into - helped.help).abs() < 1e-3, "{into}");
+        assert!(
+            (against + limit.max(helped.whole.abs())).abs() < 1e-3,
+            "{against}"
+        );
+        // Without the help the key into the turn has its way.
+        let mut alone = 0.0;
+        for _ in 0..240 {
+            alone = steer_by_keys(
+                steering,
+                keys,
+                (alone, 1.0),
+                (15.0, 1.0),
+                (limit, large),
+                DT,
+            );
+        }
+        assert!((alone - limit).abs() < 1e-3, "{alone}");
+    }
+
+    /// The keys ask for less on ground that grips less.
+    #[test]
+    fn the_keys_ask_less_on_loose_ground() {
+        let (steering, keys) = data();
+        let at = |grip: f32| steer_limit(steering, keys, (15.0, grip), WHEELBASE, TRACK);
+        assert!(at(0.35) < at(0.65) && at(0.65) < at(0.9));
+        // On tarmac the g limit rules, as before.
+        assert_eq!(at(0.9), at(2.0));
     }
 
     /// The throttle is right down in 0.25 s and up in 0.15 s; the brake
@@ -346,7 +491,7 @@ mod tests {
     #[test]
     fn the_steering_limit_follows_the_speed() {
         let (steering, keys) = data();
-        let limit = |kmh: f32| steer_limit(steering, keys, kmh / 3.6, WHEELBASE, TRACK);
+        let limit = |kmh: f32| steer_limit(steering, keys, (kmh / 3.6, 0.9), WHEELBASE, TRACK);
         assert_eq!(limit(0.0), 1.0);
         assert_eq!(limit(15.0), 1.0);
         let tightest = steering::curvature(steering, 1.0, WHEELBASE, TRACK);
@@ -372,7 +517,14 @@ mod tests {
         let time = |speed: f32| {
             let (mut steer, mut steps) = (-1.0, 0);
             while steer < 1.0 - 1e-5 {
-                steer = steer_by_keys(steering, keys, (steer, 1.0), (speed, 1.0), 1.0, DT);
+                steer = steer_by_keys(
+                    steering,
+                    keys,
+                    (steer, 1.0),
+                    (speed, 1.0),
+                    (1.0, GRIPPING),
+                    DT,
+                );
                 steps += 1;
             }
             steps as f32 * DT
@@ -386,10 +538,17 @@ mod tests {
         // At 80 km/h a key held for five seconds never asks for more than
         // the limit.
         let speed = 80.0 / 3.6;
-        let limit = steer_limit(steering, keys, speed, WHEELBASE, TRACK);
+        let limit = steer_limit(steering, keys, (speed, 0.9), WHEELBASE, TRACK);
         let mut steer = 0.0;
         for _ in 0..300 {
-            steer = steer_by_keys(steering, keys, (steer, 1.0), (speed, 1.0), limit, DT);
+            steer = steer_by_keys(
+                steering,
+                keys,
+                (steer, 1.0),
+                (speed, 1.0),
+                (limit, GRIPPING),
+                DT,
+            );
             assert!(steer <= limit + 1e-6);
         }
         assert!((steer - limit).abs() < 1e-5);
@@ -402,7 +561,14 @@ mod tests {
         let (steering, keys) = data();
         let after = |speed: f32, load: f32| {
             (0..30).fold(0.5, |steer, _| {
-                steer_by_keys(steering, keys, (steer, 0.0), (speed, load), 1.0, DT)
+                steer_by_keys(
+                    steering,
+                    keys,
+                    (steer, 0.0),
+                    (speed, load),
+                    (1.0, GRIPPING),
+                    DT,
+                )
             })
         };
         assert_eq!(after(0.0, 1.0), 0.5);
@@ -412,7 +578,14 @@ mod tests {
         assert_eq!(after(10.0, 0.0), 0.5);
         // It stops in the middle and does not cross it.
         let settled = (0..600).fold(-0.5, |steer, _| {
-            steer_by_keys(steering, keys, (steer, 0.0), (15.0, 1.0), 1.0, DT)
+            steer_by_keys(
+                steering,
+                keys,
+                (steer, 0.0),
+                (15.0, 1.0),
+                (1.0, GRIPPING),
+                DT,
+            )
         });
         assert_eq!(settled, 0.0);
     }
@@ -432,7 +605,7 @@ mod tests {
                 (steer, key),
                 (speed, 1.0),
                 (heading, yaw),
-                (1.0, tightest),
+                (1.0, tightest, GRIPPING),
                 DT,
             )
         };

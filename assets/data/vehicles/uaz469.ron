@@ -824,7 +824,8 @@
         // 27 mm at full bump, 22 mm beside the tyre at full
         // articulation), so the limit is off. The bump cut stays: the
         // drop from 1.5 m settles in one overshoot with it and two
-        // without.
+        // without. `side_stiffness` and `side_peak` are what an axle's
+        // tyres have of the ground's side grip, as multiples of it.
         axles: [
             (
                 node: "axle_front",
@@ -838,6 +839,8 @@
                 roll_limit: 0.0,
                 steered: true,
                 driven: Selectable,
+                side_stiffness: 1.0,
+                side_peak: 1.0,
             ),
             (
                 node: "axle_rear",
@@ -851,6 +854,12 @@
                 roll_limit: 0.0,
                 steered: false,
                 driven: Always,
+                // The rear has more side grip than the front, so that
+                // the front lets go first and the jeep pushes its nose
+                // wide (handoff V6b): the leaf-sprung rear axle and the
+                // weight on the nose do this on the real one.
+                side_stiffness: 1.08,
+                side_peak: 1.12,
             ),
         ],
         steering: (
@@ -893,6 +902,11 @@
             load_sensitivity: 0.12,
             // Grip is down to sliding at this many times the peak's slip.
             falloff: 4.0,
+            // A forward slip counts against the side grip up to this
+            // many times the slip of its peak and no further, so a
+            // spinning or locked wheel keeps a share of its side grip
+            // (0044).
+            spin_counts: 2.5,
             // Below about this speed, m/s, the tyre holds instead of
             // slipping.
             low_speed: 1.0,
@@ -1177,14 +1191,21 @@
                 brake_least: 0.15,
                 brake_lock_speed: 2.0,
             ),
-            // A held key asks for the lock that corners at `limit_g` on
-            // dry tarmac, never less than `least_angle` at the road
-            // wheels. Let go, the wheel comes back at `centre_rate`
+            // A held key asks for the lock that corners at `limit_g`,
+            // or at `limit_grip` of the side grip the front tyres have
+            // where they stand if that is less, never less than
+            // `least_angle` at the road wheels. The jeep corners at 0.8
+            // of a surface's side grip at the most (0.72 g on tarmac's
+            // 0.9, 0.53 on gravel's 0.65, 0.41 on grass's 0.5), so 0.68
+            // is 85% of what it has: 0.44 g on gravel, 0.34 on grass,
+            // 0.29 on wet grass, 0.24 on mud (handoff V6b: 0.6 g
+            // everywhere was more than loose ground gives). Let go, the wheel comes back at `centre_rate`
             // locks a second at `centre_speed` m/s, in proportion to
             // speed (up to `centre_most` times that) and to the front
             // tyres' load; not at all standing.
             steering: (
                 limit_g: 0.6,
+                limit_grip: 0.68,
                 // The handoff's 4 degrees are more than 0.6 g from
                 // 51 km/h up (1.5 g asked for at 80), and a key held at
                 // 80 km/h spun the jeep; 1 degree leaves the 0.6 g rule
@@ -1209,6 +1230,21 @@
                 line_time: 0.35,
                 line_most: 0.04,
                 line_lost: 8.0,
+                // A slide (handoff V6b). With no key held the wheel
+                // comes back to the way the rear axle is going, not to
+                // the middle of the body: once the rear tyres slip
+                // sideways more than `slide_from` of their peak's slip
+                // angle, the wheel turns into the slide by
+                // `slide_follow` of what is beyond that, as caster does.
+                // The steering help (a setting): from `help_from` of
+                // that angle a key held into the turn turns the wheel no
+                // further in and `help_lock` of the slide's angle the
+                // other way; a key held against the slide may go as far
+                // as the slide does.
+                slide_from: 0.7,
+                slide_follow: 1.0,
+                help_from: 1.0,
+                help_lock: 0.5,
             ),
             // The gear lever's gate: the slots are the lever's leans in
             // `dash.gear`. The hand is dragged freely over it and the
