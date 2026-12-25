@@ -51,6 +51,57 @@ const RIFFLE_FROUDE: (f32, f32) = (0.3, 0.6);
 /// the last hand's breadth at the edge is not white water.
 const RIFFLE_MIN_DEPTH: f32 = 0.08;
 
+/// Something that stands in the river and breaks the water behind it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Obstacle {
+    pub at: Vec2,
+    /// From its middle to its downstream end, metres.
+    pub reach: f32,
+    /// Half its width across the flow, metres.
+    pub half_width: f32,
+}
+
+/// What breaks the river's water besides its own speed over its bed.
+#[derive(Clone, Debug, Default)]
+pub struct Breaks {
+    pub obstacles: Vec<Obstacle>,
+    /// Where the brook runs in.
+    pub mouth: Option<Vec2>,
+}
+
+/// The water is broken this far downstream of an obstacle, metres.
+const WAKE_LENGTH: f32 = 14.0;
+/// And within this distance of the brook's mouth, fading from the first.
+const MOUTH_REACH: (f32, f32) = (2.0, 7.0);
+
+impl Breaks {
+    /// How broken the water at `p` is from what stands in it, 0 to 1,
+    /// where it runs along `flow`.
+    fn at(&self, p: Vec2, flow: Vec2) -> f32 {
+        let along = flow.normalize_or_zero();
+        let mut broken: f32 = 0.0;
+        for obstacle in &self.obstacles {
+            let from_end = p - (obstacle.at + along * obstacle.reach);
+            let (down, across) = (from_end.dot(along), from_end.perp_dot(along).abs());
+            // A wake that widens and dies out downstream.
+            let wake = smoothstep(-0.5, 0.5, down)
+                * (1.0 - smoothstep(0.3 * WAKE_LENGTH, WAKE_LENGTH, down))
+                * (1.0
+                    - smoothstep(
+                        obstacle.half_width,
+                        obstacle.half_width + 0.8 + 0.1 * down.max(0.0),
+                        across,
+                    ));
+            broken = broken.max(0.85 * wake);
+        }
+        if let Some(mouth) = self.mouth {
+            broken = broken
+                .max(0.7 * (1.0 - smoothstep(MOUTH_REACH.0, MOUTH_REACH.1, p.distance(mouth))));
+        }
+        broken
+    }
+}
+
 /// Triangles of a piece of the surface, in world space, facing up.
 #[derive(Clone, Debug, Default)]
 pub struct SurfaceGeometry {
@@ -107,10 +158,21 @@ pub fn riffle(speed: f32, depth: f32) -> f32 {
 }
 
 /// What a vertex of the river's sheet carries.
-fn river_vertex(river: &River, heightmap: &Heightmap, p: Vec2) -> [f32; 4] {
+fn river_vertex(river: &River, heightmap: &Heightmap, breaks: &Breaks, p: Vec2) -> [f32; 4] {
     let flow = river.flow_at(p);
     let depth = (river.level - heightmap.height_at(p.x, p.y)).max(0.0);
-    [flow.x, flow.y, riffle(flow.length(), depth), depth]
+    let broken = riffle(flow.length(), depth).max(breaks.at(p, flow));
+    [flow.x, flow.y, broken, depth]
+}
+
+/// Where the brook runs into the river: the first point of its line that
+/// has come down to the river's level.
+pub fn brook_mouth(brook: &Brook, river_level: f32) -> Option<Vec2> {
+    let i = brook
+        .surface
+        .iter()
+        .position(|surface| *surface <= river_level + UNDERLAP)?;
+    Some(brook.line.points()[i])
 }
 
 /// Whether a point is under the river's sheet: within the margin of the
@@ -127,6 +189,7 @@ fn in_band(river: &River, p: Vec2, slack: f32) -> bool {
 pub fn river_cells(
     river: &River,
     heightmap: &Heightmap,
+    breaks: &Breaks,
     step: f32,
 ) -> HashMap<IVec2, SurfaceGeometry> {
     let cell = CHUNK_CELLS as f32 * heightmap.spacing();
@@ -173,7 +236,7 @@ pub fn river_cells(
                             let p = corner + Vec2::new((i % side) as f32, (i / side) as f32) * step;
                             index[i] = geometry.vertex(
                                 Vec3::new(p.x, river.level, p.y),
-                                river_vertex(river, heightmap, p),
+                                river_vertex(river, heightmap, breaks, p),
                             );
                         }
                         index[i]
@@ -235,7 +298,7 @@ pub fn river_beyond(
             let mut corner = |p: Vec2, edge: Vec2| {
                 geometry.vertex(
                     Vec3::new(p.x, river.level, p.y),
-                    river_vertex(river, heightmap, edge),
+                    river_vertex(river, heightmap, &Breaks::default(), edge),
                 )
             };
             let quad = [
@@ -325,7 +388,7 @@ mod tests {
         let water = slice01_water();
         let river = water.river().unwrap();
         for step in [1.0, 8.0] {
-            let cells = river_cells(river, heightmap, step);
+            let cells = river_cells(river, heightmap, &Breaks::default(), step);
             assert!(
                 cells.len() > 60 && cells.len() < 200,
                 "{} cells",
@@ -369,12 +432,41 @@ mod tests {
     fn the_ford_is_broken_water_and_the_pools_are_smooth() {
         let (_, heightmap) = slice01();
         let river = slice01_water().river().unwrap();
-        let at = |x: f32, z: f32| river_vertex(river, heightmap, Vec2::new(x, z));
+        let none = Breaks::default();
+        let at = |x: f32, z: f32| river_vertex(river, heightmap, &none, Vec2::new(x, z));
         assert!(at(-303.0, -484.0)[2] > 0.8, "{:?}", at(-303.0, -484.0));
         assert!(at(-0.6, -526.0)[2] < 0.05);
         assert!(at(299.2, -530.0)[2] < 0.05);
         // The flow is the data's.
         assert!(at(-303.0, -484.0)[0] > 1.0);
+
+        // Behind a pier and at the brook's mouth the water breaks too.
+        let (map, _) = slice01();
+        let water = slice01_water();
+        let breaks = Breaks {
+            obstacles: crate::world::crossings::bridge_piers(map)
+                .into_iter()
+                .map(|(at, reach, half_width)| Obstacle {
+                    at,
+                    reach,
+                    half_width,
+                })
+                .collect(),
+            mouth: brook_mouth(water.brook().unwrap(), river.level),
+        };
+        assert_eq!(breaks.obstacles.len(), 4);
+        let pier = breaks.obstacles[1];
+        let broken = |p: Vec2| river_vertex(river, heightmap, &breaks, p)[2];
+        // 3 m downstream (east) of its end, on its line; then beside it,
+        // upstream of it and far downstream.
+        let end = pier.at + Vec2::X * pier.reach;
+        assert!(broken(end + Vec2::X * 3.0) > 0.7);
+        assert!(broken(end + Vec2::new(3.0, 5.0)) < 0.05);
+        assert!(broken(pier.at - Vec2::X * (pier.reach + 3.0)) < 0.05);
+        assert!(broken(end + Vec2::X * 20.0) < 0.05);
+        let mouth = breaks.mouth.unwrap();
+        assert!(mouth.distance(Vec2::new(-23.5, -482.0)) < 3.0, "{mouth}");
+        assert!(broken(mouth) > 0.6);
     }
 
     /// Two strips run out over the apron, west and east, from the edge.

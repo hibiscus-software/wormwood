@@ -24,4 +24,14 @@
     // a calm.
     ripple_tiles: (3.7, 11.0),
     ripple_slope: 0.012,
+    // The small waves ride the current in two copies half a cycle apart,
+    // each carried this many seconds before it starts again.
+    flow_period: 4.0,
+    // Steepness the wind adds to the surface when it blows at 10 m/s.
+    wind_slope: 0.11,
+    // Broken water (the ford, behind the piers, the brook's mouth): the
+    // steepness of its standing riffles, and the height and length of the
+    // swell the mesh itself is raised by near the camera, metres.
+    riffle_slope: 0.16,
+    swell: (0.025, 3.2),
 )

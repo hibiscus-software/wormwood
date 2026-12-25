@@ -29,13 +29,29 @@
 //   it does not, the sky under the clouds, from the environment map.
 //   Bevy's own screen space reflections need deferred rendering, which
 //   this game does not use.
+// - Movement. The small waves ride the current (the mesh carries the flow
+//   at every vertex): two copies half a cycle apart, each fading out as
+//   the current has pulled it out of shape and in again from rest. The
+//   wind lays its own ripples over them where it blows, in the gusts'
+//   patches (`wind/field.wesl`), and none in a calm: the water is glass
+//   then. Rain puts its rings on (`weather/ripples.wesl`).
+// - Broken water (the mesh says where: the ford, behind the piers, the
+//   brook's mouth): standing riffles that stay where the bed makes them,
+//   quick small waves running through them, thin streaks of white drawn
+//   out along the current, and near the camera a low swell in the mesh.
+// - Far off, where the waves are smaller than a pixel, their steepness
+//   goes into the surface's roughness, so the sun's glitter widens
+//   instead of vanishing.
 
-import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::forward_io::{Vertex, VertexOutput, decompress_vertex};
 import bevy_pbr::render::mesh_bindings::mesh;
+import bevy_pbr::render::mesh_functions;
+import super::super::wind::field::{WindField, gust_noise, gust_speed};
+import super::super::weather::ripples::ripple_slope;
 import bevy_pbr::render::mesh_view_bindings::{view, globals, view_transmission_texture, view_transmission_sampler, depth_prepass_texture};
 import bevy_pbr::render::pbr_types;
 import bevy_pbr::render::pbr_functions;
-import bevy_pbr::render::view_transformations::{depth_ndc_to_view_z, frag_coord_to_uv, position_ndc_to_world, ndc_to_uv, uv_to_ndc};
+import bevy_pbr::render::view_transformations::{depth_ndc_to_view_z, frag_coord_to_uv, position_ndc_to_world, position_world_to_clip, ndc_to_uv, uv_to_ndc};
 
 struct WaterParams {
     // xyz: absorption per metre of depth looking straight down. w: the
@@ -52,11 +68,25 @@ struct WaterParams {
     // x: steps of the reflection's march, 0 for the sky alone. y: 1 where
     // the bed is refracted.
     quality: vec4<f32>,
+    // x: the current's clock, seconds. y: how long a copy of the small
+    // waves rides the current, seconds. z: how thickly rain falls, 0 to 1.
+    // w: the steepness the wind adds at 10 m/s.
+    motion: vec4<f32>,
+    // How far the wind has carried its ripples, metres: xy the smaller
+    // tile's, zw the larger's.
+    drift: vec4<f32>,
+    // x: steepness of the standing riffles. y, z: height and length of
+    // the swell of broken water, metres. w: where the mesh's swell has
+    // died out, metres from the eye.
+    riffles: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> water: WaterParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var ripple_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var ripple_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> wind: WindField;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var gusts: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var gust_sampler: sampler;
 
 // Water's index of refraction, and its reflectance head on.
 const WATER_INDEX: f32 = 1.33;
@@ -73,9 +103,86 @@ const MARCH_REACH: f32 = 700.0;
 // share of its distance from the eye, and this many metres.
 const MARCH_THICKNESS: vec2<f32> = vec2<f32>(0.03, 0.3);
 
+// Texels along an edge of the ripple texture, and the shortest and longest
+// of its waves as shares of that edge (`world::water::ripples`).
+const RIPPLE_TEXELS: f32 = 256.0;
+const RIPPLE_WAVES: vec2<f32> = vec2<f32>(0.045, 0.5);
+// The wind's smaller ripples lie in a tile this many times the edge of
+// the current's (`world::water::surface::WIND_FINE`).
+const WIND_FINE: f32 = 1.7;
+// The tiles of broken water, metres: its standing riffles, the quick
+// waves that run through them, and the white.
+const RIFFLE_TILES: vec3<f32> = vec3<f32>(2.3, 1.3, 1.9);
+// The white is drawn out along the current over this length, metres.
+const STREAK: f32 = 0.9;
+// Rain's rings are drawn to here, metres from the eye; beyond, they are
+// too small to see and only roughen the water.
+const RING_RANGE: vec2<f32> = vec2<f32>(25.0, 45.0);
+const PI: f32 = 3.14159265358979;
+
 // The slope of the small waves at a place of a tile, unit root mean square.
 fn ripple(uv: vec2<f32>) -> vec2<f32> {
     return (textureSample(ripple_map, ripple_sampler, uv).rg * 2.0 - 1.0) * RIPPLE_RANGE;
+}
+
+fn ripple_level(uv: vec2<f32>, level: f32) -> vec2<f32> {
+    return (textureSampleLevel(ripple_map, ripple_sampler, uv, level).rg * 2.0 - 1.0) * RIPPLE_RANGE;
+}
+
+// The share of a tile's waves that are too small for a pixel `footprint`
+// metres across to show, 0 to 1: what the texture's mips have smoothed
+// away.
+fn smoothed(tile: f32, footprint: f32) -> f32 {
+    return smoothstep(0.5 * RIPPLE_WAVES.x * tile, RIPPLE_WAVES.y * tile, footprint);
+}
+
+// Where a copy of the waves that rides the current `flow` lies in its
+// tile, `ride` seconds after (or before) it was at rest.
+fn carried(xz: vec2<f32>, flow: vec2<f32>, ride: f32, tile: f32, shift: f32) -> vec2<f32> {
+    return (xz - flow * ride) / tile + shift;
+}
+
+// The swell of broken water at a place, for a height of one: x the height,
+// yz its slope along world X and Z. It stands still, as the waves below a
+// ford do.
+fn swell(xz: vec2<f32>, length: f32) -> vec3<f32> {
+    let k = 2.0 * PI / length;
+    let a = vec2<f32>(0.92, 0.39) * k;
+    let b = vec2<f32>(-0.31, 0.95) * (1.7 * k);
+    let c = vec2<f32>(0.71, -0.71) * (2.9 * k);
+    let pa = dot(a, xz);
+    let pb = dot(b, xz) + 1.3;
+    let pc = dot(c, xz) + 4.1;
+    let height = 0.5 * sin(pa) + 0.3 * sin(pb) + 0.2 * sin(pc);
+    let slope = 0.5 * cos(pa) * a + 0.3 * cos(pb) * b + 0.2 * cos(pc) * c;
+    return vec3<f32>(height, slope);
+}
+
+// How much of the swell a place has: all of it where the water is broken,
+// none at the water's edge (the surface must meet the bank where the mesh
+// was cut) or far from the eye (the far mesh is too coarse to carry it).
+fn swell_share(broken: f32, depth: f32, distance: f32) -> f32 {
+    return broken * smoothstep(0.03, 0.25, depth) * (1.0 - smoothstep(0.5 * water.riffles.w, water.riffles.w, distance));
+}
+
+@vertex
+fn vertex(vertex_in: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+    let vertex = decompress_vertex(vertex_in, vertex_in.instance_index);
+    let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
+    var world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+    let share = swell_share(vertex.color.b, vertex.color.a, distance(world.xyz, view.world_position));
+    world.y += share * water.riffles.y * swell(world.xz, water.riffles.z).x;
+    out.world_position = world;
+    out.position = position_world_to_clip(world.xyz);
+    out.world_normal = vec3<f32>(0.0, 1.0, 0.0);
+    out.color = vertex.color;
+@if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    out.instance_index = vertex_in.instance_index;
+@if(VISIBILITY_RANGE_DITHER)
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(
+        vertex_in.instance_index, world_from_local[3]);
+    return out;
 }
 
 // The scene behind the surface at a place on the screen: where it is in
@@ -182,13 +289,82 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let V = pbr_functions::calculate_view(in.world_position, false);
     let uv = frag_coord_to_uv(in.position.xy);
 
-    // The small waves: two tiles of different size, turned against each
-    // other so their repeats never line up.
+    let flow = in.color.rg;
+    let speed = length(flow);
+    let broken = in.color.b;
+    let away = distance(world, view.world_position);
+    // How much of the water a pixel covers, metres.
+    let footprint = length(fwidth(world.xz));
+
+    // The small waves that ride the current: two copies half a cycle
+    // apart, each strongest when it is at rest and gone when it is pulled
+    // furthest. Their tile is turned against the wind's, so the repeats
+    // never line up.
+    let period = water.motion.y;
+    let phase = fract(vec2<f32>(0.0, 0.5) + water.motion.x / period);
+    let ride = (phase - 0.5) * period;
+    let weight = 1.0 - abs(2.0 * phase - 1.0);
+    let both = 1.0 / length(weight);
     let turned = vec2<f32>(0.8 * world.x - 0.6 * world.z, 0.6 * world.x + 0.8 * world.z);
-    let fine = ripple(world.xz / water.ripples.x);
-    let broad_turned = ripple(turned / water.ripples.y);
-    let broad = vec2<f32>(0.8 * broad_turned.x + 0.6 * broad_turned.y, -0.6 * broad_turned.x + 0.8 * broad_turned.y);
-    let slope = water.ripples.z * (0.75 * fine + 0.65 * broad);
+    let turned_flow = vec2<f32>(0.8 * flow.x - 0.6 * flow.y, 0.6 * flow.x + 0.8 * flow.y);
+    let riding_turned = both * (weight.x * ripple(carried(turned, turned_flow, ride.x, water.ripples.x, 0.0))
+        + weight.y * ripple(carried(turned, turned_flow, ride.y, water.ripples.x, 0.37)));
+    let riding = vec2<f32>(0.8 * riding_turned.x + 0.6 * riding_turned.y, -0.6 * riding_turned.x + 0.8 * riding_turned.y);
+    let riding_steep = water.ripples.z * (0.6 + 2.5 * speed);
+
+    // The wind's: none in a calm, more as it rises, in the gusts' patches.
+    let local_wind = gust_speed(wind, gust_noise(gusts, gust_sampler, wind, world.xz, wind.gust_offset));
+    let wind_steep = water.motion.w * 0.1 * local_wind * smoothstep(0.6, 2.5, local_wind);
+    let wind_tiles = vec2<f32>(water.ripples.x * WIND_FINE, water.ripples.y);
+    let blown = 0.8 * ripple((world.xz - water.drift.xy) / wind_tiles.x)
+        + 0.6 * ripple((world.xz - water.drift.zw) / wind_tiles.y);
+
+    // Broken water: riffles that stand, quick waves through them, and the
+    // swell the mesh was raised by.
+    let riffle_steep = water.riffles.x * broken;
+    let standing = ripple(world.xz / RIFFLE_TILES.x);
+    let quick = both * (weight.x * ripple(carried(world.xz, flow, ride.x, RIFFLE_TILES.y, 0.0))
+        + weight.y * ripple(carried(world.xz, flow, ride.y, RIFFLE_TILES.y, 0.53)));
+    let raised = swell_share(broken, in.color.a, away) * water.riffles.y * swell(world.xz, water.riffles.z).yz;
+
+    var slope = riding_steep * riding + wind_steep * blown + riffle_steep * 0.7 * (standing + quick) + raised;
+
+    // Rain's rings, near the eye.
+    let rain = water.motion.z;
+    let rings = 1.0 - smoothstep(RING_RANGE.x, RING_RANGE.y, away);
+    if rain > 0.0 && rings > 0.0 {
+        slope += rings * ripple_slope(world.xz, globals.time, rain);
+    }
+
+    // What the pixel is too big to show of all that roughens the surface
+    // instead (the variance of the slopes that the mips took away).
+    let lost = riding_steep * riding_steep * smoothed(water.ripples.x, footprint)
+        + wind_steep * wind_steep * (0.64 * smoothed(wind_tiles.x, footprint) + 0.36 * smoothed(wind_tiles.y, footprint))
+        + riffle_steep * riffle_steep * 0.49 * (smoothed(RIFFLE_TILES.x, footprint) + smoothed(RIFFLE_TILES.y, footprint))
+        + 0.0012 * rain * (1.0 - rings);
+    let still = water.surface.x * water.surface.x;
+    let roughness = sqrt(sqrt(still * still + 2.0 * lost));
+
+    // The white of broken water: thin, drawn out along the current, riding
+    // it. Only where the water is well broken, and only near.
+    var white = 0.0;
+    let whitened = smoothstep(0.35, 0.85, broken) * smoothstep(0.02, 0.1, in.color.a);
+    if whitened > 0.0 && speed > 0.01 {
+        let level = max(log2(footprint * RIPPLE_TEXELS / RIFFLE_TILES.z), 0.0);
+        let along = flow / speed;
+        var drawn = 0.0;
+        for (var i = 0; i < 4; i += 1) {
+            let at = world.xz + along * (STREAK * (f32(i) - 1.5) / 3.0);
+            drawn += weight.x * ripple_level(carried(at, flow, ride.x, RIFFLE_TILES.z, 0.21), level).x
+                + weight.y * ripple_level(carried(at, flow, ride.y, RIFFLE_TILES.z, 0.67), level).x;
+        }
+        // Four along the streak, two copies: about unit spread across it.
+        drawn *= 0.25 * both * 1.6;
+        white = whitened * smoothstep(1.1 - 0.5 * whitened, 1.9, drawn + 0.25 * standing.y);
+        // Too small to see as streaks: a little of their white, evenly.
+        white = mix(white, 0.06 * whitened, smoothed(RIFFLE_TILES.z, footprint));
+    }
+
     let N = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
 
     // What lies straight behind the pixel, and how far under the surface.
@@ -238,8 +414,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let fresnel = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - cos_in, 5.0);
     var pbr = pbr_types::pbr_input_new();
     // The water's own colour comes up as the bed goes.
-    pbr.material.base_color = vec4<f32>(water.scatter.xyz * (1.0 - through), 1.0);
-    pbr.material.perceptual_roughness = water.surface.x;
+    // The white is froth: it scatters all colours and is not a mirror.
+    let body = water.scatter.xyz * (1.0 - through);
+    pbr.material.base_color = vec4<f32>(mix(body, vec3<f32>(0.72, 0.74, 0.72), white), 1.0);
+    pbr.material.perceptual_roughness = mix(roughness, 0.7, white);
     pbr.material.metallic = 0.0;
     pbr.material.reflectance = vec3<f32>(WATER_REFLECTANCE);
     // Where the ray struck the scene, that takes the sky's place.
@@ -255,7 +433,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
 
     // The far bank in the water, and what is behind the surface, through
     // the water.
-    let lit = color.rgb + mirrored.rgb * mirrored.a * fresnel + scene * through * (1.0 - fresnel);
+    let lit = color.rgb + (mirrored.rgb * mirrored.a * fresnel + scene * through * (1.0 - fresnel)) * (1.0 - white);
     color = pbr_functions::main_pass_post_lighting_processing(pbr, vec4<f32>(lit, 1.0));
 
     // The edge: nothing of the surface where there is no depth.

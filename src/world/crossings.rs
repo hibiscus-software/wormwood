@@ -118,6 +118,25 @@ pub fn bridge_slab(map: &MapDef) -> Option<Span> {
     })
 }
 
+/// Where the bridge's piers stand in the river (world XZ), with half
+/// their length (across the road) and half their thickness, metres. The
+/// water breaks behind them.
+pub fn bridge_piers(map: &MapDef) -> Vec<(Vec2, f32, f32)> {
+    let Some(slab) = bridge_slab(map) else {
+        return Vec::new();
+    };
+    (0..PIERS)
+        .map(|i| {
+            let t = (i as f32 + 0.5) / PIERS as f32;
+            (
+                slab.from.lerp(slab.to, t).xz(),
+                0.5 * PIER_SIZE.x,
+                0.5 * PIER_SIZE.y,
+            )
+        })
+        .collect()
+}
+
 /// The plank decks over the brook.
 pub fn plank_decks(map: &MapDef) -> Vec<Span> {
     DECKS
