@@ -53,6 +53,12 @@
 // 8-bit PNG, for tools that do not read KTX2 (`tools/bake_impostors` reads
 // the bark scans and leaf atlases this way).
 //
+// `layers` stacks one texture per entry into a texture array, in the order
+// given: each entry is an asset's id and the resolution of its files, which
+// stand for `{}` and `{res}` in `source` and the `pack` sources. Tiers are
+// powers of two. A layer whose source is not fetched yet is a flat stand-in
+// (the tool says so), and the array is rebuilt once a source is newer.
+//
 // `each` runs a job once per entry, the entry standing for `{}` in `name`,
 // `source`, the `pack` sources, `plain` and `output`.
 //
@@ -82,58 +88,34 @@
 // calibration are always rebuilt together.
 (
     jobs: [
-        // Dead and living turf under the grass (Poly Haven grass_ground).
+        // The ground's sets (Poly Haven), one texture array per map. The
+        // order is the order of `world::terrain::ground::textures::SETS`
+        // and of the shader's layers: turf, soil and mud first, then the
+        // roads' and the land's sets of handoff M2. Every layer of an array
+        // has one size, so Ultra is 8192, the largest every scan offers.
         (
-            name: "ground_turf_albedo",
-            source: "assets/source/ground/grass_ground/grass_ground_diff_16k.png",
+            name: "ground_albedo",
+            source: "assets/source/ground/{}/{}_diff_{res}.png",
             transfer: Srgb,
-            output: "assets/textures/ground/ground_turf_albedo",
-            format: Bc7Srgb,
-            tiers: [
-                (name: "low", width: 1024),
-                (name: "medium", width: 2048),
-                (name: "high", width: 4096),
-                (name: "ultra", width: 16384),
-            ],
-        ),
-        (
-            name: "ground_turf_normal",
-            source: "assets/source/ground/grass_ground/grass_ground_nor_gl_16k.png",
-            transfer: Linear,
-            rgb_normal: true,
-            output: "assets/textures/ground/ground_turf_normal",
-            format: Bc5Unorm,
-            tiers: [
-                (name: "low", width: 1024),
-                (name: "medium", width: 2048),
-                (name: "high", width: 4096),
-                (name: "ultra", width: 16384),
-            ],
-        ),
-        (
-            name: "ground_turf_pack",
-            // R roughness, G ambient occlusion, B height.
-            source: "assets/source/ground/grass_ground/grass_ground_rough_16k.png",
-            transfer: Linear,
-            pack: Some((
-                green: "assets/source/ground/grass_ground/grass_ground_ao_16k.png",
-                blue: "assets/source/ground/grass_ground/grass_ground_disp_16k.png",
-            )),
-            output: "assets/textures/ground/ground_turf_pack",
-            format: Bc7Unorm,
-            tiers: [
-                (name: "low", width: 1024),
-                (name: "medium", width: 2048),
-                (name: "high", width: 4096),
-                (name: "ultra", width: 16384),
-            ],
-        ),
-        // Dark damp soil, thin cover and bare ground (Poly Haven brown_mud_02).
-        (
-            name: "ground_soil_albedo",
-            source: "assets/source/ground/brown_mud_02/brown_mud_02_diff_8k.png",
-            transfer: Srgb,
-            output: "assets/textures/ground/ground_soil_albedo",
+            layers: Some([
+                ("grass_ground", "16k"),
+                ("brown_mud_02", "8k"),
+                ("brown_mud_03", "8k"),
+                ("asphalt_02", "8k"),
+                ("asphalt_04", "16k"),
+                ("tarred_gravel", "8k"),
+                ("gravel_road", "16k"),
+                ("gravelly_sand", "16k"),
+                ("dry_mud_field_001", "16k"),
+                ("muddy_tracks", "8k"),
+                ("forrest_sand_01", "8k"),
+                ("forest_ground_06", "8k"),
+                ("forest_floor", "8k"),
+                ("dry_decay_leaves", "16k"),
+                ("farm_soil", "8k"),
+                ("cobblestone_pavement", "16k"),
+            ]),
+            output: "assets/textures/ground/ground_albedo",
             format: Bc7Srgb,
             tiers: [
                 (name: "low", width: 1024),
@@ -143,11 +125,29 @@
             ],
         ),
         (
-            name: "ground_soil_normal",
-            source: "assets/source/ground/brown_mud_02/brown_mud_02_nor_gl_8k.png",
+            name: "ground_normal",
+            source: "assets/source/ground/{}/{}_nor_gl_{res}.png",
             transfer: Linear,
             rgb_normal: true,
-            output: "assets/textures/ground/ground_soil_normal",
+            layers: Some([
+                ("grass_ground", "16k"),
+                ("brown_mud_02", "8k"),
+                ("brown_mud_03", "8k"),
+                ("asphalt_02", "8k"),
+                ("asphalt_04", "16k"),
+                ("tarred_gravel", "8k"),
+                ("gravel_road", "16k"),
+                ("gravelly_sand", "16k"),
+                ("dry_mud_field_001", "16k"),
+                ("muddy_tracks", "8k"),
+                ("forrest_sand_01", "8k"),
+                ("forest_ground_06", "8k"),
+                ("forest_floor", "8k"),
+                ("dry_decay_leaves", "16k"),
+                ("farm_soil", "8k"),
+                ("cobblestone_pavement", "16k"),
+            ]),
+            output: "assets/textures/ground/ground_normal",
             format: Bc5Unorm,
             tiers: [
                 (name: "low", width: 1024),
@@ -157,61 +157,33 @@
             ],
         ),
         (
-            name: "ground_soil_pack",
+            name: "ground_pack",
             // R roughness, G ambient occlusion, B height.
-            source: "assets/source/ground/brown_mud_02/brown_mud_02_rough_8k.png",
+            source: "assets/source/ground/{}/{}_rough_{res}.png",
             transfer: Linear,
             pack: Some((
-                green: "assets/source/ground/brown_mud_02/brown_mud_02_ao_8k.png",
-                blue: "assets/source/ground/brown_mud_02/brown_mud_02_disp_8k.png",
+                green: "assets/source/ground/{}/{}_ao_{res}.png",
+                blue: "assets/source/ground/{}/{}_disp_{res}.png",
             )),
-            output: "assets/textures/ground/ground_soil_pack",
-            format: Bc7Unorm,
-            tiers: [
-                (name: "low", width: 1024),
-                (name: "medium", width: 2048),
-                (name: "high", width: 4096),
-                (name: "ultra", width: 8192),
-            ],
-        ),
-        // Wet mud in hollows (Poly Haven brown_mud_03).
-        (
-            name: "ground_mud_albedo",
-            source: "assets/source/ground/brown_mud_03/brown_mud_03_diff_8k.png",
-            transfer: Srgb,
-            output: "assets/textures/ground/ground_mud_albedo",
-            format: Bc7Srgb,
-            tiers: [
-                (name: "low", width: 1024),
-                (name: "medium", width: 2048),
-                (name: "high", width: 4096),
-                (name: "ultra", width: 8192),
-            ],
-        ),
-        (
-            name: "ground_mud_normal",
-            source: "assets/source/ground/brown_mud_03/brown_mud_03_nor_gl_8k.png",
-            transfer: Linear,
-            rgb_normal: true,
-            output: "assets/textures/ground/ground_mud_normal",
-            format: Bc5Unorm,
-            tiers: [
-                (name: "low", width: 1024),
-                (name: "medium", width: 2048),
-                (name: "high", width: 4096),
-                (name: "ultra", width: 8192),
-            ],
-        ),
-        (
-            name: "ground_mud_pack",
-            // R roughness, G ambient occlusion, B height.
-            source: "assets/source/ground/brown_mud_03/brown_mud_03_rough_8k.png",
-            transfer: Linear,
-            pack: Some((
-                green: "assets/source/ground/brown_mud_03/brown_mud_03_ao_8k.png",
-                blue: "assets/source/ground/brown_mud_03/brown_mud_03_disp_8k.png",
-            )),
-            output: "assets/textures/ground/ground_mud_pack",
+            layers: Some([
+                ("grass_ground", "16k"),
+                ("brown_mud_02", "8k"),
+                ("brown_mud_03", "8k"),
+                ("asphalt_02", "8k"),
+                ("asphalt_04", "16k"),
+                ("tarred_gravel", "8k"),
+                ("gravel_road", "16k"),
+                ("gravelly_sand", "16k"),
+                ("dry_mud_field_001", "16k"),
+                ("muddy_tracks", "8k"),
+                ("forrest_sand_01", "8k"),
+                ("forest_ground_06", "8k"),
+                ("forest_floor", "8k"),
+                ("dry_decay_leaves", "16k"),
+                ("farm_soil", "8k"),
+                ("cobblestone_pavement", "16k"),
+            ]),
+            output: "assets/textures/ground/ground_pack",
             format: Bc7Unorm,
             tiers: [
                 (name: "low", width: 1024),

@@ -209,5 +209,27 @@
             balance: 0.7,
             balance_reach: 0.30,
         ),
+        // The feet on the ground (`character::ik::feet`).
+        feet: (
+            // A foot whose ankle the clips have no higher than it rests
+            // is on the floor and is put on the ground under it; one this
+            // much higher, metres, is lifted and keeps its lift.
+            plant_band: 0.05,
+            // The furthest a foot is moved up and down from where the
+            // clips have it, and the furthest the hips go down, metres.
+            max_up: 0.25,
+            max_down: 0.30,
+            max_drop: 0.35,
+            // The furthest a foot is tipped to a slope, degrees.
+            max_tilt: 30.0,
+            // Seconds the feet and hips take to follow the ground, and
+            // seconds all of it takes to fade in and out (leaving the
+            // ground, lying down).
+            ease_time: 0.07,
+            fade_time: 0.2,
+            // How far above and below an ankle the ground is looked for.
+            ray_up: 0.45,
+            ray_down: 0.45,
+        ),
     ),
 )

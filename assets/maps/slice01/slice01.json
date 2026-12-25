@@ -39,18 +39,18 @@
    "yard"
   ],
   "area_km2": {
-   "meadow": 1.733,
+   "meadow": 1.731,
    "pine_forest": 0.685,
    "mixed_forest": 0.527,
-   "field": 0.359,
-   "town": 0.301,
-   "village": 0.052,
+   "field": 0.364,
+   "town": 0.303,
+   "village": 0.048,
    "wet_meadow": 0.288,
    "riparian": 0.028,
    "river": 0.178,
    "sandbar": 0.019,
    "brook": 0.006,
-   "yard": 0.018
+   "yard": 0.017
   }
  },
  "forest_depth": {

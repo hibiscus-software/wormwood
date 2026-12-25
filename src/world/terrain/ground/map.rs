@@ -32,7 +32,7 @@ use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 use super::super::heightmap::Heightmap;
 use crate::world::{
     grass::generation::hash::{pcg3d, unit},
-    map::{LandClass, LandUse, MapDef},
+    map::{LandClass, LandUse, MapDef, RoadKind},
 };
 
 /// Ground map texels per metre.
@@ -85,7 +85,7 @@ const BLEND_REACH: f32 = 1.4;
 const WATER_MARGIN: f32 = 0.75;
 
 /// The noise layers of a map, and what they say at one place.
-struct Layers {
+pub(super) struct Layers {
     patches: Fbm<Perlin>,
     fine: Fbm<Perlin>,
     paths: Perlin,
@@ -114,7 +114,7 @@ struct Place {
 }
 
 impl Layers {
-    fn new(seed: u32) -> Self {
+    pub(super) fn new(seed: u32) -> Self {
         Self {
             patches: Fbm::<Perlin>::new(seed + layer::PATCHES)
                 .set_octaves(4)
@@ -252,36 +252,44 @@ impl Layers {
         }
     }
 
-    /// A data map's texel: the kinds of land round the place, each as
-    /// `class_cell` has it, blended over a few metres across a boundary
-    /// that noise has bent. A field's edge is left as the data has it,
-    /// straight; and no grass stands in water or within reach of it.
-    fn land_cell(&self, land: &LandUse, place: &Place) -> [f32; 4] {
-        let here = land.class_at(place.at);
+    /// The kinds of land round a place, as shares that add up to one: the
+    /// classes blended over a few metres across a boundary that noise has
+    /// bent. A field's edge is left as the data has it, straight.
+    pub(super) fn class_weights(&self, land: &LandUse, at: Vec2) -> [f32; LandClass::ALL.len()] {
+        let here = land.class_at(at);
         let mut weights = [0.0f32; LandClass::ALL.len()];
         if here == LandClass::Field {
             weights[here as usize] = 1.0;
-        } else {
-            let p = [f64::from(place.at.x) / 9.0, f64::from(place.at.y) / 9.0];
-            let warp = Vec2::new(
-                self.warp.get(p) as f32,
-                self.warp.get([p[0] + 31.7, p[1] - 17.3]) as f32,
-            ) * (2.0 * WARP_REACH);
-            // Seldom more than `WARP_REACH`; never much more.
-            let warp = warp.clamp(
-                Vec2::splat(-1.5 * WARP_REACH),
-                Vec2::splat(1.5 * WARP_REACH),
-            );
-            let centre = place.at + warp;
-            for tap in [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
-                // Seen from outside, a field ends where the data says.
-                let class = match land.class_at(centre + tap * BLEND_REACH) {
-                    LandClass::Field => here,
-                    class => class,
-                };
-                weights[class as usize] += 0.2;
-            }
+            return weights;
         }
+        let p = [f64::from(at.x) / 9.0, f64::from(at.y) / 9.0];
+        let warp = Vec2::new(
+            self.warp.get(p) as f32,
+            self.warp.get([p[0] + 31.7, p[1] - 17.3]) as f32,
+        ) * (2.0 * WARP_REACH);
+        // Seldom more than `WARP_REACH`; never much more.
+        let warp = warp.clamp(
+            Vec2::splat(-1.5 * WARP_REACH),
+            Vec2::splat(1.5 * WARP_REACH),
+        );
+        let centre = at + warp;
+        for tap in [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+            // Seen from outside, a field ends where the data says.
+            let class = match land.class_at(centre + tap * BLEND_REACH) {
+                LandClass::Field => here,
+                class => class,
+            };
+            weights[class as usize] += 0.2;
+        }
+        weights
+    }
+
+    /// A data map's texel: the kinds of land round the place, each as
+    /// `class_cell` has it, blended by `class_weights`; and no grass
+    /// stands in water or within reach of it.
+    fn land_cell(&self, land: &LandUse, place: &Place) -> [f32; 4] {
+        let here = land.class_at(place.at);
+        let weights = self.class_weights(land, place.at);
         let mut cell = [0.0f32; 4];
         for (class, weight) in LandClass::ALL.iter().zip(weights) {
             if weight > 0.0 {
@@ -310,6 +318,54 @@ impl Layers {
         cell[3] = cell[3].clamp(0.12, 0.92);
         cell
     }
+}
+
+/// The grass of a track's crown, between its wheel strips: thin, at most
+/// this coverage.
+const CROWN_COVER: f32 = 0.4;
+/// The grass is back to what the land gives it this far outside a road's
+/// shoulder, metres.
+const VERGE: f32 = 1.0;
+
+/// A texel of the land where a road runs over it or beside it. Nothing
+/// grows on asphalt, on a gravel shoulder or in a wheel strip; a track's
+/// crown keeps thin grass; and the strips of tracks and footpaths are
+/// trodden bare. Wetness and the dead share stay the land's.
+fn road_cell(cell: [f32; 4], map: &MapDef, at: Vec2) -> [f32; 4] {
+    let beyond = map.roads.clearance(at, |_| 0.0);
+    if beyond >= VERGE {
+        return cell;
+    }
+    let road = map.road_surface.at(at);
+    let strip = road.strip();
+    let on = road.inside > 0.0 || road.shoulder > 0.5;
+    let cover = match road.kind {
+        // Under the deck and where no surface is laid the land is as it was.
+        RoadKind::None | RoadKind::Bridge => return cell,
+        RoadKind::AsphaltMain | RoadKind::AsphaltStreet => {
+            if on {
+                0.0
+            } else {
+                cell[0]
+            }
+        }
+        RoadKind::Dirt | RoadKind::Sand => {
+            if on {
+                cell[0].min(CROWN_COVER) * (1.0 - strip)
+            } else {
+                cell[0]
+            }
+        }
+        RoadKind::Footpath => cell[0] * (1.0 - strip),
+    };
+    // Outside the shoulder the verge grows back over a metre.
+    let back = smoothstep(0.0, VERGE, beyond);
+    [
+        cover * (1.0 - back) + cell[0] * back,
+        cell[1],
+        cell[2].max(strip),
+        cell[3],
+    ]
 }
 
 /// Fills a square of `side` rows of `side` values, row by row with
@@ -352,7 +408,11 @@ impl GroundMap {
                 let x = origin.x + (col as f32 + 0.5) * texel;
                 let place = layers.place(heightmap, &hollows, x, z);
                 let cell = match map {
-                    Some(map) => layers.land_cell(&map.land_use, &place),
+                    Some(map) => road_cell(
+                        layers.land_cell(&map.land_use, &place),
+                        map,
+                        Vec2::new(x, z),
+                    ),
                     None => layers.generated(&place),
                 };
                 *out = cell.map(unorm8);
@@ -471,39 +531,45 @@ impl GroundMap {
     /// The map as a linear RGBA8 texture with a box-filtered mip chain,
     /// sampled bilinearly and clamped at the edges.
     pub fn to_image(&self) -> Image {
-        let mut data: Vec<u8> = self.texels.iter().flatten().copied().collect();
-        let mut level = self.texels.to_vec();
-        let mut side = self.side;
-        let mut levels = 1;
-        while side > 1 {
-            level = downsample(&level, side);
-            side /= 2;
-            data.extend(level.iter().flatten());
-            levels += 1;
-        }
-        // `Image::new` takes one level only; the chain follows level 0.
-        let mut image = Image::new_uninit(
-            Extent3d {
-                width: self.side as u32,
-                height: self.side as u32,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            TextureFormat::Rgba8Unorm,
-            RenderAssetUsages::RENDER_WORLD,
-        );
-        image.data = Some(data);
-        image.texture_descriptor.mip_level_count = levels;
-        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            address_mode_u: ImageAddressMode::ClampToEdge,
-            address_mode_v: ImageAddressMode::ClampToEdge,
-            mag_filter: ImageFilterMode::Linear,
-            min_filter: ImageFilterMode::Linear,
-            mipmap_filter: ImageFilterMode::Linear,
-            ..default()
-        });
-        image
+        map_image(&self.texels, self.side)
     }
+}
+
+/// A square of RGBA8 texels as a linear texture with a box-filtered mip
+/// chain, sampled bilinearly and clamped at the edges.
+pub(super) fn map_image(texels: &[[u8; 4]], side: usize) -> Image {
+    let mut data: Vec<u8> = texels.iter().flatten().copied().collect();
+    let mut level = texels.to_vec();
+    let mut level_side = side;
+    let mut levels = 1;
+    while level_side > 1 {
+        level = downsample(&level, level_side);
+        level_side /= 2;
+        data.extend(level.iter().flatten());
+        levels += 1;
+    }
+    // `Image::new` takes one level only; the chain follows level 0.
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width: side as u32,
+            height: side as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.data = Some(data);
+    image.texture_descriptor.mip_level_count = levels;
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    image
 }
 
 /// Depth of local depressions: how far the ground lies below the mean height
@@ -610,7 +676,10 @@ pub(crate) mod tests {
     use std::sync::OnceLock;
 
     use super::*;
-    use crate::world::{map::tests::slice01, terrain::ground::GROUND_SEED};
+    use crate::world::{
+        map::{WHEEL_OFFSET, tests::slice01},
+        terrain::ground::GROUND_SEED,
+    };
 
     /// The first slice's ground map, generated once for every test that
     /// wants it.
@@ -629,10 +698,16 @@ pub(crate) mod tests {
         })
     }
 
+    /// Whether a place is beyond the reach of every road: these tests
+    /// are about the land as the roads found it.
+    fn off_the_roads(map: &MapDef, at: Vec2) -> bool {
+        map.roads.clearance(at, |_| 0.0) > VERGE + 1.0
+    }
+
     /// The lowest, the mean and the highest of each channel over the
     /// texels of one kind of land that have nothing else within 8 m, which
     /// is farther than the blend at a boundary reaches (every 7th texel
-    /// each way).
+    /// each way), and no road.
     fn inside(class: LandClass) -> [(f32, f32, f32); 4] {
         let (map, _) = slice01();
         let ground = slice01_ground();
@@ -647,7 +722,7 @@ pub(crate) mod tests {
                         map.land_use.class_at(near) == class
                     })
                 });
-                if !alone {
+                if !alone || !off_the_roads(map, at) {
                     continue;
                 }
                 count += 1;
@@ -737,7 +812,7 @@ pub(crate) mod tests {
                             assert_eq!(ground.cell_at(beside.x, beside.y).coverage, 0.0);
                         }
                     }
-                    LandClass::Field => {
+                    LandClass::Field if off_the_roads(map, at) => {
                         field += 1;
                         assert!(
                             (0.497..=0.803).contains(&cell.coverage) && cell.trampled == 0.0,
@@ -789,6 +864,47 @@ pub(crate) mod tests {
             (lo.min(c.dead), hi.max(c.dead))
         });
         assert!(lo < 0.3 && hi > 0.7, "dead share {lo}..{hi}");
+    }
+
+    /// Handoff M2: nothing grows on asphalt or in a wheel strip, a track's
+    /// crown keeps thin grass, the strips are trodden, and the verge is
+    /// the land's again a metre outside the shoulder.
+    #[test]
+    fn the_ground_follows_the_roads() {
+        let (map, _) = slice01();
+        let ground = slice01_ground();
+        let cell = |at: Vec2| ground.cell_at(at.x, at.y);
+        // Plant Road south of the town: its asphalt and its shoulder.
+        for x in [297.0, 300.0, 303.0, 304.5] {
+            assert_eq!(cell(Vec2::new(x, -200.0)).coverage, 0.0, "x = {x}");
+        }
+        // Along the Kalynivka track.
+        let track = map.roads.named("kalynivka_track").unwrap();
+        let (mut strips, mut crowns) = (0, 0);
+        for pair in track.points.windows(2).step_by(5) {
+            if pair[0].gap || pair[1].gap {
+                continue;
+            }
+            let (a, b) = (pair[0].at.xz(), pair[1].at.xz());
+            let across = (b - a).normalize().perp();
+            let strip = cell(a + across * WHEEL_OFFSET);
+            let crown = cell(a);
+            if map.road_surface.at(a + across * WHEEL_OFFSET).strip() > 0.9 {
+                strips += 1;
+                assert!(
+                    strip.coverage < 0.08 && strip.trampled > 0.85,
+                    "{a}: {strip:?}"
+                );
+            }
+            if map.road_surface.at(a).kind == RoadKind::Dirt {
+                crowns += 1;
+                assert!(crown.coverage <= CROWN_COVER + 0.02, "{a}: {crown:?}");
+            }
+        }
+        assert!(
+            strips > 50 && crowns > 50,
+            "{strips} strips, {crowns} crowns"
+        );
     }
 
     #[test]

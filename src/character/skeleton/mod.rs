@@ -20,7 +20,7 @@ use std::collections::HashMap;
 
 use bevy::{math::Affine3A, prelude::*};
 
-pub use joints::{BodyJoints, Joints};
+pub use joints::{BodyJoints, Joints, in_world};
 pub use measurements::{BodyMeasurements, RestPose};
 
 use super::model::{Assembled, CharacterReady};

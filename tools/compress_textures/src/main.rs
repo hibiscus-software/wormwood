@@ -17,6 +17,12 @@
 //! the Milky Way source to physical radiance and splat the Bright Star
 //! Catalogue into the base level before the chain is built.
 //!
+//! A job with `layers` writes a texture array: each layer goes through the
+//! same pipeline on its own and the levels are stacked. A layer whose
+//! source has not been fetched yet is a flat stand-in, and the array is
+//! rebuilt on the next run after its source arrives (any source newer than
+//! the output rebuilds it).
+//!
 //! After the jobs, each of the file's `stacks` lays one tier of an `each`
 //! job's outputs into the layers of a texture array (`stack`).
 //!
@@ -155,6 +161,9 @@ fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
 }
 
 fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String> {
+    if let Some(layers) = &job.layers {
+        return run_array(job, layers, force);
+    }
     println!("{} [{:?}] {}", job.name, job.format, job.source.display());
     let missing = if job.source.exists() {
         job.pack
@@ -352,6 +361,173 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
             tier.name,
             levels.len(),
             bytes as f64 / 1_048_576.0
+        );
+    }
+    Ok(())
+}
+
+/// The files a plain or packed job reads.
+fn sources(job: &Job) -> Vec<&Path> {
+    let mut paths = vec![job.source.as_path()];
+    if let Some(pack) = &job.pack {
+        paths.extend([pack.green.as_path(), pack.blue.as_path()]);
+    }
+    paths
+}
+
+/// What a layer holds until its source is fetched: a flat mid grey, a
+/// flat normal, or rough, unoccluded ground at mid height.
+fn stand_in(job: &Job, width: usize, height: usize) -> LinearImage {
+    let texel = if job.rgb_normal {
+        [0.5, 0.5, 1.0]
+    } else if job.pack.is_some() {
+        [0.8, 1.0, 0.5]
+    } else {
+        [0.2, 0.2, 0.2]
+    };
+    LinearImage {
+        width,
+        height,
+        channels: 3,
+        data: texel.repeat(width * height),
+    }
+}
+
+/// The levels of an array from `start` on: each level's layers one after
+/// another. `chains[layer][level]` is that layer's encoded level.
+fn stack_layers(chains: &[Vec<Vec<u8>>], start: usize) -> Vec<Vec<u8>> {
+    (start..chains[0].len())
+        .map(|level| {
+            chains
+                .iter()
+                .flat_map(|chain| chain[level].iter().copied())
+                .collect()
+        })
+        .collect()
+}
+
+/// A job with `layers`: one texture array per tier.
+fn run_array(job: &Job, layers: &[(String, String)], force: bool) -> Result<(), String> {
+    println!("{} [{:?}] {} layers", job.name, job.format, layers.len());
+    let jobs: Vec<Job> = layers.iter().map(|(id, res)| job.layer(id, res)).collect();
+    let fetched: Vec<bool> = jobs
+        .iter()
+        .map(|layer| sources(layer).iter().all(|path| path.exists()))
+        .collect();
+    if !fetched.contains(&true) {
+        println!(
+            "  no layer's source is there, skipping (run `cargo run -p fetch_textures --release` first)"
+        );
+        return Ok(());
+    }
+    for ((id, _), _) in layers
+        .iter()
+        .zip(&fetched)
+        .filter(|(_, fetched)| !**fetched)
+    {
+        println!("  WARNING: {id} is not fetched: its layer is a flat stand-in until it is");
+    }
+
+    // An array is rebuilt when a source is newer than it: a layer fetched
+    // since takes the place of its stand-in.
+    let modified = |path: &Path| fs::metadata(path).and_then(|meta| meta.modified()).ok();
+    let newest = jobs
+        .iter()
+        .zip(&fetched)
+        .filter(|(_, fetched)| **fetched)
+        .flat_map(|(layer, _)| sources(layer))
+        .filter_map(modified)
+        .max();
+    let pending: Vec<&Tier> = job
+        .tiers
+        .iter()
+        .filter(|tier| {
+            let path = job.output_path(tier);
+            let stale = modified(&path).is_none_or(|written| newest.is_some_and(|n| n > written));
+            if !force && !stale {
+                println!(
+                    "  {} is up to date, skipping (--force to rebuild)",
+                    path.display()
+                );
+            }
+            force || stale
+        })
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
+
+    // Every layer is square and as large as the largest tier.
+    let base = pending
+        .iter()
+        .map(|tier| tier.width)
+        .max()
+        .expect("a tier is pending");
+    for (layer, _) in jobs.iter().zip(&fetched).filter(|(_, fetched)| **fetched) {
+        for path in sources(layer) {
+            let (w, h) = source::dimensions(path)?;
+            if w != h || w < base {
+                return Err(format!(
+                    "job {}: {} is {w}x{h}; an array's layers are square and at least {base} wide",
+                    job.name,
+                    path.display()
+                ));
+            }
+        }
+    }
+    let count = filter::mip_count(base, base);
+    for tier in &pending {
+        if !tier.width.is_power_of_two() || tier.width > base {
+            return Err(format!(
+                "job {}: tier {} of an array must be a power of two",
+                job.name, tier.name
+            ));
+        }
+    }
+
+    // One layer at a time: the float chain of an 8K layer is a gigabyte.
+    let mut chains: Vec<Vec<Vec<u8>>> = Vec::with_capacity(jobs.len());
+    for ((layer, fetched), (id, _)) in jobs.iter().zip(&fetched).zip(layers) {
+        let started = Instant::now();
+        let image = if !*fetched {
+            stand_in(layer, base, base)
+        } else if let Some(pack) = &layer.pack {
+            pack::load(&layer.source, pack, base, base)?
+        } else {
+            source::load(&layer.source, layer.transfer, base, base)?
+        };
+        let chain = filter::mip_chain(image);
+        chains.push(
+            chain
+                .iter()
+                .map(|level| {
+                    if layer.rgb_normal {
+                        encode::encode(&normal::from_rgb(level, layer.flip_green), layer.format)
+                    } else {
+                        encode::encode(level, layer.format)
+                    }
+                })
+                .collect(),
+        );
+        println!("    layer {id}: {:.1} s", started.elapsed().as_secs_f64());
+    }
+
+    for tier in pending {
+        let path = job.output_path(tier);
+        let start = count - filter::mip_count(tier.width, tier.width);
+        let levels = stack_layers(&chains, start);
+        let refs: Vec<&[u8]> = levels.iter().map(Vec::as_slice).collect();
+        write_atomically(&path, |out| {
+            ktx_file::write(out, job.format, tier.width, tier.width, jobs.len(), &refs)
+        })
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+        let bytes: usize = levels.iter().map(Vec::len).sum();
+        println!(
+            "  {} {0}x{0} x {} layers, {} levels, {:.1} MiB",
+            tier.name,
+            jobs.len(),
+            levels.len(),
+            bytes as f64 / 1_048_576.0,
         );
     }
     Ok(())

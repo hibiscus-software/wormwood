@@ -780,6 +780,28 @@ mod tests {
     }
 
     /// Handoff M1's rules for what grows where on the first slice.
+    /// Handoff M2: no tree's trunk stands within its road's clearance of
+    /// the shoulder, and nothing at all stands on a road.
+    #[test]
+    fn slice01_trees_stand_clear_of_the_roads() {
+        let (_, plants) = slice01_planned();
+        let (map, _) = slice01();
+        let mut trees = 0;
+        for plant in plants {
+            let what = format!("{} {} at {}", plant.species, plant.age, plant.xz);
+            let on = map.roads.clearance(plant.xz, |_| 0.0);
+            assert!(on > 0.0, "{what} stands on a road ({on} m)");
+            if plant.is_tree() {
+                trees += 1;
+                let clear = map
+                    .roads
+                    .clearance(plant.xz, |road| road.class.tree_clearance());
+                assert!(clear > 0.0, "{what} is {clear} m inside a road's clearance");
+            }
+        }
+        assert!(trees > 1000, "{trees} trees");
+    }
+
     #[test]
     fn slice01_plants_keep_to_their_land() {
         let (land, plants) = slice01_planned();
