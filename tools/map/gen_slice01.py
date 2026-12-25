@@ -239,12 +239,35 @@ def bilinear(h, x, z):
             + h[r + 1, c] * (1 - fx) * fz + h[r + 1, c + 1] * fx * fz)
 
 
+def on_terrain(h, x, z):
+    """Height of the terrain's surface as the engine has it: each square of
+    the grid is two triangles, split from (x1, z0) to (x0, z1)."""
+    gx = np.clip(np.asarray(x, np.float64) + HALF, 0, N - 1)
+    gz = np.clip(np.asarray(z, np.float64) + HALF, 0, N - 1)
+    c = np.minimum(gx.astype(int), N - 2)
+    r = np.minimum(gz.astype(int), N - 2)
+    fx, fz = gx - c, gz - r
+    h00, h01, h10, h11 = h[r, c], h[r, c + 1], h[r + 1, c], h[r + 1, c + 1]
+    return np.where(fx + fz <= 1.0,
+                    h00 + fx * (h01 - h00) + fz * (h10 - h00),
+                    h11 + (1.0 - fx) * (h10 - h11) + (1.0 - fz) * (h01 - h11))
+
+
 def rect_weight(x, z, rect, fall):
     """1 inside the rectangle, falling smoothly to 0 `fall` metres outside."""
     x0, z0, x1, z1 = rect
     dx = np.maximum(np.maximum(x0 - x, x - x1), 0.0)
     dz = np.maximum(np.maximum(z0 - z, z - z1), 0.0)
     return 1.0 - smoothstep(0.0, fall, np.hypot(dx, dz))
+
+
+def plot_depth(x, z, rect, corner):
+    """Metres inside a rectangle whose corners are rounded to `corner` (negative outside)."""
+    x0, z0, x1, z1 = rect
+    qx = np.abs(x - 0.5 * (x0 + x1)) - (0.5 * (x1 - x0) - corner)
+    qz = np.abs(z - 0.5 * (z0 + z1)) - (0.5 * (z1 - z0) - corner)
+    outside = np.hypot(np.maximum(qx, 0.0), np.maximum(qz, 0.0))
+    return corner - outside - np.minimum(np.maximum(qx, qz), 0.0)
 
 
 def bump(x, centre, width):
@@ -483,14 +506,18 @@ def land_use(m):
     fx0, fz0, fx1, fz1 = FIELD_RECT
     fields = (depth_rect(fx0, fz0, fx1, fz1) + 6.0 * fbm(200, 1, "fieldedge") > 0) & ~forest
     lu[fields] = 3
-    lu[rect_weight(X, Z, TOWN_RECT, 1.0) > 0.5] = 4
-    lu[rect_weight(X, Z, VILLAGE_RECT, 1.0) > 0.5] = 5
+    # Built ground and yards end as worn ground does, in a wandering line with
+    # no square corner: a ruled edge shows from any height.
+    settled = 11.0 * fbm(85, 2, "plotedge") + 4.0 * fbm(19, 2, "plotedge2")
+    lu[plot_depth(X, Z, TOWN_RECT, 45.0) + settled > 0] = 4
+    lu[plot_depth(X, Z, VILLAGE_RECT, 45.0) + settled > 0] = 5
     rip = (m["dl"] > 0) & (m["dl"] < 9.0 + 5.0 * fbm(40, 1, "rip")) & (m["town_reach"] < 0.5) & (m["bridge_reach"] < 0.5)
     lu[rip] = 7
     lu[m["bok"] & (m["bd"] < 6.5) & (lu != 4) & (lu != 3)] = 7
     lu[(m["dl"] > 0) & (m["dl"] < 11.0) & (m["gentle"] > 0.5) & (h < 0.75)] = 9
     for name, cx, cz, hx, hz, _ in YARDS:
-        lu[(np.abs(X - cx) < hx) & (np.abs(Z - cz) < hz)] = 11
+        worn = 3.0 * fbm(27, 2, "yardedge") + 1.2 * fbm(8, 2, "yardedge2")
+        lu[plot_depth(X, Z, (cx - hx, cz - hz, cx + hx, cz + hz), 0.45 * min(hx, hz)) + worn > 0] = 11
     lu[m["in_brook"]] = 10
     lu[m["in_river"]] = 8
     depth = np.where(lu == 11, np.minimum(depth, -4.0), depth)
@@ -587,8 +614,9 @@ def write(out, m):
         keep = np.arange(0, len(line.pts), 2)
         if keep[-1] != len(line.pts) - 1:
             keep = np.append(keep, len(line.pts) - 1)
-        px, pz = line.pts[keep, 0], line.pts[keep, 1]
-        y = bilinear(hq, px, pz)
+        # Where the file will say they are, and on the ground as the engine has it.
+        px, pz = np.round(line.pts[keep, 0], 2), np.round(line.pts[keep, 1], 2)
+        y = on_terrain(hq, px, pz)
         if name == "tysna_bridge":
             y = np.full(len(keep), DECK)
         roads.append(dict(
