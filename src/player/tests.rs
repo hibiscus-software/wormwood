@@ -262,7 +262,9 @@ fn jump_reaches_apex_and_lands() {
 /// Walking into a crate pushes it. The crate tumbles off the player's line
 /// down the slope, and how far it gets before the player has walked past
 /// varies with the body's height in no order (2.1 to 2.4 m at the stage 11
-/// pace), so the bar is well under the least of those.
+/// pace; 0.9 m and more since the body keeps its heading on a slope and
+/// walks past the crate sooner), so the bar is well under the least of
+/// those.
 #[test]
 fn pushes_dynamic_bodies() {
     for (name, body) in BODIES {
@@ -290,7 +292,7 @@ fn pushes_dynamic_bodies() {
         let end = sim.app.world().get::<Transform>(body).unwrap().translation;
         let pushed = start.z - end.z;
         println!("crate pushed {pushed:.2} m");
-        assert!(pushed > 1.2, "crate only moved {pushed} m");
+        assert!(pushed > 0.6, "crate only moved {pushed} m");
     }
 }
 
@@ -976,4 +978,103 @@ fn the_deep_river_takes_the_feet() {
         "carried {} m east in 10 s by a current of {flow}",
         to.x - from.x
     );
+}
+
+impl Sim {
+    /// Seconds the body takes to walk from where it is to within 1.5 m
+    /// of `to`, if it gets there in `most` seconds.
+    fn walks_to(&mut self, to: Vec2, most: f32) -> Option<f32> {
+        for step in 0..(most * FIXED_HZ as f32) as usize {
+            self.walk_towards(to);
+            if self.player().0.xz().distance(to) < 1.5 {
+                return Some(step as f32 / FIXED_HZ as f32);
+            }
+        }
+        None
+    }
+}
+
+/// A body treading water in the deep river comes out of it on either
+/// bank: where the bed rises to its feet it stands and wades. (It was
+/// held at its floating depth, pressed into the rising bed, and stayed
+/// in the river for good.)
+#[test]
+fn the_river_is_left_on_foot() {
+    for (from, to) in [
+        (Vec2::new(0.0, -526.0), Vec2::new(0.0, -440.0)),
+        (Vec2::new(150.0, -531.0), Vec2::new(150.0, -640.0)),
+        (Vec2::new(280.0, -530.0), Vec2::new(280.0, -470.0)),
+        (Vec2::new(320.0, -530.0), Vec2::new(320.0, -600.0)),
+        (Vec2::new(-600.0, -452.0), Vec2::new(-600.0, -380.0)),
+    ] {
+        let mut sim = Sim::slice01(from);
+        sim.run(3.0);
+        assert!(sim.locomotion().treading, "not afloat at {from}");
+        let took = sim.walks_to(to, 120.0);
+        let (at, grounded) = sim.player();
+        assert!(took.is_some(), "from {from}: still in the river at {at}");
+        assert!(grounded && sim.locomotion().wading == 0.0);
+    }
+}
+
+/// The flanks of the bridge's approach (40 to 48 degrees) are walked
+/// down at a pace, straight down or slanting: a jog there keeps more
+/// than half its speed. (The capsule was turned along every crease of
+/// the ground and crept down at under 1 m/s.)
+#[test]
+fn a_steep_bank_is_walked_down() {
+    let jog = Movement::from_repository().speeds.jog;
+    for (from, to) in [
+        (Vec2::new(296.0, -480.0), Vec2::new(270.0, -487.0)),
+        (Vec2::new(304.0, -480.0), Vec2::new(330.0, -487.0)),
+        (Vec2::new(296.0, -580.0), Vec2::new(262.0, -574.0)),
+    ] {
+        let mut sim = Sim::slice01(from);
+        sim.settle();
+        let took = sim.walks_to(to, 60.0).expect("the foot of the bank");
+        let pace = (from.distance(to) - 1.5) / took;
+        println!("{from} to {to}: {took:.1} s, {pace:.2} m/s");
+        assert!(pace > 0.55 * jog, "{pace} m/s down the bank from {from}");
+    }
+}
+
+/// A body that drops into the deep river goes under, comes up again
+/// and settles at the depth it floats at: the water is a body of water,
+/// not a floor at a fixed depth.
+#[test]
+fn a_plunge_goes_under_and_comes_up() {
+    let water = slice01_water();
+    let wading = Movement::from_repository().wading;
+    let at = Vec2::new(280.0, -530.0);
+    let river = water.at(at).unwrap();
+    assert!(
+        river.depth > 4.0,
+        "the river is {} m deep there",
+        river.depth
+    );
+    let mut sim = Sim::slice01(at);
+    sim.run(4.0);
+    let floats = river.surface - wading.tread;
+    assert!((sim.player().0.y - floats).abs() < 0.03);
+
+    // As from a jump off the bridge's deck, some 4 m up.
+    {
+        let world = sim.app.world_mut();
+        let mut query = world.query_filtered::<&mut LinearVelocity, With<Player>>();
+        query.single_mut(world).unwrap().y = -9.0;
+    }
+    let mut lowest = f32::MAX;
+    for _ in 0..(1.5 * FIXED_HZ as f32) as usize {
+        sim.step();
+        lowest = lowest.min(sim.player().0.y);
+        assert!(sim.locomotion().treading);
+    }
+    // Well under: the head is, with the eyes some 1.6 m up the body.
+    let under = floats - lowest;
+    assert!((0.6..2.5).contains(&under), "went {under} m under");
+    sim.run(3.0);
+    let (rests, grounded) = sim.player();
+    assert!(!grounded);
+    assert!((rests.y - floats).abs() < 0.03, "rests at {}", rests.y);
+    assert_eq!(sim.stance().1, Posture::Upright);
 }

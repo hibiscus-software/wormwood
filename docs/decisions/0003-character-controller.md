@@ -40,3 +40,20 @@ as a source of ghost contacts.
 sprinting about 400 m across hills and chunk seams with zero airborne ticks,
 no sinking and a bounded second difference of height (no jitter); standing
 still on a slope without drift; jump apex; pushing a crate.
+
+## After M3b: slopes do not hold the body back
+
+Found in game on the flanks of the bridge's approach (40 to 48 degrees):
+walking down them was a creep with the body turned aside. The velocity
+was laid onto the ground plane each step (its share along the normal
+taken off, then stretched back to the speed), and the next step began
+from the horizontal part of what was left. On a 45 degree slope that
+took about a third of the speed every step and turned the heading
+towards the contour; a jog of 3.6 m/s settled at under 1 m/s.
+
+Now the horizontal velocity is kept as it is and the climb or drop that
+follows the ground is added to it (`locomotion::drive`). The slowing on
+slopes is only what `speeds.uphill` and `speeds.downhill` say. Measured
+by the test `a_steep_bank_is_walked_down`: 3.3 m/s down the same flanks.
+The crate test's bar came down (0.9 m against 2.1 to 2.4 m): the body
+no longer drifts after the crate as it tumbles off its line.

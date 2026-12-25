@@ -615,3 +615,21 @@ they need model files, which the fetch tool does not take yet.
    outside the species list.
 5. **Download.** Approval to add the picks to `manifest.ron` and for Cody
    to run `fetch_textures`.
+
+## After M3b: detail distances on a ladder
+
+Found in game: after flying about, the ground, the grass and the water
+were no longer drawn, for the rest of the run. Bevy 0.20 keeps a GPU
+slot for every distinct `VisibilityRange` it has ever seen, 65,535 at
+most, and never frees one (`bevy_render::view::visibility::range`).
+Each plant's distances were scaled by its own size, so each plant
+brought three or four new ranges, and flying streamed plants in until
+the table was full ("More than 65535 distinct `VisibilityRange`s" in
+the log).
+
+The distances are now snapped to a ladder of eight steps to the
+doubling, about 9% apart (`render::lod::snap`): under a hundred
+distances whatever the plants' sizes. Checked with a scripted flight
+of 40 s out to 1.4 km and back, which lost the world before and keeps
+it now. Any other code that gives entities ranges must take them from
+a small fixed set for the same reason.

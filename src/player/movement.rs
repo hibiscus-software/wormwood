@@ -133,8 +133,10 @@ pub struct Wading {
     /// Treading water: the top speed, m/s, and m/s gained a second.
     pub tread_speed: f32,
     pub tread_acceleration: f32,
-    /// How fast a treading body rises or sinks to its depth, m/s.
-    pub float_speed: f32,
+    /// What brings a treading body to its depth: m/s² for each metre it
+    /// is from it, and the water's drag on its rising and sinking, 1/s.
+    pub buoyancy: f32,
+    pub drag: f32,
     /// The share of the current's speed that carries a treading body.
     pub push: f32,
 }
@@ -350,7 +352,8 @@ impl Movement {
                 && wading.tread > wading.free
                 && wading.tread_speed > 0.0
                 && wading.tread_acceleration > 0.0
-                && wading.float_speed > 0.0
+                && wading.buoyancy > 0.0
+                && wading.drag > 0.0
                 && wading
                     .paces
                     .windows(2)

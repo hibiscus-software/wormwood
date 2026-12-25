@@ -37,6 +37,9 @@ const SPRINT_SIDEWAYS: f32 = 0.1;
 /// much less than it floats at, metres: it does not find its feet and
 /// lose them again from one step to the next.
 const TREAD_SLACK: f32 = 0.04;
+/// How far a floating body may rise out of the water above the depth it
+/// floats at and still be afloat, metres: it bobs as it settles.
+const TREAD_BOB: f32 = 0.5;
 
 /// How the body is moving.
 #[derive(Component, Clone, Debug, Default)]
@@ -159,7 +162,16 @@ pub(super) fn drive(
             .and_then(|water| water.at(feet.xz()))
             .filter(|around| around.surface > feet.y);
         let depth = around.map_or(0.0, |around| around.surface - feet.y);
-        let afloat = around.filter(|_| depth >= wading.tread - TREAD_SLACK);
+        // It floats only over a bed its feet cannot reach. Held at its
+        // depth over a bed that had risen to its feet, it was pressed
+        // into the bank and never came out of the river.
+        // Afloat, it stays so while it bobs about that depth.
+        let (out_of_reach, least) = if locomotion.treading {
+            (wading.tread + TREAD_SLACK, wading.tread - TREAD_BOB)
+        } else {
+            (wading.tread + 3.0 * TREAD_SLACK, wading.tread - TREAD_SLACK)
+        };
+        let afloat = around.filter(|around| depth >= least && around.depth >= out_of_reach);
         if afloat.is_some() {
             state.grounded = false;
         }
@@ -348,15 +360,24 @@ pub(super) fn drive(
             continue;
         }
         if afloat.is_some() {
-            // The water holds the body at its depth: up to it, or down.
-            let rise = (depth - wading.tread) / dt;
-            let vertical = rise.clamp(-wading.float_speed, wading.float_speed);
+            // The water lifts the body to its depth, or lets it down to
+            // it, and drags on it: what it came in with takes it under
+            // before it comes up.
+            let lift = wading.buoyancy * (depth - wading.tread) - wading.drag * velocity.y;
+            let vertical =
+                (velocity.y + lift * dt).clamp(-movement.terminal_speed, movement.terminal_speed);
             velocity.0 = horizontal + Vec3::Y * vertical;
         } else if state.grounded {
-            // Follow the ground plane, keeping horizontal speed.
+            // Follow the ground plane, keeping the speed and the heading
+            // over the map: the climb or the drop is added to them. (Laid
+            // onto the plane instead, the velocity lost its share along
+            // the normal and turned towards the contour at every step,
+            // and the next step began from what was left: a third of the
+            // speed gone each step on a 45 degree bank, which was felt
+            // as something holding the body back.)
             let normal = state.ground_normal;
-            let along = horizontal - normal * horizontal.dot(normal);
-            velocity.0 = along.normalize_or_zero() * horizontal.length();
+            let climb = -horizontal.dot(normal) / normal.y.max(0.1);
+            velocity.0 = horizontal + Vec3::Y * climb;
         } else {
             let vertical = (velocity.y + gravity.0.y * dt).max(-movement.terminal_speed);
             velocity.0 = horizontal + Vec3::Y * vertical;

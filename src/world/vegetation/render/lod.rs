@@ -256,6 +256,18 @@ fn stand_in_range(near_end: f32) -> VisibilityRange {
     }
 }
 
+/// Steps to each doubling of a plant's detail distances.
+const RANGE_STEPS: f32 = 8.0;
+
+/// A detail distance on a fixed ladder (steps of about 9%). Every plant
+/// has its own size, and Bevy keeps a slot for every distinct
+/// `VisibilityRange` it has ever seen, 65,535 at most and never freed:
+/// distances straight from the size filled them as plants streamed in,
+/// and then the ground, the grass and the water were no longer drawn.
+fn snap(distance: f32) -> f32 {
+    (((distance.max(0.01)).log2() * RANGE_STEPS).round() / RANGE_STEPS).exp2()
+}
+
 fn range(start: f32, end: f32, first: bool, last: bool) -> VisibilityRange {
     let fade = |at: f32, abrupt: bool| {
         if abrupt {
@@ -372,7 +384,7 @@ impl PlantSpawner<'_> {
             Some(_) => budget.tree_mesh * scale.max(0.5),
             None => (height * scale * HIDE_AT_HEIGHTS).max(2.0 * near_end),
         };
-        let near_end = near_end.min(0.5 * mesh_end);
+        let (near_end, mesh_end) = (snap(near_end.min(0.5 * mesh_end)), snap(mesh_end));
 
         // The file's meshes, or for a file still being read the note that
         // gets a level its mesh when it has been.
@@ -491,5 +503,20 @@ mod tests {
         assert_eq!(stand_in.start_margin, 0.0..0.0);
         assert_eq!(stand_in.end_margin.end, reduced.start_margin.start);
         assert_eq!(stand_in.end_margin.start, stand_in.end_margin.end);
+    }
+
+    /// Plants of every size share a few distances: Bevy's table of
+    /// ranges has 65,535 slots and never frees one.
+    #[test]
+    fn plants_of_every_size_share_few_ranges() {
+        let mut seen = std::collections::HashSet::new();
+        for step in 0..100_000 {
+            let distance = 1.0 + step as f32 * 0.02;
+            let snapped = snap(distance);
+            assert!((snapped / distance - 1.0).abs() < 0.05, "{distance}");
+            assert!(snap(distance + 0.02) >= snapped);
+            seen.insert(snapped.to_bits());
+        }
+        assert!(seen.len() < 100, "{} distances", seen.len());
     }
 }

@@ -102,8 +102,13 @@
         tread: 1.4,
         tread_speed: 0.7,
         tread_acceleration: 2.5,
-        // How fast it comes up to that depth, and sinks to it, m/s.
-        float_speed: 1.0,
+        // What brings it to that depth and holds it there: the lift for
+        // each metre it is too deep (or the weight for each metre too
+        // high), m/s2 per metre, and the water's drag on its rising and
+        // sinking, 1/s. A body that drops in goes under, comes up and
+        // settles in about a second.
+        buoyancy: 16.0,
+        drag: 4.8,
         // The share of the current's speed that carries a body treading
         // water. A wader is carried by less: by the square of how far the
         // water has come up from `free` to `tread`.

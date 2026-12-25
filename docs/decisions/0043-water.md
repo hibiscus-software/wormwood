@@ -308,3 +308,26 @@ water on High. Frame cost per tier: not measured.
 9. Drive the UAZ through the ford.
 10. Settings → Graphics → Water, each tier.
 11. The frame time on High at 1080p against the 1.5 ms budget.
+
+## After M3b: leaving the river, and buoyancy
+
+Two faults found in game.
+
+A body treading water could not leave the river. It was held at the
+depth it floats at whatever the bed did, so where the bed rose to its
+feet it was pressed into the bank and stopped, on every bank. Now it
+floats only over a bed its feet cannot reach (the water there deeper
+than `tread`, with a few centimetres between finding the feet and
+losing them); where the bed comes up it stands and wades out. Test:
+`the_river_is_left_on_foot`, five banks.
+
+The water held a body rigidly at its depth, at 1 m/s up or down. Now
+it lifts and drags (`wading.buoyancy`, `wading.drag` in `movement.ron`,
+in place of `float_speed`): a body that drops in keeps what it came
+with, goes under, comes up and settles in about a second. Test:
+`a_plunge_goes_under_and_comes_up`. Diving and swimming under water by
+the player's own keys are not there: they need keys agreed with Cody.
+
+The report that the river was "only a surface layer" was made while
+the ground under it was not being drawn (see 0017, visibility ranges);
+the bed, the depth colour and the murk are M3's and were not changed.
