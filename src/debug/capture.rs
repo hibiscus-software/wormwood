@@ -86,7 +86,9 @@
 //!   standard conditions. It reports each leg and writes a file under the
 //!   folder `WORMWOOD_PROFILE` names; `WORMWOOD_CAPTURE_ROUTE_DETAIL=1`
 //!   makes it the second run, which also times the GPU's passes and
-//!   counts what each view holds at the end of each leg.
+//!   counts what each view holds at the end of each leg, and
+//!   `WORMWOOD_CAPTURE_ROUTE_LOAD=1` parks three vehicles and stands four
+//!   walking characters beside its `town` leg.
 //! - `WORMWOOD_CAPTURE_EV=<stops>` offsets the exposure (−1 is a stop
 //!   darker).
 //! - `WORMWOOD_CAPTURE_QUALITY=<tier>[,<feature>:<tier>…]` sets every
@@ -693,10 +695,10 @@ pub(super) fn build(app: &mut App) {
             ),
         );
     if routed {
-        app.insert_resource(RouteRun::load(detailed))
-            .insert_resource(ShowOverlay(
-                condition(OVERLAY_ENV_VAR, routed).as_deref() != Some("0"),
-            ));
+        route::build(app, detailed);
+        app.insert_resource(ShowOverlay(
+            condition(OVERLAY_ENV_VAR, routed).as_deref() != Some("0"),
+        ));
     }
     if let Some(film) = film::from_env() {
         film::build(app, film, warmed_up);

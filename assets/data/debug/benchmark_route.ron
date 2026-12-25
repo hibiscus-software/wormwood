@@ -76,4 +76,21 @@
         ),
         Turn(name: "turn_forest", at: (852.0, 282.0), eye: 1.65, seconds: 10.0, from: 188.0),
     ],
+    // The fixed load (`WORMWOOD_CAPTURE_ROUTE_LOAD=1`), in view of the
+    // `town` leg: three vehicles parked at Bridge Street's east kerb and
+    // four characters on its west side, walking on the spot. `heading` is
+    // degrees clockwise from north.
+    load: (
+        vehicles: [
+            (id: "uaz469", finish: 0, at: (302.4, -70.0), heading: 0.0),
+            (id: "uaz469", finish: 1, at: (302.4, -210.0), heading: 180.0),
+            (id: "uaz469", finish: 2, at: (302.4, -340.0), heading: 0.0),
+        ],
+        characters: [
+            (id: "char_male_01", at: (297.4, -110.0), heading: 180.0, speed: 1.4),
+            (id: "pilot_female", at: (296.6, -111.0), heading: 180.0, speed: 1.4),
+            (id: "pilot_female", at: (297.2, -250.0), heading: 0.0, speed: 1.4),
+            (id: "char_male_01", at: (297.0, -390.0), heading: 90.0, speed: 1.4),
+        ],
+    ),
 )

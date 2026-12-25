@@ -27,12 +27,17 @@
 //! `route-<date>-<commit>.csv` in the folder `WORMWOOD_PROFILE` names (or
 //! beside the screenshot).
 //!
+//! `WORMWOOD_CAPTURE_ROUTE_LOAD=1` stands the fixed load beside the
+//! `town` leg (`load`): three parked vehicles and four characters walking
+//! on the spot.
+//!
 //! `WORMWOOD_CAPTURE_ROUTE_DETAIL=1` makes the run the second one: it
 //! also reads back the GPU's time by pass and, half a second before each
 //! leg ends, counts the entities and what each view holds (the counts
 //! need `WORMWOOD_PROFILE`). Its frame times are disturbed by that and
 //! are not the ones to quote.
 
+mod load;
 mod path;
 mod stats;
 
@@ -92,12 +97,24 @@ pub(super) struct RouteRun {
     ends: Vec<f32>,
     counted: usize,
     counting: Option<usize>,
+    /// Whether the fixed load stands beside the route.
+    loaded: bool,
+}
+
+/// Sets a run of the route up: `detailed` for the second run.
+pub(super) fn build(app: &mut App, detailed: bool) {
+    let loaded = std::env::var_os(load::ENV_VAR).is_some();
+    let run = RouteRun::load(detailed, loaded);
+    if loaded {
+        load::build(app, run.route.load.clone());
+    }
+    app.insert_resource(run);
 }
 
 impl RouteRun {
     /// Reads the route's file. A run that asks for the route cannot do
     /// without it.
-    pub(super) fn load(detailed: bool) -> Self {
+    fn load(detailed: bool, loaded: bool) -> Self {
         let file = on_disk(ROUTE_FILE);
         let text = std::fs::read_to_string(&file)
             .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
@@ -130,6 +147,7 @@ impl RouteRun {
             ends: route.group_ends(),
             counted: 0,
             counting: None,
+            loaded,
             route,
         }
     }
@@ -265,6 +283,18 @@ impl RouteRun {
                 },
             ),
             ("weather seed", self.route.seed.to_string()),
+            (
+                "fixed load",
+                if self.loaded {
+                    format!(
+                        "{} vehicles, {} characters",
+                        self.route.load.vehicles.len(),
+                        self.route.load.characters.len()
+                    )
+                } else {
+                    "none".to_owned()
+                },
+            ),
         ];
         header.extend(conditions.iter().cloned());
         let csv = stats::csv(&header, &self.route, &report, self.detail.as_ref());

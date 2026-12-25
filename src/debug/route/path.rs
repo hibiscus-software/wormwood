@@ -13,6 +13,8 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 
+use super::load::Load;
+
 /// The route's file, under `assets/`.
 pub const ROUTE_FILE: &str = "data/debug/benchmark_route.ron";
 
@@ -36,6 +38,9 @@ pub struct Route {
     /// per second.
     pub turn_rate: f32,
     pub legs: Vec<Leg>,
+    /// What stands beside the route when the fixed load is asked for.
+    #[serde(default)]
+    pub load: Load,
     /// When each leg runs.
     #[serde(skip)]
     spans: Vec<Span>,
@@ -433,6 +438,44 @@ mod tests {
         // One cut, between the river and the open ground.
         assert!((standing - route.settle).abs() < 0.1, "{standing} s stood");
         assert!((measured + standing - duration).abs() < 0.1);
+    }
+
+    /// The fixed load is in view of the `town` leg, on the map's ground
+    /// and out of the camera's way, and is made of things the game has.
+    #[test]
+    fn the_shipped_load_stands_beside_the_town_leg() {
+        let route = shipped();
+        let (map, _) = slice01();
+        assert_eq!(route.load.vehicles.len(), 3);
+        assert_eq!(route.load.characters.len(), 4);
+        let town = route.groups().iter().position(|g| g == "town").unwrap();
+        let mut line = Vec::new();
+        let mut t = 0.0;
+        while t <= route.duration() {
+            let at = route.sample(t);
+            if at.group == Some(town) {
+                line.push(at.xz);
+            }
+            t += 0.05;
+        }
+        let off_line = |at: (f32, f32)| {
+            line.iter()
+                .map(|p| p.distance(Vec2::from(at)))
+                .fold(f32::MAX, f32::min)
+        };
+        for parked in &route.load.vehicles {
+            let off = off_line(parked.at);
+            assert!((2.0..12.0).contains(&off), "{} is {off} m off", parked.id);
+            assert!(!map.land_use.class_at(Vec2::from(parked.at)).is_water());
+            assert!(on_disk(&format!("data/vehicles/{}.ron", parked.id)).is_file());
+        }
+        let characters = std::fs::read_to_string(on_disk("data/characters.ron")).unwrap();
+        for walker in &route.load.characters {
+            let off = off_line(walker.at);
+            assert!((1.5..12.0).contains(&off), "{} is {off} m off", walker.id);
+            assert!(characters.contains(&format!("\"{}\": (", walker.id)));
+            assert!(walker.speed > 0.0);
+        }
     }
 
     #[test]
