@@ -192,10 +192,16 @@
             // The share of the roll the neck takes back, so the head is
             // held more upright than the chest.
             neck: 0.35,
-            // The roll alone carries the head further on a tall body than
-            // a short one and hardly at all in a crouch, so the hips make
-            // up the difference to the lean's `head_offset`: at most this
-            // far against the lean, and this far with it, metres.
+            // Standing, the hips go against the lean by this share of how
+            // far the head goes, for each metre of leg (1.6 cm on the
+            // male at the full lean), and the roll is as much larger as it
+            // takes for the head to go the lean's `head_offset` all the
+            // same: the rule is one for every body.
+            counter: 0.1,
+            // The roll alone hardly carries the head in a crouch, so
+            // there the hips make up the difference to the lean's
+            // `head_offset`. At most this far against the lean, and this
+            // far with it, metres.
             hips_back: 0.05,
             hips_out: 0.12,
         ),

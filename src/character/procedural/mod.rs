@@ -276,7 +276,7 @@ pub fn pose_after(
             &tuning.lean,
             upper.lean,
             upper.lean_reach,
-            upper.hips,
+            (upper.hips, upper.crouch),
             1.0 - held,
         )?;
     }
@@ -400,7 +400,10 @@ mod tests {
         let tuning = PoseTuning::from_repository();
         let limits = crate::player::Movement::from_repository().lean;
         for (name, body) in &bodies {
-            for (clip, limit) in [("idle", limits.standing), ("crouch_idle", limits.crouched)] {
+            for (clip, limit, crouch) in [
+                ("idle", limits.standing, 0.0),
+                ("crouch_idle", limits.crouched, 1.0),
+            ] {
                 for side in [-1.0, 1.0] {
                     let mut posed = clips.pose(body, clip, 0.5);
                     let chest = posed.rotation(Bone::Spine(5)).unwrap();
@@ -409,6 +412,7 @@ mod tests {
                         lean: side * limit.angle.to_radians(),
                         lean_reach: limit.head_offset,
                         hips: 1.0,
+                        crouch,
                         ..default()
                     };
                     let done = pose(&mut posed, &tuning, &upper, 0.0, Breath::default()).unwrap();
@@ -434,21 +438,68 @@ mod tests {
                     let rolled = |from: Quat, to: Quat| from.angle_between(to).to_degrees();
                     let chest_roll = rolled(chest, posed.rotation(Bone::Spine(5)).unwrap());
                     let head_roll = rolled(head, posed.rotation(Bone::Head).unwrap());
-                    assert!((chest_roll - limit.angle).abs() < 0.05, "{chest_roll}");
                     assert!(head_roll < chest_roll - 1.0, "{head_roll}");
                     // The hips made up the rest, inside their reach.
                     let was = clips.pose(body, clip, 0.5).position(Bone::Pelvis);
                     let with = -(posed.position(Bone::Pelvis).unwrap().x - was.unwrap().x) * side;
-                    println!("    hips {with:+.3} m with the lean");
+                    println!(
+                        "    chest rolled {chest_roll:.1} deg, hips {with:+.3} m with the lean"
+                    );
                     assert!(
                         with > -tuning.lean.hips_back + 1e-4 && with < tuning.lean.hips_out - 1e-4,
                         "{name} {clip}: the hips are at the end of their reach, {with}"
                     );
+                    if crouch == 0.0 {
+                        // Standing, one rule for both bodies: the hips
+                        // go against the lean by a share of the head's
+                        // reach for each metre of leg, and the roll is
+                        // what it takes, near the one given.
+                        let counter =
+                            tuning.lean.counter * body.measurements.leg_length * limit.head_offset;
+                        assert!(
+                            (with + counter).abs() < 0.003,
+                            "{name}: the hips go {with} m, not {counter} m against the lean"
+                        );
+                        assert!(
+                            (chest_roll / limit.angle - 1.0).abs() < 0.3,
+                            "{name}: {chest_roll}"
+                        );
+                    } else {
+                        // In a crouch the roll is as given and the hips
+                        // go with the lean.
+                        assert!((chest_roll - limit.angle).abs() < 0.05, "{chest_roll}");
+                        assert!(with > 0.0, "{name} {clip}: {with}");
+                    }
+                    // The feet stay planted where the clips have them:
+                    // both legs reach.
+                    let mut footing = crate::character::ik::Footing::default();
+                    crate::character::ik::feet::place(
+                        &mut posed,
+                        &tuning.feet,
+                        body.measurements.ankle_height,
+                        done.animated_feet.unwrap(),
+                        [Some(crate::character::ik::feet::Ground {
+                            height: 0.0,
+                            normal: Vec3::Y,
+                        }); 2],
+                        &mut footing,
+                        1.0,
+                        10.0,
+                    )
+                    .unwrap();
+                    for foot in footing.feet {
+                        assert!(
+                            foot.short < 0.002,
+                            "{name} {clip}: a foot is {} m off its place",
+                            foot.short
+                        );
+                    }
                 }
             }
             // Held to a rifle's sights, the head rolls with the chest.
             let mut posed = clips.pose(body, "idle", 0.0);
             let head = posed.rotation(Bone::Head).unwrap();
+            let chest = posed.rotation(Bone::Spine(5)).unwrap();
             let upper = UpperBody {
                 lean: 0.3,
                 lean_reach: 0.2,
@@ -457,7 +508,9 @@ mod tests {
             };
             pose(&mut posed, &tuning, &upper, 1.0, Breath::default()).unwrap();
             let rolled = head.angle_between(posed.rotation(Bone::Head).unwrap());
-            assert!((rolled - 0.3).abs() < 1e-3, "{rolled}");
+            let with = chest.angle_between(posed.rotation(Bone::Spine(5)).unwrap());
+            assert!((rolled - with).abs() < 1e-3, "{rolled} and {with}");
+            assert!((rolled / 0.3 - 1.0).abs() < 0.3 + 1e-3, "{rolled}");
             // Off, it does nothing.
             let mut posed = clips.pose(body, "idle", 0.0);
             let off = UpperBody {
@@ -627,8 +680,10 @@ mod tests {
                         let off = line.angle_between(whole * Vec3::Z).to_degrees();
                         assert!(off < 0.05, "{name} {clip} {bone:?}: {off} degrees off");
                         let rolled = made.angle_between(whole * Quat::from_rotation_z(upper.lean));
+                        // Standing, the lean rolls as far as the head's
+                        // reach asks, near the angle given.
                         assert!(
-                            rolled.to_degrees() < 0.2,
+                            rolled.to_degrees() < 0.2 + 0.3 * lean.abs(),
                             "{name} {clip} {bone:?} look {pitch} {yaw} lean {lean}: {}",
                             rolled.to_degrees()
                         );
