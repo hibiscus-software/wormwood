@@ -375,7 +375,10 @@ pub(super) fn die(
     let carried: Vec<_> = items
         .iter()
         .filter(|item| match item.loc {
-            Location::Worn(by) | Location::Hands(by) => by == **holder,
+            Location::Worn(by)
+            | Location::Hands(by)
+            | Location::Slung(by, _)
+            | Location::Raised(by, _) => by == **holder,
             Location::Cell(Grid::Pocket(by, _) | Grid::Special(by, _), ..) => by == **holder,
             Location::Cell(..) | Location::World | Location::Fitted { .. } => false,
         })

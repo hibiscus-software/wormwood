@@ -21,7 +21,7 @@ use super::{
 use crate::inventory::{
     actions::ActionId,
     fitting,
-    instance::ItemId,
+    instance::{ItemId, WeaponSlot},
     storage::{GROUND_SIZE, Grid, POCKET_SIZE, POCKETS, SPECIAL_SLOTS, View, quick::QUICK_SLOTS},
 };
 
@@ -159,7 +159,8 @@ impl Bay {
 pub enum TileKind {
     /// In a cell of a grid.
     Cell,
-    /// On a mount: the worn pack, or what both hands carry.
+    /// On a mount: the worn pack, what both hands carry, or a weapon in
+    /// its slot.
     Mount,
     /// A Quick Use link.
     Quick(u8),
@@ -200,7 +201,9 @@ pub struct Geometry {
     pub hands: [f32; 4],
     /// The Quick Use slots.
     pub quick: Vec<[f32; 4]>,
-    /// The equipment slots, which take nothing yet.
+    /// The weapon slots: the sling's, then the back's.
+    pub slots: [[f32; 4]; 2],
+    /// The equipment slots that take nothing yet.
     pub reserved: Vec<[f32; 4]>,
     /// The footer's Close key.
     pub close: [f32; 4],
@@ -435,7 +438,19 @@ pub fn draw(p: &mut Painter, scene: &Scene, scroll: &mut Scroll) -> Geometry {
     p.rect(X, T, W, 40.0, hex(0x1c2021), 0.8);
     p.rect(X, U - 1.0, W, 1.0, LINE, 1.0);
     let headings = [
-        (X, A, "EQUIPMENT", format!("0 / {}", SLOTS.len())),
+        (
+            X,
+            A,
+            "EQUIPMENT",
+            format!(
+                "{} / {}",
+                WeaponSlot::ALL
+                    .into_iter()
+                    .filter(|slot| view.items.in_slot(view.holder, *slot).is_some())
+                    .count(),
+                SLOTS.len()
+            ),
+        ),
         (
             A,
             B,
@@ -449,7 +464,7 @@ pub fn draw(p: &mut Painter, scene: &Scene, scroll: &mut Scroll) -> Geometry {
         p.end(right - 19.0, T + 26.0, sub, 13.0, GREY);
     }
 
-    // Equipment: drawn, and taking nothing yet.
+    // Equipment: drawn, and taking nothing yet but the two weapon slots.
     for (name, i, j, w, h, off, key) in SLOTS {
         let (x, y) = (133.0 + i * 146.0, 160.0 + j * 164.0 + off);
         p.rect(x, y, w, 20.0, hex(0x303536), 0.9);
@@ -458,7 +473,33 @@ pub fn draw(p: &mut Painter, scene: &Scene, scroll: &mut Scroll) -> Geometry {
             p.end(x + w - 7.0, y + 15.0, key, 12.0, GREY);
         }
         empty(p, scene.hatch, x, y + 20.0, w, h);
-        geometry.reserved.push([x, y + 20.0, w, h]);
+        let at = [x, y + 20.0, w, h];
+        let slot = match name {
+            "ON SLING" => WeaponSlot::Sling,
+            "ON BACK" => WeaponSlot::Back,
+            _ => {
+                geometry.reserved.push(at);
+                continue;
+            }
+        };
+        geometry.slots[slot as usize] = at;
+        if let Some(id) = view.items.in_slot(view.holder, slot) {
+            geometry.tiles.push(Tile {
+                id,
+                at,
+                clip: None,
+                kind: TileKind::Mount,
+                window: None,
+            });
+            // The slot keeps the weapon that is up in the hands.
+            if view
+                .items
+                .raised(view.holder)
+                .is_some_and(|(up, _)| up == id)
+            {
+                p.end(x + w - 30.0, y + 15.0, "IN HANDS", 12.0, GOLD);
+            }
+        }
     }
 
     // The vitals. A vital with no pool reads zero of zero.

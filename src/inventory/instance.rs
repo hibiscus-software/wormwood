@@ -51,6 +51,19 @@ pub struct Contents {
     pub litres: f32,
 }
 
+/// The places a holder carries a weapon ready (handoff W3).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum WeaponSlot {
+    /// On its sling, across the chest.
+    Sling,
+    /// Across the back.
+    Back,
+}
+
+impl WeaponSlot {
+    pub const ALL: [Self; 2] = [Self::Sling, Self::Back];
+}
+
 /// Where an instance is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Location {
@@ -58,6 +71,11 @@ pub enum Location {
     Worn(Holder),
     /// Carried in a holder's two hands (handoff V6).
     Hands(Holder),
+    /// A weapon hanging in one of a holder's weapon slots.
+    Slung(Holder, WeaponSlot),
+    /// A weapon up in a holder's hands. The slot it came from is still
+    /// its own: it goes back there.
+    Raised(Holder, WeaponSlot),
     /// At a cell (its top left one) of a grid.
     Cell(Grid, u8, u8),
     /// Lying in the world.
@@ -176,6 +194,44 @@ impl Items {
         self.iter()
             .find(|item| item.loc == Location::Hands(holder))
             .map(|item| item.id)
+    }
+
+    /// The weapon of a holder's slot, hanging there or up in the hands.
+    pub fn in_slot(&self, holder: Holder, slot: WeaponSlot) -> Option<ItemId> {
+        self.iter()
+            .find(|item| {
+                item.loc == Location::Slung(holder, slot)
+                    || item.loc == Location::Raised(holder, slot)
+            })
+            .map(|item| item.id)
+    }
+
+    /// The weapon a holder has up in the hands, and the slot it is of.
+    pub fn raised(&self, holder: Holder) -> Option<(ItemId, WeaponSlot)> {
+        self.iter().find_map(|item| match item.loc {
+            Location::Raised(by, slot) if by == holder => Some((item.id, slot)),
+            _ => None,
+        })
+    }
+
+    /// Takes the weapon of a slot up into the hands. One weapon is up at
+    /// most: refused while another is, or while the slot is empty.
+    /// Whether the weapon may be raised at all (it is whole, the hands
+    /// are free) is for whoever asks (`player::weapon`).
+    pub fn raise(&mut self, holder: Holder, slot: WeaponSlot) -> Option<ItemId> {
+        if self.raised(holder).is_some() {
+            return None;
+        }
+        let id = self.in_slot(holder, slot)?;
+        self.get_mut(id)?.loc = Location::Raised(holder, slot);
+        Some(id)
+    }
+
+    /// Hangs the weapon in a holder's hands back in its slot.
+    pub fn sling(&mut self, holder: Holder) -> Option<(ItemId, WeaponSlot)> {
+        let (id, slot) = self.raised(holder)?;
+        self.get_mut(id)?.loc = Location::Slung(holder, slot);
+        Some((id, slot))
     }
 
     /// Fills, tops up or empties a container. Refused for what is not a
@@ -331,10 +387,16 @@ impl Items {
     }
 
     /// Whether a holder has the instance on them: worn, in their hands,
-    /// in a pocket or a special slot, or inside the pack they wear.
+    /// in a weapon slot, in a pocket or a special slot, or inside the
+    /// pack they wear.
     pub fn carried(&self, id: ItemId, holder: Holder) -> bool {
         match self.get(self.root(id)).map(|root| root.loc) {
-            Some(Location::Worn(by) | Location::Hands(by)) => by == holder,
+            Some(
+                Location::Worn(by)
+                | Location::Hands(by)
+                | Location::Slung(by, _)
+                | Location::Raised(by, _),
+            ) => by == holder,
             Some(Location::Cell(Grid::Pocket(by, _) | Grid::Special(by, _), ..)) => by == holder,
             _ => false,
         }

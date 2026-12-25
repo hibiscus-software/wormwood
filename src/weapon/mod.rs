@@ -12,6 +12,7 @@
 //! rifle takes have it ([`held`]); aiming and firing come with W3 and
 //! W4.
 
+pub mod carry;
 mod debug;
 pub mod grip;
 pub mod held;
@@ -23,7 +24,7 @@ use bevy::prelude::*;
 
 use crate::inventory::{
     Definitions, Items, fitting,
-    instance::ItemId,
+    instance::{Holder, ItemId, WeaponSlot},
     model::{ModelSystems, PlayCycle},
     placement::Reject,
 };
@@ -42,6 +43,24 @@ pub struct WeaponPartMoved {
     pub to: String,
 }
 
+/// A holder took the weapon of a slot up into the hands (handoff W3).
+/// Written as the weapon starts on its way; sounds hang on it (W7).
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeaponRaised {
+    pub holder: Holder,
+    pub weapon: ItemId,
+    pub slot: WeaponSlot,
+}
+
+/// A holder put the weapon in the hands back in its slot. Written as it
+/// starts on its way.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeaponSlung {
+    pub holder: Holder,
+    pub weapon: ItemId,
+    pub slot: WeaponSlot,
+}
+
 /// When what moved is told.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WeaponSystems;
@@ -51,6 +70,9 @@ pub struct WeaponPlugin;
 impl Plugin for WeaponPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<WeaponPartMoved>()
+            .add_message::<WeaponRaised>()
+            .add_message::<WeaponSlung>()
+            .insert_resource(carry::CarryTuning::load())
             .add_systems(Update, tell.in_set(WeaponSystems).before(ModelSystems));
         modding::build(app);
         held::build(app);

@@ -47,6 +47,7 @@ standing in for the Tysna bridge until the real one is built. See
 | F                 | Use what you are looking at: pick it up or carry it in both hands (a pack is put on if none is worn), open or close a vehicle's door, hood, tailgate, spare wheel or fuel cap, get in a seat, fit or remove a part at its place, work the jack, pour or siphon (held). With something carried and nothing under the crosshair: put it down. In a seat: a tap uses what is looked at (another seat, a door), a hold of 0.4 s gets out |
 | Wheel             | With more than one thing F could do: move the highlight in the small panel by the crosshair. In the view round a vehicle: the camera's distance (3 to 9 m) |
 | V                 | In a seat: the view from the eyes, or round the vehicle (the mouse turns the camera about it). Nothing on foot |
+| 2 / 3             | Bring up the weapon on the sling / on the back, or put it away if it is the one in the hands (Settings, Controls, Weapons rebinds them). Carrying something, picking up, using an item, working on a vehicle and sitting in a seat sling it; it comes up again afterwards |
 | Tab               | Open or close the Gear screen; Esc also closes it. The world keeps running |
 | F1                | Check HUD: a tap shows the hidden HUD groups and the bearing for 3 s, a hold while held |
 | Shift + F1        | Toggle free-fly camera              |

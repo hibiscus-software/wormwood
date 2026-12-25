@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 use super::{
     defs::Definitions,
-    instance::{Holder, ItemId, Items, Location, turned},
+    instance::{Holder, ItemId, Items, Location, WeaponSlot, turned},
     storage::{Grid, Ground, View, overlap},
 };
 
@@ -62,6 +62,14 @@ pub enum Reject {
     NoRoomToGrow,
     /// Something that must be otherwise first (the hammer cocked).
     NotReady,
+    /// A weapon slot takes weapons.
+    WeaponOnly,
+    /// The weapon lacks a part it cannot be used without.
+    Incomplete,
+    /// The slot has no weapon in it.
+    NoWeapon,
+    /// The hands are at something else: carrying, using, working.
+    HandsBusy,
 }
 
 impl Reject {
@@ -94,6 +102,10 @@ impl Reject {
             Self::OwnPart => "Part of itself",
             Self::NoRoomToGrow => "No room for the longer weapon",
             Self::NotReady => "Not ready",
+            Self::WeaponOnly => "Weapon only",
+            Self::Incomplete => "Weapon incomplete",
+            Self::NoWeapon => "No weapon there",
+            Self::HandsBusy => "Hands busy",
         }
     }
 }
@@ -103,6 +115,8 @@ impl Reject {
 pub enum Dest {
     /// The holder's backpack mount.
     Worn,
+    /// One of the holder's weapon slots.
+    Slot(WeaponSlot),
     /// A cell of a grid. On [`Grid::Ground`] the instance goes into the
     /// world and is shown at that cell.
     Cell(Grid, i32, i32),
@@ -127,6 +141,7 @@ pub fn validate(view: &View, moves: &[Move]) -> Result<(), Reject> {
     }
     // What the batch has claimed so far: the mount, or cells of a grid.
     let mut mount_claimed = false;
+    let mut slots_claimed: Vec<WeaponSlot> = Vec::new();
     let mut claimed: Vec<(Grid, (i32, i32, i32, i32))> = Vec::new();
     for m in moves {
         let Some(item) = view.items.get(m.id) else {
@@ -150,6 +165,19 @@ pub fn validate(view: &View, moves: &[Move]) -> Result<(), Reject> {
                     return Err(Reject::Occupied);
                 }
                 mount_claimed = true;
+            }
+            Dest::Slot(slot) => {
+                if def.weapon.is_none() {
+                    return Err(Reject::WeaponOnly);
+                }
+                let taken = view
+                    .items
+                    .in_slot(view.holder, slot)
+                    .is_some_and(|there| !moving.contains(&there));
+                if taken || slots_claimed.contains(&slot) {
+                    return Err(Reject::Occupied);
+                }
+                slots_claimed.push(slot);
             }
             Dest::Cell(grid, x, y) => {
                 if !view.can_see(grid) {
@@ -221,6 +249,7 @@ pub fn apply(
         item.turns = m.turns % 4;
         item.loc = match m.to {
             Dest::Worn => Location::Worn(holder),
+            Dest::Slot(slot) => Location::Slung(holder, slot),
             Dest::Cell(Grid::Ground, x, y) => {
                 ground.put(m.id, (x as u8, y as u8));
                 Location::World
@@ -353,6 +382,8 @@ pub fn rotate(group: &mut Formation) {
 pub enum Target {
     /// The backpack mount.
     Worn,
+    /// A weapon slot.
+    Slot(WeaponSlot),
     /// A Quick Use cell.
     Quick(u8),
     /// The pocket row, as it is drawn: four cells with a seam in the
@@ -420,6 +451,31 @@ pub fn plan_at(
                 },
             );
         }
+        Target::Slot(slot) => {
+            let Some(weapon) = single.filter(|part| is_weapon(view, part.id)) else {
+                return Err(Reject::WeaponOnly);
+            };
+            let old = view.items.in_slot(view.holder, slot);
+            if old == Some(weapon.id) {
+                return Err(Reject::AlreadyEquipped);
+            }
+            let mut moves = vec![Move {
+                id: weapon.id,
+                to: Dest::Slot(slot),
+                turns: 0,
+            }];
+            if let Some(old) = old {
+                moves.push(swap_weapon(view, old, weapon.id)?);
+            }
+            return finish(
+                moves,
+                if old.is_some() {
+                    "Swap weapon"
+                } else {
+                    "Equip"
+                },
+            );
+        }
         Target::Quick(slot) => {
             let Some(part) = single.filter(|part| bindable(view, part.id)) else {
                 return Err(Reject::MedicalOnly);
@@ -477,6 +533,35 @@ pub(super) fn swap_out(view: &View, old: ItemId, new: ItemId) -> Result<Move, Re
     })
 }
 
+/// Whether an instance is the base item of a weapon: what a weapon slot
+/// takes, whole or not.
+pub(super) fn is_weapon(view: &View, id: ItemId) -> bool {
+    view.items
+        .get(id)
+        .is_some_and(|item| view.defs.get(item.def).weapon.is_some())
+}
+
+/// The slot an instance is of, hanging there or up in the hands.
+pub(super) fn slot_of(view: &View, id: ItemId) -> Option<WeaponSlot> {
+    match view.items.get(id)?.loc {
+        Location::Slung(by, slot) | Location::Raised(by, slot) if by == view.holder => Some(slot),
+        _ => None,
+    }
+}
+
+/// The move that puts the weapon of a slot where the weapon taking its
+/// place is: in the other slot, or where that one lies.
+pub(super) fn swap_weapon(view: &View, old: ItemId, new: ItemId) -> Result<Move, Reject> {
+    match slot_of(view, new) {
+        Some(slot) => Ok(Move {
+            id: old,
+            to: Dest::Slot(slot),
+            turns: 0,
+        }),
+        None => swap_out(view, old, new),
+    }
+}
+
 /// Whether an instance can be given a Quick Use key: a medical item the
 /// holder carries.
 pub(super) fn bindable(view: &View, id: ItemId) -> bool {
@@ -517,5 +602,178 @@ pub fn apply_plan(
             items.link(holder, *slot, *id);
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inventory::{
+        actions::{ActionId, actions, commit},
+        fitting::{self, Builds, assemble},
+    };
+
+    const WHO: Holder = Holder(0);
+
+    struct Bench {
+        items: Items,
+        defs: Definitions,
+        ground: Ground,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            Self {
+                items: Items::default(),
+                defs: Definitions::from_repository(),
+                ground: Ground::default(),
+            }
+        }
+
+        /// A rifle of the default build lying in reach.
+        fn rifle(&mut self) -> ItemId {
+            let builds = Builds::from_repository(&self.defs);
+            let id = assemble(&mut self.items, &self.defs, &builds.0[0], Location::World);
+            assert!(self.ground.admit(&self.items, &self.defs, id));
+            id
+        }
+
+        fn view(&self) -> View<'_> {
+            View {
+                items: &self.items,
+                defs: &self.defs,
+                ground: &self.ground,
+                holder: WHO,
+            }
+        }
+
+        fn drop_on(&mut self, id: ItemId, target: Target) -> Result<&'static str, Reject> {
+            let group = formation(&self.view(), &[id], id, (0, 0));
+            let plan = plan_at(&self.view(), &group, target, 0, 0)?;
+            let label = match &plan {
+                Plan::Moves { label, .. } => *label,
+                Plan::Bind { .. } => "Bind",
+            };
+            apply_plan(&mut self.items, &self.defs, &mut self.ground, WHO, &plan)?;
+            Ok(label)
+        }
+    }
+
+    /// A weapon is dragged to a slot and off it; two weapons change
+    /// places; nothing but a weapon goes there; the weight is carried.
+    #[test]
+    fn weapons_go_in_the_weapon_slots() {
+        let mut bench = Bench::new();
+        let (first, second) = (bench.rifle(), bench.rifle());
+        let sling = Target::Slot(WeaponSlot::Sling);
+        let back = Target::Slot(WeaponSlot::Back);
+        assert_eq!(bench.drop_on(first, sling), Ok("Equip"));
+        assert_eq!(
+            bench.items.get(first).unwrap().loc,
+            Location::Slung(WHO, WeaponSlot::Sling)
+        );
+        assert!(!bench.ground.contains(first));
+        assert_eq!(bench.drop_on(first, sling), Err(Reject::AlreadyEquipped));
+        let kg = bench.items.carried_weight(&bench.defs, WHO);
+        assert!((kg - fitting::weight(&bench.items, &bench.defs, first)).abs() < 1e-4);
+        // Its parts are carried with it and are within reach.
+        let part = fitting::parts(&bench.items, &bench.defs, first)[1];
+        assert!(bench.view().reach(part) && bench.items.carried(part, WHO));
+
+        // One from the ground onto a taken slot: they change places.
+        assert_eq!(bench.drop_on(second, sling), Ok("Swap weapon"));
+        assert_eq!(bench.items.in_slot(WHO, WeaponSlot::Sling), Some(second));
+        assert_eq!(bench.items.get(first).unwrap().loc, Location::World);
+        assert!(bench.ground.contains(first));
+        // Slot to slot, onto a free one and onto a taken one.
+        assert_eq!(bench.drop_on(first, back), Ok("Equip"));
+        assert_eq!(bench.drop_on(first, sling), Ok("Swap weapon"));
+        assert_eq!(bench.items.in_slot(WHO, WeaponSlot::Sling), Some(first));
+        assert_eq!(bench.items.in_slot(WHO, WeaponSlot::Back), Some(second));
+
+        // The weapon in the hands keeps its slot, and dragged away it is
+        // in the hands no more.
+        assert_eq!(bench.items.raise(WHO, WeaponSlot::Sling), Some(first));
+        assert_eq!(bench.items.raise(WHO, WeaponSlot::Back), None);
+        assert_eq!(bench.items.in_slot(WHO, WeaponSlot::Sling), Some(first));
+        assert_eq!(bench.drop_on(second, sling), Ok("Swap weapon"));
+        assert_eq!(bench.items.raised(WHO), None);
+        assert_eq!(
+            bench.drop_on(second, Target::Grid(Grid::Ground)),
+            Ok("Fits")
+        );
+        assert_eq!(bench.items.in_slot(WHO, WeaponSlot::Sling), None);
+
+        // A loose part is not a weapon, and a part still on one is moved
+        // with it or not at all.
+        let stock = bench
+            .defs
+            .find("MOD_STOCK_MAGPUL_CTR")
+            .map(|def| bench.items.create(&bench.defs, def, 0, Location::World))
+            .unwrap();
+        assert!(bench.ground.admit(&bench.items, &bench.defs, stock));
+        assert_eq!(bench.drop_on(stock, sling), Err(Reject::WeaponOnly));
+        assert_eq!(bench.drop_on(part, sling), Err(Reject::WeaponOnly));
+    }
+
+    /// Equip hangs a weapon in the first free slot, the sling's first,
+    /// and is refused when both are taken; an incomplete weapon may hang
+    /// there too.
+    #[test]
+    fn equip_takes_the_first_free_slot() {
+        let mut bench = Bench::new();
+        let rifles = [bench.rifle(), bench.rifle(), bench.rifle()];
+        let offered = |bench: &Bench, id: ItemId| -> Vec<(ActionId, bool)> {
+            actions(&bench.view(), id)
+                .into_iter()
+                .map(|action| (action.id, action.blocked.is_some()))
+                .collect()
+        };
+        assert!(offered(&bench, rifles[0]).contains(&(ActionId::Equip, false)));
+        // Without its stock adapter and all behind it, it still hangs.
+        let barrel = fitting::parts(&bench.items, &bench.defs, rifles[0])
+            .into_iter()
+            .find(|id| {
+                let def = bench.items.get(*id).unwrap().def;
+                bench.defs.get(def).id.starts_with("MOD_BARREL")
+            })
+            .unwrap();
+        fitting::remove(&mut bench.items, barrel).unwrap();
+        assert!(fitting::incomplete(&bench.items, &bench.defs, rifles[0]));
+        let equip = |bench: &mut Bench, id: ItemId| {
+            commit(
+                &mut bench.items,
+                &bench.defs,
+                &mut bench.ground,
+                WHO,
+                id,
+                ActionId::Equip,
+            )
+        };
+        assert_eq!(equip(&mut bench, rifles[0]), Ok(()));
+        assert_eq!(bench.items.in_slot(WHO, WeaponSlot::Sling), Some(rifles[0]));
+        assert_eq!(equip(&mut bench, rifles[1]), Ok(()));
+        assert_eq!(bench.items.in_slot(WHO, WeaponSlot::Back), Some(rifles[1]));
+        assert!(offered(&bench, rifles[2]).contains(&(ActionId::Equip, true)));
+        assert_eq!(equip(&mut bench, rifles[2]), Err(Reject::Occupied));
+        // In a slot it is not offered again, and it can be dropped.
+        assert!(
+            !offered(&bench, rifles[0])
+                .iter()
+                .any(|(id, _)| *id == ActionId::Equip)
+        );
+        assert!(offered(&bench, rifles[0]).contains(&(ActionId::Drop, false)));
+        commit(
+            &mut bench.items,
+            &bench.defs,
+            &mut bench.ground,
+            WHO,
+            rifles[0],
+            ActionId::Drop,
+        )
+        .unwrap();
+        assert_eq!(bench.items.in_slot(WHO, WeaponSlot::Sling), None);
+        assert_eq!(equip(&mut bench, rifles[2]), Ok(()));
+        assert_eq!(bench.items.in_slot(WHO, WeaponSlot::Sling), Some(rifles[2]));
     }
 }

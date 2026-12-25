@@ -732,7 +732,10 @@ mod tests {
                     Location::Cell(grid, ..) => {
                         grids.insert(grid);
                     }
-                    Location::Worn(_) | Location::Hands(_) => {}
+                    Location::Worn(_)
+                    | Location::Hands(_)
+                    | Location::Slung(..)
+                    | Location::Raised(..) => {}
                 }
             }
             for grid in grids {

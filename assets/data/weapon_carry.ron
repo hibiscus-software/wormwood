@@ -1,0 +1,8 @@
+// How a weapon is carried and brought up (handoff W3, `src/weapon/carry.rs`).
+(
+    // Seconds from the slot to the hands, and from the hands to the slot.
+    // The move is solved, not played from a clip: it stands in until
+    // there are clips of it.
+    bring_up_s: 0.45,
+    put_away_s: 0.55,
+)

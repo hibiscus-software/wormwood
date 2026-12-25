@@ -22,6 +22,7 @@ mod stance;
 #[cfg(test)]
 mod tests;
 pub mod vitals;
+pub mod weapon;
 
 use avian3d::prelude::*;
 use bevy::{ecs::schedule::ScheduleConfigs, ecs::system::ScheduleSystem, prelude::*};
@@ -174,6 +175,15 @@ impl Plugin for PlayerPlugin {
                     .chain()
                     .run_if(in_state(AppState::InGame)),
             )
+            // The weapons' keys, after what else the hands are at this
+            // frame is known.
+            .add_systems(
+                Update,
+                weapon::handle
+                    .after(carry::hold)
+                    .after(vitals::using::work)
+                    .run_if(in_state(AppState::InGame)),
+            )
             .add_systems(
                 PostUpdate,
                 locomotion::state::footsteps
@@ -251,6 +261,7 @@ pub fn player_body(
             LocomotionState::default(),
             vitals::Limits::default(),
             carry::Carrying::default(),
+            weapon::WeaponHands::default(),
         ),
         Transform::from_translation(feet),
         Visibility::default(),

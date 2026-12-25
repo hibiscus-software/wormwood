@@ -10,8 +10,8 @@
 
 use super::{
     defs::{DefId, Definitions},
-    instance::{Holder, Instance, ItemId, Items, Location, turned},
-    placement::{Dest, Move, Reject, apply, bindable, swap_out},
+    instance::{Holder, Instance, ItemId, Items, Location, WeaponSlot, turned},
+    placement::{Dest, Move, Reject, apply, bindable, slot_of, swap_out},
     storage::{Grid, Ground, View, overlap},
 };
 
@@ -19,7 +19,9 @@ use super::{
 pub enum ActionId {
     Inspect,
     Open,
-    /// Put the pack on, changing places with the one worn if there is one.
+    /// Put the pack on, changing places with the one worn if there is
+    /// one; hang a weapon in the first free weapon slot, the sling's
+    /// first.
     Equip,
     /// Unroll or roll up.
     Pose,
@@ -47,6 +49,7 @@ pub struct Action {
     pub blocked: Option<&'static str>,
     to: Option<(Grid, u8, u8)>,
     replace: Option<ItemId>,
+    slot: Option<WeaponSlot>,
 }
 
 impl Action {
@@ -57,6 +60,7 @@ impl Action {
             blocked: None,
             to: None,
             replace: None,
+            slot: None,
         }
     }
 
@@ -106,6 +110,16 @@ pub fn actions(view: &View, id: ItemId) -> Vec<Action> {
                 ..Action::new(ActionId::Equip, label)
             });
         }
+    }
+    if def.weapon.is_some() && slot_of(view, id).is_none() {
+        let slot = WeaponSlot::ALL
+            .into_iter()
+            .find(|slot| view.items.in_slot(view.holder, *slot).is_none());
+        list.push(Action {
+            blocked: slot.is_none().then_some(Reject::Occupied.text()),
+            slot,
+            ..Action::new(ActionId::Equip, "Equip")
+        });
     }
     if !def.poses.is_empty() {
         let label = match item.pose {
@@ -292,6 +306,7 @@ pub fn commit(
         return Err(match action {
             ActionId::Shortcut => Reject::NoSlot,
             ActionId::Carry => Reject::HandsFull,
+            ActionId::Equip => Reject::Occupied,
             _ => Reject::NoSpace,
         });
     }
@@ -305,6 +320,17 @@ pub fn commit(
         return apply(items, defs, ground, holder, &moves);
     }
     match action {
+        ActionId::Equip if found.slot.is_some() => {
+            let Some(slot) = found.slot else {
+                return Err(Reject::NoSlot);
+            };
+            let moves = [Move {
+                id,
+                to: Dest::Slot(slot),
+                turns: 0,
+            }];
+            apply(items, defs, ground, holder, &moves)
+        }
         ActionId::Equip => {
             let mut moves = vec![Move {
                 id,

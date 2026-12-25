@@ -227,7 +227,9 @@ stage and take precedence over any tool default.
 - V is the view key (a game key, rebindable): in a seat, from the eyes or
   round the vehicle. It does nothing on foot.
 - The number keys are Quick Use in play. They are the weather presets
-  only while the F4 panel is open.
+  only while the F4 panel is open. 2 and 3 are not Quick Use: they are
+  the weapon on the sling and the weapon on the back
+  (`Settings.controls.weapon_keys`, rebindable on the Weapons page).
 - The bare scroll wheel moves the highlight of the interaction selector
   when F could do more than one thing, and otherwise sets the distance of
   the view round a vehicle. On foot with nothing to choose it is still

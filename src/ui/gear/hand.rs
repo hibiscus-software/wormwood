@@ -25,7 +25,7 @@ use super::{
 };
 use crate::inventory::{
     Definitions, Items,
-    instance::{Holder, ItemId},
+    instance::{Holder, ItemId, WeaponSlot},
     placement::{Formation, Plan, Reject, Target, apply_plan, formation, plan_at, rotate},
     storage::{Grid, Ground, View},
 };
@@ -174,6 +174,12 @@ fn over(geometry: &Geometry, point: Vec2) -> Option<Over> {
     }
     if inside(geometry.mount, point) {
         return Some(slot(Target::Worn, geometry.mount));
+    }
+    for which in WeaponSlot::ALL {
+        let at = geometry.slots[which as usize];
+        if inside(at, point) {
+            return Some(slot(Target::Slot(which), at));
+        }
     }
     if let Some(index) = geometry.quick.iter().position(|at| inside(*at, point)) {
         return Some(slot(Target::Quick(index as u8), geometry.quick[index]));
