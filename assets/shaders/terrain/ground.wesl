@@ -281,6 +281,22 @@ fn sample_set(layer: u32, xz: vec2<f32>, g: Grad) -> SetSample {
     return out;
 }
 
+// The forest floors' scans are two to three times as bright as the turf
+// and the soil they lie among (dry sand, sunlit leaves). Under the trees
+// in October the litter is damp and dark: each is brought down to the
+// ground round it. Where a road has laid the ground bare (`bare`) the set
+// is as scanned: the forest track is pale sand.
+fn layer_tint(layer: u32, bare: f32) -> vec3<f32> {
+    var tint = vec3<f32>(1.0);
+    switch layer {
+        case LAYER_PINE_FLOOR: { tint = vec3<f32>(0.52, 0.56, 0.56); }
+        case LAYER_MIXED_FLOOR: { tint = vec3<f32>(0.34, 0.4, 0.46); }
+        case LAYER_LEAVES: { tint = vec3<f32>(0.7, 0.85, 0.95); }
+        default: {}
+    }
+    return mix(tint, vec3<f32>(1.0), bare);
+}
+
 // Set weights (turf, soil, mud) from the ground map before height blending.
 fn base_weights(cell: vec4<f32>) -> vec3<f32> {
     let mud = smoothstep(0.55, 0.9, cell.g);
@@ -298,28 +314,38 @@ struct Road {
     shoulder: f32,
     // How far its asphalt is a side street's, 0 (a main road's) to 1.
     street: f32,
-    // How far its asphalt has broken up towards a track, 0 to 1.
+    // How far it has broken up towards its end, 0 to 1.
     broken: f32,
+    // How far a dead end has gone altogether, the dirt under its asphalt
+    // too, 0 to 1.
+    gone: f32,
 }
 
+// The kind in the road map's first byte, and the street's share of the
+// asphalt in the bits above it (`map::roads::STREET_STEPS`).
+const KIND_BITS: u32 = 7u;
+const STREET_STEPS: f32 = 31.0;
+
 fn road_at(map_uv: vec2<f32>, off_map: bool) -> Road {
-    var road = Road(ROAD_NONE, -2.0, 0.0, 0.0, 0.0);
+    var road = Road(ROAD_NONE, -2.0, 0.0, 0.0, 0.0, 0.0);
     if off_map || ground.road_texels < 1.0 {
         return road;
     }
     // The kind is a number: read from the texel the point is in.
     let texel = vec2<i32>(clamp(map_uv * ground.road_texels, vec2(0.0), vec2(ground.road_texels - 1.0)));
-    road.kind = u32(textureLoad(road_map, texel, 0).r * 255.0 + 0.5);
+    road.kind = u32(textureLoad(road_map, texel, 0).r * 255.0 + 0.5) & KIND_BITS;
     if road.kind == ROAD_NONE {
         return road;
     }
     let near = textureSampleLevel(road_map, ground_map_sampler, map_uv, 0.0);
     road.inside = (near.g * 255.0 - ROAD_EDGE) / ROAD_EDGE_STEPS;
     road.shoulder = near.b;
-    road.broken = near.a;
+    // Half the channel is the break-up, the other half a dead end going.
+    road.broken = min(2.0 * near.a, 1.0);
+    road.gone = max(2.0 * near.a - 1.0, 0.0);
     if road.kind <= ROAD_ASPHALT_STREET {
-        // Which asphalt: the kinds of the four texels round the point,
-        // blended, so the two meet in a line and not along the texels.
+        // Which asphalt: the street's share in the four texels round the
+        // point, blended, so the one runs into the other over metres.
         let g = map_uv * ground.road_texels - 0.5;
         let base = vec2<i32>(floor(g));
         let f = g - floor(g);
@@ -329,7 +355,7 @@ fn road_at(map_uv: vec2<f32>, off_map: bool) -> Road {
             let offset = vec2<i32>(i & 1, i >> 1u);
             let k = u32(textureLoad(road_map, clamp(base + offset, vec2(0), last), 0).r * 255.0 + 0.5);
             let weight = select(1.0 - f.x, f.x, offset.x == 1) * select(1.0 - f.y, f.y, offset.y == 1);
-            share += weight * f32(k == ROAD_ASPHALT_STREET);
+            share += weight * f32(k >> 3u) / STREET_STEPS;
         }
         road.street = share;
     }
@@ -379,9 +405,10 @@ fn roads_over(w: ptr<function, array<f32, 16>>, road: Road, xz: vec2<f32>, wetne
     let whole = smoothstep(0.0, 0.3, lumps + 0.35 - 1.3 * road.broken);
 
     if road.kind <= ROAD_ASPHALT_STREET {
-        // Where a street leaves a main road the two asphalts meet in a
-        // ragged line, not along the map's texels.
-        let street = smoothstep(0.3, 0.7, road.street + 0.5 * (coarse - 0.5) + 0.2 * (fine - 0.5));
+        // Where a street leaves a main road the one asphalt runs into the
+        // other over a few metres, a little unevenly, with no line.
+        let uneven = 4.0 * road.street * (1.0 - road.street);
+        let street = clamp(road.street + uneven * (0.3 * (value_noise(xz / 4.3 + 11.0) - 0.5) + 0.1 * (coarse - 0.5)), 0.0, 1.0);
         widths = mix(road_widths(ROAD_ASPHALT_MAIN), road_widths(ROAD_ASPHALT_STREET), street);
         // The shoulder: gravel at the asphalt, gravelly sand further out,
         // the verge's turf coming in over its outer edge.
@@ -391,23 +418,26 @@ fn roads_over(w: ptr<function, array<f32, 16>>, road: Road, xz: vec2<f32>, wetne
         // own dirt.
         let kept = smoothstep(0.0, 0.3, 0.6 * value_noise(xz / 3.9 + 83.0) + 0.4 * fine + 0.35 - 1.3 * road.broken);
         let on_road = smoothstep(-0.1, 0.1, road.inside);
-        // The dirt itself thins to patches over the last of it, so the
-        // road's round end is not drawn in dirt where no track goes on.
-        let last = smoothstep(0.6, 1.0, road.broken);
-        let patches = smoothstep(0.35, 0.65, 0.6 * value_noise(xz / 3.1 + 37.0) + 0.4 * coarse + 0.25 * (1.0 - last));
-        let dirt = on_road * road.broken * mix(1.0, patches, last);
+        // Where no track goes on (`road.gone`) the dirt thins out in its
+        // turn and is gone well before the end, so the road's round end
+        // is never drawn: the land closes over it.
+        let thin = smoothstep(0.15, 0.85, road.gone + 0.5 * (0.6 * value_noise(xz / 3.1 + 37.0) + 0.4 * coarse - 0.5));
+        let left = (1.0 - thin) * (1.0 - road.gone * road.gone);
+        let dirt = on_road * road.broken * left;
         lay(w, LAYER_TRACK_DRY, dirt * (1.0 - mud));
         lay(w, LAYER_TRACK_WET, dirt * mud);
-        let shoulder = kept * road.shoulder * (1.0 - smoothstep(0.7, 1.1, out + 0.35 * (coarse - 0.5)));
+        let shoulder = left * kept * road.shoulder * (1.0 - smoothstep(0.7, 1.1, out + 0.35 * (coarse - 0.5)));
         let sandy = smoothstep(0.3, 0.75, out + 0.3 * (fine - 0.5));
         lay(w, LAYER_SAND, shoulder * sandy);
         lay(w, LAYER_GRAVEL, shoulder * (1.0 - sandy));
         // The asphalt, broken off a little short of the line.
         let edge = mix(RAGGED_EDGE.x, RAGGED_EDGE.y, 0.6 * coarse + 0.4 * fine);
-        let asphalt = whole * smoothstep(-0.03, 0.03, road.inside - edge);
+        let asphalt = left * whole * smoothstep(-0.03, 0.03, road.inside - edge);
         // Stretches patched with tar and chippings, more of them along
-        // the edges, where the road breaks up first.
-        let worn = value_noise(xz / 11.0 + 23.0) + 0.25 * (1.0 - smoothstep(0.2, 1.2, road.inside));
+        // the edges, where the road breaks up first; there in separate
+        // patches, not as a stripe along the edge.
+        let at_edge = (1.0 - smoothstep(0.2, 1.2, road.inside)) * smoothstep(0.4, 0.75, value_noise(xz / 4.7 + 51.0));
+        let worn = value_noise(xz / 11.0 + 23.0) + 0.25 * at_edge;
         let patched = 0.85 * smoothstep(0.66, 0.76, worn + 0.08 * (coarse - 0.5));
         lay(w, LAYER_ASPHALT_MAIN, asphalt);
         lay(w, LAYER_ASPHALT_STREET, asphalt * street);
@@ -462,7 +492,11 @@ fn layer_weights(cell: vec4<f32>, rim: f32, floors: vec4<f32>, road: Road, xz: v
     let mixed = floors.g * base.y + littered * floors.g / max(forest, 1e-3);
     // Leaves lie deep in drifts a few metres across.
     let drift = smoothstep(0.4, 0.65, 0.65 * value_noise(xz / 5.3 + 3.0) + 0.35 * value_noise(xz / 1.7));
-    w[LAYER_PINE_FLOOR] = pine;
+    // Under the pines dark needle litter lies over most of the sand, which
+    // shows through in patches.
+    let litter = 0.25 + 0.6 * smoothstep(0.3, 0.6, 0.6 * value_noise(xz / 6.1 + 71.0) + 0.4 * value_noise(xz / 1.3 + 29.0));
+    w[LAYER_PINE_FLOOR] = pine * (1.0 - litter);
+    w[LAYER_PATH] = pine * litter;
     w[LAYER_MIXED_FLOOR] = mixed * (1.0 - drift);
     w[LAYER_LEAVES] = mixed * drift;
     w[LAYER_FIELD] = floors.b * base.y;
@@ -586,7 +620,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     var film_share = 0.0;
     for (var slot = 0u; slot < SLOTS; slot += 1u) {
         let share = w[slot];
-        albedo += share * sets[slot].albedo;
+        albedo += share * sets[slot].albedo * layer_tint(picks.layer[slot], weights.bare);
         roughness += share * sets[slot].roughness;
         occlusion += share * sets[slot].occlusion;
         relief += share * sets[slot].height;

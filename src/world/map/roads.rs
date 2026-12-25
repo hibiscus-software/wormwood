@@ -286,8 +286,10 @@ pub enum RoadKind {
 }
 
 impl RoadKind {
+    /// The kind in a texel's first byte: its low three bits. The rest is
+    /// the street's share of the asphalt there ([`STREET_STEPS`]).
     fn from_id(id: u8) -> Self {
-        match id {
+        match id & KIND_BITS {
             1 => Self::AsphaltMain,
             2 => Self::AsphaltStreet,
             3 => Self::Dirt,
@@ -332,12 +334,24 @@ pub const STRIP_OUTER: (f32, f32) = (1.0, 1.2);
 /// centre line, grown over at the second (0.5 m wide), metres.
 pub const PATH_STRIP: (f32, f32) = (0.12, 0.38);
 /// A side street's asphalt has taken over from the main road's this far
-/// outside the main road's carriageway, metres.
-const STREET_JOIN: f32 = 1.5;
-/// Where a paved road stops or turns into a track its asphalt is whole this far
+/// outside the main road's carriageway, metres: the one runs into the
+/// other over a few strides, with no line between them.
+const STREET_JOIN: f32 = 8.0;
+/// The low bits of a texel's first byte hold the kind; the bits above hold
+/// the street's share of the asphalt, 0 to this.
+const KIND_BITS: u8 = 7;
+const STREET_STEPS: f32 = 31.0;
+/// Where a paved road turns into a track its asphalt is whole this far
 /// from its end and gone at the end itself, metres (the second, then the
 /// first).
 const BREAK_UP: (f32, f32) = (1.0, 14.0);
+/// A paved road that simply stops: its asphalt is gone this far from the
+/// end and whole that far from it, metres.
+const DEAD_END: (f32, f32) = (9.0, 22.0);
+/// And nothing of it is left, not the dirt under it either, this near the
+/// end; all of the dirt is there from the second distance, metres. The
+/// first is more than the round end of the widest carriageway.
+const DEAD_END_GONE: (f32, f32) = (5.0, 11.0);
 /// A track that ends in the open is whole this far from its end and gone
 /// at the end, and a footpath likewise, metres.
 const TRACK_END: (f32, f32) = (1.0, 9.0);
@@ -429,6 +443,17 @@ mod code {
     pub const BRIDGE: u8 = 6;
 }
 
+/// An end at which a road breaks up.
+struct End {
+    road: *const Road,
+    at: Vec2,
+    /// Gone at the first distance from the end, whole at the second, metres.
+    fade: (f32, f32),
+    /// A dead end: nothing left of the road at the first distance, all of
+    /// the dirt under it at the second.
+    gone: Option<(f32, f32)>,
+}
+
 /// The raster of road surfaces: per texel the kind of the nearest road,
 /// the signed distance to its carriageway's edge and its gravel shoulder.
 /// Cheap to clone.
@@ -437,9 +462,11 @@ pub struct RoadSurface {
     side: usize,
     origin: Vec2,
     texel: f32,
-    /// `[kind, edge, shoulder, broken]`, row by row: the last is how far
-    /// the asphalt has broken up where its road turns into a track, 0
-    /// (whole) to 255 (gone).
+    /// `[kind, edge, shoulder, end]`, row by row. The first byte is the
+    /// kind with the street's share of the asphalt above it. The last is
+    /// how far the road has come to its end: 0 whole, 128 broken up
+    /// altogether, and from there to 255 the dirt under a dead end's
+    /// asphalt going too.
     texels: Arc<[[u8; 4]]>,
 }
 
@@ -460,7 +487,7 @@ impl RoadSurface {
         // The ends at which a road breaks up: a paved road's where it
         // stops or a track carries on, and a track's or a path's where it
         // stops in the open. Each with its road and how far back the break-up reaches.
-        let mut ends: Vec<(*const Road, Vec2, (f32, f32))> = Vec::new();
+        let mut ends: Vec<End> = Vec::new();
         for road in roads.iter() {
             for end in [
                 road.points[0].at.xz(),
@@ -478,16 +505,28 @@ impl RoadSurface {
                         unpaved |= distance < reach;
                     }
                 });
-                let fade = match road.class {
-                    RoadClass::PavedMain | RoadClass::PavedStreet if !paved => BREAK_UP,
-                    RoadClass::Track | RoadClass::ForestTrack if !unpaved && !paved => TRACK_END,
-                    RoadClass::Path if !unpaved && !paved => PATH_END,
+                let (fade, gone) = match road.class {
+                    RoadClass::PavedMain | RoadClass::PavedStreet if !paved && unpaved => {
+                        (BREAK_UP, None)
+                    }
+                    RoadClass::PavedMain | RoadClass::PavedStreet if !paved => {
+                        (DEAD_END, Some(DEAD_END_GONE))
+                    }
+                    RoadClass::Track | RoadClass::ForestTrack if !unpaved && !paved => {
+                        (TRACK_END, None)
+                    }
+                    RoadClass::Path if !unpaved && !paved => (PATH_END, None),
                     _ => continue,
                 };
                 // Not where the road runs off the map.
                 let inside = (end - origin).min(origin + side as f32 * texel - end);
                 if inside.min_element() > 2.0 {
-                    ends.push((std::ptr::from_ref(road), end, fade));
+                    ends.push(End {
+                        road: std::ptr::from_ref(road),
+                        at: end,
+                        fade,
+                        gone,
+                    });
                 }
             }
         }
@@ -535,12 +574,42 @@ impl RoadSurface {
                     code::BRIDGE => RoadKind::Bridge,
                     _ => RoadKind::None,
                 };
-                let broken = ends
+                // Half the byte for the break-up, the other half for a
+                // dead end going altogether.
+                let end = ends
                     .iter()
-                    .filter(|(road, ..)| *road == own.1)
-                    .map(|(_, end, fade)| 1.0 - smoothstep(fade.0, fade.1, end.distance(at)))
+                    .filter(|end| end.road == own.1)
+                    .map(|end| {
+                        let d = end.at.distance(at);
+                        let gone = end
+                            .gone
+                            .map_or(0.0, |gone| 1.0 - smoothstep(gone.0, gone.1, d));
+                        0.5 * (1.0 - smoothstep(end.fade.0, end.fade.1, d)) + 0.5 * gone
+                    })
                     .fold(0.0, f32::max);
-                [kind as u8, rgb[1], rgb[2], (broken * 255.0 + 0.5) as u8]
+                // Asphalt's edge is the edge of all the asphalt there, not
+                // of one road: where a street runs into a road neither has
+                // an edge, and no shoulder lies across the street's mouth.
+                let paved = main.min(street);
+                let (edge, shoulder) = if rgb[0] == code::ASPHALT && paved != f32::MAX {
+                    (
+                        (EDGE - paved * EDGE_PER_METRE).clamp(0.0, 255.0) as u8,
+                        if paved < 0.0 { 0 } else { rgb[2] },
+                    )
+                } else {
+                    (rgb[1], rgb[2])
+                };
+                let street = if kind.asphalt() {
+                    ((share * STREET_STEPS + 0.5) as u8) << 3
+                } else {
+                    0
+                };
+                [
+                    kind as u8 | street,
+                    edge,
+                    shoulder,
+                    (end * 255.0 + 0.5) as u8,
+                ]
             })
             .collect();
         // A texel beside a road's takes that road's kind, with its own
@@ -548,7 +617,7 @@ impl RoadSurface {
         // texel centres instead of ending at a texel's side.
         let kinds: Vec<u8> = texels.iter().map(|texel| texel[0]).collect();
         for (index, texel) in texels.iter_mut().enumerate() {
-            if texel[0] != RoadKind::None as u8 {
+            if texel[0] & KIND_BITS != RoadKind::None as u8 {
                 continue;
             }
             let (col, row) = ((index % side) as isize, (index / side) as isize);
@@ -556,8 +625,11 @@ impl RoadSurface {
                 .flat_map(|dz| (-1..=1).map(move |dx| (col + dx, row + dz)))
                 .filter(|(c, r)| (0..side as isize).contains(c) && (0..side as isize).contains(r))
                 .map(|(c, r)| kinds[r as usize * side + c as usize])
-                .filter(|kind| *kind != RoadKind::None as u8 && *kind != RoadKind::Bridge as u8)
-                .min()
+                .filter(|kind| {
+                    let kind = kind & KIND_BITS;
+                    kind != RoadKind::None as u8 && kind != RoadKind::Bridge as u8
+                })
+                .min_by_key(|kind| kind & KIND_BITS)
                 .unwrap_or(RoadKind::None as u8);
         }
         Ok(Self {
@@ -573,7 +645,7 @@ impl RoadSurface {
         self.side
     }
 
-    /// The texels, `[kind, edge, shoulder]` row by row.
+    /// The texels, `[kind and street share, edge, shoulder, end]` row by row.
     pub fn texels(&self) -> &[[u8; 4]] {
         &self.texels
     }
@@ -604,7 +676,7 @@ impl RoadSurface {
             kind,
             inside: (lerp(1) - EDGE) / EDGE_PER_METRE,
             shoulder: lerp(2) / 255.0,
-            broken: lerp(3) / 255.0,
+            broken: (lerp(3) / 127.5).min(1.0),
         }
     }
 }
@@ -693,6 +765,39 @@ mod tests {
         // A side street is a street.
         let street = map.road_surface.at(Vec2::new(130.0, -200.0));
         assert_eq!(street.kind, RoadKind::AsphaltStreet);
+
+        // Where South Street crosses Bridge Street there is asphalt right
+        // across its mouth: no edge and no shoulder along the main road's
+        // line, and the street's share of the asphalt grows over metres.
+        let share = |x: f32| {
+            let texel = map.road_surface.texels()[((-86.0f32 + 1000.0) * 2.0) as usize
+                * map.road_surface.side()
+                + ((x + 1000.0) * 2.0) as usize];
+            f32::from(texel[0] >> 3) / STREET_STEPS
+        };
+        let mut last = 0.0;
+        for step in 0..=24 {
+            let x = 300.0 + step as f32 * 0.5;
+            let mouth = map.road_surface.at(Vec2::new(x, -86.0));
+            assert!(
+                mouth.sealed() && mouth.inside > 1.0 && mouth.shoulder == 0.0,
+                "{x}: {mouth:?}"
+            );
+            let here = share(x);
+            assert!(here >= last && here - last < 0.15, "{x}: {last} to {here}");
+            last = here;
+        }
+        assert!(share(300.0) == 0.0 && share(312.0) > 0.95);
+
+        // Plant Road stops in the forest at (690, 1000): by its end the
+        // road is gone altogether, and a stretch back it is whole.
+        let end = map.road_surface.texels()[((1000.0f32 - 0.5 + 1000.0) * 2.0) as usize
+            * map.road_surface.side()
+            + ((690.0f32 + 1000.0) * 2.0) as usize];
+        assert_eq!(end[3], 255, "{end:?}");
+        let road = map.roads.named("plant_road_south").unwrap();
+        let back = road.points[road.points.len() - 14].at.xz();
+        assert_eq!(map.road_surface.at(back).broken, 0.0);
 
         // Along the Kalynivka track: bare in the wheel strips, not between.
         let track = map.roads.named("kalynivka_track").unwrap();

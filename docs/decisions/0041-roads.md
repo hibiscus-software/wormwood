@@ -98,6 +98,40 @@ wrecks (V11) are not here.
   than a fifth broken.
 - The ground cache's version is 6.
 
+## After Cody's second look
+
+- **Dead ends.** The dirt under a dead end's asphalt was still laid inside
+  the carriageway's round end, which showed as a disc. The road map's A
+  channel now carries two things: 0 to 0.5 is the break-up (`broken`), 0.5
+  to 1 a dead end going altogether (`gone`), dirt, shoulder and all. A paved
+  road with no track going on is whole 22 m from its end, all dirt by 9 m
+  and nothing by 5 m, which is more than the round end. A road that turns
+  into a track keeps its dirt to the end, as before.
+- Plant Road's dead end in the forest at (690, 1000) is not meant to be
+  one: the generator lays its lines to +1000, and the square runs to +1048
+  (see 0040). The same holds for the farm track south and the riverbank
+  path. They need the generator to carry them to the edge.
+- **Junctions.** A street met a main road in a line because a texel was
+  one asphalt or the other. The road map's R byte now holds the kind in
+  its low three bits and the street's share of the asphalt in the five
+  above; the share grows over 8 m (`STREET_JOIN`) and the shader blends the
+  two sets by it.
+- The edge distance of asphalt is taken at load from all the paved lines
+  together, not from the one road the generator stamped last, and no
+  shoulder is left inside a carriageway. Before, the main road's edge and
+  shoulder ran across every street's mouth, and the tar patches that follow
+  an edge drew a dark band there.
+- Those edge patches are now separate patches, not a stripe along the edge.
+- **Forest floors.** `forrest_sand_01` and `forest_floor` are two to three
+  times as bright as the turf and field soil beside them (mean linear
+  albedo 0.16 and 0.24 against about 0.08), so the forests read as pale
+  sand. The shader brings the three floor layers down with a tint
+  (`layer_tint`), leaves them as scanned where a road has laid the ground
+  bare (the sand track), and lays `forest_ground_06` litter over a quarter
+  to most of the pine floor. No texture was added or rebuilt. Not seen in
+  the game.
+- The ground cache's version is 7.
+
 ## Ribbons
 
 - `terrain::ribbons` lays a strip of mesh along each paved road and track,
