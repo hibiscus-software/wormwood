@@ -90,7 +90,9 @@ impl BrakeFoot {
 /// The most lock (0 to 1) a key asks for at `speed` m/s on ground that
 /// gives the front tyres a side grip of `grip`: the lock that corners at
 /// `limit_g`, or at `limit_grip` of that grip if it is less, and never
-/// less than `least_angle` at the wheels.
+/// less than `least_angle` at the wheels. The lock is what a vehicle
+/// that follows its front wheels would need, and `understeer` more for
+/// what this one pushes wide by at that g.
 pub fn steer_limit(
     steering: &Steering,
     keys: &KeySteering,
@@ -102,7 +104,8 @@ pub fn steer_limit(
     let least = keys.least_angle.to_radians().tan() / wheelbase;
     let most_g = keys.limit_g.min(keys.limit_grip * grip);
     let cornering = most_g * GRAVITY / (speed * speed).max(1e-3);
-    (cornering.max(least) / tightest).min(1.0)
+    let wide = (keys.understeer * most_g).to_radians().tan() / wheelbase;
+    ((cornering + wide).max(least) / tightest).min(1.0)
 }
 
 /// The most a slide is followed, radians at the road wheels.
@@ -486,8 +489,9 @@ mod tests {
         assert!(pedal(half, false, 0.25, 0.15, DT) < half);
     }
 
-    /// Full lock standing; the lock for 0.6 g on the move; never less
-    /// than `least_angle` at the wheels.
+    /// Full lock standing; on the move the lock for 0.6 g and what the
+    /// jeep pushes wide by at 0.6 g; never less than `least_angle` at the
+    /// wheels.
     #[test]
     fn the_steering_limit_follows_the_speed() {
         let (steering, keys) = data();
@@ -497,7 +501,8 @@ mod tests {
         let tightest = steering::curvature(steering, 1.0, WHEELBASE, TRACK);
         for kmh in [25.0, 40.0, 50.0, 60.0, 80.0, 100.0_f32] {
             let speed = kmh / 3.6;
-            let g = limit(kmh) * tightest * speed * speed / GRAVITY;
+            let wide = (keys.understeer * 0.6).to_radians().tan() / WHEELBASE;
+            let g = (limit(kmh) * tightest - wide) * speed * speed / GRAVITY;
             assert!((g - 0.6).abs() < 1e-3, "{kmh} km/h: {g} g");
         }
         assert!(limit(25.0) > limit(40.0) && limit(40.0) > limit(50.0));

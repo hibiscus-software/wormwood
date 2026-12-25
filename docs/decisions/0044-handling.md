@@ -270,6 +270,45 @@ tarmac at 60 km/h used to spin the jeep in a second and is now a 5
 degree slide. `spin_counts` is the number to raise if that should come
 back; 4 brings it part of the way at the cost of the 40 m circle.
 
+## After the handoff: turning at speed
+
+Cody, 2026-12-25: "Turning is too hard and not quick enough when going
+straight very fast."
+
+Measured on dry tarmac with a steering key held for two seconds: the key
+asked for 0.6 g and the jeep gave 0.52 g at 40 km/h, 0.46 at 60, 0.39 at
+80 and 0.35 at 90, with the front tyres at 0.42 to 0.65 of their peak.
+The key's lock was worked out as if the jeep went where its front wheels
+point. It does not: it pushes wide by about 1.5 degrees at the road
+wheels for each g, and at speed that is most of the lock (at 90 km/h the
+lock for 0.6 g is 1.3 degrees).
+
+`controls.steering.understeer: 1.5` (degrees for each g) is now added to
+the key's lock (`hands::steer_limit`). Nothing else changed.
+
+| Key held 2 s, tarmac | before: lateral g, turning | after: lateral g, turning | after: front tyres, of their peak |
+| --- | --- | --- | --- |
+| 40 km/h | 0.52 g, 26.1 deg/s | 0.59 g, 29.6 deg/s | 0.76 |
+| 60 km/h | 0.46 g, 15.5 deg/s | 0.58 g, 19.2 deg/s | 0.71 |
+| 80 km/h | 0.39 g, 9.8 deg/s | 0.57 g, 14.1 deg/s | 0.70 |
+| 90 km/h | 0.35 g, 7.8 deg/s | 0.57 g, 12.8 deg/s | 0.70 |
+
+How soon the jeep answers did not change: it reaches 63% of its turning
+rate about 0.27 s after the key goes down, and that is the body and the
+tyres, not the wheel's rate. Doubling the steering's rate at speed
+(`slow_speed` 22.2 for 11.1) made it 0.25 s, so it was left alone. What
+is quicker is how far it turns: 23 degrees in two seconds at 90 km/h
+where it was 14.
+
+All seven tests above still pass; nothing spins that did not. The key
+flick at 60 km/h now peaks at 22 deg/s (was 17) with 3.1 degrees of
+side-slip and settles in 0.4 s; the lane changes are as they were. Test:
+`a_held_key_turns_it_at_speed`.
+
+To check in the game: at 80 to 100 km/h on the road, hold A or D. It
+should turn clearly harder than before and still come straight when the
+key is let go.
+
 ## The earlier checks
 
 All of V2's and V3's still pass. What they are judged by moved by less

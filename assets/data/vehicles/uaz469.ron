@@ -1211,6 +1211,13 @@
                 // 80 km/h spun the jeep; 1 degree leaves the 0.6 g rule
                 // in charge up to its top speed.
                 least_angle: 1.0,
+                // The jeep pushes wide of its front wheels by about 1.5
+                // degrees for each g: without it in the key's lock a
+                // held key got 0.46 g of its 0.6 at 60 km/h, 0.39 at 80
+                // and 0.35 at 90, with the tyres at under half of what
+                // they hold (Cody: turning was too hard and too slow
+                // when going fast).
+                understeer: 1.5,
                 centre_rate: 1.2,
                 centre_speed: 10.0,
                 centre_most: 2.0,

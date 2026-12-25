@@ -1340,3 +1340,45 @@ fn abuse_still_spins_it_and_the_help_catches_a_slide() {
     let short = handbrake_turn(WET_GRASS, 40.0, 1.0, false);
     assert!(!short.spun && short.peak_slip > 5.0, "{}", short.row());
 }
+
+/// A steering key held at speed gets nearly the 0.6 g it asks for (Cody,
+/// after V6b: turning was too hard and too slow when going fast; it got
+/// 0.39 g at 80 km/h and 0.35 at 90), the front tyres still short of
+/// their peak, and a second of it at 90 km/h comes straight again.
+#[test]
+fn a_held_key_turns_it_at_speed() {
+    for kmh in [60.0, 80.0, 90.0] {
+        let mut rig = Rig::new(TARMAC, false, false);
+        rig.cruise(kmh);
+        let from = rig.time;
+        let mut log = Vec::new();
+        for _ in 0..(2.0 / DT) as usize {
+            log.push(rig.keys(rig.feather(kmh), false, 1.0));
+        }
+        let late: Vec<&Sample> = log.iter().filter(|s| s.time - from > 1.0).collect();
+        let mean = |of: &dyn Fn(&Sample) -> f32| {
+            late.iter().map(|s| of(s)).sum::<f32>() / late.len() as f32
+        };
+        let (side_g, yaw) = (
+            mean(&|s| s.side_g.abs()),
+            mean(&|s| s.yaw_rate.to_degrees()),
+        );
+        let last = rig.last();
+        let front = rig.axle_slip(&last, false) / rig.peak_slip(false);
+        println!(
+            "{kmh:.0} km/h: lock {:.3}, {side_g:.2} g, {yaw:.1} deg/s, side-slip {:.1} deg, front at {front:.2} of its peak",
+            last.steer,
+            mean(&|s| s.slip_deg().abs()),
+        );
+        assert!((0.52..=0.62).contains(&side_g), "{kmh} km/h: {side_g} g");
+        assert!(front < 0.85, "{kmh} km/h: front at {front} of its peak");
+        assert!(log.iter().all(|s| s.slip_deg().abs() < 6.0), "{kmh} km/h");
+    }
+    let outcome = flick(TARMAC, 90.0, 1.0, false, false);
+    assert!(!outcome.spun, "{}", outcome.row());
+    assert!(
+        outcome.settled.is_some_and(|after| after <= 2.5) && outcome.overshoots <= 1,
+        "{}",
+        outcome.row()
+    );
+}
