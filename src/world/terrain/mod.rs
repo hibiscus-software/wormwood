@@ -24,7 +24,10 @@ use bevy::{
 use crate::{
     core::Settings,
     physics::GameLayer,
-    world::map::{MapChoice, MapDef, SpawnPoint},
+    world::{
+        map::{self, MapChoice, MapDef, SpawnPoint},
+        water::Water,
+    },
 };
 
 pub use heightmap::Heightmap;
@@ -195,6 +198,15 @@ fn spawn_terrain(
         def.as_ref()
             .map_or_else(SpawnPoint::default, MapDef::spawn_point),
     );
+    // The water of a map from data; none on the generated one, nor where
+    // its files cannot be read.
+    let water = def.as_ref().map_or_else(Water::default, |_| {
+        Water::load(&map::folder(choice.name()), choice.name(), &heightmap).unwrap_or_else(|err| {
+            error!("water of {} not loaded ({err})", choice.name());
+            Water::default()
+        })
+    });
+    commands.insert_resource(water);
     if let Some(def) = def {
         commands.insert_resource(def);
     }

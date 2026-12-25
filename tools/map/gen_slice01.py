@@ -464,7 +464,7 @@ def build():
     return dict(X=X, Z=Z, h=h, river=river, half_w=half_w, off=off, idx=idx, in_river=in_river,
                 dl=dl, w=w, ox=ox, brook=brook, brook_y=brook_y, in_brook=in_brook, bd=bd, bok=bok,
                 roads=road_data, town_reach=town_reach, bridge_reach=bridge_reach, gentle=gentle,
-                shift=shift, depth_max=depth_max)
+                shift=shift, depth_max=depth_max, bridge=bridge)
 
 
 # --------------------------------------------------------------------------
@@ -579,7 +579,11 @@ def flow_map(m, step=4):
     h = m["h"][::step, ::step]
     river = m["river"]
     t = np.clip(off / half_w, -1.2, 1.2)
-    area = (half_w * 2) * (0.62 * m["depth_max"][::step, ::step])
+    # Under the bridge the piers and abutments take two fifths of the section
+    # and the scour hole between them carries nothing, so the water runs fast
+    # there although the bed is deeper.
+    bridge = m["bridge"][::step, ::step]
+    area = (half_w * 2) * (0.62 * (m["depth_max"][::step, ::step] - 0.6 * bridge)) * (1.0 - 0.4 * bridge)
     speed = np.clip(95.0 / area, 0.25, 1.35) * (1.0 - 0.75 * np.clip(np.abs(t), 0, 1) ** 2.5)
     vx, vz = river.tan[idx, 0] * speed, river.tan[idx, 1] * speed
     inside = m["in_river"][::step, ::step]

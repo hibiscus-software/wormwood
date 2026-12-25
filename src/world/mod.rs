@@ -4,7 +4,7 @@
  * root directory of this project.
  */
 
-//! The world: the map, terrain, wind, grass and vegetation.
+//! The world: the map, terrain, water, wind, grass and vegetation.
 
 mod crossings;
 pub mod grass;
@@ -12,6 +12,7 @@ pub mod map;
 mod props;
 pub mod terrain;
 pub mod vegetation;
+pub mod water;
 pub mod wind;
 
 use bevy::prelude::*;
