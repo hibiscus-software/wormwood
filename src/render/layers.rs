@@ -22,8 +22,14 @@ use bevy::camera::visibility::RenderLayers;
 /// What the first-person camera leaves out and the lights still see.
 pub const OWN_HEAD_LAYER: usize = 6;
 
-/// The layers of a light that casts shadows: the world, and what the
-/// first-person camera leaves out.
+/// What only casts shadows: no camera has this layer, the lights that
+/// cast shadows do. A plant's reduced mesh stands here for its full one in
+/// the shadow maps (`world::vegetation::render::lod`,
+/// docs/decisions/0018-performance.md).
+pub const SHADOW_ONLY_LAYER: usize = 9;
+
+/// The layers of a light that casts shadows: the world, what the
+/// first-person camera leaves out, and what only casts shadows.
 pub fn light_layers() -> RenderLayers {
-    RenderLayers::from_layers(&[0, OWN_HEAD_LAYER])
+    RenderLayers::from_layers(&[0, OWN_HEAD_LAYER, SHADOW_ONLY_LAYER])
 }

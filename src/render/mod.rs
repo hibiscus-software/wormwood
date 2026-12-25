@@ -17,7 +17,7 @@ pub mod studio;
 
 use bevy::prelude::*;
 
-pub use layers::{OWN_HEAD_LAYER, light_layers};
+pub use layers::{OWN_HEAD_LAYER, SHADOW_ONLY_LAYER, light_layers};
 pub use progress::RenderProgress;
 pub use shadow_reach::ShadowReach;
 

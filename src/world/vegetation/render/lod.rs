@@ -12,11 +12,17 @@
 //!
 //! Every level of every plant of one kind shares its mesh and material, so
 //! Bevy draws them instanced.
+//!
+//! The full mesh of a tree casts no shadow: it is 150 to 330 thousand
+//! triangles and would be drawn again into every shadow cascade it
+//! touches. While it is shown, a copy of the reduced mesh that only the
+//! lights see casts in its place (docs/decisions/0018-performance.md,
+//! "08c").
 
 use bevy::{
     camera::{
         primitives::Aabb,
-        visibility::{NoAutoAabb, VisibilityRange},
+        visibility::{NoAutoAabb, RenderLayers, VisibilityRange},
     },
     ecs::system::SystemParam,
     gltf::GltfAssetLabel,
@@ -32,6 +38,7 @@ use super::{
 };
 use crate::{
     core::{GrassQuality, TextureQuality, loading::required, tiered_textures::on_disk},
+    render::SHADOW_ONLY_LAYER,
     weather::precipitation::occlusion::RainCover,
     world::vegetation::{
         season::Foliage,
@@ -50,6 +57,10 @@ const HIDE_AT_HEIGHTS: f32 = 60.0;
 
 /// Plants at least this tall keep the rain off what is under them, metres.
 const SHELTER_HEIGHT: f32 = 4.0;
+/// Plants at least this tall (at their grown size) cast their shadow from
+/// the reduced mesh while the full one is shown, metres. The full mesh of
+/// a smaller plant is small, and casts for itself.
+const STAND_IN_HEIGHT: f32 = 2.0;
 
 /// Set to `0` to stop every plant casting shadows, to measure what the
 /// shadows of plants cost (docs/decisions/0018-performance.md).
@@ -129,6 +140,19 @@ pub struct PlantSpawner<'w> {
 /// A plant: the root of its levels of detail.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Plant;
+
+/// The range of the reduced mesh that casts for the full one: from the
+/// plant itself to where the reduced mesh that is drawn begins to cast
+/// (a caster is in the shadow maps to the outer ends of its range, so that
+/// one casts from where its fade begins).
+fn stand_in_range(near_end: f32) -> VisibilityRange {
+    let end = near_end * (1.0 - CROSSFADE);
+    VisibilityRange {
+        start_margin: 0.0..0.0,
+        end_margin: end..end,
+        use_aabb: false,
+    }
+}
 
 fn range(start: f32, end: f32, first: bool, last: bool) -> VisibilityRange {
     let fade = |at: f32, abrupt: bool| {
@@ -266,16 +290,19 @@ impl PlantSpawner<'_> {
                 .clone()
         });
 
+        // The reduced mesh casts for the full one.
+        let stand_in = height >= STAND_IN_HEIGHT;
         let root = commands
             .spawn((Name::new(stem), Plant, transform, Visibility::default()))
             .with_children(|plant| {
                 for (mesh, range) in levels {
+                    let silent = shadows_off() || (stand_in && mesh == 0);
                     let mut limbs = plant.spawn((
                         Mesh3d(primitive(mesh, 0)),
                         MeshMaterial3d(bark.clone()),
                         range.clone(),
                     ));
-                    if shadows_off() {
+                    if silent {
                         limbs.insert(NotShadowCaster);
                     }
                     let mut crown = plant.spawn((
@@ -290,8 +317,20 @@ impl PlantSpawner<'_> {
                     if height >= SHELTER_HEIGHT {
                         crown.insert(RainCover);
                     }
-                    if shadows_off() {
+                    if silent {
                         crown.insert(NotShadowCaster);
+                    }
+                }
+                if stand_in && !shadows_off() {
+                    // Seen by the lights alone, and only while the full
+                    // mesh is what the camera sees.
+                    for (part, material) in [(0, &bark), (1, &leaves)] {
+                        plant.spawn((
+                            Mesh3d(primitive(1, part)),
+                            MeshMaterial3d(material.clone()),
+                            RenderLayers::layer(SHADOW_ONLY_LAYER),
+                            stand_in_range(near_end),
+                        ));
                     }
                 }
                 if let (Some((extent, material)), Some(card)) = (impostor, card) {
@@ -321,4 +360,22 @@ impl PlantSpawner<'_> {
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<ImpostorCache>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reduced mesh that casts for the full one stops casting exactly
+    /// where the reduced mesh that is drawn starts: no gap in the shadow
+    /// and no plant drawn into the shadow maps twice.
+    #[test]
+    fn the_stand_in_casts_until_the_reduced_mesh_does() {
+        let near_end = 12.0;
+        let stand_in = stand_in_range(near_end);
+        let reduced = range(near_end, 50.0, false, false);
+        assert_eq!(stand_in.start_margin, 0.0..0.0);
+        assert_eq!(stand_in.end_margin.end, reduced.start_margin.start);
+        assert_eq!(stand_in.end_margin.start, stand_in.end_margin.end);
+    }
 }
