@@ -1,8 +1,37 @@
 // How a weapon is carried and brought up (handoff W3, `src/weapon/carry.rs`).
+//
+// A carried weapon is placed against the body's own frame: `right`, `up`
+// and `forward` are the torso's, found from its shoulders, spine and the
+// chest and back sockets, so the weapon leans, crouches and lies down
+// with the body. `at` is where the origin of the weapon's base item is,
+// metres (right, up, forward), from the chest socket on the sling and
+// from the back socket on the back; `muzzle` is the way the barrel
+// points and `top` the way the weapon's top faces, in the same three
+// directions. No strap is drawn.
 (
     // Seconds from the slot to the hands, and from the hands to the slot.
     // The move is solved, not played from a clip: it stands in until
     // there are clips of it.
     bring_up_s: 0.45,
     put_away_s: 0.55,
+    // How far out in front of the straight way between the slot and the
+    // hands the weapon swings at the middle of the move, to clear the
+    // chest, metres.
+    clear_chest: 0.12,
+    // A weapon on the back is carried this far behind the worn pack, by
+    // the pack's own bounds, metres.
+    pack_clearance: 0.02,
+    bodies: {
+        // Across the chest, the muzzle down and to the left, the grip
+        // to the right hand; diagonally across the back, the muzzle
+        // down and to the left again, flat against the back.
+        "male": (
+            sling: (at: (0.06, -0.10, 0.06), muzzle: (-0.50, -0.866, 0.0), top: (-0.86, 0.50, 0.0)),
+            back: (at: (0.03, 0.02, -0.055), muzzle: (-0.50, -0.866, 0.0), top: (-0.866, 0.50, 0.0)),
+        ),
+        "female": (
+            sling: (at: (0.05, -0.09, 0.06), muzzle: (-0.50, -0.866, 0.0), top: (-0.86, 0.50, 0.0)),
+            back: (at: (0.03, 0.02, -0.055), muzzle: (-0.50, -0.866, 0.0), top: (-0.866, 0.50, 0.0)),
+        ),
+    },
 )

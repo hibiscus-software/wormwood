@@ -194,7 +194,10 @@ pub(super) fn build(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            (ik::feet::plant, ik::hands::reach_hands)
+            (
+                ik::feet::plant.in_set(ik::IkSystems::Feet),
+                ik::hands::reach_hands.in_set(ik::IkSystems::Hands),
+            )
                 .chain()
                 .in_set(AnimationStages::Ik),
         );

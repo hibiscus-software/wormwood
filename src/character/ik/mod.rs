@@ -24,7 +24,20 @@ pub mod feet;
 pub mod hands;
 pub mod two_bone;
 
+use bevy::prelude::*;
+
 pub use feet::{FootPlacement, FootTuning, Footing};
+
+/// The two steps of [`AnimationStages::Ik`], in order. What a hand
+/// holds is put in its place between them (`weapon::held`): after the
+/// feet have moved the body, before the arms are bent to it.
+///
+/// [`AnimationStages::Ik`]: super::animation::AnimationStages::Ik
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IkSystems {
+    Feet,
+    Hands,
+}
 
 #[cfg(test)]
 mod tests {

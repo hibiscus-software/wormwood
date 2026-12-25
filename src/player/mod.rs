@@ -179,9 +179,11 @@ impl Plugin for PlayerPlugin {
             // frame is known.
             .add_systems(
                 Update,
-                weapon::handle
+                (weapon::handle, weapon::show)
+                    .chain()
                     .after(carry::hold)
                     .after(vitals::using::work)
+                    .before(crate::weapon::held::HeldSystems)
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(

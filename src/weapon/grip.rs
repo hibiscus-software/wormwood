@@ -10,9 +10,11 @@
 //! grips have the wrists on the rifle (`assets/data/grips/brn180.ron`),
 //! with the finger poses the takes name:
 //!
-//! - The right hand carries the rifle: the rifle is its child and goes
-//!   where it goes. Its target only takes up drift, with a weight of no
-//!   more than 0.3.
+//! - The right hand carries the rifle: the rifle is put where the takes
+//!   have it in the hand. Its target only takes up drift, with a weight
+//!   of no more than 0.3, but for a rifle on its way between a slot and
+//!   the hands (handoff W3): the hand then goes to the grip in full and
+//!   travels with it.
 //! - The left hand is held to its grip in full while the take has it on
 //!   something (a contact window is open), and let go, over a tenth of a
 //!   second, while it has not: reaching for a magazine, the arm is the
@@ -27,7 +29,10 @@
 
 use bevy::prelude::*;
 
-use super::held::HeldRifle;
+use super::{
+    carry::ease,
+    held::{self, HeldRifle},
+};
 use crate::character::{
     animation::rifle::{
         Grips, HandPoses, RifleLayer, RifleMotion, RifleSystems, TakeId, layer::Share,
@@ -95,12 +100,22 @@ fn target(
     }
 }
 
-/// The hand targets of a character with `rifle` in its hands, in the
-/// takes `shares` with `held` of its upper body theirs; `left` is how
-/// much the left hand is held, as it has eased.
+/// How much each hand is held to a rifle that is `up` of the way from
+/// its slot to the hands: the right, then the left as a share of what it
+/// has in the hands. The right hand meets the rifle as it leaves the
+/// slot and travels with it; the left takes it over the last half.
+pub fn on_the_way_weights(up: f32) -> (f32, f32) {
+    let part = ease(up);
+    let right = RIGHT_WEIGHT + (1.0 - RIGHT_WEIGHT) * (part * std::f32::consts::PI).sin();
+    (right, ease(part * 2.0 - 1.0))
+}
+
+/// The hand targets of a character with `rifle` in its hands, `up` of
+/// the way there, in the takes `shares` with `held` of its upper body
+/// theirs; `left` is how much the left hand is held, as it has eased.
 pub fn targets(
     data: (&RifleMotion, &Grips, &HandPoses),
-    rifle: Entity,
+    (rifle, up): (Entity, f32),
     shares: &[Share],
     held: f32,
     left: f32,
@@ -109,9 +124,10 @@ pub fn targets(
         return HandTargets::default();
     };
     let held = held.clamp(0.0, 1.0);
+    let (right, late) = on_the_way_weights(up);
     HandTargets {
-        left: Some(target(data, rifle, share, Side::Left, left * held)),
-        right: Some(target(data, rifle, share, Side::Right, RIGHT_WEIGHT * held)),
+        left: Some(target(data, rifle, share, Side::Left, left * late * held)),
+        right: Some(target(data, rifle, share, Side::Right, right * held)),
     }
 }
 
@@ -133,10 +149,7 @@ fn fill(
     mut commands: Commands,
 ) {
     for (holder, layer, grip, hands, reached) in &mut holders {
-        let rifle = rifles
-            .iter()
-            .find(|(_, held)| held.holder == holder)
-            .map(|(rifle, _)| rifle);
+        let rifle = held::in_hands(holder, rifles.iter()).map(|(rifle, held)| (rifle, held.up));
         let (Some(rifle), Some(share)) = (rifle, leading(&layer.shares)) else {
             // No rifle: the hands are not ours any more.
             if grip.is_some() {
@@ -200,4 +213,30 @@ pub(super) fn build(app: &mut App) {
         Update,
         fill.after(RifleSystems).after(super::held::HeldSystems),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In the hands the weights are the ones a held rifle always had;
+    /// in the slot the hands are not on it; on the way the right hand
+    /// goes to the grip in full and the left follows over the last
+    /// half, with no jump anywhere.
+    #[test]
+    fn the_hands_take_a_rifle_on_its_way_up() {
+        let (right, left) = on_the_way_weights(1.0);
+        assert!((right - RIGHT_WEIGHT).abs() < 1e-6 && left == 1.0);
+        let (right, left) = on_the_way_weights(0.0);
+        assert!((right - RIGHT_WEIGHT).abs() < 1e-6 && left == 0.0);
+        let (right, left) = on_the_way_weights(0.5);
+        assert!((right - 1.0).abs() < 1e-6 && left == 0.0);
+        let mut last = on_the_way_weights(0.0);
+        for step in 1..=100 {
+            let now = on_the_way_weights(step as f32 / 100.0);
+            assert!((now.0 - last.0).abs() < 0.06 && (now.1 - last.1).abs() < 0.06);
+            assert!(now.1 >= last.1, "the left hand only closes");
+            last = now;
+        }
+    }
 }

@@ -4,27 +4,45 @@
  * root directory of this project.
  */
 
-//! A rifle in a character's hands (handoff 11c). The rifle's model is a
-//! child of the right wrist joint, where the take being played has it,
-//! and its moving parts (the bolt, the charging handle, the magazine,
-//! the trigger, the selector) are where the same take has them, at the
-//! same moment: one clock, the character's rifle layer, runs the body
-//! and the rifle.
+//! A rifle on a character (handoff 11c, W3). In the hands, the rifle is
+//! where the take being played has it in the right wrist's space, and
+//! its moving parts (the bolt, the charging handle, the magazine, the
+//! trigger, the selector) are where the same take has them, at the same
+//! moment: one clock, the character's rifle layer, runs the body and the
+//! rifle.
 //!
-//! This only shows. Nothing on the rifle changes for it: when a take
-//! ends, its parts are back where the rifle's own states have them (the
-//! magazine that was taken out is in again). The weapon logic that makes
-//! a take's events mean something comes later.
+//! Two kinds of rifle are shown:
+//!
+//! - The weapons a [`Bearer`] carries: the instances in its holder's two
+//!   weapon slots, each put together from its own parts by
+//!   `inventory::model` and kept as the instance is. One hangs in its
+//!   slot (`weapon::carry`), goes to the hands when its holder raises
+//!   it and back when it is put away, along a solved path.
+//! - The rifle of the takes, given to a character that is to have one
+//!   and has none of its own up ([`WantsRifle`]): the character panel's
+//!   review.
+//!
+//! The model is a child of the character, placed in the character's own
+//! space after the feet have moved the body and before the arms are bent
+//! to it (`character::ik::IkSystems`), so a rifle placed from somewhere
+//! other than the hand (a slot, the sight line) carries the hands with
+//! it.
+//!
+//! The takes only show: when one ends, the rifle's parts are back where
+//! its own states have them. The weapon logic that makes a take's events
+//! mean something comes later.
 
 use bevy::prelude::*;
 
+use super::carry::{CarryTuning, Torso, on_the_way};
 use crate::{
     character::{
         animation::{
-            AnimationRig,
+            AnimationRig, AnimationStages,
             rifle::{RifleLayer, RifleMotion, RifleSystems, WantsRifle, layer::Share},
         },
-        skeleton::{Bone, CharacterSkeleton, Side},
+        ik::IkSystems,
+        skeleton::{BodyJoints, Bone, CharacterSkeleton, Joints, Side, Socket},
     },
     inventory::{
         Definitions, Items,
@@ -33,7 +51,7 @@ use crate::{
             rig::{Clip, Keys},
         },
         fitting::{Builds, assemble},
-        instance::Location,
+        instance::{Holder, ItemId, Location, WeaponSlot},
         model::{HeldNode, ModelSystems, PartModel, Spec, assembly},
     },
 };
@@ -42,11 +60,38 @@ use crate::{
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HeldSystems;
 
-/// The model of a rifle in the hands of a character.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+/// The model of a rifle on a character: in its hands, in one of its
+/// weapon slots, or on the way between them.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct HeldRifle {
-    /// The character that holds it.
+    /// The character that has it.
     pub holder: Entity,
+    /// The instance it shows and the slot it is of; none for the rifle
+    /// of the takes, which is nobody's.
+    pub weapon: Option<(ItemId, WeaponSlot)>,
+    /// How much of the way up to the hands it is: 0 in its slot, 1 in
+    /// the hands.
+    pub up: f32,
+}
+
+/// A character that shows the weapons a holder carries.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct Bearer {
+    pub holder: Holder,
+    /// The body's key in `characters.ron`, for what is placed per body.
+    pub body: String,
+}
+
+/// The rifle a character has most in its hands, if it has one there at
+/// all, and how much.
+pub fn in_hands<'a>(
+    holder: Entity,
+    rifles: impl IntoIterator<Item = (Entity, &'a HeldRifle)>,
+) -> Option<(Entity, &'a HeldRifle)> {
+    rifles
+        .into_iter()
+        .filter(|(_, held)| held.holder == holder && held.up > 0.0)
+        .max_by(|a, b| a.1.up.total_cmp(&b.1.up))
 }
 
 /// What the rifle and its parts do in each take
@@ -190,61 +235,141 @@ pub fn spec_of_takes(motion: &RifleMotion, defs: &Definitions, builds: &Builds) 
     Some(spec)
 }
 
-/// A character that is bound to the graph and is to have a rifle.
-type Wanting = (With<WantsRifle>, With<AnimationRig>);
+/// A character that is bound to the graph: it can have rifles.
+type Bearing<'a> = (Entity, Option<&'a Bearer>, Has<WantsRifle>);
 
-/// Gives the rifle of the takes to each character that is to have one
-/// and has none, and takes it away again.
+/// Gives each character its rifles and takes them away again: its
+/// holder's slot weapons, and the rifle of the takes where it is to have
+/// one and has none of its own up.
 fn give(
     mut commands: Commands,
     motion: Res<RifleMotion>,
-    (defs, builds): (Res<Definitions>, Res<Builds>),
-    wanting: Query<(Entity, &CharacterSkeleton), Wanting>,
+    (defs, builds, items): (Res<Definitions>, Res<Builds>, Res<Items>),
+    characters: Query<Bearing, With<AnimationRig>>,
     rifles: Query<(Entity, &HeldRifle)>,
 ) {
+    // A character's own weapon is up, or still on its way down.
+    let own_up = |holder: Entity, bearer: Option<&Bearer>| {
+        bearer.is_some_and(|bearer| items.raised(bearer.holder).is_some())
+            || rifles
+                .iter()
+                .any(|(_, held)| held.holder == holder && held.weapon.is_some() && held.up > 0.0)
+    };
     for (rifle, held) in &rifles {
-        if !wanting.contains(held.holder) {
+        let keep = characters
+            .get(held.holder)
+            .is_ok_and(|(holder, bearer, wants)| match held.weapon {
+                Some((id, slot)) => {
+                    bearer.is_some_and(|bearer| items.in_slot(bearer.holder, slot) == Some(id))
+                }
+                None => wants && !own_up(holder, bearer),
+            });
+        if !keep {
             commands.entity(rifle).despawn();
         }
     }
-    for (holder, skeleton) in &wanting {
-        if rifles.iter().any(|(_, held)| held.holder == holder) {
-            continue;
-        }
-        let (Some(hand), Some(spec)) = (
-            skeleton.get(Bone::Hand(Side::Right)),
-            spec_of_takes(&motion, &defs, &builds),
-        ) else {
-            continue;
+    for (holder, bearer, wants) in &characters {
+        let has = |weapon: Option<(ItemId, WeaponSlot)>| {
+            rifles
+                .iter()
+                .any(|(_, held)| held.holder == holder && held.weapon == weapon)
         };
-        commands.spawn((
-            assembly(spec, None, Transform::IDENTITY),
-            HeldRifle { holder },
-            Name::new("Held rifle"),
-            ChildOf(hand),
-        ));
+        for slot in WeaponSlot::ALL {
+            let Some(bearer) = bearer else {
+                break;
+            };
+            let Some(id) = items.in_slot(bearer.holder, slot) else {
+                continue;
+            };
+            if has(Some((id, slot))) {
+                continue;
+            }
+            let up = items
+                .raised(bearer.holder)
+                .is_some_and(|(raised, _)| raised == id);
+            commands.spawn((
+                assembly(Spec::of(&items, &defs, id), Some(id), Transform::IDENTITY),
+                HeldRifle {
+                    holder,
+                    weapon: Some((id, slot)),
+                    up: f32::from(u8::from(up)),
+                },
+                Name::new("Carried weapon"),
+                ChildOf(holder),
+            ));
+        }
+        if wants && !has(None) && !own_up(holder, bearer) {
+            let Some(spec) = spec_of_takes(&motion, &defs, &builds) else {
+                continue;
+            };
+            commands.spawn((
+                assembly(spec, None, Transform::IDENTITY),
+                HeldRifle {
+                    holder,
+                    weapon: None,
+                    up: 1.0,
+                },
+                Name::new("Held rifle"),
+                ChildOf(holder),
+            ));
+        }
     }
 }
 
-/// Puts each held rifle and its parts where its holder's takes have
-/// them.
+/// Moves each carried weapon on its way: up while its holder has it
+/// raised, back down while not.
+fn travel(
+    time: Res<Time>,
+    tuning: Res<CarryTuning>,
+    items: Res<Items>,
+    bearers: Query<&Bearer>,
+    mut rifles: Query<&mut HeldRifle>,
+) {
+    for mut held in &mut rifles {
+        let Some((id, _)) = held.weapon else {
+            continue;
+        };
+        let raised = bearers.get(held.holder).is_ok_and(|bearer| {
+            items
+                .raised(bearer.holder)
+                .is_some_and(|(raised, _)| raised == id)
+        });
+        let next = step_up(held.up, raised, time.delta_secs(), &tuning);
+        if held.up != next {
+            held.up = next;
+        }
+    }
+}
+
+/// How far up a weapon is after `dt` seconds more.
+pub fn step_up(up: f32, raised: bool, dt: f32, tuning: &CarryTuning) -> f32 {
+    if raised {
+        (up + dt / tuning.bring_up_s).min(1.0)
+    } else {
+        (up - dt / tuning.put_away_s).max(0.0)
+    }
+}
+
+/// Puts the parts of each rifle that is in the hands where its holder's
+/// takes have them.
 fn carry(
     motion: Res<RifleMotion>,
     handling: Res<Handling>,
     defs: Res<Definitions>,
     layers: Query<&RifleLayer>,
-    mut rifles: Query<(&HeldRifle, &mut Transform, Option<&Children>)>,
+    rifles: Query<(&HeldRifle, Option<&Children>)>,
     mut models: Query<&mut PartModel>,
 ) {
-    for (held, mut at, children) in &mut rifles {
+    for (held, children) in &rifles {
         let Ok(layer) = layers.get(held.holder) else {
             continue;
         };
-        let place = handling.in_hand(&motion, &layer.shares);
-        if *at != place {
-            *at = place;
-        }
-        let parts = handling.parts(&motion, &layer.shares);
+        // In its slot its parts are its own.
+        let parts = if held.up > 0.0 {
+            handling.parts(&motion, &layer.shares)
+        } else {
+            Vec::new()
+        };
         for child in children.into_iter().flatten() {
             let Ok(mut model) = models.get_mut(*child) else {
                 continue;
@@ -266,16 +391,109 @@ fn carry(
     }
 }
 
+/// Where a rifle is in its holder's hands, in the character's space:
+/// where the takes have it in the right wrist's.
+pub fn in_hands_at(hand: bevy::math::Affine3A, in_hand: Transform) -> Transform {
+    let (_, rotation, translation) =
+        (hand * in_hand.compute_affine()).to_scale_rotation_translation();
+    Transform {
+        translation,
+        rotation,
+        scale: Vec3::ONE,
+    }
+}
+
+/// What places a rifle on its character.
+type Placing<'w> = (
+    Res<'w, RifleMotion>,
+    Res<'w, Handling>,
+    Res<'w, CarryTuning>,
+    Res<'w, Definitions>,
+    Res<'w, Items>,
+);
+
+/// Puts each rifle where it is on its character, in the character's own
+/// space: in the hands, in its slot or between the two.
+fn place(
+    (motion, handling, tuning, defs, items): Placing,
+    bodies: Query<(&CharacterSkeleton, &RifleLayer, Option<&Bearer>)>,
+    rifles: Query<(Entity, &HeldRifle)>,
+    parents: Query<&ChildOf>,
+    mut transforms: Query<&'static mut Transform>,
+) {
+    for (rifle, held) in &rifles {
+        let Ok((skeleton, layer, bearer)) = bodies.get(held.holder) else {
+            continue;
+        };
+        let Some(joints) = BodyJoints::new(held.holder, skeleton, &parents, &mut transforms) else {
+            continue;
+        };
+        let Some(hand) = joints.placed(Bone::Hand(Side::Right)) else {
+            continue;
+        };
+        let in_hands = in_hands_at(hand, handling.in_hand(&motion, &layer.shares));
+        let carried =
+            held.weapon
+                .filter(|_| held.up < 1.0)
+                .zip(bearer)
+                .and_then(|((_, slot), bearer)| {
+                    let torso = Torso::of(&joints)?;
+                    let place = tuning.bodies.get(&bearer.body)?.of(slot);
+                    let pack = worn_pack_depth(&joints, &torso, bearer, &items, &defs)
+                        .map_or(0.0, |depth| depth + tuning.pack_clearance);
+                    Some((torso.carried(slot, place, pack), torso.forward))
+                });
+        let at = match carried {
+            Some((carried, forward)) => {
+                on_the_way(carried, in_hands, held.up, forward, tuning.clear_chest)
+            }
+            None => in_hands,
+        };
+        if let Ok(mut transform) = transforms.get_mut(rifle)
+            && *transform != at
+        {
+            *transform = at;
+        }
+    }
+}
+
+/// How far behind the back the pack its holder wears reaches, by the
+/// bounds of the pack's worn model for this body.
+fn worn_pack_depth(
+    joints: &impl Joints,
+    torso: &Torso,
+    bearer: &Bearer,
+    items: &Items,
+    defs: &Definitions,
+) -> Option<f32> {
+    let pack = items.worn(bearer.holder)?;
+    let scene = defs
+        .get(pack.def)
+        .models(pack.finish, pack.pose)
+        .worn
+        .get(&bearer.body)?;
+    let mount = joints.placed(Bone::Socket(Socket::Pack))?;
+    Some(torso.behind(mount, &defs.bounds(scene)?))
+}
+
 pub(super) fn build(app: &mut App) {
     let handling = Handling::load(app.world().resource::<RifleMotion>());
-    app.insert_resource(handling).add_systems(
-        Update,
-        (give, carry)
-            .chain()
-            .in_set(HeldSystems)
-            .after(RifleSystems)
-            .before(ModelSystems),
-    );
+    app.insert_resource(handling)
+        .add_systems(
+            Update,
+            (give, travel, carry)
+                .chain()
+                .in_set(HeldSystems)
+                .after(RifleSystems)
+                .before(ModelSystems),
+        )
+        .add_systems(
+            PostUpdate,
+            place
+                .in_set(AnimationStages::Ik)
+                .after(IkSystems::Feet)
+                .before(IkSystems::Hands),
+        );
 }
 
 #[cfg(test)]
@@ -299,6 +517,56 @@ mod tests {
             weight: 1.0,
             time,
         }]
+    }
+
+    /// A weapon comes up in the time the data gives and goes back in
+    /// its own, wherever on the way it is turned round; of a character's
+    /// rifles the one most in its hands is the one its hands are on.
+    #[test]
+    fn a_weapon_travels_between_its_slot_and_the_hands() {
+        let tuning = CarryTuning::from_repository();
+        let run = |mut up: f32, raised: bool, seconds: f32| {
+            let frames = (seconds * 120.0).round() as usize;
+            for _ in 0..frames {
+                up = step_up(up, raised, 1.0 / 120.0, &tuning);
+            }
+            up
+        };
+        assert!(run(0.0, true, tuning.bring_up_s - 0.02) < 1.0);
+        assert_eq!(run(0.0, true, tuning.bring_up_s + 0.02), 1.0);
+        assert!(run(1.0, false, tuning.put_away_s - 0.02) > 0.0);
+        assert_eq!(run(1.0, false, tuning.put_away_s + 0.02), 0.0);
+        // Put away half way up, it goes back from where it is.
+        let half = run(0.0, true, tuning.bring_up_s * 0.5);
+        assert!((half - 0.5).abs() < 0.02);
+        assert_eq!(run(half, false, tuning.put_away_s * 0.5 + 0.02), 0.0);
+
+        let mut world = World::new();
+        let [holder, other, a, b, c] = [(); 5].map(|()| world.spawn_empty().id());
+        let rifle = |holder, slot, up| HeldRifle {
+            holder,
+            weapon: Some((ItemId(1), slot)),
+            up,
+        };
+        let down = rifle(holder, WeaponSlot::Back, 0.0);
+        let going = rifle(holder, WeaponSlot::Sling, 0.4);
+        let theirs = rifle(other, WeaponSlot::Sling, 1.0);
+        let rifles = [(a, &down), (b, &going), (c, &theirs)];
+        assert_eq!(in_hands(holder, rifles).map(|(rifle, _)| rifle), Some(b));
+        assert_eq!(in_hands(holder, [(a, &down)]), None);
+        // In the hands it is where the take has it in the wrist's space.
+        let hand = bevy::math::Affine3A::from_rotation_translation(
+            Quat::from_rotation_y(1.0),
+            Vec3::new(0.2, 1.3, 0.3),
+        );
+        let in_hand = Transform::from_xyz(0.0, 0.05, -0.1);
+        let at = in_hands_at(hand, in_hand);
+        assert!(
+            at.translation
+                .distance(hand.transform_point3(in_hand.translation))
+                < 1e-6
+        );
+        assert_eq!(at.scale, Vec3::ONE);
     }
 
     /// The parts file has every take, and in each the rifle stays in the

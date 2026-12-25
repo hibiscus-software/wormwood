@@ -18,21 +18,34 @@
 //! thing up, using an item, working on a vehicle and sitting in a seat
 //! all sling the weapon, and it comes up again by itself when they end,
 //! unless the player put it away or asked for the other one meanwhile.
+//!
+//! The body shows it ([`show`]): it bears the holder's weapons
+//! (`weapon::held`), and its rifle layer is in the hold the weapon in
+//! its hands asks for.
 
 use bevy::prelude::*;
 
 use super::{
-    Player, carry::Carrying, interact::Interact, seat::Seated, vitals::using::UseSaid,
-    vitals::using::Using,
+    Player, body::PlayerBody, carry::Carrying, interact::Interact, seat::Seated,
+    vitals::using::UseSaid, vitals::using::Using,
 };
 use crate::{
+    character::{
+        animation::rifle::{RifleDrive, RifleMotion, WantsRifle},
+        debug::rifle::RifleReview,
+        model::{Character, CharacterLibrary},
+    },
     input::Actions,
     inventory::{
         Definitions, Items, fitting,
         instance::{Holder, ItemId, WeaponSlot},
         placement::Reject,
     },
-    weapon::{WeaponRaised, WeaponSlung, carry::CarryTuning},
+    weapon::{
+        WeaponRaised, WeaponSlung,
+        carry::CarryTuning,
+        held::{Bearer, HeldRifle},
+    },
 };
 
 /// What the player's hands are to do with the weapons, between frames.
@@ -262,6 +275,58 @@ pub(super) fn handle(
                 });
             }
         }
+    }
+}
+
+/// The player's body and what of it the weapons need.
+type Body<'a> = (
+    Entity,
+    &'a Character,
+    Option<&'a Bearer>,
+    &'a mut RifleDrive,
+    Has<WantsRifle>,
+);
+
+/// Has the player's body bear the player's weapons and hold the one
+/// that is up.
+pub(super) fn show(
+    mut commands: Commands,
+    (items, motion, library): (Res<Items>, Res<RifleMotion>, Res<CharacterLibrary>),
+    review: Option<Res<RifleReview>>,
+    player: Single<&Holder, With<Player>>,
+    mut body: Query<Body, With<PlayerBody>>,
+    rifles: Query<&HeldRifle>,
+) {
+    let holder = **player;
+    let Some((entity, character, bearer, mut drive, has_rifle)) = body.iter_mut().next() else {
+        return;
+    };
+    let fit = library.body_of(&character.id).unwrap_or_default();
+    if bearer.is_none_or(|bearer| bearer.holder != holder || bearer.body != fit) {
+        commands.entity(entity).insert(Bearer {
+            holder,
+            body: fit.to_owned(),
+        });
+    }
+    // The character panel's review has the rifle layer while it is on.
+    if review.is_some_and(|review| review.take.is_some()) {
+        return;
+    }
+    let raised = items.raised(holder).is_some();
+    let on_its_way = rifles
+        .iter()
+        .any(|held| held.holder == entity && held.weapon.is_some() && held.up > 0.0);
+    let wants = raised || on_its_way;
+    if wants != has_rifle {
+        if wants {
+            commands.entity(entity).insert(WantsRifle);
+        } else {
+            commands.entity(entity).remove::<WantsRifle>();
+        }
+    }
+    let hold = if raised { motion.find("Ready") } else { None };
+    if drive.hold != hold {
+        drive.hold = hold;
     }
 }
 
