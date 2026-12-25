@@ -38,6 +38,10 @@ use crate::{
     },
 };
 
+/// Giving characters their rifles and carrying them.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HeldSystems;
+
 /// The model of a rifle in the hands of a character.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldRifle {
@@ -268,6 +272,7 @@ pub(super) fn build(app: &mut App) {
         Update,
         (give, carry)
             .chain()
+            .in_set(HeldSystems)
             .after(RifleSystems)
             .before(ModelSystems),
     );

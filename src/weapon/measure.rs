@@ -593,3 +593,187 @@ fn the_events_are_those_of_the_pilots_grips() {
         }
     }
 }
+
+/// Handoff 12, "rifle grips". The body as the game poses it with a rifle
+/// (legs of the locomotion, the take above, the chest held), then leaned
+/// and looking up and down, its feet put on the ground, and its arms
+/// bent to the rifle's grips: in `Ready`, `Sight` and `CrouchSight`,
+/// standing, walking, turning and at every crouch height, on both
+/// bodies, the left wrist is within 5 mm of its grip on the rifle
+/// whenever the take has the hand on it. Run with `--nocapture` for the
+/// figures, which are the handoff's report.
+#[test]
+fn the_left_hand_stays_on_the_rifle() {
+    use crate::character::{
+        animation::of_lower_body as lower,
+        bench,
+        ik::{
+            feet::{self, Footing, Ground},
+            hands::place_hand,
+        },
+        procedural::{PoseTuning, UpperBody, pose as lay_layers},
+        skeleton::Joints,
+    };
+    use crate::weapon::grip::{REACHED, RIGHT_WEIGHT, in_contact};
+
+    let Some((bodies, clips)) = bench::bodies() else {
+        eprintln!("skipped: the bodies or clips are not on disk (git lfs pull)");
+        return;
+    };
+    let motion = RifleMotion::from_repository();
+    let (Some(takes), Some(handling)) = (
+        bench::read_glb(&motion.file),
+        Handling::from_repository(&motion),
+    ) else {
+        eprintln!("skipped: the takes are not on disk (git lfs pull)");
+        return;
+    };
+    let grips = Grips::from_repository();
+    let tuning = PoseTuning::from_repository();
+    let flat = Some(Ground {
+        height: 0.0,
+        normal: Vec3::Y,
+    });
+    // The legs: a clip, and how far down to the crouch's it is blended.
+    let legs: [(&str, &str, f32); 9] = [
+        ("standing", "idle", 0.0),
+        ("walking", "walk_f", 0.0),
+        ("walking to the side", "walk_l", 0.0),
+        ("turning", "turn_l", 0.0),
+        ("a third crouched", "idle", 1.0 / 3.0),
+        ("two thirds crouched", "idle", 2.0 / 3.0),
+        ("crouched", "idle", 1.0),
+        ("crouch walking", "crouch_walk_f", 0.0),
+        ("jogging", "jog_f", 0.0),
+    ];
+    let looks: [(f32, f32); 7] = [
+        (0.0, 0.0),
+        (22.0, 0.0),
+        (-22.0, 0.0),
+        (0.0, 60.0),
+        (0.0, -60.0),
+        (22.0, -60.0),
+        (-22.0, 45.0),
+    ];
+    for (name, body) in &bodies {
+        for take_name in ["Ready", "Sight", "CrouchSight"] {
+            let take = motion.find(take_name).unwrap();
+            let info = motion.get(take);
+            let clip = takes.clip(&info.name).unwrap();
+            let (mut loose, mut solved, mut short) = (0.0_f32, 0.0_f32, 0.0_f32);
+            let mut unreached: Option<(String, f32, f32)> = None;
+            let mut seen = 0;
+            for (what, legs, crouch) in legs {
+                let length = clips.clip(legs).duration;
+                for step in 0..8 {
+                    let seconds = info.duration * step as f32 / 8.0;
+                    if !in_contact(&grips, take, Side::Left, seconds) {
+                        continue;
+                    }
+                    let stride = length * step as f32 / 8.0;
+                    let mut stood = clips.pose(body, legs, stride);
+                    if crouch > 0.0 {
+                        let low = clips.pose(body, "crouch_idle", stride);
+                        for (joint, low) in stood.joints.iter_mut().zip(&low.joints) {
+                            joint.translation = joint.translation.lerp(low.translation, crouch);
+                            joint.rotation = joint.rotation.slerp(low.rotation, crouch);
+                        }
+                    }
+                    clips.lay_from(&mut stood, &takes, clip, seconds, |bone| !lower(bone));
+                    // The chest held where the take has it.
+                    let wanted = motion.chest(take, seconds);
+                    for n in 1..=SPINE_JOINTS {
+                        let chest = stood.rotation(Bone::Spine(SPINE_JOINTS)).unwrap();
+                        let turn = chest_turn(chest, wanted, 1.0 / f32::from(SPINE_JOINTS - n + 1));
+                        stood.turn(Bone::Spine(n), turn).unwrap();
+                    }
+                    for (lean, pitch) in looks {
+                        let mut pose = stood.clone();
+                        let upper = UpperBody {
+                            lean: lean.to_radians(),
+                            lean_reach: 0.19 * lean.abs().min(1.0),
+                            hips: 1.0,
+                            pitch: pitch.to_radians(),
+                            ..default()
+                        };
+                        let posed = lay_layers(&mut pose, &tuning, &upper, 1.0).unwrap();
+                        let mut footing = Footing::default();
+                        feet::place(
+                            &mut pose,
+                            &tuning.feet,
+                            body.measurements.ankle_height,
+                            posed.animated_feet.unwrap(),
+                            [flat; 2],
+                            &mut footing,
+                            1.0,
+                            10.0,
+                        )
+                        .unwrap();
+
+                        let share = [Share {
+                            take,
+                            weight: 1.0,
+                            time: seconds,
+                        }];
+                        let in_hand = handling.in_hand(&motion, &share).compute_affine();
+                        let rifle = |pose: &bench::Pose| {
+                            pose.placed(Bone::Hand(Side::Right)).unwrap() * in_hand
+                        };
+                        let grip = |pose: &bench::Pose, side| {
+                            let wrist = grips.wrist(&motion, take, side, seconds);
+                            let (_, turn, at) = (rifle(pose) * wrist.compute_affine())
+                                .to_scale_rotation_translation();
+                            (at, turn)
+                        };
+                        let off = |pose: &bench::Pose| {
+                            pose.position(Bone::Hand(Side::Left))
+                                .unwrap()
+                                .distance(grip(pose, Side::Left).0)
+                        };
+                        loose = loose.max(off(&pose));
+                        // The right hand first, then the left on the
+                        // rifle where the right has it.
+                        let right = grip(&pose, Side::Right);
+                        place_hand(&mut pose, Side::Right, right, RIGHT_WEIGHT).unwrap();
+                        let left = grip(&pose, Side::Left);
+                        let done = place_hand(&mut pose, Side::Left, left, 1.0).unwrap();
+                        let now = off(&pose);
+                        if now > solved {
+                            solved = now;
+                            if now > REACHED {
+                                unreached = Some((
+                                    format!("{what}, lean {lean:+}, look {pitch:+}"),
+                                    seconds,
+                                    now,
+                                ));
+                            }
+                        }
+                        short = short.max(done.short);
+                        seen += 1;
+                    }
+                }
+            }
+            println!(
+                "{name} {take_name}: left wrist off its grip by at most {:.1} mm as the takes \
+                 leave it, {:.2} mm with the arm bent to it ({seen} poses){}",
+                loose * 1000.0,
+                solved * 1000.0,
+                match &unreached {
+                    Some((what, seconds, off)) => format!(
+                        "; NOT REACHED {what} at {seconds:.2} s: {:.1} mm",
+                        off * 1000.0
+                    ),
+                    None => String::new(),
+                }
+            );
+            assert!(
+                seen > 0,
+                "{name} {take_name}: the left hand is never on the rifle"
+            );
+            assert!(
+                solved < REACHED,
+                "{name} {take_name}: the left wrist is {solved} m off, arm {short} m short"
+            );
+        }
+    }
+}
