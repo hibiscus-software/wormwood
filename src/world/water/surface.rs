@@ -164,6 +164,9 @@ pub struct WaterParams {
     /// xyz: what the water looks like from inside it, as the screen shows
     /// it (`under::murk`). w: the murk's density, per metre.
     pub murk: Vec4,
+    /// The window of moving water (`super::waves`): xy its corner in the
+    /// world, z its edge, metres; w 1 while it is awake.
+    pub waves: Vec4,
 }
 
 impl WaterParams {
@@ -185,6 +188,7 @@ impl WaterParams {
             drift: Vec4::ZERO,
             riffles: Vec4::new(look.riffle_slope, look.swell.0, look.swell.1, SWELL_RANGE),
             murk: super::under::murk(look).extend(super::under::density(look.visibility)),
+            waves: Vec4::ZERO,
         }
     }
 }
@@ -203,6 +207,10 @@ pub struct WaterMaterial {
     #[texture(4)]
     #[sampler(5)]
     pub gusts: Handle<Image>,
+    /// The moving water round the camera (`super::waves`).
+    #[texture(6)]
+    #[sampler(7)]
+    pub waves: Handle<Image>,
 }
 
 impl Material for WaterMaterial {
@@ -318,12 +326,15 @@ fn spawn_surface(
     let budget = WaterBudget::of(**quality);
     let mut params = WaterParams::new(&look);
     params.quality = budget.gpu();
+    let wave_map = images.add(super::waves::image());
     let material = materials.add(WaterMaterial {
         params,
         ripples: images.add(ripples::image(RIPPLE_SEED)),
         wind: wind.gpu(),
         gusts: gusts.0.clone(),
+        waves: wave_map.clone(),
     });
+    commands.insert_resource(super::waves::WaveMap(wave_map));
     commands.insert_resource(WaterMaterialHandle(material.clone()));
     lay(
         &mut commands,

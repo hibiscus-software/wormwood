@@ -14,7 +14,8 @@
     edge_fade: 0.03,
     // Under the surface: how far one sees, metres (2% of what is that far
     // off is left).
-    visibility: 1.5,
+    // (Cody, after M4: 1.5 m read as a flat screen of brown, not as water.)
+    visibility: 3.0,
     // How far the bed seen through the surface is shifted by the ripples:
     // metres of shift per metre of depth for a slope of one. (A flat sheet
     // of water gives about 0.25; more reads better.) The shift grows with

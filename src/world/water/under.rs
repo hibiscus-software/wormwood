@@ -142,6 +142,12 @@ pub(super) fn density(visibility: f32) -> f32 {
     50.0f32.ln() / visibility.max(0.05)
 }
 
+/// How much of the murk's light is left `depth` metres down: all of it
+/// at the surface, a third on the bed of the deepest pool.
+fn dimmed(depth: f32) -> f32 {
+    0.25 + 0.75 * (-0.3 * depth.max(0.0)).exp()
+}
+
 fn update(
     water: Res<Water>,
     look: Res<WaterLook>,
@@ -167,10 +173,12 @@ fn update(
     let FogFalloff::Exponential { density: now } = fog.falloff else {
         return;
     };
-    if now != wanted {
-        let murk = murk(&look);
+    // Less light reaches deeper water: the murk darkens on the way down.
+    let murk = murk(&look) * dimmed(depth);
+    let colour = Color::linear_rgb(murk.x, murk.y, murk.z);
+    if now != wanted || (depth > 0.0 && fog.color != colour) {
         fog.falloff = FogFalloff::Exponential { density: wanted };
-        fog.color = Color::linear_rgb(murk.x, murk.y, murk.z);
+        fog.color = colour;
     }
 }
 
@@ -222,11 +230,13 @@ mod tests {
         assert!((0.4..=0.8).contains(&brook.flow));
     }
 
-    /// 1.5 m of visibility, in the water's colour.
+    /// 3 m of visibility, in the water's colour, darker deeper down.
     #[test]
     fn the_murk_is_the_waters_colour() {
         let look = WaterLook::default();
-        assert_eq!(look.visibility, 1.5);
+        assert_eq!(look.visibility, 3.0);
+        assert_eq!(dimmed(0.0), 1.0);
+        assert!((0.3..0.4).contains(&dimmed(6.5)), "{}", dimmed(6.5));
         let through = (-density(look.visibility) * look.visibility).exp();
         assert!((through - 0.02).abs() < 1e-4);
         let murk = murk(&look);

@@ -17,6 +17,7 @@ mod ripples;
 pub mod shore;
 mod surface;
 mod under;
+mod waves;
 
 use bevy::prelude::*;
 
@@ -36,5 +37,6 @@ impl Plugin for WaterPlugin {
     fn build(&self, app: &mut App) {
         surface::build(app);
         under::build(app);
+        waves::build(app);
     }
 }

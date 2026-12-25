@@ -87,6 +87,9 @@ struct WaterParams {
     // xyz: what the water looks like from inside it, as the screen shows
     // it. w: the murk's density, per metre.
     murk: vec4<f32>,
+    // The window of moving water: xy its corner in the world, z its
+    // edge, metres; w 1 while it is awake.
+    waves: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> water: WaterParams;
@@ -95,11 +98,30 @@ struct WaterParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> wind: WindField;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var gusts: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var gust_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var wave_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(7) var wave_sampler: sampler;
+
+// The moving water at world XZ (`world::water::waves`): x how far the
+// surface is raised, metres; y its foam; zw its slope. Nothing outside
+// the window, and less towards its edge, so no line shows there.
+fn waves_at(xz: vec2<f32>) -> vec4<f32> {
+    if water.waves.w == 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let uv = (xz - water.waves.xy) / water.waves.z;
+    let inside = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    if inside <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    return textureSampleLevel(wave_map, wave_sampler, uv, 0.0) * smoothstep(0.0, 0.1, inside);
+}
 
 // From under the water: the share of the murk's loss that the light of
 // the ceiling suffers, and how much brighter the water is looking up.
 const CEILING_LOSS: f32 = 0.25;
 const CEILING_GLOW: f32 = 5.0;
+// How strongly the waves' slopes show as light and dark from below.
+const CEILING_LENS: f32 = 9.0;
 
 // Water's index of refraction, and its reflectance head on.
 const WATER_INDEX: f32 = 1.33;
@@ -186,6 +208,7 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     var world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
     let share = swell_share(vertex.color.b, vertex.color.a, distance(world.xyz, view.world_position));
     world.y += share * water.riffles.y * swell(world.xz, water.riffles.z).x;
+    world.y += waves_at(world.xz).x;
     out.world_position = world;
     out.position = position_world_to_clip(world.xyz);
     out.world_normal = vec3<f32>(0.0, 1.0, 0.0);
@@ -349,6 +372,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
 
     var slope = riding_steep * riding + wind_steep * blown + riffle_steep * 0.7 * (standing + quick) + raised;
 
+    // The wakes and splashes of the moving water.
+    let wave = waves_at(world.xz);
+    slope += wave.zw;
+
     // Rain's rings, near the eye.
     let rain = water.motion.z;
     let rings = 1.0 - smoothstep(RING_RANGE.x, RING_RANGE.y, away);
@@ -384,6 +411,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         // Too small to see as streaks: a little of their white, evenly.
         white = mix(white, 0.06 * whitened, smoothed(RIFFLE_TILES.z, footprint));
     }
+
+    // The foam of water that has run together and broken.
+    white = max(white, smoothstep(0.15, 0.9, wave.y));
 
     let N = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
 
@@ -428,9 +458,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         // Light from above is scattered forward far more than it is lost,
         // so the bright ceiling carries much further than a thing in the
         // water is seen, and the water glows under it.
+        // Each wave is a lens: its crest gathers the light that comes
+        // down and its trough spreads it, so the ceiling is a moving
+        // pattern of light and dark, not a flat sheet.
+        let lens = clamp(1.0 + CEILING_LENS * (slope.x * 0.8 + slope.y * 0.6), 0.45, 1.9);
+        // Outside the cone the surface is a mirror of the water under
+        // it: dark, and darker the deeper the water it throws back.
+        let thrown = water.murk.xyz * (0.35 + 1.3 * exp(-0.5 * in.color.a)) * lens;
         let carried = exp(-CEILING_LOSS * water.murk.w * away);
         let glow = water.murk.xyz * (1.0 + CEILING_GLOW * clamp(-V.y, 0.0, 1.0));
-        let shown = mix(glow, mix(seen, water.murk.xyz, mirror), carried);
+        let shown = mix(glow, mix(seen * lens, thrown, mirror), carried);
         return pbr_functions::main_pass_post_lighting_processing(ceiling, vec4<f32>(shown, 1.0));
     }
 

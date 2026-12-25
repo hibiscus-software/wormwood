@@ -360,3 +360,15 @@ water now runs through a larger section, so it runs slower: 0.46 m/s under
 the bridge where it was over 0.5. The shallows a reed can stand in are
 narrower, about a metre off the bank. The height file's range went from
 -6..27 to -8..27 m.
+
+## After M4: under water, second pass
+
+Cody: still not like water. Three more changes:
+
+- The waves show from below as light and dark (each is a lens), across
+  the whole ceiling, and the mirror outside the cone throws back the
+  dark of the water under it instead of one flat colour.
+- The murk darkens with the camera's depth (to a third on the bed of
+  the deepest pool).
+- `visibility` went from 1.5 to 3 m: at 1.5 the view was a flat screen
+  of brown with nothing in it to read as water.
