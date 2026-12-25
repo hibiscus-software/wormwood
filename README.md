@@ -18,6 +18,9 @@ The game runs on the first slice of the map, the 2 km square round
 Pervomaisk (`assets/maps/slice01/`). `map: Test512` in the settings file,
 or `WORMWOOD_MAP=test512` for one run, gives the 512 m of generated hills
 the character and vehicle test scenes, the films and the unit tests use.
+The ground map of a map is kept in the user cache folder between runs;
+`WORMWOOD_GROUND_CACHE=0` makes it afresh every time. See
+`docs/decisions/0040-slice-terrain.md`.
 
 ## Controls
 
