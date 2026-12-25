@@ -729,12 +729,12 @@ mod tests {
         assert_eq!(roads.named("a").unwrap().gaps(), vec![(3, 5)]);
     }
 
-    /// The first slice's 19 lines, 10.2 km of them, and the raster's
+    /// The first slice's 21 lines, 10.7 km of them, and the raster's
     /// answers on and beside them.
     #[test]
     fn slice01_roads_load_and_the_raster_agrees_with_the_lines() {
         let (map, _) = slice01();
-        assert_eq!(map.roads.iter().count(), 19);
+        assert_eq!(map.roads.iter().count(), 21);
         let length: f32 = map
             .roads
             .iter()
@@ -745,7 +745,7 @@ mod tests {
                     .sum::<f32>()
             })
             .sum();
-        assert!((length - 10_200.0).abs() < 150.0, "{length} m of road");
+        assert!((length - 10_740.0).abs() < 150.0, "{length} m of road");
 
         // Bridge Street's middle: a main road's asphalt, 3.5 m inside
         // (the raster stops counting at 2 m).
@@ -789,15 +789,53 @@ mod tests {
         }
         assert!(share(300.0) == 0.0 && share(312.0) > 0.95);
 
-        // Plant Road stops in the forest at (690, 1000): by its end the
+        // Central Street stops in the open at (580, -267): by its end the
         // road is gone altogether, and a stretch back it is whole.
-        let end = map.road_surface.texels()[((1000.0f32 - 0.5 + 1000.0) * 2.0) as usize
+        let end = map.road_surface.texels()[((-267.0f32 + 1000.0) * 2.0) as usize
             * map.road_surface.side()
-            + ((690.0f32 + 1000.0) * 2.0) as usize];
+            + ((580.0f32 - 0.5 + 1000.0) * 2.0) as usize];
         assert_eq!(end[3], 255, "{end:?}");
-        let road = map.roads.named("plant_road_south").unwrap();
+        let road = map.roads.named("central_street").unwrap();
         let back = road.points[road.points.len() - 14].at.xz();
         assert_eq!(map.road_surface.at(back).broken, 0.0);
+
+        // The three lines that leave by the south or the east edge reach it
+        // (the square runs to +1048) and are whole there: not dead ends.
+        for name in ["plant_road_south", "farm_track_south", "riverbank_path"] {
+            let road = map.roads.named(name).unwrap();
+            let last = road.points[road.points.len() - 1].at.xz();
+            assert!(last.max_element() == 1048.0, "{name} ends at {last}");
+            for point in &road.points[road.points.len() - 12..] {
+                let at = map.road_surface.at(point.at.xz().min(Vec2::splat(1047.7)));
+                assert_ne!(at.kind, RoadKind::None, "{name} at {}", point.at);
+                assert_eq!(at.broken, 0.0, "{name} at {}", point.at);
+            }
+        }
+
+        // The two town lanes are tracks, joined to their streets with no
+        // break-up at the join.
+        for (name, join) in [
+            ("west_lane", Vec2::new(40.0, -267.0)),
+            ("garden_lane", Vec2::new(130.0, -176.0)),
+        ] {
+            let lane = map.roads.named(name).unwrap();
+            assert_eq!(lane.class, RoadClass::Track);
+            assert_eq!(lane.points[0].at.xz(), join);
+            let (a, b) = (lane.points[20].at.xz(), lane.points[21].at.xz());
+            let across = (b - a).normalize().perp();
+            let strip = map.road_surface.at(a + across * WHEEL_OFFSET);
+            assert_eq!(strip.kind, RoadKind::Dirt, "{name}");
+            assert!(
+                strip.strip() > 0.9 && strip.broken == 0.0,
+                "{name}: {strip:?}"
+            );
+            assert_eq!(strip.surface(0.0), Some(Surface::Gravel));
+            let street = map.road_surface.at(join);
+            assert!(
+                street.sealed() && street.broken == 0.0,
+                "{name}: {street:?}"
+            );
+        }
 
         // Along the Kalynivka track: bare in the wheel strips, not between.
         let track = map.roads.named("kalynivka_track").unwrap();

@@ -180,6 +180,71 @@ wrecks (V11) are not here.
     `height_at` everywhere outside the gaps (four points on the brook's banks
     were up to 8 cm off).
 
+## M3b: two lanes, three lines to the edge, joins without steps
+
+Handoff M3b (2026-12-25). All of it is in `tools/map/gen_slice01.py`, the
+only source of the map; the engine's code did not change, only its tests.
+
+- **Tables.** `west_lane` and `garden_lane` (tracks) are added; the old
+  mill's point is at (-12, -466); `plant_road_south`, `farm_track_south` and
+  `riverbank_path` have a control point beyond the square and their baked
+  lines are cut on its edge (+1048), so the engine no longer takes them for
+  dead ends. `size_m` is 2048. 21 lines, 10.7 km.
+- **With those edits alone** (generated and compared before anything else
+  was touched): flow, water, land use and forest depth identical; heights
+  differ by up to 0.14 m round the lanes, in the strip beyond +1000 and on
+  the last span of the two lines whose curve the new point bends (to
+  0.27 m); 29 samples elsewhere by 5 to 15 mm, where the riverbank path's
+  points moved along their own line.
+- **Two lines were found wrong and were moved.** The riverbank path lay on
+  the waterline from X 630 and in the river from X 850 (152 of its 216
+  points were gaps), so "the same distance from the bank" would have put
+  the new point in the water too. It now keeps 10 m or more from the water
+  and starts on Embankment Street's end; the lodge river path ends on it at
+  (800, -452). The lodge track started 9 m off Plant Road, in its ditch; it
+  starts on the road at (470, 372).
+- **Heights at joins.** Each road's height along its line was smoothed on
+  its own, so two roads disagreed where they met: 0.7 m in 6 m on the main
+  road at the south gate, a 1.6 m drop off Embankment Street's west end,
+  tracks dipping through Plant Road's ditches. Now:
+  - the heights of all lines are decided first, the greatest road first,
+    and a lesser one comes to a greater one's height wherever it lies on
+    it, easing over 1.4 times its smoothing length;
+  - an end inside the map meets the ground there instead of the mean of the
+    ground ahead (not the two ends at the bridge, which keep their ramps);
+  - camber flattens where two paved roads meet;
+  - ditches stop 12 m short of a road's end inside the map and short of
+    every road that joins it;
+  - the sides of a cut or fill run out three times its height (up to 15 m),
+    so none is steeper than 1 in 2;
+  - a last pass eases creases (slope changing by more than 0.10 to 0.22 in
+    one metre) outside roads, ditches, 12 m of the Tysna, 8 m of the brook
+    and 60 m of the bridge. It removes a seam in the north bank's scarp at
+    (696, -848), where the land stepped 0.46 m between two samples.
+- **Result**, change of grade between successive 2 m steps of a centre
+  line, worst case, away from the bridge and the brook's plank decks: paved
+  9.9 % to 1.6 %, tracks 21.9 % to 4.0 %, footpaths 75 % to 25 %. Steepest
+  paved grade 14.6 % to 5.6 %. Footpaths still go straight down the scarps
+  at 30 to 40 %; that is the lie of the land, not a step.
+- **What changed against the committed map.** Heights at 82,730 samples
+  (2 %), most by centimetres; the most is 1.0 m, where the ford's north
+  path now has a cut and a ramp on the scarp at (120, -720). The river's
+  and the brook's beds are identical, the ground within 70 m of the bridge
+  is within 3.4 cm, and `water.json`, the flow map and the forest depth are
+  byte for byte the same. Land use differs at 193 texels (meadow to wet
+  meadow under paths and at the abutments): it is now decided on the land
+  without the roads, so moving a road no longer moves it.
+- The ground cache needs no new version: its key hashes the heights, the
+  rasters and the road points, so it rebuilds itself on the first launch.
+- **Left as found:** the bridge's abutments and the ends of the brook's
+  plank decks are vertical faces under their decks; the field path ends
+  3.6 m from the ford path's end; the brook's line in `water.json` stops at
+  Z +1000 although the square runs to +1048.
+- **Not seen in the game.** Checked by the generator's own comparison, the
+  tests in `world::map::roads` (edge ends whole, lanes read as track and
+  join their streets unbroken, baked lines within 3 cm of the terrain) and
+  the rest of the suite.
+
 ## Not measured
 
 - The ground shader's frame cost before and after, at High and Ultra.

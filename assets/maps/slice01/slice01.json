@@ -2,7 +2,7 @@
  "name": "slice01",
  "title": "First slice: Pervomaisk",
  "seed": 5361153,
- "size_m": 2000.0,
+ "size_m": 2048.0,
  "origin_xz": [
   -1000.0,
   -1000.0
@@ -144,7 +144,7 @@
  "spawn": {
   "x": 300.0,
   "z": 12.0,
-  "y": 9.39,
+  "y": 9.22,
   "faces": "north (-Z)",
   "note": "on Plant Road just outside the south gate"
  },
@@ -211,9 +211,9 @@
   },
   {
    "name": "Old mill",
-   "x": 18,
-   "z": -467,
-   "y": 1.72
+   "x": -12,
+   "z": -466,
+   "y": 0.66
   },
   {
    "name": "Market Square",
@@ -225,13 +225,13 @@
    "name": "West gate",
    "x": -14,
    "z": -267,
-   "y": 6.29
+   "y": 6.28
   },
   {
    "name": "South gate",
    "x": 300,
    "z": -21,
-   "y": 8.86
+   "y": 8.33
   },
   {
    "name": "Kalynivka",

@@ -308,8 +308,8 @@ impl MapDef {
             serde_json::from_str(&text).map_err(|err| format!("{}: {err}", json.display()))?;
 
         // The rasters start at `origin_xz` and run `side - 1` cells from
-        // there. For slice01 that is 2048 m from -1000, not the 2000 m
-        // centred on the origin that `size_m` says: the grid decides.
+        // there. For slice01 that is 2048 m from -1000, to +1048: the grid
+        // decides, and `size_m` only repeats it.
         let origin = Vec2::from(map.origin_xz);
         let height = &map.height;
         let range = height.max_m - height.min_m;

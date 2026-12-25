@@ -4,14 +4,15 @@
 #  * licensed under the terms of the MIT license which can be found in the
 #  * root directory of this project.
 #  */
-"""Generates the first-slice map data for Wormwood: the 2 x 2 km square
-around Pervomaisk.
+"""Generates the first-slice map data for Wormwood: the 2 km square around
+Pervomaisk.
 
 Everything follows from the layout tables below and one seed, so the map can
 be rebuilt and edited: move a control point, run again.
 
 Conventions (the engine's): metres, +X east, +Z south (north is -Z), +Y up.
-The square is centred on the origin: X and Z run from -1000 to +1000.
+The square is 2048 m: X and Z run from -1000 to +1048 (2049 height samples
+a metre apart, the first at -1000), so it is not centred on the origin.
 Y = 0 is the surface of the Tysna. Rasters are north-up: row 0 is Z = -1000,
 column 0 is X = -1000.
 
@@ -28,8 +29,10 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 SEED = 0x51CE01
-HALF = 1000.0
+HALF = 1000.0  # the first sample lies at -HALF on both axes
 N = 2049  # height samples per side, 1 m apart
+SIZE = N - 1.0  # metres a side
+FAR = SIZE - HALF  # the south and east edges: +1048
 DECK = 7.0  # road level on the Tysna bridge, metres above the water
 
 # --------------------------------------------------------------------------
@@ -68,8 +71,9 @@ YARDS = [
     ("forester_lodge", 849.0, 300.0, 24.0, 18.0, None),
 ]
 
-# Road classes: carriageway width, shoulder, how far the cut or fill runs out,
-# how smooth the profile is along the road (metres), height above the ground.
+# Road classes: carriageway width, shoulder, how far the cut or fill runs out
+# at the least, how smooth the profile is along the road (metres), height
+# above the ground.
 CLASSES = {
     "paved_main":   dict(width=7.0, shoulder=1.5, batter=7.0, smooth=45.0, lift=0.35, surface="asphalt"),
     "paved_street": dict(width=5.5, shoulder=0.8, batter=3.0, smooth=30.0, lift=0.10, surface="asphalt"),
@@ -77,6 +81,20 @@ CLASSES = {
     "forest_track": dict(width=3.0, shoulder=0.3, batter=2.0, smooth=12.0, lift=-0.10, surface="sand"),
     "path":         dict(width=0.9, shoulder=0.0, batter=1.2, smooth=9.0, lift=-0.03, surface="footpath"),
 }
+
+# No side of a cut or a fill is steeper than 1 in SIDE_RUN / 1.5: the batter
+# runs out further where the road stands higher above the ground or lies
+# deeper in it, up to SIDE_MOST metres.
+SIDE_RUN, SIDE_MOST = 3.0, 15.0
+# Where a road meets a greater one its height comes to the greater one's over
+# this many times its own smoothing length (at least JOIN_LEAST metres).
+JOIN_RUN, JOIN_LEAST = 1.4, 12.0
+# The ground may not change its slope by more than the first of these in one
+# metre (a crease); by the second it is eased altogether.
+CREASE = (0.10, 0.22)
+# A roadside ditch and its far lip are left alone by that easing: whole to
+# the first distance from the shoulder's edge, eased again from the second.
+DITCH_GUARD = (8.5, 11.5)
 
 # name, class, control points, straight (True = polyline, False = smooth curve)
 ROADS = [
@@ -86,18 +104,22 @@ ROADS = [
     ("ford_crossing", "path", [(-290, -433), (-303, -460), (-312, -500), (-316, -536)], False),
     ("ford_path_north", "path", [(-316, -536), (-314, -585), (-292, -640), (-215, -678), (-100, -700),
                                  (40, -722), (180, -716), (296, -700)], False),
-    ("riverbank_path", "path", [(580, -452), (640, -462), (720, -455), (800, -466), (890, -490),
-                                (1000, -522)], False),
+    # The riverbank path keeps to dry ground, 10 m or more from the water.
+    ("riverbank_path", "path", [(580, -446), (640, -452), (680, -447), (720, -446), (800, -452),
+                                (890, -474), (1000, -508), (1060, -522)], False),
     ("lodge_river_path", "path", [(852, 282), (870, 150), (835, 0), (850, -160), (815, -320),
-                                  (800, -466)], False),
+                                  (800, -452)], False),
     ("field_path", "path", [(-505, 572), (-470, 380), (-520, 200), (-500, 20), (-420, -180),
                             (-330, -330), (-292, -430)], False),
     ("kalynivka_track", "track", [(-14, -267), (-70, -264), (-112, -265), (-170, -240), (-255, -130),
                                   (-330, 40), (-395, 240), (-450, 420), (-500, 565), (-565, 636),
                                   (-650, 672), (-750, 700), (-860, 728), (-1000, 752)], False),
     ("farm_yard_track", "track", [(-488, 532), (-452, 630), (-405, 720), (-384, 762)], False),
-    ("farm_track_south", "track", [(-608, 657), (-618, 740), (-640, 850), (-625, 930), (-600, 1000)], False),
-    ("lodge_track", "forest_track", [(478, 368), (540, 372), (640, 352), (740, 318), (826, 300)], False),
+    ("farm_track_south", "track", [(-608, 657), (-618, 740), (-640, 850), (-625, 930), (-600, 1000),
+                                   (-579, 1060)], False),
+    ("west_lane", "track", [(40, -267), (38, -176), (43, -95), (40, -40)], False),
+    ("garden_lane", "track", [(130, -176), (62, -178), (2, -172)], False),
+    ("lodge_track", "forest_track", [(470, 372), (540, 372), (640, 352), (740, 318), (826, 300)], False),
     ("embankment_street", "paved_street", [(20, -446), (580, -446)], True),
     ("central_street", "paved_street", [(-14, -267), (580, -267)], True),
     ("west_street", "paved_street", [(130, -446), (130, -86)], True),
@@ -108,7 +130,8 @@ ROADS = [
     ("tysna_bridge", "paved_main", [(300, -570), (300, -490)], True),
     ("bridge_street", "paved_main", [(300, -490), (300, -21)], True),
     ("plant_road_south", "paved_main", [(300, -21), (303, 60), (335, 170), (405, 280), (470, 372),
-                                        (535, 520), (590, 700), (640, 860), (690, 1000)], False),
+                                        (535, 520), (590, 700), (640, 860), (690, 1000),
+                                        (711, 1060)], False),
 ]
 
 # Planted shelterbelts (straight double rows of trees) on the field edges.
@@ -117,7 +140,7 @@ SPAWN = (300.0, 12.0)
 
 POIS = [
     ("Tysna bridge (deck +7.0)", 300, -530), ("Bridge checkpoint", 300, -618), ("Old ford", -303, -484),
-    ("Old mill", 18, -467), ("Market Square", 300, -267), ("West gate", -14, -267),
+    ("Old mill", -12, -466), ("Market Square", 300, -267), ("West gate", -14, -267),
     ("South gate", 300, -21), ("Kalynivka", -620, 661), ("Farm yard", -380, 792),
     ("Fuel station ruin", 522, 392), ("Forester lodge", 849, 300),
     ("Mill brook bridge", -112, -265),
@@ -189,6 +212,22 @@ def resample(poly, step=1.0):
     count = max(int(round(s[-1] / step)), 1)
     target = np.linspace(0.0, s[-1], count + 1)
     return np.column_stack([np.interp(target, s, poly[:, 0]), np.interp(target, s, poly[:, 1])])
+
+
+def clip_to_square(pts):
+    """The line as far as the edge of the square, ending on it. Lines that
+    stay inside are returned as they are."""
+    out = (pts < -HALF).any(axis=1) | (pts > FAR).any(axis=1)
+    if not out.any():
+        return pts
+    k = int(np.argmax(out))  # the first point outside; the one before it is inside
+    a, b = pts[k - 1], pts[k]
+    t = 1.0
+    for axis in (0, 1):
+        for edge in (-HALF, FAR):
+            if (a[axis] - edge) * (b[axis] - edge) < 0.0:
+                t = min(t, (edge - a[axis]) / (b[axis] - a[axis]))
+    return resample(np.vstack([pts[:k], a + t * (b - a)]))
 
 
 def tangents(line):
@@ -272,6 +311,45 @@ def plot_depth(x, z, rect, corner):
 
 def bump(x, centre, width):
     return np.exp(-((x - centre) / width) ** 2)
+
+
+def along_profile(ground, sigma, meet=(True, True)):
+    """The ground along a line smoothed over `sigma` metres. At an end that
+    is to `meet` the ground the profile comes to the ground's own height
+    there: a road that begins or ends does so on the land, not on the mean
+    of the land ahead of it. The other ends are held level beyond."""
+    n, pad = len(ground), int(4 * sigma) + 1
+    k = np.minimum(np.arange(1, pad + 1), n - 1)
+    local = ndimage.gaussian_filter1d(ground, min(sigma, 4.0), mode="nearest")
+    # Carried past such an end as its mirror image through the end's height.
+    before = (2 * local[0] - ground[k])[::-1] if meet[0] else np.full(pad, ground[0])
+    after = 2 * local[-1] - ground[n - 1 - k] if meet[1] else np.full(pad, ground[-1])
+    return ndimage.gaussian_filter1d(np.concatenate([before, ground, after]), sigma, mode="nearest")[pad:pad + n]
+
+
+def ease_to(s, change, run):
+    """`change` is given where a line lies on another road (nan elsewhere).
+    Returns it for every point, held between such places and dying away
+    over `run` metres along the line from the nearest of them, and how
+    near such a place each point is (1 on it, 0 from `run` metres off)."""
+    tied = np.isfinite(change)
+    if not tied.any():
+        return np.zeros(len(s)), np.zeros(len(s))
+    st = s[tied]
+    held = np.interp(s, st, change[tied])
+    j = np.searchsorted(st, s)
+    last = len(st) - 1
+    away = np.minimum(np.abs(s - st[np.clip(j - 1, 0, last)]), np.abs(s - st[np.clip(j, 0, last)]))
+    near = 1.0 - smoothstep(0.0, run, away)
+    return held * near, near
+
+
+def creases(h):
+    """How much the slope changes from one metre to the next, along X or Z."""
+    out = np.zeros(h.shape, np.float32)
+    out[:, 1:-1] = np.abs(h[:, 2:] - 2.0 * h[:, 1:-1] + h[:, :-2])
+    out[1:-1, :] = np.maximum(out[1:-1, :], np.abs(h[2:, :] - 2.0 * h[1:-1, :] + h[:-2, :]))
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -402,16 +480,53 @@ def build():
             level = float(bilinear(ndimage.gaussian_filter(h, 12), cx, cz))
         h = (h * (1 - 0.95 * wy) + level * 0.95 * wy).astype(np.float32)
 
-    # ---- Roads: cut and fill ----
-    road_data = []
-    lines = {}
-    for name, cls, pts, straight in ROADS:
+    land = h.copy()  # the land as it lies without the roads: what grows where is decided on it
+
+    # ---- Roads: their lines ----
+    # Control points beyond the square carry a line off it; the baked line
+    # stops on the edge.
+    built = [(name, cls, pts, straight, Line(clip_to_square(resample(pts) if straight else catmull_rom(pts))))
+             for name, cls, pts, straight in ROADS]
+    near_bridge = lambda x, z: np.hypot(x - BRIDGE_X, z + 530.0) < 60.0
+    on_edge = lambda p: min(p[0] + HALF, p[1] + HALF, FAR - p[0], FAR - p[1]) < 0.5
+
+    def clear_of(name, x, z, paved_only, reach=40.0):
+        """Metres from the outer edge of the nearest other road (carriageway
+        and shoulder), at most `reach`."""
+        best = np.full(np.shape(x), reach)
+        for other, cls, _, _, line in built:
+            if other == name or (paved_only and not cls.startswith("paved")):
+                continue
+            c = CLASSES[cls]
+            _, d, _, _ = line.nearest(x, z, reach=reach)
+            best = np.minimum(best, d - 0.5 * c["width"] - c["shoulder"])
+        return best
+
+    def camber(name, cls, x, z, o):
+        """A little camber on paved roads, none where two of them meet (the
+        bridge's abutments keep theirs); ruts are left to the surface maps."""
+        if not cls.startswith("paved"):
+            return 0.0
         c = CLASSES[cls]
-        line = Line(resample(pts) if straight else catmull_rom(pts))
-        lines[name] = line
+        flat = smoothstep(1.0, 9.0, clear_of(name, x, z, paved_only=True))
+        flat = np.where(near_bridge(x, z), 1.0, flat)
+        return -0.02 * np.minimum(np.abs(o), 0.5 * c["width"] + c["shoulder"]) * flat
+
+    # ---- Roads: their heights along the line ----
+    # Decided on the land as it lay before any road, the greatest road
+    # first (the last in the table); each lesser one comes to the height of
+    # a greater one wherever it lies on it, so no join has a step.
+    plan = {}
+    for name, cls, pts, straight, line in reversed(built):
+        c = CLASSES[cls]
         px, pz = line.pts[:, 0], line.pts[:, 1]
         ground = bilinear(h, px, pz)
-        prof = ndimage.gaussian_filter1d(ground, c["smooth"], mode="nearest") + c["lift"]
+        # An end meets the ground unless the line runs off the square there
+        # or it is one of the two at the bridge, which are ramped to the
+        # deck below, not laid on the river's bank.
+        meet = (not on_edge(line.pts[0]) and name != "bridge_street",
+                not on_edge(line.pts[-1]) and name != "plant_road_north")
+        prof = along_profile(ground, c["smooth"], meet) + c["lift"]
         skip = np.zeros(len(px), bool)
         if name == "tysna_bridge":
             prof[:] = DECK
@@ -432,36 +547,96 @@ def build():
                 k = np.exp(-(d_b / 10.0) ** 2)
                 prof = prof * (1 - k) + np.maximum(prof, level + 0.25) * k
             skip |= ground < 0.15
-        if cls == "paved_street" or name == "bridge_street":
-            prof = np.where(skip, prof, prof)
+        joined = np.zeros(len(px))
+        if name != "tysna_bridge":
+            tie = np.full(len(px), np.nan)
+            for other, q in plan.items():
+                qc = CLASSES[q["cls"]]
+                i, d, o, ok = q["line"].nearest(px, pz, reach=0.5 * qc["width"] + qc["shoulder"])
+                there = q["line"].at(q["prof"]) + camber(other, q["cls"], px, pz, o)
+                hit = ok & ~q["skip"][i] & np.isnan(tie)
+                tie[hit] = there[hit]
+            change, joined = ease_to(line.s, tie - prof, max(JOIN_RUN * c["smooth"], JOIN_LEAST))
+            prof = prof + change
+            # Round the corner where the tie begins: a road that comes off a
+            # level one onto a slope turns down over a few strides.
+            rounded = ndimage.gaussian_filter1d(prof, float(np.clip(0.5 * c["smooth"], 4.0, 8.0)), mode="nearest")
+            share = smoothstep(0.0, 0.3, joined)
+            prof = prof * (1 - share) + rounded * share
+        plan[name] = dict(cls=cls, line=line, prof=prof, skip=skip, joined=joined)
+
+    # ---- Roads: cut and fill ----
+    road_data = []
+    guard = np.zeros(h.shape, np.float32)  # 1 where a road or its ditch is, not to be eased below
+    for name, cls, pts, straight, line in built:
+        c = CLASSES[cls]
+        prof, skip = plan[name]["prof"], plan[name]["skip"]
+        px, pz = line.pts[:, 0], line.pts[:, 1]
         half = 0.5 * c["width"] + c["shoulder"]
-        reach = half + c["batter"]
+        # How far the sides run out, by how far the road's edge stands from
+        # the ground on each side (left, right of travel).
+        runs = []
+        for side in (-1.0, 1.0):
+            edge = bilinear(h, px + side * half * line.nrm[:, 0], pz + side * half * line.nrm[:, 1])
+            run = np.clip(SIDE_RUN * np.abs(prof - edge), c["batter"], SIDE_MOST)
+            run = np.where(near_bridge(px, pz) | skip, c["batter"], run)  # the abutments stay as they are
+            runs.append(np.maximum(ndimage.gaussian_filter1d(run, 4.0, mode="nearest"), c["batter"]))
+        # Round an end both sides are one.
+        ends = np.clip(bump(line.s, 0.0, 6.0) + bump(line.s, line.s[-1], 6.0), 0.0, 1.0)
+        widest = np.maximum(runs[0], runs[1])
+        runs = [run * (1 - ends) + widest * ends for run in runs]
+        ditched = cls == "paved_main" and name != "bridge_street" and name != "tysna_bridge"
+        reach = half + max(float(widest.max()), DITCH_GUARD[1] if ditched else 0.0)
         x0, x1 = px.min() - reach - 2, px.max() + reach + 2
         z0, z1 = pz.min() - reach - 2, pz.max() + reach + 2
         c0, c1 = max(int(np.floor(x0 + HALF)), 0), min(int(np.ceil(x1 + HALF)), N - 1)
         r0, r1 = max(int(np.floor(z0 + HALF)), 0), min(int(np.ceil(z1 + HALF)), N - 1)
         sx, sz = X[r0:r1 + 1, c0:c1 + 1], Z[r0:r1 + 1, c0:c1 + 1]
         i, d, o, ok = line.nearest(sx, sz, reach=reach)
-        wgt = np.where(ok, 1.0 - smoothstep(half, reach, d), 0.0)
+        along = line.along
+        batter = np.where(o > 0, line.at(runs[1]), line.at(runs[0]))
+        wgt = np.where(ok, 1.0 - smoothstep(half, half + batter, d), 0.0)
         if cls == "path":
-            wgt *= 0.7
+            # A footpath is trodden into the ground more than built, but
+            # for the last of it before a road, which it has to reach.
+            wgt *= 0.7 + 0.3 * line.at(plan[name]["joined"])
         wgt = np.where(skip[i], 0.0, wgt)
         prof_here = line.at(prof)
-        # A little camber on paved roads; ruts are left to the surface maps.
-        camber = -0.02 * np.minimum(np.abs(o), half) if cls.startswith("paved") else 0.0
-        target = prof_here + camber
+        target = prof_here + camber(name, cls, sx, sz, o)
         sub = h[r0:r1 + 1, c0:c1 + 1]
         sub[...] = sub * (1 - wgt) + target * wgt
-        if cls == "paved_main" and name != "bridge_street" and name != "tysna_bridge":
-            # Roadside ditches, where the road is on dry ground.
+        held = np.where(ok & ~skip[i], 1.0 - smoothstep(half, half + 1.5, d), 0.0)
+        if ditched:
+            # Roadside ditches, where the road is on dry ground. They stop
+            # short of the road's own ends inside the map and of every
+            # other road that joins it: a track does not dip through one.
             ditch = np.where(ok, bump(np.abs(o), half + 3.4, 1.5), 0.0)
             dry = smoothstep(2.6, 4.0, prof_here) * (1 - np.exp(-(np.hypot(sx - BRIDGE_X, sz + 530) / 150.0) ** 2))
-            sub[...] = sub - 0.45 * ditch * dry * (1 - skip[i])
+            dug = dry * (1 - skip[i]) * smoothstep(2.0, 9.0, clear_of(name, sx, sz, paved_only=False))
+            for end, s_end in ((line.pts[0], along), (line.pts[-1], line.s[-1] - along)):
+                if not on_edge(end):
+                    dug = dug * smoothstep(0.0, 12.0, s_end)
+            sub[...] = sub - 0.45 * ditch * dug
+            held = np.maximum(held, np.where(ok, 1.0 - smoothstep(half + DITCH_GUARD[0], half + DITCH_GUARD[1], d), 0.0)
+                              * np.clip(dug / 0.1, 0.0, 1.0))
+        guard[r0:r1 + 1, c0:c1 + 1] = np.maximum(guard[r0:r1 + 1, c0:c1 + 1], held)
         road_data.append((name, cls, pts, straight, line, prof, skip))
+
+    # ---- Ease the creases that are left ----
+    # A seam in the land (the scarp's foot jumps where the nearest point of
+    # the river does), the foot of a cut. Roads, ditches, the water's edges
+    # and the bridge's abutments keep their shape.
+    guard = np.maximum(guard, 1.0 - smoothstep(12.0, 18.0, dl))
+    guard = np.maximum(guard, np.where(bok, 1.0 - smoothstep(8.0, 14.0, bd), 0.0))
+    guard = np.maximum(guard, 1.0 - smoothstep(60.0, 70.0, np.hypot(X - BRIDGE_X, Z + 530.0)))
+    for _ in range(6):
+        sharp = ndimage.gaussian_filter(smoothstep(CREASE[0], CREASE[1], creases(h)), 1.5)
+        sharp = np.clip(2.0 * sharp, 0.0, 1.0) * (1.0 - guard)
+        h = (h * (1 - sharp) + ndimage.gaussian_filter(h, 2.0) * sharp).astype(np.float32)
 
     # The river keeps its bed whatever the roads did near it.
     h = np.where(in_river, np.minimum(h, bed), h).astype(np.float32)
-    return dict(X=X, Z=Z, h=h, river=river, half_w=half_w, off=off, idx=idx, in_river=in_river,
+    return dict(X=X, Z=Z, h=h, land=land, river=river, half_w=half_w, off=off, idx=idx, in_river=in_river,
                 dl=dl, w=w, ox=ox, brook=brook, brook_y=brook_y, in_brook=in_brook, bd=bd, bok=bok,
                 roads=road_data, town_reach=town_reach, bridge_reach=bridge_reach, gentle=gentle,
                 shift=shift, depth_max=depth_max, bridge=bridge)
@@ -476,7 +651,7 @@ LAND = ["meadow", "pine_forest", "mixed_forest", "field", "town", "village", "we
 
 
 def land_use(m):
-    X, Z, h = m["X"], m["Z"], m["h"]
+    X, Z, h = m["X"], m["Z"], m["land"]
     warp = 34.0 * fbm(150, 2, "fedge") + 9.0 * fbm(32, 2, "fedge2")
     upland = m["w"] > 0.55
     north = m["off"] < 0
@@ -662,7 +837,7 @@ def write(out, m):
     counts = np.bincount(lu[:-1, :-1].ravel(), minlength=len(LAND))
     meta = dict(
         name="slice01", title="First slice: Pervomaisk", seed=SEED,
-        size_m=2 * HALF, origin_xz=[-HALF, -HALF], axes="+X east, +Z south, +Y up; rasters are north-up",
+        size_m=SIZE, origin_xz=[-HALF, -HALF], axes="+X east, +Z south, +Y up; rasters are north-up",
         datum="Y = 0 is the Tysna's surface; add 104.0 for metres above sea level",
         height=dict(file="height.png", side=N, spacing_m=1.0, format="16-bit grey PNG",
                     min_m=lo, max_m=hi, decode="y = min_m + value / 65535 * (max_m - min_m)",
