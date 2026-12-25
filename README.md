@@ -40,7 +40,7 @@ standing in for the Tysna bridge until the real one is built. See
 | C held + wheel    | Set the crouch height, a step a notch |
 | X                 | Prone, and back to the stance before |
 | Caps Lock         | Slow walk on / off                  |
-| Q / E             | Lean left or right while held (Settings, Controls, Assists, Lean toggle makes it a toggle); a sprint ends it |
+| Q / E             | Lean left or right while held (Settings, Controls, Mouse and lean, Lean toggle makes it a toggle); a sprint ends it |
 | Left Alt + A / D  | Smooth lean: moves while held and stays where it is left; Q or E clears it. A and D do not strafe while Left Alt is held |
 | Ctrl              | Free-fly: down                      |
 | M held + wheel    | Zoom the minimap (40 to 320 m)      |

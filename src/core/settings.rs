@@ -287,12 +287,49 @@ impl Default for VehicleKeys {
     }
 }
 
+/// The keys of a weapon (handoff W3). They act on foot only; aiming is the
+/// right mouse button, which the menu does not rebind. Bound on the
+/// menu's Weapons page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeaponKeys {
+    /// Brings up the weapon on the sling, or puts it away if it is up.
+    pub sling: KeyCode,
+    /// The same for the weapon on the back.
+    pub back: KeyCode,
+    /// Steps the selector of the weapon in the hands.
+    pub fire_mode: KeyCode,
+    /// Raise or fold the rear sight, and the front one.
+    pub rear_sight: KeyCode,
+    pub front_sight: KeyCode,
+    /// Fold or unfold the stock, and draw it out or push it in.
+    pub fold_stock: KeyCode,
+    pub stock_length: KeyCode,
+}
+
+impl Default for WeaponKeys {
+    fn default() -> Self {
+        Self {
+            // The Quick Use keys `2` and `3` are kept for these slots
+            // (`inventory::storage::quick`).
+            sling: KeyCode::Digit2,
+            back: KeyCode::Digit3,
+            fire_mode: KeyCode::KeyB,
+            rear_sight: KeyCode::KeyY,
+            front_sight: KeyCode::KeyU,
+            fold_stock: KeyCode::KeyJ,
+            stock_length: KeyCode::KeyK,
+        }
+    }
+}
+
 /// Keys and mouse (the menu's Controls tab).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ControlSettings {
     pub keys: KeySettings,
     pub vehicle_keys: VehicleKeys,
+    pub weapon_keys: WeaponKeys,
     /// Mouse look speed, 1.0 is the default rate.
     pub mouse_sensitivity: f32,
     pub invert_y: bool,
@@ -317,6 +354,8 @@ pub struct ControlSettings {
     pub shifter_sensitivity: f32,
     /// The lean keys switch a lean on and off; off, they lean while held.
     pub lean_toggle: bool,
+    /// The aim button switches aiming on and off; off, it aims while held.
+    pub aim_toggle: bool,
 }
 
 impl Default for ControlSettings {
@@ -324,6 +363,7 @@ impl Default for ControlSettings {
         Self {
             keys: KeySettings::default(),
             vehicle_keys: VehicleKeys::default(),
+            weapon_keys: WeaponKeys::default(),
             mouse_sensitivity: 1.0,
             invert_y: false,
             automatic_clutch_always: true,
@@ -331,6 +371,7 @@ impl Default for ControlSettings {
             steering_help: true,
             shifter_sensitivity: 1.0,
             lean_toggle: false,
+            aim_toggle: false,
         }
     }
 }

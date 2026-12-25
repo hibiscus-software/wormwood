@@ -22,7 +22,7 @@ pub use quality::{
 pub use settings::{
     AudioSettings, ControlSettings, Crosshair, DisplayMode, FlashLevel, FogSettings,
     GradingSettings, GraphicsSettings, HudVisibility, InteractionPlacement, InterfaceSettings,
-    KeySettings, Settings, VehicleCondition, VehicleKeys, VideoSettings, WindSettings,
+    KeySettings, Settings, VehicleCondition, VehicleKeys, VideoSettings, WeaponKeys, WindSettings,
 };
 
 /// Inserts [`Settings`] and the quality tier of each feature it selects;

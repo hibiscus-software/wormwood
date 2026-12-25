@@ -9,9 +9,11 @@
 //! footer that stays where it is (`docs/ui/WORMWOOD_UI_V3.md`,
 //! "Settings").
 //!
-//! Controls has two pages inside it, General (walking and the mouse) and
-//! Driving (the keys of the driving seat), chosen by a row of smaller
-//! tabs at the top of the page; Q and E still go from tab to tab.
+//! Controls has five pages inside it: General (the keys on foot), Mouse
+//! and lean, Weapons (the keys of a weapon), Driving (the keys of the
+//! driving seat) and Assists (what the game does for the driver), chosen
+//! by a row of smaller tabs at the top of the page; Q and E still go from
+//! tab to tab. Each page resets on its own.
 //!
 //! Edits are staged in [`PendingSettings`]; nothing changes until Apply.
 //!
@@ -92,6 +94,10 @@ pub enum SettingsTab {
     Graphics,
     Audio,
     Controls,
+    /// How the mouse, the lean keys and the aim button answer.
+    MouseLean,
+    /// The keys of a weapon (handoff W3).
+    Weapons,
     Driving,
     /// What the game does for the driver.
     Assists,
@@ -100,18 +106,20 @@ pub enum SettingsTab {
 
 impl SettingsTab {
     #[cfg(test)]
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Video,
         Self::Graphics,
         Self::Audio,
         Self::Controls,
+        Self::MouseLean,
+        Self::Weapons,
         Self::Driving,
         Self::Assists,
         Self::Interface,
     ];
 
-    /// The tabs of the bar. Driving and Assists are pages inside
-    /// Controls.
+    /// The tabs of the bar. Mouse and lean, Weapons, Driving and Assists
+    /// are pages inside Controls.
     pub const BAR: [Self; 5] = [
         Self::Video,
         Self::Graphics,
@@ -123,7 +131,7 @@ impl SettingsTab {
     /// The tab of the bar this page is under.
     pub fn bar(self) -> Self {
         match self {
-            Self::Driving | Self::Assists => Self::Controls,
+            Self::MouseLean | Self::Weapons | Self::Driving | Self::Assists => Self::Controls,
             other => other,
         }
     }
@@ -134,6 +142,8 @@ impl SettingsTab {
         match self.bar() {
             Self::Controls => &[
                 (Self::Controls, "General"),
+                (Self::MouseLean, "Mouse and lean"),
+                (Self::Weapons, "Weapons"),
                 (Self::Driving, "Driving"),
                 (Self::Assists, "Assists"),
             ],
@@ -147,6 +157,8 @@ impl SettingsTab {
             Self::Graphics => "Graphics",
             Self::Audio => "Audio",
             Self::Controls => "Controls",
+            Self::MouseLean => "Mouse and lean",
+            Self::Weapons => "Weapons",
             Self::Driving => "Driving",
             Self::Assists => "Assists",
             Self::Interface => "Interface",
@@ -167,9 +179,11 @@ impl SettingsTab {
             Self::Driving => {
                 "The keys of the driving seat. They are their own set: W can be forward and throttle."
             }
-            Self::Assists => {
-                "What the game does for the driver, and how the mouse and the lean answer."
+            Self::MouseLean => "How the mouse, the lean keys and the aim button answer.",
+            Self::Weapons => {
+                "The keys of a weapon, on foot. Aiming is the right mouse button and is not rebound."
             }
+            Self::Assists => "What the game does for the driver.",
             Self::Interface => {
                 "What the HUD shows and when. Contextual parts appear when they matter."
             }
@@ -230,7 +244,7 @@ impl SettingsTab {
             ],
             Self::Controls => {
                 // Fifteen keys fill the page: the mouse and the lean
-                // toggle are on the Assists page.
+                // toggle have a page of their own.
                 let right: Vec<Row> = keys(&[
                     BindAction::Walk,
                     BindAction::LeanLeft,
@@ -267,9 +281,29 @@ impl SettingsTab {
                         C::SteeringHelp,
                     ]),
                 ),
+                ("", Vec::new()),
+            ],
+            Self::MouseLean => [
+                ("Mouse", options(&[C::Sensitivity, C::InvertY])),
+                ("Lean and aim", options(&[C::LeanToggle, C::AimToggle])),
+            ],
+            Self::Weapons => [
                 (
-                    "Mouse and lean",
-                    options(&[C::Sensitivity, C::InvertY, C::LeanToggle]),
+                    "Carry and selector",
+                    keys(&[
+                        BindAction::WeaponSling,
+                        BindAction::WeaponBack,
+                        BindAction::FireMode,
+                    ]),
+                ),
+                (
+                    "Sights and stock",
+                    keys(&[
+                        BindAction::RearSight,
+                        BindAction::FrontSight,
+                        BindAction::FoldStock,
+                        BindAction::StockLength,
+                    ]),
                 ),
             ],
             Self::Driving => {
@@ -336,9 +370,8 @@ impl SettingsTab {
             Self::Video => settings.video = VideoSettings::default(),
             Self::Graphics => settings.graphics = GraphicsSettings::default(),
             Self::Audio => settings.audio = AudioSettings::default(),
-            // The walking keys; the driving seat's are the Driving
-            // page's, and the driver's helps, the mouse and the lean
-            // toggle the Assists page's.
+            // The walking keys. Every other page of Controls resets
+            // what it shows and nothing else.
             Self::Controls => settings.controls.keys = ControlSettings::default().keys,
             Self::Driving => {
                 settings.controls.vehicle_keys = ControlSettings::default().vehicle_keys;
@@ -349,9 +382,16 @@ impl SettingsTab {
                 settings.controls.automatic_gearbox = fresh.automatic_gearbox;
                 settings.controls.steering_help = fresh.steering_help;
                 settings.controls.shifter_sensitivity = fresh.shifter_sensitivity;
+            }
+            Self::MouseLean => {
+                let fresh = ControlSettings::default();
                 settings.controls.mouse_sensitivity = fresh.mouse_sensitivity;
                 settings.controls.invert_y = fresh.invert_y;
                 settings.controls.lean_toggle = fresh.lean_toggle;
+                settings.controls.aim_toggle = fresh.aim_toggle;
+            }
+            Self::Weapons => {
+                settings.controls.weapon_keys = ControlSettings::default().weapon_keys;
             }
             Self::Interface => settings.interface = InterfaceSettings::default(),
         }
@@ -1414,6 +1454,24 @@ mod tests {
         SettingsTab::Interface.reset(&mut settings);
         assert_eq!(settings.interface, InterfaceSettings::default());
         assert_eq!(settings.audio.master, 0.2);
+        // The pages of Controls each reset their own.
+        let fresh = ControlSettings::default();
+        settings.controls.mouse_sensitivity = 2.0;
+        settings.controls.aim_toggle = true;
+        settings.controls.steering_help = false;
+        settings.controls.weapon_keys.fire_mode = KeyCode::KeyN;
+        settings.controls.keys.jump = KeyCode::KeyN;
+        SettingsTab::MouseLean.reset(&mut settings);
+        assert_eq!(settings.controls.mouse_sensitivity, 1.0);
+        assert!(!settings.controls.aim_toggle);
+        assert!(!settings.controls.steering_help);
+        assert_eq!(settings.controls.weapon_keys.fire_mode, KeyCode::KeyN);
+        SettingsTab::Weapons.reset(&mut settings);
+        assert_eq!(settings.controls.weapon_keys, fresh.weapon_keys);
+        assert_eq!(settings.controls.keys.jump, KeyCode::KeyN);
+        SettingsTab::Assists.reset(&mut settings);
+        assert!(settings.controls.steering_help);
+        assert_eq!(settings.controls.keys.jump, KeyCode::KeyN);
     }
 
     #[test]

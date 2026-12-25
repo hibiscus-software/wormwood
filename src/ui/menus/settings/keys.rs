@@ -49,10 +49,18 @@ pub enum BindAction {
     IndicatorRight,
     FrontAxle,
     Range,
+    // A weapon's (the Weapons page): on foot.
+    WeaponSling,
+    WeaponBack,
+    FireMode,
+    RearSight,
+    FrontSight,
+    FoldStock,
+    StockLength,
 }
 
 impl BindAction {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 37] = [
         Self::Forward,
         Self::Back,
         Self::Left,
@@ -83,6 +91,13 @@ impl BindAction {
         Self::IndicatorRight,
         Self::FrontAxle,
         Self::Range,
+        Self::WeaponSling,
+        Self::WeaponBack,
+        Self::FireMode,
+        Self::RearSight,
+        Self::FrontSight,
+        Self::FoldStock,
+        Self::StockLength,
     ];
 
     /// A key of the driving seat: it is live only there, where the keys
@@ -91,7 +106,7 @@ impl BindAction {
         Self::ALL
             .iter()
             .position(|&action| action == self)
-            .is_some_and(|at| at >= 15)
+            .is_some_and(|at| (15..30).contains(&at))
     }
 
     /// On foot, but live in a seat as well: no driving key may share its
@@ -139,6 +154,13 @@ impl BindAction {
             Self::IndicatorRight => "Indicator right",
             Self::FrontAxle => "Front axle",
             Self::Range => "Low range",
+            Self::WeaponSling => "Weapon on sling",
+            Self::WeaponBack => "Weapon on back",
+            Self::FireMode => "Fire selector",
+            Self::RearSight => "Rear sight",
+            Self::FrontSight => "Front sight",
+            Self::FoldStock => "Fold stock",
+            Self::StockLength => "Stock length",
         }
     }
 
@@ -171,12 +193,20 @@ impl BindAction {
             }
             Self::FrontAxle => "Engages the front axle, or frees it.",
             Self::Range => "Low or high range. Low needs the front axle and under 5 km/h.",
+            Self::WeaponSling | Self::WeaponBack => {
+                "Brings the weapon carried there up into the hands, or puts it away again."
+            }
+            Self::FireMode => "Steps the selector of the weapon in the hands: safe, semi, auto.",
+            Self::RearSight | Self::FrontSight => "Raises the folding sight, or folds it down.",
+            Self::FoldStock => "Folds the stock to the side, or swings it out.",
+            Self::StockLength => "Draws the stock out a position; from the longest, back in.",
             _ => "Choose, then press the new key. Esc cancels.",
         }
     }
 
     pub fn key(self, controls: &ControlSettings) -> KeyCode {
         let (keys, vehicle) = (&controls.keys, &controls.vehicle_keys);
+        let weapon = &controls.weapon_keys;
         match self {
             Self::Forward => keys.forward,
             Self::Back => keys.back,
@@ -208,10 +238,18 @@ impl BindAction {
             Self::IndicatorRight => vehicle.indicator_right,
             Self::FrontAxle => vehicle.front_axle,
             Self::Range => vehicle.range,
+            Self::WeaponSling => weapon.sling,
+            Self::WeaponBack => weapon.back,
+            Self::FireMode => weapon.fire_mode,
+            Self::RearSight => weapon.rear_sight,
+            Self::FrontSight => weapon.front_sight,
+            Self::FoldStock => weapon.fold_stock,
+            Self::StockLength => weapon.stock_length,
         }
     }
 
     fn key_mut(self, controls: &mut ControlSettings) -> &mut KeyCode {
+        let weapon = &mut controls.weapon_keys;
         let (keys, vehicle) = (&mut controls.keys, &mut controls.vehicle_keys);
         match self {
             Self::Forward => &mut keys.forward,
@@ -244,6 +282,13 @@ impl BindAction {
             Self::IndicatorRight => &mut vehicle.indicator_right,
             Self::FrontAxle => &mut vehicle.front_axle,
             Self::Range => &mut vehicle.range,
+            Self::WeaponSling => &mut weapon.sling,
+            Self::WeaponBack => &mut weapon.back,
+            Self::FireMode => &mut weapon.fire_mode,
+            Self::RearSight => &mut weapon.rear_sight,
+            Self::FrontSight => &mut weapon.front_sight,
+            Self::FoldStock => &mut weapon.fold_stock,
+            Self::StockLength => &mut weapon.stock_length,
         }
     }
 }
@@ -268,9 +313,13 @@ pub fn bind(keys: &mut ControlSettings, action: BindAction, key: KeyCode) -> Opt
 }
 
 /// True if `action` may be bound to `key`: not one the game keeps, except
-/// that the HUD check may have the key it shares with the free-fly chord.
+/// that the HUD check may have the key it shares with the free-fly chord,
+/// and the two weapon slots the Quick Use keys kept for them (`2` and
+/// `3`), which then are not Quick Use.
 fn free_for(fixed: &KeyBindings, action: BindAction, key: KeyCode) -> bool {
-    !fixed.is_fixed(key) || (action == BindAction::CheckHud && key == fixed.toggle_free_fly)
+    let slot = matches!(action, BindAction::WeaponSling | BindAction::WeaponBack)
+        && fixed.quick_use[1..3].contains(&key);
+    !fixed.is_fixed(key) || slot || (action == BindAction::CheckHud && key == fixed.toggle_free_fly)
 }
 
 /// Takes the next key press for the waiting action. Runs before the pause
@@ -427,5 +476,30 @@ mod tests {
         assert!(free_for(&fixed, BindAction::CheckHud, KeyCode::F1));
         assert!(!free_for(&fixed, BindAction::Jump, KeyCode::F1));
         assert!(!free_for(&fixed, BindAction::CheckHud, KeyCode::F3));
+        // The Quick Use keys are the game's, but 2 and 3 are kept for
+        // the weapon slots.
+        assert!(free_for(&fixed, BindAction::WeaponBack, KeyCode::Digit2));
+        assert!(!free_for(&fixed, BindAction::WeaponBack, KeyCode::Digit4));
+        assert!(!free_for(&fixed, BindAction::FireMode, KeyCode::Digit2));
+    }
+
+    /// The weapon keys are keys on foot: they swap with the walking keys
+    /// and share keys with the driving seat.
+    #[test]
+    fn weapon_keys_are_keys_on_foot() {
+        let mut controls = ControlSettings::default();
+        assert!(!BindAction::FireMode.driving());
+        let swapped = bind(&mut controls, BindAction::FireMode, KeyCode::KeyC);
+        assert_eq!(swapped, Some(BindAction::Crouch));
+        assert_eq!(controls.keys.crouch, KeyCode::KeyB);
+        // H is the horn's at the wheel.
+        assert_eq!(
+            bind(&mut controls, BindAction::RearSight, KeyCode::KeyH),
+            None
+        );
+        assert_eq!(controls.vehicle_keys.horn, KeyCode::KeyH);
+        let swapped = bind(&mut controls, BindAction::WeaponSling, KeyCode::Digit3);
+        assert_eq!(swapped, Some(BindAction::WeaponBack));
+        assert_eq!(controls.weapon_keys.back, KeyCode::Digit2);
     }
 }

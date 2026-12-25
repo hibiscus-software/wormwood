@@ -81,6 +81,7 @@ pub enum Choice {
     Sensitivity,
     InvertY,
     LeanToggle,
+    AimToggle,
     HudStatus,
     HudCompass,
     HudMinimap,
@@ -184,6 +185,7 @@ impl Choice {
             Self::Sensitivity => "Mouse sensitivity",
             Self::InvertY => "Invert Y",
             Self::LeanToggle => "Lean toggle",
+            Self::AimToggle => "Aim toggle",
             Self::HudStatus => "Weather and clock",
             Self::HudCompass => "Compass",
             Self::HudMinimap => "Minimap",
@@ -240,6 +242,9 @@ impl Choice {
             Self::Sensitivity => "How fast the view turns with the mouse.",
             Self::InvertY => "Moving the mouse up looks down.",
             Self::LeanToggle => "A lean key leans until it is pressed again, not while held.",
+            Self::AimToggle => {
+                "The right mouse button aims until it is pressed again, not while held."
+            }
             Self::HudStatus => {
                 "Contextual shows time and weather on a weather change or HUD check."
             }
@@ -307,6 +312,7 @@ impl Choice {
             | Self::Vignette
             | Self::InvertY
             | Self::LeanToggle
+            | Self::AimToggle
             | Self::ShowHud
             | Self::ExactBearing
             | Self::InteractionPrompts
@@ -411,6 +417,7 @@ impl Choice {
             Self::Vignette => &mut s.graphics.vignette,
             Self::InvertY => &mut s.controls.invert_y,
             Self::LeanToggle => &mut s.controls.lean_toggle,
+            Self::AimToggle => &mut s.controls.aim_toggle,
             Self::ShowHud => &mut s.interface.show_hud,
             Self::ExactBearing => &mut s.interface.exact_bearing,
             Self::AutomaticClutch => &mut s.controls.automatic_clutch_always,
@@ -702,6 +709,9 @@ mod tests {
         assert!(!Choice::LeanToggle.checked(&s));
         Choice::LeanToggle.toggle(&mut s);
         assert!(s.controls.lean_toggle);
+        assert!(!Choice::AimToggle.checked(&s));
+        Choice::AimToggle.toggle(&mut s);
+        assert!(s.controls.aim_toggle);
         // The crosshair steps through its styles and round to off.
         assert_eq!(Choice::Crosshair.value(&s), "Dot");
         Choice::Crosshair.step(&mut s, 1, &list);

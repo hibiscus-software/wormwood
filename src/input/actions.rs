@@ -14,7 +14,7 @@ use bevy::{
 use super::cursor::CursorGrab;
 use crate::{
     app::Play,
-    core::{KeySettings, Settings, VehicleKeys},
+    core::{KeySettings, Settings, VehicleKeys, WeaponKeys},
 };
 
 /// The keys that, held, make the free-fly key toggle the free-fly camera.
@@ -77,6 +77,12 @@ pub struct KeyBindings {
     /// panel's debug drive, and then the keys they share with the player
     /// on foot (movement, sprint, jump) are theirs alone.
     pub vehicle: VehicleKeys,
+    /// The keys of a weapon (handoff W3): on foot only. A slot's key
+    /// that is also a Quick Use key is the slot's.
+    pub weapon: WeaponKeys,
+    /// Aims the weapon in the hands. A mouse button, so not rebound by
+    /// the menu.
+    pub aim: MouseButton,
     /// The map key. Held, the scroll wheel zooms the minimap; on its own
     /// it will open the full map once there is one.
     pub map: KeyCode,
@@ -146,6 +152,8 @@ impl Default for KeyBindings {
             toggle_vehicle_panel: KeyCode::F10,
             toggle_weapon_panel: KeyCode::F11,
             vehicle: VehicleKeys::default(),
+            weapon: WeaponKeys::default(),
+            aim: MouseButton::Right,
             map: KeyCode::KeyM,
             view: KeyCode::KeyV,
             screenshot: KeyCode::F12,
@@ -232,6 +240,23 @@ pub struct VehicleActions {
     pub range: bool,
 }
 
+/// What the weapon keys and the aim button ask this frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WeaponActions {
+    /// The key of the sling's weapon, or of the back's, was pressed.
+    pub sling: bool,
+    pub back: bool,
+    /// The aim button is down, and was pressed this frame.
+    pub aim: bool,
+    pub aim_pressed: bool,
+    /// Pressed this frame.
+    pub fire_mode: bool,
+    pub rear_sight: bool,
+    pub front_sight: bool,
+    pub fold_stock: bool,
+    pub stock_length: bool,
+}
+
 /// Set while a screen that is not the pause menu needs the pointer (the
 /// Gear screen): the cursor is free, the view does not turn and the
 /// interact key does nothing, while the movement keys still move the
@@ -305,6 +330,8 @@ pub struct Actions {
     pub toggle_weapon_panel: bool,
     /// The vehicle keys, while a vehicle is driven ([`Driving`]).
     pub vehicle: VehicleActions,
+    /// The keys of a weapon. Never at the wheel or with the pointer free.
+    pub weapon: WeaponActions,
     /// Scroll wheel notches turned while the map key is held: up is
     /// positive. Zero while the key is up.
     pub map_zoom: f32,
@@ -390,6 +417,7 @@ pub(super) fn follow_settings(settings: Res<Settings>, mut bindings: ResMut<KeyB
     } = settings.controls.keys;
     let next = KeyBindings {
         vehicle: settings.controls.vehicle_keys,
+        weapon: settings.controls.weapon_keys,
         forward,
         back,
         left,
@@ -422,7 +450,7 @@ type Routing<'w> = (
 );
 
 pub(super) fn collect_actions(
-    keys: Res<ButtonInput<KeyCode>>,
+    (keys, buttons): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
     (mouse_motion, mouse_scroll): (Res<AccumulatedMouseMotion>, Res<AccumulatedMouseScroll>),
     (bindings, grab, panel, pointer, driving): Routing,
     time: Res<Time>,
@@ -545,6 +573,28 @@ pub(super) fn collect_actions(
         .iter()
         .position(|&key| keys.just_pressed(key))
         .map(|slot| slot as u8);
+    // A weapon is a thing of the hands on foot, and the aim button is
+    // the pointer's while a screen has it.
+    let weapon = &bindings.weapon;
+    let hands = on_foot && !pointer.0;
+    let tapped = |key: KeyCode| hands && keys.just_pressed(key);
+    actions.weapon = WeaponActions {
+        sling: tapped(weapon.sling),
+        back: tapped(weapon.back),
+        aim: hands && grab.0 && buttons.pressed(bindings.aim),
+        aim_pressed: hands && grab.0 && buttons.just_pressed(bindings.aim),
+        fire_mode: tapped(weapon.fire_mode),
+        rear_sight: tapped(weapon.rear_sight),
+        front_sight: tapped(weapon.front_sight),
+        fold_stock: tapped(weapon.fold_stock),
+        stock_length: tapped(weapon.stock_length),
+    };
+    // A slot's key is the slot's, in play and in the Gear screen alike.
+    if actions.quick_use.is_some_and(|slot| {
+        [weapon.sling, weapon.back].contains(&bindings.quick_use[slot as usize])
+    }) {
+        actions.quick_use = None;
+    }
     actions.toggle_physics_debug = keys.just_pressed(bindings.toggle_physics_debug);
     actions.toggle_overlay = keys.just_pressed(bindings.toggle_overlay);
     actions.toggle_weather_panel = keys.just_pressed(bindings.toggle_weather_panel);
