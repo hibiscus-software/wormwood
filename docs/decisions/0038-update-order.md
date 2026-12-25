@@ -28,8 +28,8 @@ Every frame:
 | `PostUpdate` | **`AnimationStages::Drive`**: the weight and time of every clip from the drive | `character::animation::driver` |
 | | Bevy's animation (`AnimationSystems`): clips are sampled and blended onto the joints | Bevy |
 | | **`AnimationStages::Fit`**: the pelvis's travel is scaled to the body's legs | `character::animation` |
-| | **`AnimationStages::Procedural`**: empty. Stage 12: spine following the aim, lean | |
-| | **`AnimationStages::Ik`**: empty. Stage 12: feet and hands | |
+| | **`AnimationStages::Procedural`**: the legs of a seat, the chest of a rifle take, then the lean, the look and breathing, then what the hands hold and reach for | `character::animation`, `character::procedural` |
+| | **`AnimationStages::Ik`**: the feet on the ground, then the hands on their targets (right, then left) | `character::ik` |
 | | **`AnimationStages::Camera`**: the eye point is found from the finished pose and the camera put there | `player::camera::eye` |
 | | `TransformSystems::Propagate`, then visibility, then rendering | Bevy |
 
@@ -64,13 +64,15 @@ goes in `Procedural` or `Ik`, never after `Camera`.
   `Stance::height`, between upright and prone by the progress of the
   change. It is eased over 45 ms per frame, because the stance moves on
   the fixed step and the view is drawn every frame.
-- The nod of stage 10: the head turns about the base of the neck by 0.6
-  of the view's pitch.
+- As far as the lean and the look moved the posed eyes this frame
+  (`procedural::Posed::eye_shift`), in full: this replaced stage 10's
+  nod about the base of the neck in handoff 12.
 - Plus `video.head_motion` (0 to 1, `settings.ron`, default 0.35) times
   the distance of the posed eyes from the steady eye this frame. At 0 the
   animation cannot reach the camera at all.
 - Minus the landing dip (`air.camera_dip` in `movement.ron`).
-- Rotation is the mouse's alone.
+- Rotation is the mouse's, rolled by a share of the lean
+  (`lean.view_roll`).
 
 ## Things that are on the fixed step and read per frame
 

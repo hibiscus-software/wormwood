@@ -40,6 +40,8 @@ standing in for the Tysna bridge until the real one is built. See
 | C held + wheel    | Set the crouch height, a step a notch |
 | X                 | Prone, and back to the stance before |
 | Caps Lock         | Slow walk on / off                  |
+| Q / E             | Lean left or right while held (`controls.lean_toggle` in `settings.ron` makes it a toggle); a sprint ends it |
+| Left Alt + A / D  | Smooth lean: moves while held and stays where it is left; Q or E clears it. A and D do not strafe while Left Alt is held |
 | Ctrl              | Free-fly: down                      |
 | M held + wheel    | Zoom the minimap (40 to 320 m)      |
 | F                 | Use what you are looking at: pick it up or carry it in both hands (a pack is put on if none is worn), open or close a vehicle's door, hood, tailgate, spare wheel or fuel cap, get in a seat, fit or remove a part at its place, work the jack, pour or siphon (held). With something carried and nothing under the crosshair: put it down. In a seat: a tap uses what is looked at (another seat, a door), a hold of 0.4 s gets out |
@@ -264,6 +266,22 @@ which is where the sights are). While the review is on, the body's
 measurements make room for where the take is, what each hand is on, how
 far the left wrist is from the take's grip, and the take's events as they
 are passed. Walk, crouch and turn as usual: the take is laid over it.
+
+The rows after those are the upper body (handoff 12). `layer: lean`,
+`layer: aim` and `layer: breathing` switch each procedural layer off and
+on, `solver: feet` and `solver: hands` the foot placement and the arm
+solver. `upper body lines` draws, for each foot, the ray to the ground
+under it with the ground's normal (green; a red stub where there is no
+ground in reach) and where its ankle is to be (amber, red where the leg
+cannot reach), the hips' offset at the point under the body, and each
+hand's target (green, red where it is not reached). `hand target` gives
+the left hand, the right or both a target in front of the chest, and
+the three rows under it move it 2 cm a press, to try the arm solver on
+either body; it is for a body without a rifle, whose hands are the
+rifle's. Below the rows the panel says what the upper body is asked to
+do, the aim's shares, how far the layers moved the eyes, what each foot
+stands on and how far it and the hips were moved, how near each hand
+came to its target, and the last grip a rifle hand could not reach.
 
 ## Settings
 
