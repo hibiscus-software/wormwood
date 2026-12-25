@@ -55,6 +55,11 @@ const LOCOMOTION_FLOOR: f32 = 1e-4;
 pub struct RifleDrive {
     /// The hold it is in; none, and the rifle layer is off.
     pub hold: Option<TakeId>,
+    /// The holds it is in where it is in more than one, and the share
+    /// of the layer each has (a weapon on its way to the eye, handoff
+    /// W3). The owner eases them: the layer takes them as they are.
+    /// Empty, and it is in `hold` alone.
+    pub mix: Vec<(TakeId, f32)>,
     /// A handling take to start, taken by the layer. It is played over
     /// its own hold, which the layer goes to.
     pub play: Option<TakeId>,
@@ -71,6 +76,7 @@ impl Default for RifleDrive {
     fn default() -> Self {
         Self {
             hold: None,
+            mix: Vec::new(),
             play: None,
             rate: 1.0,
             repeat: false,
@@ -176,13 +182,30 @@ impl RifleLayer {
             }
         }
         let wanted = drive.hold.filter(|hold| motion.get(*hold).is_hold());
-        let follow = 1.0 - (-fade / HOLD_FADE_S).exp();
-        for (hold, weight) in self.holds.iter_mut().enumerate() {
-            let target = if wanted == Some(TakeId(hold)) {
+        // What each hold is to have of the layer.
+        let mixed: f32 = drive
+            .mix
+            .iter()
+            .filter(|(hold, share)| hold.0 < motion.takes.len() && *share > 0.0)
+            .map(|(_, share)| share)
+            .sum();
+        let target = |hold: usize| -> f32 {
+            if mixed > 0.0 {
+                drive
+                    .mix
+                    .iter()
+                    .filter(|(of, share)| of.0 == hold && *share > 0.0)
+                    .map(|(_, share)| share / mixed)
+                    .sum()
+            } else if wanted == Some(TakeId(hold)) {
                 1.0
             } else {
                 0.0
-            };
+            }
+        };
+        let follow = 1.0 - (-fade / HOLD_FADE_S).exp();
+        for (hold, weight) in self.holds.iter_mut().enumerate() {
+            let target = target(hold);
             *weight += (target - *weight) * follow;
             if target == 0.0 && *weight < GONE {
                 *weight = 0.0;
@@ -190,8 +213,15 @@ impl RifleLayer {
         }
         // The holds are a share of the layer each, never more than all
         // of it between them.
-        let total: f32 = self.holds.iter().sum();
-        if total > 1.0 {
+        let mut total: f32 = self.holds.iter().sum();
+        if mixed > 0.0 {
+            // A mix is its owner's: what there is of the layer is
+            // shared out as it says, without a fade of the layer's own.
+            total = total.min(1.0);
+            for (hold, weight) in self.holds.iter_mut().enumerate() {
+                *weight = total * target(hold);
+            }
+        } else if total > 1.0 {
             self.holds.iter_mut().for_each(|weight| *weight /= total);
         }
         let amount = total.min(1.0);
@@ -308,7 +338,11 @@ pub(in crate::character::animation) fn advance(
     let fade = time.delta_secs();
     for (character, mut drive, mut layer) in &mut characters {
         // Nothing to do, and nothing left of what was done.
-        if drive.hold.is_none() && drive.play.is_none() && layer.shares.is_empty() {
+        if drive.hold.is_none()
+            && drive.mix.is_empty()
+            && drive.play.is_none()
+            && layer.shares.is_empty()
+        {
             continue;
         }
         let dt = fade * drive.rate + drive.step;
@@ -487,6 +521,45 @@ mod tests {
         run(&mut layer, &motion, &mut drive, 2.0);
         assert!(layer.shares.is_empty());
         assert_eq!(layer.locomotion(), 1.0);
+    }
+
+    /// A mix of holds is taken as its owner has it, with no fade of
+    /// the layer's own on top; the layer still comes in and goes out
+    /// in its own time.
+    #[test]
+    fn a_mix_of_holds_is_taken_as_it_is() {
+        let motion = RifleMotion::from_repository();
+        let [ready, sight, crouch, prone] =
+            ["Ready", "Sight", "CrouchSight", "ProneSight"].map(|name| motion.find(name).unwrap());
+        let mut layer = RifleLayer::default();
+        let mut drive = RifleDrive {
+            hold: Some(ready),
+            mix: vec![(ready, 1.0)],
+            ..default()
+        };
+        run(&mut layer, &motion, &mut drive, 0.09);
+        assert!((0.2..0.6).contains(&layer.upper), "{}", layer.upper);
+        run(&mut layer, &motion, &mut drive, 2.0);
+        assert!((weight(&layer, ready) - 1.0).abs() < 1e-4);
+
+        // One frame later the mix is the layer's, to the last part.
+        drive.mix = vec![(ready, 0.25), (sight, 0.45), (crouch, 0.3)];
+        layer.advance(&motion, &mut drive, 1.0 / 60.0, 1.0 / 60.0);
+        for (take, share) in [(ready, 0.25), (sight, 0.45), (crouch, 0.3)] {
+            assert!((weight(&layer, take) - share).abs() < 1e-4);
+        }
+        assert!((layer.upper - 1.0).abs() < 1e-4);
+        assert!((layer.sighted - 0.75).abs() < 1e-4);
+
+        // Going prone the whole body's take has its share.
+        drive.mix = vec![(ready, 0.5), (prone, 0.5)];
+        layer.advance(&motion, &mut drive, 1.0 / 60.0, 1.0 / 60.0);
+        assert!((layer.full - 0.5).abs() < 1e-4 && (layer.upper - 0.5).abs() < 1e-4);
+
+        // Without a mix or a hold the layer goes out.
+        (drive.mix, drive.hold) = (Vec::new(), None);
+        run(&mut layer, &motion, &mut drive, 2.0);
+        assert!(layer.shares.is_empty());
     }
 
     /// A handling take plays once over its hold, tells of each of its

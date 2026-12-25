@@ -201,6 +201,14 @@ pub struct WeaponDef {
     pub cycles: Vec<CycleDef>,
     #[serde(default)]
     pub contacts: Vec<Contact>,
+    /// Seconds it takes to come from the ready to the eye (handoff W3).
+    /// The weapon's own, so that a heavy build can be slower (W5).
+    #[serde(default = "aim_seconds")]
+    pub aim_seconds: f32,
+}
+
+fn aim_seconds() -> f32 {
+    0.25
 }
 
 /// A point the Modding window joins a slot's cell to (handoff W2): a

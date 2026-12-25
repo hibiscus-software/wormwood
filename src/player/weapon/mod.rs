@@ -19,15 +19,20 @@
 //! all sling the weapon, and it comes up again by itself when they end,
 //! unless the player put it away or asked for the other one meanwhile.
 //!
+//! The aim button brings the weapon that is up to the eye ([`aim`]):
+//! held, or a toggle by `Settings.controls.aim_toggle`. Sprinting and
+//! being off the ground lower it again, and it does not come up until
+//! they are over.
+//!
 //! The body shows it ([`show`]): it bears the holder's weapons
-//! (`weapon::held`), and its rifle layer is in the hold the weapon in
-//! its hands asks for.
+//! (`weapon::held`), and its rifle layer is in the holds the weapon in
+//! its hands asks for (`weapon::aim::holds`).
 
 use bevy::prelude::*;
 
 use super::{
-    Player, body::PlayerBody, carry::Carrying, interact::Interact, seat::Seated,
-    vitals::using::UseSaid, vitals::using::Using,
+    CharacterState, Locomotion, Player, Posture, Stance, body::PlayerBody, carry::Carrying,
+    interact::Interact, seat::Seated, vitals::using::UseSaid, vitals::using::Using,
 };
 use crate::{
     character::{
@@ -35,6 +40,7 @@ use crate::{
         debug::rifle::RifleReview,
         model::{Character, CharacterLibrary},
     },
+    core::Settings,
     input::Actions,
     inventory::{
         Definitions, Items, fitting,
@@ -42,14 +48,16 @@ use crate::{
         placement::Reject,
     },
     weapon::{
-        WeaponRaised, WeaponSlung,
-        carry::CarryTuning,
+        AimEnded, AimStarted, WeaponRaised, WeaponSlung,
+        aim::{AimBlend, AimTuning, holds},
+        carry::{CarryTuning, ease},
         held::{Bearer, HeldRifle},
     },
 };
 
 /// What the player's hands are to do with the weapons, between frames.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+#[require(AimBlend)]
 pub struct WeaponHands {
     /// The slot whose weapon was slung for something else the hands had
     /// to do: it comes up again when they are free.
@@ -278,6 +286,97 @@ pub(super) fn handle(
     }
 }
 
+/// Whether the aim is on. `latched` is the toggle, kept between
+/// frames; `button` the aim button, down and pressed this frame; `up`
+/// whether a weapon is up and the hands have finished with bringing
+/// it; `free` whether the body can aim at all (on the ground, not
+/// sprinting).
+pub fn aim_on(
+    latched: &mut bool,
+    toggle: bool,
+    (down, pressed): (bool, bool),
+    up: bool,
+    free: bool,
+) -> bool {
+    if !up || !toggle {
+        *latched = false;
+        return up && free && down;
+    }
+    if pressed {
+        *latched = !*latched;
+    }
+    // What stops the aim ends it: it is asked for again afterwards.
+    if !free {
+        *latched = false;
+    }
+    *latched
+}
+
+type Aimer<'a> = (
+    &'a Holder,
+    &'a WeaponHands,
+    &'a mut AimBlend,
+    &'a Locomotion,
+    &'a CharacterState,
+    &'a Posture,
+);
+
+/// Reads the aim button and moves the aim on.
+pub(super) fn aim(
+    time: Res<Time>,
+    (actions, settings): (Res<Actions>, Res<Settings>),
+    (tuning, defs, items): (Res<AimTuning>, Res<Definitions>, Res<Items>),
+    mut player: Single<Aimer, With<Player>>,
+    mut latched: Local<bool>,
+    (mut started, mut ended): (MessageWriter<AimStarted>, MessageWriter<AimEnded>),
+) {
+    let (holder, hands, blend, locomotion, state, posture) = &mut *player;
+    let weapon = items.raised(**holder).map(|(id, _)| id);
+    let up = weapon.is_some() && hands.settle <= 0.0;
+    let free = state.grounded && !locomotion.sprinting && **posture != Posture::Airborne;
+    let on = aim_on(
+        &mut latched,
+        settings.controls.aim_toggle,
+        (actions.weapon.aim, actions.weapon.aim_pressed),
+        up,
+        free,
+    );
+    if !on && !blend.on && blend.progress <= 0.0 {
+        return;
+    }
+    let to_eye_s = weapon
+        .and_then(|id| items.get(id))
+        .and_then(|item| defs.get(item.def).weapon.as_ref())
+        .map_or(tuning.back_s, |weapon| weapon.aim_seconds);
+    let was = blend.on;
+    blend.step(on, to_eye_s, tuning.back_s, time.delta_secs());
+    if on != was
+        && let Some(weapon) = weapon
+    {
+        if on {
+            started.write(AimStarted {
+                holder: **holder,
+                weapon,
+            });
+        } else {
+            ended.write(AimEnded {
+                holder: **holder,
+                weapon,
+            });
+        }
+    }
+}
+
+/// How far down the body is lying: 1 prone, 0 on its feet.
+fn lying(posture: Posture) -> f32 {
+    match posture {
+        Posture::Prone => 1.0,
+        Posture::ToProne { progress, .. } => ease(progress),
+        Posture::FromProne { progress, .. } => 1.0 - ease(progress),
+        Posture::Upright | Posture::Airborne => 0.0,
+    }
+}
+
 /// The player's body and what of it the weapons need.
 type Body<'a> = (
     Entity,
@@ -293,11 +392,12 @@ pub(super) fn show(
     mut commands: Commands,
     (items, motion, library): (Res<Items>, Res<RifleMotion>, Res<CharacterLibrary>),
     review: Option<Res<RifleReview>>,
-    player: Single<&Holder, With<Player>>,
+    player: Single<(&Holder, &AimBlend, &Stance, &Posture), With<Player>>,
     mut body: Query<Body, With<PlayerBody>>,
     rifles: Query<&HeldRifle>,
 ) {
-    let holder = **player;
+    let (holder, aim, stance, posture) = *player;
+    let holder = *holder;
     let Some((entity, character, bearer, mut drive, has_rifle)) = body.iter_mut().next() else {
         return;
     };
@@ -324,9 +424,29 @@ pub(super) fn show(
             commands.entity(entity).remove::<WantsRifle>();
         }
     }
-    let hold = if raised { motion.find("Ready") } else { None };
+    // The holds the weapon is in, and the one with most of it.
+    let mut mix: Vec<_> = if raised {
+        holds(aim.blend(), stance.height, lying(*posture))
+            .into_iter()
+            .filter(|(_, share)| *share > 0.0)
+            .filter_map(|(name, share)| Some((motion.find(name)?, share)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let hold = mix
+        .iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(hold, _)| *hold);
+    // In one hold alone the layer needs no mix.
+    if mix.len() == 1 {
+        mix.clear();
+    }
     if drive.hold != hold {
         drive.hold = hold;
+    }
+    if drive.mix != mix {
+        drive.mix = mix;
     }
 }
 
@@ -383,6 +503,60 @@ mod tests {
         fn up(&self) -> Option<ItemId> {
             self.items.raised(WHO).map(|(id, _)| id)
         }
+    }
+
+    /// Held, the aim is on while the button is down; as a toggle each
+    /// press turns it round. Neither aims without a weapon up, in the
+    /// air or at a sprint, and a toggle that was stopped stays off.
+    #[test]
+    fn the_aim_button_holds_or_toggles() {
+        let mut latched = false;
+        // Held.
+        assert!(aim_on(&mut latched, false, (true, true), true, true));
+        assert!(aim_on(&mut latched, false, (true, false), true, true));
+        assert!(!aim_on(&mut latched, false, (false, false), true, true));
+        assert!(!aim_on(&mut latched, false, (true, false), false, true));
+        // Sprinting or in the air it is off, and back when that ends
+        // with the button still down.
+        assert!(!aim_on(&mut latched, false, (true, false), true, false));
+        assert!(aim_on(&mut latched, false, (true, false), true, true));
+        // A toggle.
+        assert!(aim_on(&mut latched, true, (true, true), true, true));
+        assert!(aim_on(&mut latched, true, (true, false), true, true));
+        assert!(aim_on(&mut latched, true, (false, false), true, true));
+        assert!(!aim_on(&mut latched, true, (true, true), true, true));
+        assert!(aim_on(&mut latched, true, (true, true), true, true));
+        assert!(!aim_on(&mut latched, true, (false, false), true, false));
+        assert!(!aim_on(&mut latched, true, (false, false), true, true));
+        // Put away, the toggle is off when the weapon comes up again.
+        assert!(aim_on(&mut latched, true, (true, true), true, true));
+        assert!(!aim_on(&mut latched, true, (false, false), false, true));
+        assert!(!aim_on(&mut latched, true, (false, false), true, true));
+    }
+
+    /// Lying down takes the whole body's take in as the body goes down
+    /// and gives it back as it gets up.
+    #[test]
+    fn lying_follows_the_posture() {
+        assert_eq!(lying(Posture::Upright), 0.0);
+        assert_eq!(lying(Posture::Airborne), 0.0);
+        assert_eq!(lying(Posture::Prone), 1.0);
+        let down = |progress| {
+            lying(Posture::ToProne {
+                progress,
+                from_crouch: false,
+            })
+        };
+        let up = |progress| {
+            lying(Posture::FromProne {
+                progress,
+                to_crouch: false,
+                to: 0.0,
+            })
+        };
+        assert_eq!((down(0.0), down(1.0)), (0.0, 1.0));
+        assert_eq!((up(0.0), up(1.0)), (1.0, 0.0));
+        assert!((down(0.5) - 0.5).abs() < 1e-6 && (up(0.5) - 0.5).abs() < 1e-6);
     }
 
     /// A slot's key brings its weapon up and puts it away again; the

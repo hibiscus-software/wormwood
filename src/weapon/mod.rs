@@ -12,6 +12,7 @@
 //! rifle takes have it ([`held`]); aiming and firing come with W3 and
 //! W4.
 
+pub mod aim;
 pub mod carry;
 mod debug;
 pub mod grip;
@@ -61,6 +62,21 @@ pub struct WeaponSlung {
     pub slot: WeaponSlot,
 }
 
+/// A holder began to bring the weapon in the hands to the eye (handoff
+/// W3); sounds hang on it (W7).
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AimStarted {
+    pub holder: Holder,
+    pub weapon: ItemId,
+}
+
+/// A holder began to lower the weapon from the eye, or had to.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AimEnded {
+    pub holder: Holder,
+    pub weapon: ItemId,
+}
+
 /// When what moved is told.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WeaponSystems;
@@ -72,7 +88,10 @@ impl Plugin for WeaponPlugin {
         app.add_message::<WeaponPartMoved>()
             .add_message::<WeaponRaised>()
             .add_message::<WeaponSlung>()
+            .add_message::<AimStarted>()
+            .add_message::<AimEnded>()
             .insert_resource(carry::CarryTuning::load())
+            .insert_resource(aim::AimTuning::load())
             .add_systems(Update, tell.in_set(WeaponSystems).before(ModelSystems));
         modding::build(app);
         held::build(app);

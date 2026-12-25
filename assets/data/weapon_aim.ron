@@ -1,0 +1,7 @@
+// Holding a weapon and bringing it to the eye (`src/weapon/aim.rs`,
+// handoff W3). Seconds. How long a weapon takes to come to the eye is
+// the weapon's own (`aim_seconds` in `items/weapons.ron`).
+(
+    // From the eye back to the ready.
+    back_s: 0.2,
+)

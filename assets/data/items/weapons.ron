@@ -40,6 +40,8 @@
             calibre_name: Some("5.56x45 mm"),
             fire_modes: [Safe, Semi, Auto],
             selector: Some("selector"),
+            // Seconds from the ready to the eye (handoff W3).
+            aim_seconds: 0.25,
             states: [
                 (
                     id: "selector",

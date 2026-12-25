@@ -347,6 +347,8 @@ fn drive(
     let rate = if review.paused { 0.0 } else { review.speed() };
     let mut wanted = RifleDrive {
         hold: drive.hold.filter(|_| on),
+        // The review shows one hold at a time.
+        mix: Vec::new(),
         rate,
         repeat: review.looping,
         ..drive.clone()
