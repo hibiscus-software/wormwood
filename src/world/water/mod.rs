@@ -8,12 +8,21 @@
 //!
 //! [`Water`] says where the water is, how deep it is and which way it
 //! runs. Everything else (the player, the vehicles, the sound, the plants,
-//! the rain) asks it; nothing else reads the water's files.
+//! the rain) asks it; nothing else reads the water's files. The surface is
+//! drawn by [`surface`] from the meshes of [`mesh`].
 
-#[expect(
-    dead_code,
-    reason = "the surface, the player and the sound read it from the next commits on"
-)]
 mod data;
+mod mesh;
+mod surface;
+
+use bevy::prelude::*;
 
 pub use data::Water;
+
+pub(super) struct WaterPlugin;
+
+impl Plugin for WaterPlugin {
+    fn build(&self, app: &mut App) {
+        surface::build(app);
+    }
+}

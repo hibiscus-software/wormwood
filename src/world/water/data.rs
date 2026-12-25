@@ -25,6 +25,9 @@ use crate::world::terrain::Heightmap;
 /// The river's surface reaches this far beyond its edge, metres, so that
 /// it always runs under the bank.
 pub const RIVER_MARGIN: f32 = 6.0;
+/// The river's line is found this much further out than the margin, for
+/// the mesh, which asks about points a little outside its sheet.
+const BAND_SLACK: f32 = 12.0;
 /// And the brook's this far.
 pub const BROOK_MARGIN: f32 = 1.0;
 /// The flow raster's velocities span this either way, m/s.
@@ -156,6 +159,18 @@ pub struct River {
     /// Half the water's width at each point of the line, metres.
     pub half: Vec<f32>,
     flow: Flow,
+}
+
+impl River {
+    /// Half the water's width at the nearest point of the line, metres.
+    pub fn half_at(&self, near: Nearest) -> f32 {
+        Line::between(&self.half, near)
+    }
+
+    /// The surface velocity at world XZ, m/s.
+    pub fn flow_at(&self, p: Vec2) -> Vec2 {
+        self.flow.at(p)
+    }
 }
 
 /// The brook: a surface that follows its centre line down.
@@ -322,7 +337,7 @@ impl Water {
                     .iter()
                     .map(|p| Vec2::new(p[0], p[1]))
                     .collect(),
-                widest + RIVER_MARGIN,
+                widest + RIVER_MARGIN + BAND_SLACK,
                 32.0,
             ),
             half,
@@ -397,6 +412,7 @@ impl Water {
     }
 
     /// How deep the water is at world XZ, metres; zero where there is none.
+    #[expect(dead_code, reason = "the wading reads it from a later commit on")]
     pub fn depth_at(&self, p: Vec2) -> f32 {
         self.at(p).map_or(0.0, |water| water.depth)
     }

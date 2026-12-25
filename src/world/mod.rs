@@ -28,6 +28,7 @@ impl Plugin for WorldPlugin {
             props::PropsPlugin,
             crossings::CrossingsPlugin,
             vegetation::VegetationPlugin,
+            water::WaterPlugin,
         ));
     }
 }

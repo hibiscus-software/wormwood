@@ -1,0 +1,20 @@
+// The look of the water (`world::water`, `shaders/water/surface.wesl`).
+// Tuned by eye against the films; change and restart.
+(
+    // How fast the water takes each colour out of the light, per metre of
+    // water the light passes looking straight down (red, green, blue).
+    // Polesian rivers are stained by peat: blue goes first, then green.
+    // With these the bed is clear under 10 cm, tea-brown at half a metre
+    // and gone by about 1.2 m.
+    absorption: (1.8, 3.0, 6.0),
+    // What the water itself sends back of the light that falls into it,
+    // once it is deep enough to hide the bed: a dark olive-brown.
+    scatter: (0.030, 0.026, 0.012),
+    // The surface fades in over this much depth at the water's edge, metres.
+    edge_fade: 0.03,
+    // How far the bed behind the surface is shifted by the ripples, as a
+    // share of the screen per unit of slope, at a depth of a metre or more.
+    refraction: 0.04,
+    // Roughness of the still surface.
+    roughness: 0.03,
+)

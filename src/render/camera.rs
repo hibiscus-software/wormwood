@@ -13,6 +13,7 @@ use bevy::{
         prepass::{DepthPrepass, MotionVectorPrepass},
         tonemapping::Tonemapping,
     },
+    pbr::ScreenSpaceTransmission,
     post_process::bloom::Bloom,
     prelude::*,
     render::{
@@ -52,6 +53,9 @@ fn configure_main_camera(add: On<Add<MainCamera>>, mut commands: Commands) {
         Msaa::Off,
         DepthPrepass,
         MotionVectorPrepass,
+        // One copy of the opaque scene for what is drawn through it: the
+        // water's surface (`world::water`).
+        ScreenSpaceTransmission::default(),
     ));
 }
 
