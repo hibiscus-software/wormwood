@@ -12,7 +12,7 @@
 
 use bevy::prelude::*;
 
-use super::eye::{first_person_eye, steady_eye};
+use super::eye::steady_eye;
 use crate::{
     character::{
         animation::{
@@ -103,8 +103,8 @@ pub(in crate::player) fn stood<'a>(
     pose
 }
 
-/// What a look did to a pose: where the camera is from where it is with
-/// the view level, and how far the posed head's eyes are from it.
+/// What a look did to a pose: where the camera is, and how far the posed
+/// head's eyes are from it.
 struct Seen {
     camera: Vec3,
     apart: f32,
@@ -180,25 +180,13 @@ fn the_eye_is_steady_over_the_whole_pitch_range() {
                     eye: Some(steady),
                     ..default()
                 };
-                let level = first_person_eye(
-                    steady,
-                    &lay_layers(
-                        &mut was.clone(),
-                        &tuning,
-                        &standing,
-                        hold,
-                        Breath::default(),
-                    )
-                    .unwrap(),
-                    &tuning.aim.eye,
-                    sighted,
-                );
                 let (lowest, highest) = movement.look.pitch(stance.lying());
                 let look = |pitch: f32| {
                     let mut pose = was.clone();
                     let upper = UpperBody { pitch, ..standing };
                     let done =
                         lay_layers(&mut pose, &tuning, &upper, hold, Breath::default()).unwrap();
+                    let mut footing = Footing::default();
                     if stance != Stood::Prone {
                         feet::place(
                             &mut pose,
@@ -206,22 +194,24 @@ fn the_eye_is_steady_over_the_whole_pitch_range() {
                             body.measurements.ankle_height,
                             done.animated_feet.unwrap(),
                             [flat; 2],
-                            &mut Footing::default(),
+                            &mut footing,
                             1.0,
                             10.0,
                         )
                         .unwrap();
                     }
-                    let camera = first_person_eye(steady, &done, &tuning.aim.eye, sighted);
+                    let hips = footing.ground();
+                    let camera = done.first_person_eye(steady, &tuning.aim.eye, sighted, hips);
                     let head = match sight {
                         Some((eye, _)) => pose.placed(Bone::Head).unwrap().transform_point3(eye),
                         None => pose.eyes(),
                     };
                     Seen {
-                        camera: camera - level,
+                        camera,
                         apart: head.distance(camera),
                     }
                 };
+                let level = look(0.0).camera;
                 // To 60 degrees up and down, the handoff's acceptance, and
                 // to the ends of the view.
                 let mut worst = [(Vec3::ZERO, 0.0_f32); 2];
@@ -231,8 +221,9 @@ fn the_eye_is_steady_over_the_whole_pitch_range() {
                     let ranges = if step.abs() <= 12 { 0..2 } else { 1..2 };
                     for range in ranges {
                         let (camera, apart) = &mut worst[range];
-                        camera.x = camera.x.max(seen.camera.xz().length());
-                        camera.y = camera.y.max(seen.camera.y.abs());
+                        let moved = seen.camera - level;
+                        camera.x = camera.x.max(moved.xz().length());
+                        camera.y = camera.y.max(moved.y.abs());
                         *apart = apart.max(seen.apart);
                     }
                 }

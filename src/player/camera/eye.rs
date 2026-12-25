@@ -19,7 +19,8 @@
 //! (`pose.aim.eye` in `movement.ron`: 0.06 m over the ground, 0.04 m up
 //! or down), in every stance, armed or not. The body is posed under it;
 //! what the posed head moves beyond the reach stays in the body, whose
-//! own head the first-person view does not draw. See [`first_person_eye`].
+//! own head the first-person view does not draw. See
+//! [`Posed::first_person_eye`].
 //!
 //! On top of that the camera takes a share of how far the animated head
 //! is from its steady place this frame (the `head_motion` setting): at 0
@@ -44,7 +45,8 @@ use super::{CameraMode, PlayerCamera, PlayerLook};
 use crate::{
     character::{
         animation::{ClipSet, rifle::RifleLayer},
-        procedural::{EyeReach, Posed, UpperBody},
+        ik::Footing,
+        procedural::{Posed, UpperBody},
         skeleton::{BodyMeasurements, Bone, CharacterSkeleton, Side},
     },
     core::Settings,
@@ -76,18 +78,6 @@ pub fn steady_eye(
     posture: Posture,
 ) -> Vec3 {
     set.still_eye(measurements.eye.y, stance, posture.lying())
-}
-
-/// The first-person eye of a body, in the body's own space: its steady
-/// place, by the share `sighted` of the view where a take down the
-/// sights has it, with the lean in full and no more of the look than
-/// `reach`.
-pub fn first_person_eye(steady: Vec3, posed: &Posed, reach: &EyeReach, sighted: f32) -> Vec3 {
-    let mut point = steady + posed.lean_shift;
-    if let Some(sight) = posed.sight {
-        point = point.lerp(sight, sighted.clamp(0.0, 1.0));
-    }
-    point + reach.cap(posed.aim_shift)
 }
 
 /// Where a joint of the posed body is, from the point under the player's
@@ -126,7 +116,13 @@ pub(in crate::player) fn posed_eyes<F: QueryFilter>(
     Some(eyes * 0.5)
 }
 
-type Body<'a> = (Entity, &'a Posed, &'a UpperBody, Option<&'a RifleLayer>);
+type Body<'a> = (
+    Entity,
+    &'a Posed,
+    &'a UpperBody,
+    Option<&'a RifleLayer>,
+    Option<&'a Footing>,
+);
 
 type Looking<'a> = (
     &'a BodyMeasurements,
@@ -150,7 +146,7 @@ pub(in crate::player) fn place_eye(
     mut camera: Single<&mut Transform, With<PlayerCamera>>,
 ) {
     let (measurements, stance, posture, facing, lie, locomotion, mut eye) = player.into_inner();
-    let (body, posed, upper, rifle) = *body;
+    let (body, posed, upper, rifle, footing) = *body;
 
     let wanted = steady_eye(&set, measurements, stance.height, *posture);
     let follow = 1.0 - (-time.delta_secs() / SETTLE_S).exp();
@@ -165,7 +161,8 @@ pub(in crate::player) fn place_eye(
     // look no further than its reach.
     let sighted = rifle.filter(|rifle| rifle.sighted > 0.0);
     let down_sights = sighted.map_or(0.0, |rifle| rifle.sighted.min(1.0));
-    let own = first_person_eye(steady, posed, &movement.pose.aim.eye, down_sights);
+    let hips = footing.map_or(0.0, Footing::ground);
+    let own = posed.first_person_eye(steady, &movement.pose.aim.eye, down_sights, hips);
     let mut point = turned * steady;
     if let Some(placed) = placed {
         point += placed.rotation * (own - steady) + placed.translation * down_sights;

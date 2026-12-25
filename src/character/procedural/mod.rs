@@ -155,6 +155,29 @@ pub struct Posed {
     pub breath: Breath,
 }
 
+impl Posed {
+    /// The first-person eye of the character, in its own space: its
+    /// `steady` place, by the share `sighted` of the view where a take
+    /// down the sights has it, with the lean in full and no more of the
+    /// look than `reach`. `hips`: how far up the ground under the feet
+    /// has the hips, found after the pose was laid
+    /// (`ik::Footing::ground`); the eye of a take goes with them, the
+    /// steady eye does not.
+    pub fn first_person_eye(
+        &self,
+        steady: Vec3,
+        reach: &EyeReach,
+        sighted: f32,
+        hips: f32,
+    ) -> Vec3 {
+        let mut point = steady + self.lean_shift;
+        if let Some(sight) = self.sight {
+            point = point.lerp(sight + Vec3::Y * hips, sighted.clamp(0.0, 1.0));
+        }
+        point + reach.cap(self.aim_shift)
+    }
+}
+
 /// The point between the eyes of a pose, in the character's own space.
 pub fn eyes(joints: &impl Joints) -> Option<Vec3> {
     let left = joints.position(Bone::Eye(Side::Left))?;

@@ -783,3 +783,171 @@ fn the_left_hand_stays_on_the_rifle() {
         }
     }
 }
+
+/// Handoff 12a, step 3. The camera is no longer moved to keep a sighted
+/// rifle on it: a look carries the eye no further than its reach, the
+/// head turns at the neck and the arms at the shoulders, and the rifle
+/// is where the take's hold leaves it. This reports how far that is off,
+/// for the weapons series, which places a sighted rifle from the
+/// camera: with the rifle in `Sight` standing and in `CrouchSight` at
+/// the full crouch, at 60 degrees up and down and at the full lean each
+/// way, on both bodies, the angle between the rifle's sight line and
+/// the way the camera looks, and how far the camera is from that line.
+/// Run with `--nocapture` for the figures.
+#[test]
+fn the_sight_line_after_a_look_and_a_lean() {
+    use crate::character::{
+        animation::of_lower_body as lower,
+        bench,
+        ik::{
+            feet::{self, Footing, Ground},
+            hands::place_hand,
+        },
+        procedural::{Hold, PoseTuning, UpperBody, aim::look, pose as lay_layers},
+        skeleton::Joints,
+    };
+    use crate::weapon::grip::RIGHT_WEIGHT;
+
+    let Some((bodies, clips)) = bench::bodies() else {
+        eprintln!("skipped: the bodies or clips are not on disk (git lfs pull)");
+        return;
+    };
+    let motion = RifleMotion::from_repository();
+    let (Some(takes), Some(handling)) = (
+        bench::read_glb(&motion.file),
+        Handling::from_repository(&motion),
+    ) else {
+        eprintln!("skipped: the takes are not on disk (git lfs pull)");
+        return;
+    };
+    let grips = Grips::from_repository();
+    let tuning = PoseTuning::from_repository();
+    let leans = crate::player::Movement::from_repository().lean;
+    let flat = Some(Ground {
+        height: 0.0,
+        normal: Vec3::Y,
+    });
+    let name = |clip| clips.set.name(clip).to_owned();
+    let stances = [
+        (
+            "standing",
+            name(clips.set.idle),
+            "Sight",
+            0.0,
+            leans.standing,
+        ),
+        (
+            "crouched",
+            name(clips.set.crouch_idle),
+            "CrouchSight",
+            1.0,
+            leans.crouched,
+        ),
+    ];
+    for (who, body) in &bodies {
+        for (what, legs, take_name, crouch, lean) in &stances {
+            let take = motion.find(take_name).unwrap();
+            let info = motion.get(take);
+            let clip = takes.clip(&info.name).unwrap();
+            // The body as the game poses it: the legs of the locomotion,
+            // the take above, the chest held where the take has it.
+            let mut stood = clips.pose(body, legs, 0.5);
+            clips.lay_from(&mut stood, &takes, clip, 0.0, |bone| !lower(bone));
+            let wanted = motion.chest(take, 0.0);
+            for n in 1..=SPINE_JOINTS {
+                let chest = stood.rotation(Bone::Spine(SPINE_JOINTS)).unwrap();
+                let turn = chest_turn(chest, wanted, 1.0 / f32::from(SPINE_JOINTS - n + 1));
+                stood.turn(Bone::Spine(n), turn).unwrap();
+            }
+            let (eye, sway) = motion.view(take, 0.0).unwrap();
+            let hold = Hold {
+                held: 1.0,
+                sight: Some((eye, 1.0)),
+            };
+            let steady = clips.set.still_eye(body.measurements.eye.y, *crouch, 0.0);
+            for pitch in [0.0_f32, 60.0, -60.0] {
+                for side in [0.0_f32, 1.0, -1.0] {
+                    let mut pose = stood.clone();
+                    let upper = UpperBody {
+                        lean: side * lean.angle.to_radians(),
+                        lean_reach: side.abs() * lean.head_offset,
+                        hips: 1.0,
+                        pitch: pitch.to_radians(),
+                        crouch: *crouch,
+                        eye: Some(steady),
+                        ..default()
+                    };
+                    let posed =
+                        lay_layers(&mut pose, &tuning, &upper, hold, Default::default()).unwrap();
+                    let mut footing = Footing::default();
+                    feet::place(
+                        &mut pose,
+                        &tuning.feet,
+                        body.measurements.ankle_height,
+                        posed.animated_feet.unwrap(),
+                        [flat; 2],
+                        &mut footing,
+                        1.0,
+                        10.0,
+                    )
+                    .unwrap();
+                    // The hands as the game solves them: the right, then
+                    // the left on the rifle where the right has it.
+                    let share = [Share {
+                        take,
+                        weight: 1.0,
+                        time: 0.0,
+                    }];
+                    let in_hand = handling.in_hand(&motion, &share).compute_affine();
+                    let rifle = |pose: &bench::Pose| {
+                        pose.placed(Bone::Hand(Side::Right)).unwrap() * in_hand
+                    };
+                    let grip = |pose: &bench::Pose, side| {
+                        let wrist = grips.wrist(&motion, take, side, 0.0);
+                        let (_, turn, at) =
+                            (rifle(pose) * wrist.compute_affine()).to_scale_rotation_translation();
+                        (at, turn)
+                    };
+                    let right = grip(&pose, Side::Right);
+                    let held = place_hand(&mut pose, Side::Right, right, RIGHT_WEIGHT).unwrap();
+                    let left = grip(&pose, Side::Left);
+                    let support = place_hand(&mut pose, Side::Left, left, 1.0).unwrap();
+
+                    // The camera: where the game has the first-person
+                    // eye, looking where the player does (the body faces
+                    // +Z; the lean's roll of the view is about that
+                    // line and does not move it), with the take's sway.
+                    let camera =
+                        posed.first_person_eye(steady, &tuning.aim.eye, 1.0, footing.ground());
+                    let ahead = look(pitch.to_radians(), 0.0)
+                        * (Quat::from_rotation_y(PI) * sway * Vec3::NEG_Z);
+                    let rifle = rifle(&pose);
+                    let (_, turned, _) = rifle.to_scale_rotation_translation();
+                    let line = turned * Vec3::NEG_Z;
+                    let off = line.angle_between(ahead).to_degrees();
+                    let from = camera - rifle.transform_point3(motion.optic);
+                    let aside = (from - line * from.dot(line)).length();
+                    println!(
+                        "{who} {what} {take_name}, look {pitch:+.0}, lean {:+.0}: sight line {off:.2} \
+                         deg off the view, camera {:.1} mm from the sight line (the wrists' \
+                         limits left the right hand {:.2} deg and the left {:.2} deg off their grips)",
+                        side * lean.angle,
+                        aside * 1000.0,
+                        held.turned_short.to_degrees(),
+                        support.turned_short.to_degrees()
+                    );
+                    assert!(off.is_finite() && aside.is_finite());
+                    // Level and upright the layers have moved nothing: on
+                    // the male, whom the takes were made on, the sights
+                    // are on the view but for what the right hand's
+                    // target of stage 12 does (weight 0.3: 0.4 degrees
+                    // and 5 mm; without it, 0.00 degrees and 0.1 mm).
+                    if *who == "male" && pitch == 0.0 && side == 0.0 {
+                        assert!(off < 1.0, "{what}: {off} degrees");
+                        assert!(aside < 0.01, "{what}: {aside} m");
+                    }
+                }
+            }
+        }
+    }
+}

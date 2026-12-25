@@ -160,6 +160,15 @@ pub struct Footing {
     pub feet: [Foot; 2],
 }
 
+impl Footing {
+    /// How far up the ground under the feet has the hips, metres: with
+    /// the lower foot. Not the further drop of hips that the legs could
+    /// not reach from, which is the pose's doing and not the ground's.
+    pub fn ground(&self) -> f32 {
+        self.feet[0].offset.min(self.feet[1].offset) * self.weight
+    }
+}
+
 fn smoothstep(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
