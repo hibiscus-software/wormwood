@@ -114,7 +114,7 @@ after. All figures are the bench's (`weapon::measure`, run with
   with `stands: Some(WithoutOptic)` is raised while the weapon has no
   part marked `optic` and folded while it has one
   (`inventory::fitting::stand_states`). No optic is in the data yet,
-  so the folded branch is only tested with a made-up part. The front
+  so folding under one is not tested; folding off the weapon is. The front
   sight was out of reach anyway: 209 mm past the male arm with the
   rifle drawn back and tipped as far as it goes.
 - **Aim can be bound to a mouse button or a key** (`core::Bind`,
