@@ -331,3 +331,74 @@ As the handoff has them.
 
 To be written with step 3: the plan, the terrain meshes, the heightmap and
 the ground map, each per cell.
+
+## 08c
+
+The short handoff that replaces what was left of 08b. Measured on High at
+1920x1080 borderless (Cody plays at 1080p, so the 26.2 ms baseline above,
+taken at 1440p, is not the one to compare with), vsync off, 13:00 clear,
+300 frames after 300 of warm-up, p50 frame time. Other sessions were
+building while these were taken, and a run that lands near 16.7 ms may
+have been held there by the desktop compositor: the first `field` and
+`farbank` figures were, and were retaken.
+
+| view | before | after |
+| --- | --- | --- |
+| `forest`, test512 | 21.05 ms | 17.38 ms |
+| `field`, test512 | 16.32 ms (held) | 13.80 ms |
+| `farbank`, slice01 | 15.90 ms (held) | 13.45 ms |
+
+### Far wood
+
+Beyond `stand_range` each 64 m cell draws one mesh of cards, a card for
+each plant of `Stand::cell` taller than 4 px at `stand_range` at 1440p:
+0.85 m on High. The cut is taken when the map is planned, not again on a
+change of tier. The slice has 42,576 cards in 822 cells, built in 26 ms
+inside the plan task. The cards run through `impostor.wesl` itself under
+the def `FAR_WOOD`, which swaps the per-plant textures for one array a
+map (`compress_textures`, `stacks`, from the bakes already there) and the
+per-plant uniform for vertex attributes. A cell's mesh shows exactly while
+not all of its plants stand with their cards ready, casts nothing and ends
+at `IMPOSTOR_END`. `farbank` with it 13.45 ms, with its textures taken
+away 13.42 ms.
+
+M1's `keep_cells` indexed `standing` by a cell that need not be there and
+panicked on slice01 whenever more than 256 plants waited in a frame; it
+now asks with `get`.
+
+### Grass shadows
+
+The first attempt folded the blades away in the vertex shader for the
+cascades too coarse to hold them, and gave under 1 ms: the cost is in
+sending the triangles, not in shading them. Built instead: after Bevy has
+listed the casters of each cascade, a caster with a `ShadowReach` is taken
+off the lists of the cascades that begin beyond it
+(`render/shadow_reach.rs`). On High that is the grass in cascades 2 and 3
+(from 17 m and 45 m; grass shadows are read to 21 m). The middle cascade
+was not thinned: it is the one that draws the grass shadow that is seen.
+`forest` 21.05 ms to 18.25 ms; the 08:00 still is the same to the eye.
+
+### Plant shadows
+
+For plants of 2 m and over `near` no longer casts; a copy of `mid` on
+`SHADOW_ONLY_LAYER` (9; lights have it, cameras do not) casts until `mid`
+itself is drawn. The rain cover stays on the drawn crown. Plant triangles
+in the four cascades went from 2.87 / 4.60 / 5.97 / 6.39 M to 1.02 / 2.75
+/ 4.12 / 4.54 M. `forest` 18.25 ms to 17.08 ms; at 08:00 the still is the
+same to the eye, at 13:00 only the finest dappling under a crown differs.
+
+Together the two steps give 3.7 ms at 1080p, not the 6 ms asked for at
+1440p. With no grass or plant shadow at all the view runs at 11.96 ms, so
+5.4 ms of shadow is left: 29.4 M triangles of grass in cascades 0 and 1,
+which draw the grass shadows that are seen, and 12.4 M of plants.
+
+### Plant files
+
+Asking for a file's four primitives by label started four loads of the
+whole file. `PlantModels` asks for each file once, whole, with meshes for
+the render world only (nothing reads a plant's mesh on the CPU: trunk
+colliders are cylinders) and no materials; a plant stood before its file
+has been read gets its meshes when it has. The loading bar counts files by
+path, so its count is as before: 113 model files. Model bytes read at
+load: 2,622.0 MiB in 317 opens to 693.6 MiB in 113. Frame time is not
+changed by it (17.08 ms to 17.38 ms is run to run).

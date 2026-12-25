@@ -18,14 +18,21 @@
 //! touches. While it is shown, a copy of the reduced mesh that only the
 //! lights see casts in its place (docs/decisions/0018-performance.md,
 //! "08c").
+//!
+//! A plant's file is asked for once, whole, and its meshes go to the
+//! render world only. Asking for its four primitives by label read the
+//! file four times (Bevy starts a load of the file for every label not
+//! yet known), so a plant stood before its file has been read gets its
+//! meshes when it has ([`PlantModels`]).
 
 use bevy::{
+    asset::RenderAssetUsages,
     camera::{
         primitives::Aabb,
         visibility::{NoAutoAabb, RenderLayers, VisibilityRange},
     },
     ecs::system::SystemParam,
-    gltf::GltfAssetLabel,
+    gltf::{Gltf, GltfLoaderSettings, GltfMesh},
     light::{NotShadowCaster, TransmittedShadowReceiver},
     platform::collections::HashMap,
     prelude::*,
@@ -117,6 +124,100 @@ impl ImpostorCache {
     }
 }
 
+/// The meshes of a plant file: the full and the reduced mesh, each its
+/// bark and its leaves. None where the file has no such primitive.
+type Levels = [[Option<Handle<Mesh>>; 2]; 2];
+
+/// A plant file that has been asked for.
+#[derive(Debug)]
+struct Model {
+    gltf: Handle<Gltf>,
+    /// Its meshes, once it has been read.
+    levels: Option<Levels>,
+}
+
+/// The plant files asked for so far, each once.
+#[derive(Resource, Debug, Default)]
+pub struct PlantModels {
+    models: Vec<Model>,
+    by_path: HashMap<String, usize>,
+}
+
+impl PlantModels {
+    /// The model of a file, asked for on first use: every mesh of it, for
+    /// the render world only (nothing reads a plant's mesh on the CPU),
+    /// and nothing else the file may hold.
+    fn of(&mut self, path: &str, asset_server: &AssetServer) -> usize {
+        if let Some(model) = self.by_path.get(path) {
+            return *model;
+        }
+        let gltf = required(
+            asset_server
+                .load_builder()
+                .with_settings(|settings: &mut GltfLoaderSettings| {
+                    settings.load_meshes = RenderAssetUsages::RENDER_WORLD;
+                    settings.load_materials = RenderAssetUsages::empty();
+                    settings.load_cameras = false;
+                    settings.load_lights = false;
+                    settings.load_animations = false;
+                })
+                .load(path.to_owned()),
+        );
+        self.models.push(Model { gltf, levels: None });
+        self.by_path.insert(path.to_owned(), self.models.len() - 1);
+        self.models.len() - 1
+    }
+}
+
+/// The meshes of a file that has been read: the first two meshes are the
+/// full and the reduced one, the first two primitives of each the bark
+/// and the leaves.
+fn levels_of(gltf: &Gltf, meshes: &Assets<GltfMesh>) -> Levels {
+    let part = |level: usize, part: usize| {
+        let mesh = meshes.get(gltf.meshes.get(level)?)?;
+        mesh.primitives.get(part).map(|p| p.mesh.clone())
+    };
+    [[part(0, 0), part(0, 1)], [part(1, 0), part(1, 1)]]
+}
+
+/// A level of a plant that waits for its file to be read: which model,
+/// which mesh of it and which primitive.
+#[derive(Component, Clone, Copy, Debug)]
+struct AwaitsMesh {
+    model: usize,
+    level: usize,
+    part: usize,
+}
+
+/// Gives the plants that were stood before their files were read their
+/// meshes, as the files arrive.
+fn give_meshes(
+    mut commands: Commands,
+    mut models: ResMut<PlantModels>,
+    gltfs: Res<Assets<Gltf>>,
+    gltf_meshes: Res<Assets<GltfMesh>>,
+    waiting: Query<(Entity, &AwaitsMesh)>,
+) {
+    if waiting.is_empty() {
+        return;
+    }
+    for model in models.models.iter_mut().filter(|m| m.levels.is_none()) {
+        if let Some(gltf) = gltfs.get(&model.gltf) {
+            model.levels = Some(levels_of(gltf, &gltf_meshes));
+        }
+    }
+    for (entity, awaits) in &waiting {
+        let Some(levels) = &models.models[awaits.model].levels else {
+            continue;
+        };
+        let mut level = commands.entity(entity);
+        level.remove::<AwaitsMesh>();
+        if let Some(mesh) = &levels[awaits.level][awaits.part] {
+            level.insert(Mesh3d(mesh.clone()));
+        }
+    }
+}
+
 /// Everything needed to stand a plant in the world.
 #[derive(SystemParam)]
 pub struct PlantSpawner<'w> {
@@ -131,6 +232,7 @@ pub struct PlantSpawner<'w> {
     foliage: Res<'w, Foliage>,
     surfaces: ResMut<'w, PlantSurfaces>,
     cache: ResMut<'w, ImpostorCache>,
+    models: ResMut<'w, PlantModels>,
     images: ResMut<'w, Assets<Image>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<PlantMaterial>>,
@@ -272,12 +374,22 @@ impl PlantSpawner<'_> {
         };
         let near_end = near_end.min(0.5 * mesh_end);
 
-        let primitive = |mesh: usize, primitive: usize| -> Handle<Mesh> {
-            required(
-                self.asset_server
-                    .load(GltfAssetLabel::Primitive { mesh, primitive }.from_asset(path.clone())),
-            )
+        // The file's meshes, or for a file still being read the note that
+        // gets a level its mesh when it has been.
+        let model = self.models.of(&path, &self.asset_server);
+        let ready = self.models.models[model].levels.clone();
+        let dress = |entity: &mut EntityCommands, level: usize, part: usize| match &ready {
+            Some(levels) => {
+                if let Some(mesh) = &levels[level][part] {
+                    entity.insert(Mesh3d(mesh.clone()));
+                }
+            }
+            None => {
+                entity.insert(AwaitsMesh { model, level, part });
+            }
         };
+        // What a level has before its mesh.
+        let unmeshed = || (Transform::default(), Visibility::default());
         // Near and mid mesh: bark is the first primitive, leaves the second.
         let levels = [
             (0, range(0.0, near_end, true, false)),
@@ -297,20 +409,19 @@ impl PlantSpawner<'_> {
             .with_children(|plant| {
                 for (mesh, range) in levels {
                     let silent = shadows_off() || (stand_in && mesh == 0);
-                    let mut limbs = plant.spawn((
-                        Mesh3d(primitive(mesh, 0)),
-                        MeshMaterial3d(bark.clone()),
-                        range.clone(),
-                    ));
+                    let mut limbs =
+                        plant.spawn((unmeshed(), MeshMaterial3d(bark.clone()), range.clone()));
+                    dress(&mut limbs, mesh, 0);
                     if silent {
                         limbs.insert(NotShadowCaster);
                     }
                     let mut crown = plant.spawn((
-                        Mesh3d(primitive(mesh, 1)),
+                        unmeshed(),
                         MeshMaterial3d(leaves.clone()),
                         TransmittedShadowReceiver,
                         range,
                     ));
+                    dress(&mut crown, mesh, 1);
                     // Rain stops under a crown: its leaves go into the
                     // cover map, cut to their outlines (so a bare crown
                     // shelters nothing).
@@ -325,12 +436,13 @@ impl PlantSpawner<'_> {
                     // Seen by the lights alone, and only while the full
                     // mesh is what the camera sees.
                     for (part, material) in [(0, &bark), (1, &leaves)] {
-                        plant.spawn((
-                            Mesh3d(primitive(1, part)),
+                        let mut caster = plant.spawn((
+                            unmeshed(),
                             MeshMaterial3d(material.clone()),
                             RenderLayers::layer(SHADOW_ONLY_LAYER),
                             stand_in_range(near_end),
                         ));
+                        dress(&mut caster, 1, part);
                     }
                 }
                 if let (Some((extent, material)), Some(card)) = (impostor, card) {
@@ -359,7 +471,9 @@ impl PlantSpawner<'_> {
 }
 
 pub(super) fn build(app: &mut App) {
-    app.init_resource::<ImpostorCache>();
+    app.init_resource::<ImpostorCache>()
+        .init_resource::<PlantModels>()
+        .add_systems(Update, give_meshes);
 }
 
 #[cfg(test)]
