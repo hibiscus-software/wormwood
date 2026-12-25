@@ -9,6 +9,7 @@
 //! the surface maps, with anti-tiling and parallax relief.
 
 mod cache;
+mod drifts;
 mod map;
 mod material;
 mod puddles;
@@ -17,6 +18,7 @@ mod textures;
 
 use bevy::prelude::*;
 
+pub use drifts::Drifts;
 #[cfg(test)]
 pub(crate) use map::tests;
 pub use map::{GroundCell, GroundMap};

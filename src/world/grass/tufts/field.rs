@@ -23,8 +23,8 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 
+pub use crate::world::terrain::ground::Drifts;
 use crate::world::{
     map::{LandClass, MapDef},
     terrain::{Heightmap, Surface, ground::GroundMap},
@@ -32,34 +32,8 @@ use crate::world::{
 
 /// Metres to a texel of the field.
 pub const FIELD_TEXEL: f32 = 2.0;
-/// The drifts' noise: metres to a period, and where a drift begins and is
-/// full.
-const DRIFT_PERIOD: f64 = 55.0;
-const DRIFT_EDGE: (f32, f32) = (0.08, 0.22);
-const DRIFT_SEED: u32 = 0x0d21_f700;
 /// Nothing stands this many metres from water or tarmac.
 const CLEAR: usize = 2;
-
-/// How much of the tall seeding grass a place has, 0 between the drifts
-/// to 1 inside one.
-pub struct Drifts(Fbm<Perlin>);
-
-impl Default for Drifts {
-    fn default() -> Self {
-        Self(Fbm::<Perlin>::new(DRIFT_SEED).set_octaves(3))
-    }
-}
-
-impl Drifts {
-    pub fn at(&self, p: Vec2) -> f32 {
-        let n = self
-            .0
-            .get([f64::from(p.x) / DRIFT_PERIOD, f64::from(p.y) / DRIFT_PERIOD])
-            as f32;
-        let t = ((n - DRIFT_EDGE.0) / (DRIFT_EDGE.1 - DRIFT_EDGE.0)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    }
-}
 
 /// The share of each class's densest stand on a land use: the tall grass
 /// in a drift and between drifts, the flowers, the leafy tufts.

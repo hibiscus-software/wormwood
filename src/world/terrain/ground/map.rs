@@ -29,6 +29,8 @@ use bevy::{
 };
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 
+use super::drifts::Drifts;
+
 use super::super::{
     heightmap::Heightmap,
     surface::{self, Surface},
@@ -81,6 +83,10 @@ mod layer {
 /// Width of a field's strips of fallow and stubble, metres. They run
 /// along X.
 const STRIP_WIDTH: f32 = 12.0;
+/// Under a drift of tall seeding grass the dead share goes this far of
+/// the way (`DRIFT_LEAN`) to `DRIFT_DEAD`.
+const DRIFT_DEAD: f32 = 0.9;
+const DRIFT_LEAN: f32 = 0.7;
 /// How far the noise moves the boundary between two kinds of land, and
 /// how far to either side of it they blend, metres: together a band of 2
 /// to 4 m with no straight line in it.
@@ -99,6 +105,7 @@ pub(super) struct Layers {
     dead: Fbm<Perlin>,
     damp: Fbm<Perlin>,
     warp: Perlin,
+    drifts: Drifts,
     seed: u32,
 }
 
@@ -111,6 +118,8 @@ struct Place {
     spots: f32,
     dead: f32,
     damp: f32,
+    /// How much of a drift of tall seeding grass the place is, 0 to 1.
+    drift: f32,
     /// Depth below the surrounding ground, metres.
     hollow: f32,
     /// 1 less the normal's Y.
@@ -141,6 +150,7 @@ impl Layers {
                 .set_octaves(3)
                 .set_frequency(1.0 / 12.0),
             warp: Perlin::new(seed + layer::WARP),
+            drifts: Drifts::default(),
             seed,
         }
     }
@@ -154,6 +164,7 @@ impl Layers {
             spots: self.spots.get(p) as f32,
             dead: self.dead.get(p) as f32,
             damp: self.damp.get(p) as f32,
+            drift: self.drifts.at(Vec2::new(x, z)),
             hollow: hollows.depth_at(heightmap, x, z),
             slope: 1.0 - heightmap.normal_at(x, z).y,
             height: heightmap.height_at(x, z),
@@ -197,6 +208,12 @@ impl Layers {
         let hollows =
             (smoothstep(0.15, 0.9, place.hollow) + 0.35 * place.damp + 0.1).clamp(0.0, 1.0);
         let dead = (0.5 + 0.55 * place.dead).clamp(0.12, 0.92);
+        // Under a drift of tall seeding grass the sward is straw: the
+        // dead share leans to `DRIFT_DEAD`, by as much as the land has
+        // of the tall grass (handoff M4).
+        let straw = |dead: f32, share: f32| {
+            dead + (DRIFT_DEAD - dead).max(0.0) * DRIFT_LEAN * share * place.drift
+        };
         // How near the water's level the ground lies, 1 at it.
         let lowness = |over: f32| 1.0 - smoothstep(0.0, over, place.height);
         match class {
@@ -211,7 +228,7 @@ impl Layers {
                     cover.clamp(0.0, 1.0),
                     hollows,
                     trampled,
-                    dead + 0.2 * trampled,
+                    straw(dead + 0.2 * trampled, 1.0),
                 ]
             }
             // Needle litter: thin grass even before the crowns' shade.
@@ -234,7 +251,12 @@ impl Layers {
             LandClass::WetMeadow => {
                 let deep = lowness(1.6).max(smoothstep(0.1, 0.6, place.hollow));
                 let wet = lerp((0.5, 0.85), (deep + 0.3 * place.damp).clamp(0.0, 1.0));
-                [0.9 - 0.75 * smoothstep(0.76, 0.84, wet), wet, 0.0, dead]
+                [
+                    0.9 - 0.75 * smoothstep(0.76, 0.84, wet),
+                    wet,
+                    0.0,
+                    straw(dead, 0.5),
+                ]
             }
             // The banks: reed, willow, alder.
             LandClass::Riparian => {
@@ -242,7 +264,7 @@ impl Layers {
                     (0.6, 0.9),
                     (lowness(1.0) + 0.3 * place.damp).clamp(0.0, 1.0),
                 );
-                [0.6, wet, 0.0, dead]
+                [0.6, wet, 0.0, straw(dead, 0.6)]
             }
             // The bed.
             LandClass::River | LandClass::Brook => [0.0, 1.0, 0.0, 0.5],

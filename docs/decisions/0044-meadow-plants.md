@@ -58,10 +58,43 @@ on bare mud and in the water too. The plants' plan still holds its reed,
 for what else asks where reed grows (the sound of the wind in it), but
 none of it is drawn.
 
-## Not done yet
+## The ground under the drifts
 
-- The ground's canopy tint does not yet lean pale inside drifts.
-- The frame cost per tier has not been measured.
+The drift noise lives with the ground (`terrain::ground::Drifts`), and
+the ground map's dead share leans 70 % of the way to 0.9 under a drift
+(by half as much in a wet meadow, 0.6 on a bank). That one number tints
+the canopy and the blades, so both go pale and tawny where the tall
+grass stands: 0.78 inside the meadow's drifts against 0.50 between. The
+ground cache's version went to 8. No texture layer was added.
+
+## Wind
+
+The classes stand stiffer than a blade (1.6, 1.3 and 1.0 times): seeding
+stems lean about a quarter of their height in a 6 m/s breeze. At first
+the tall class was the softest and lay nearly flat in that wind.
+
+## Frame cost
+
+GPU time at 1920x1080, standing in a drift (the view the triangle test
+finds worst), 6 m/s wind, one run each with and without the tufts; runs
+differ by about 0.15 ms on their own.
+
+| Tier | With | Without | Tufts |
+| --- | --- | --- | --- |
+| Low | 2.30 ms | 2.27 ms | under the noise |
+| Medium | 3.83 ms | 3.97 ms | under the noise |
+| High | 7.37 ms | 6.90 ms | about 0.5 ms |
+| Ultra | 10.47 ms | 10.01 ms | about 0.5 ms |
+
+High is inside the handoff's 0.8 ms.
+
+## Sharpness
+
+The sheets are 2048 px on High and Ultra, the size the model ships. A
+piece takes about a quarter of a sheet's width and stands 0.5 to 1.3 m
+(reed to 2.8 m), so a texel is 2 to 5 mm on the tufts and about 1 cm on
+the reed: sharp from a few metres, soft with the eye inside a metre, the
+reed soonest. Larger maps would have to come from the FBX download.
 
 ## For Cody to look at in game
 

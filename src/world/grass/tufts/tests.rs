@@ -173,6 +173,61 @@ fn the_tall_grass_stands_in_drifts() {
     assert!(per(inside) > 0.15, "thin drifts: {}", per(inside));
 }
 
+/// Handoff M4: the ground under a drift leans pale and tawny. The ground
+/// map's dead share, which tints the canopy and the blades, is higher
+/// inside the meadow's drifts than between them.
+#[test]
+fn the_ground_is_straw_under_the_drifts() {
+    let (map, heightmap) = slice01();
+    let ground = slice01_ground();
+    let drifts = Drifts::default();
+    let (mut inside, mut outside) = ((0.0f64, 0u32), (0.0f64, 0u32));
+    for z in (0..2048).step_by(4) {
+        for x in (0..2048).step_by(4) {
+            let p = heightmap.origin() + Vec2::new(x as f32 + 0.5, z as f32 + 0.5);
+            if map.land_use.class_at(p) != LandClass::Meadow {
+                continue;
+            }
+            let dead = f64::from(ground.cell_at(p.x, p.y).dead);
+            match drifts.at(p) {
+                d if d >= 0.95 => inside = (inside.0 + dead, inside.1 + 1),
+                d if d <= 0.0 => outside = (outside.0 + dead, outside.1 + 1),
+                _ => {}
+            }
+        }
+    }
+    let (inside, outside) = (
+        inside.0 / f64::from(inside.1),
+        outside.0 / f64::from(outside.1),
+    );
+    println!("dead share: {inside:.2} in drifts, {outside:.2} between");
+    assert!(inside > outside + 0.15 && inside > 0.7);
+}
+
+/// Every tier draws less, nearer and with shorter shadows than the next,
+/// and High has the handoff's ranges.
+#[test]
+fn the_tiers_step_down() {
+    use GraphicsQuality::{High, Low, Medium, Ultra};
+    let tiers = [Low, Medium, High, Ultra].map(TuftSettings::for_quality);
+    for pair in tiers.windows(2) {
+        for class in 0..3 {
+            assert!(pair[0].density[class] < pair[1].density[class]);
+            assert!(pair[0].range[class] < pair[1].range[class]);
+        }
+        assert!(pair[0].shadow_distance < pair[1].shadow_distance);
+    }
+    assert_eq!(tiers[0].shadow_distance, 0.0);
+    assert_eq!(tiers[2].range, [160.0, 70.0, 45.0]);
+    // A class is whole at the eye and thinner at the end of its range.
+    for class in Class::ALL {
+        let range = tiers[2].range[class as usize];
+        assert_eq!(tiers[2].thin(class, 0.0), 1.0);
+        assert!(tiers[2].thin(class, range) < 0.65);
+        assert!(!tiers[2].one_card(class, 1.0) && tiers[2].one_card(class, range));
+    }
+}
+
 /// The same slot is the same tuft, whenever it is asked for.
 #[test]
 fn a_slot_is_always_the_same_tuft() {

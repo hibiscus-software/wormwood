@@ -49,8 +49,10 @@ const REED_SCALE: f32 = 1.8;
 
 // How large the model's pieces stand: tall, flowers, leafy.
 const CLASS_SCALE: vec3<f32> = vec3<f32>(0.65, 0.55, 0.45);
-// How readily each class gives to the wind (the blades' stiffness).
-const CLASS_STIFFNESS: vec3<f32> = vec3<f32>(0.55, 0.8, 1.0);
+// How stiffly each class stands against the wind, against a blade's 1:
+// seeding stems and reed lean a quarter of their height in a 6 m/s
+// breeze where a blade lies half over.
+const CLASS_STIFFNESS: vec3<f32> = vec3<f32>(1.6, 1.3, 1.0);
 
 struct TuftVertex {
     position: vec3<f32>,
