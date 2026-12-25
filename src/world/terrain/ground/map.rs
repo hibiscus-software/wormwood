@@ -85,7 +85,7 @@ const BLEND_REACH: f32 = 1.4;
 const WATER_MARGIN: f32 = 0.75;
 
 /// The noise layers of a map, and what they say at one place.
-struct Layers {
+pub(super) struct Layers {
     patches: Fbm<Perlin>,
     fine: Fbm<Perlin>,
     paths: Perlin,
@@ -114,7 +114,7 @@ struct Place {
 }
 
 impl Layers {
-    fn new(seed: u32) -> Self {
+    pub(super) fn new(seed: u32) -> Self {
         Self {
             patches: Fbm::<Perlin>::new(seed + layer::PATCHES)
                 .set_octaves(4)
@@ -252,36 +252,44 @@ impl Layers {
         }
     }
 
-    /// A data map's texel: the kinds of land round the place, each as
-    /// `class_cell` has it, blended over a few metres across a boundary
-    /// that noise has bent. A field's edge is left as the data has it,
-    /// straight; and no grass stands in water or within reach of it.
-    fn land_cell(&self, land: &LandUse, place: &Place) -> [f32; 4] {
-        let here = land.class_at(place.at);
+    /// The kinds of land round a place, as shares that add up to one: the
+    /// classes blended over a few metres across a boundary that noise has
+    /// bent. A field's edge is left as the data has it, straight.
+    pub(super) fn class_weights(&self, land: &LandUse, at: Vec2) -> [f32; LandClass::ALL.len()] {
+        let here = land.class_at(at);
         let mut weights = [0.0f32; LandClass::ALL.len()];
         if here == LandClass::Field {
             weights[here as usize] = 1.0;
-        } else {
-            let p = [f64::from(place.at.x) / 9.0, f64::from(place.at.y) / 9.0];
-            let warp = Vec2::new(
-                self.warp.get(p) as f32,
-                self.warp.get([p[0] + 31.7, p[1] - 17.3]) as f32,
-            ) * (2.0 * WARP_REACH);
-            // Seldom more than `WARP_REACH`; never much more.
-            let warp = warp.clamp(
-                Vec2::splat(-1.5 * WARP_REACH),
-                Vec2::splat(1.5 * WARP_REACH),
-            );
-            let centre = place.at + warp;
-            for tap in [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
-                // Seen from outside, a field ends where the data says.
-                let class = match land.class_at(centre + tap * BLEND_REACH) {
-                    LandClass::Field => here,
-                    class => class,
-                };
-                weights[class as usize] += 0.2;
-            }
+            return weights;
         }
+        let p = [f64::from(at.x) / 9.0, f64::from(at.y) / 9.0];
+        let warp = Vec2::new(
+            self.warp.get(p) as f32,
+            self.warp.get([p[0] + 31.7, p[1] - 17.3]) as f32,
+        ) * (2.0 * WARP_REACH);
+        // Seldom more than `WARP_REACH`; never much more.
+        let warp = warp.clamp(
+            Vec2::splat(-1.5 * WARP_REACH),
+            Vec2::splat(1.5 * WARP_REACH),
+        );
+        let centre = at + warp;
+        for tap in [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+            // Seen from outside, a field ends where the data says.
+            let class = match land.class_at(centre + tap * BLEND_REACH) {
+                LandClass::Field => here,
+                class => class,
+            };
+            weights[class as usize] += 0.2;
+        }
+        weights
+    }
+
+    /// A data map's texel: the kinds of land round the place, each as
+    /// `class_cell` has it, blended by `class_weights`; and no grass
+    /// stands in water or within reach of it.
+    fn land_cell(&self, land: &LandUse, place: &Place) -> [f32; 4] {
+        let here = land.class_at(place.at);
+        let weights = self.class_weights(land, place.at);
         let mut cell = [0.0f32; 4];
         for (class, weight) in LandClass::ALL.iter().zip(weights) {
             if weight > 0.0 {
@@ -471,39 +479,45 @@ impl GroundMap {
     /// The map as a linear RGBA8 texture with a box-filtered mip chain,
     /// sampled bilinearly and clamped at the edges.
     pub fn to_image(&self) -> Image {
-        let mut data: Vec<u8> = self.texels.iter().flatten().copied().collect();
-        let mut level = self.texels.to_vec();
-        let mut side = self.side;
-        let mut levels = 1;
-        while side > 1 {
-            level = downsample(&level, side);
-            side /= 2;
-            data.extend(level.iter().flatten());
-            levels += 1;
-        }
-        // `Image::new` takes one level only; the chain follows level 0.
-        let mut image = Image::new_uninit(
-            Extent3d {
-                width: self.side as u32,
-                height: self.side as u32,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            TextureFormat::Rgba8Unorm,
-            RenderAssetUsages::RENDER_WORLD,
-        );
-        image.data = Some(data);
-        image.texture_descriptor.mip_level_count = levels;
-        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            address_mode_u: ImageAddressMode::ClampToEdge,
-            address_mode_v: ImageAddressMode::ClampToEdge,
-            mag_filter: ImageFilterMode::Linear,
-            min_filter: ImageFilterMode::Linear,
-            mipmap_filter: ImageFilterMode::Linear,
-            ..default()
-        });
-        image
+        map_image(&self.texels, self.side)
     }
+}
+
+/// A square of RGBA8 texels as a linear texture with a box-filtered mip
+/// chain, sampled bilinearly and clamped at the edges.
+pub(super) fn map_image(texels: &[[u8; 4]], side: usize) -> Image {
+    let mut data: Vec<u8> = texels.iter().flatten().copied().collect();
+    let mut level = texels.to_vec();
+    let mut level_side = side;
+    let mut levels = 1;
+    while level_side > 1 {
+        level = downsample(&level, level_side);
+        level_side /= 2;
+        data.extend(level.iter().flatten());
+        levels += 1;
+    }
+    // `Image::new` takes one level only; the chain follows level 0.
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width: side as u32,
+            height: side as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.data = Some(data);
+    image.texture_descriptor.mip_level_count = levels;
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    image
 }
 
 /// Depth of local depressions: how far the ground lies below the mean height

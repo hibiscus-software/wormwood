@@ -4,16 +4,22 @@
  * root directory of this project.
  */
 
-// The ground: turf, damp soil and mud blended through the ground map, lit by
-// Bevy's PBR functions like every other surface.
+// The ground: its PBR sets (the layers of three texture arrays; see
+// `world::terrain::ground::textures::SETS`) blended through the ground map
+// and the surface maps, lit by Bevy's PBR functions like every other
+// surface.
 //
+// - Every place has a weight for each layer (`layer_weights`); the `SLOTS`
+//   heaviest are sampled and the rest dropped, so the cost does not grow
+//   with the number of sets.
 // - Every set is sampled with hexagonal stochastic tiling (three randomly
-//   offset taps on a triangle grid), so the 1.3 m and 2.5 m scans never show
-//   a repeat.
-// - Sets blend by the ground map, sharpened with their heights, so mud
-//   settles into the hollows of the soil and turf instead of cross-fading.
-// - Parallax occlusion on the dominant set gives relief at eye level, within
-//   `parallax_distance`.
+//   offset taps on a triangle grid), so the 1.3 m to 4 m scans never show
+//   a repeat, from the air or along a straight road.
+// - Sets blend by their weights, sharpened with their heights, so mud
+//   settles into the hollows of the soil and turf, and gravel into the
+//   cracks of asphalt, instead of cross-fading.
+// - Parallax occlusion on the heaviest set gives relief at eye level,
+//   within `parallax_distance`.
 // - A macro variation of brightness and hue over tens of metres breaks up
 //   large areas.
 // - Water (`world::terrain::SurfaceWater`, from `weather::wetness`): the
@@ -35,14 +41,24 @@ import bevy_pbr::render::pbr_functions;
 import super::super::grass::canopy::canopy_albedo;
 import super::super::weather::ripples::ripple_slope;
 
+// Layers of the texture arrays, and how many of them a pixel samples.
+const LAYERS: u32 = 16u;
+const SLOTS: u32 = 4u;
+const LAYER_TURF: u32 = 0u;
+const LAYER_SOIL: u32 = 1u;
+const LAYER_MUD: u32 = 2u;
+
 struct GroundParams {
-    tile_metres: vec4<f32>,
-    relief_metres: vec4<f32>,
+    // Per layer: x metres a repeat covers, y relief in metres, z albedo
+    // soaked against dry, w how much of a film of water stands on it.
+    layers: array<vec4<f32>, 16>,
     map_origin: vec2<f32>,
     map_inv_size: f32,
     parallax_distance: f32,
     grass_fade_start: f32,
     grass_fade_end: f32,
+    // Texels a side of the road map; 0 where there are no surface maps.
+    road_texels: f32,
     // x: the soak, 0 (dry) to 1 (soaked). y: the film on top, 0 to 1.
     // z: the level of the standing water, 0 to 1. w: how thickly rain
     // falls on it, 0 to 1.
@@ -54,17 +70,13 @@ struct GroundParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> ground: GroundParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var ground_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var ground_map_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(3) var turf_albedo: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var albedo_maps: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var surface_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(5) var turf_normal: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(6) var turf_pack: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(7) var soil_albedo: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(8) var soil_normal: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(9) var soil_pack: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(10) var mud_albedo: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(11) var mud_normal: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(12) var mud_pack: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(13) var puddle_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var normal_maps: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var pack_maps: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(7) var puddle_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(8) var road_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(9) var floor_map: texture_2d<f32>;
 
 // What the ground map would say on the apron round a map: thick turf,
 // barely damp, untrodden, half dead (coverage, wetness, trampled, dead).
@@ -78,9 +90,6 @@ const HEX_SHARPNESS: f32 = 5.0;
 const HEIGHT_BLEND: f32 = 0.6;
 const HEIGHT_BAND: f32 = 0.3;
 const PARALLAX_MAX_STEPS: f32 = 12.0;
-// Albedo of each set (turf litter, soil, mud) soaked, against dry: water
-// in the pores of a surface keeps light in it. Mud is wet to begin with.
-const SOAKED_ALBEDO: vec3<f32> = vec3<f32>(0.64, 0.55, 0.85);
 // Roughness of ground under a film of water.
 const FILM_ROUGHNESS: f32 = 0.45;
 // Depth of the water, metres, where the level is a whole unit above the
@@ -186,13 +195,19 @@ struct Grad {
     dy: vec2<f32>,
 }
 
-// Blended height (0 bottom, 1 top) of one set at world XZ.
-fn set_height(pack: texture_2d<f32>, xz: vec2<f32>, tile: f32, g: Grad) -> f32 {
-    let taps = hex_taps(xz / tile);
+// The screen-space derivatives of the world XZ, in the UVs of a layer.
+fn layer_grad(layer: u32, dxz: vec2<f32>, dyz: vec2<f32>) -> Grad {
+    let tile = ground.layers[layer].x;
+    return Grad(dxz / tile, dyz / tile);
+}
+
+// Blended height (0 bottom, 1 top) of one layer at world XZ.
+fn set_height(layer: u32, xz: vec2<f32>, g: Grad) -> f32 {
+    let taps = hex_taps(xz / ground.layers[layer].x);
     let h = vec3<f32>(
-        textureSampleGrad(pack, surface_sampler, taps.uv0, g.dx, g.dy).b,
-        textureSampleGrad(pack, surface_sampler, taps.uv1, g.dx, g.dy).b,
-        textureSampleGrad(pack, surface_sampler, taps.uv2, g.dx, g.dy).b,
+        textureSampleGrad(pack_maps, surface_sampler, taps.uv0, layer, g.dx, g.dy).b,
+        textureSampleGrad(pack_maps, surface_sampler, taps.uv1, layer, g.dx, g.dy).b,
+        textureSampleGrad(pack_maps, surface_sampler, taps.uv2, layer, g.dx, g.dy).b,
     );
     return dot(tap_weights(taps.w, h), h);
 }
@@ -206,26 +221,19 @@ struct SetSample {
     height: f32,
 }
 
-fn sample_set(
-    albedo_map: texture_2d<f32>,
-    normal_map: texture_2d<f32>,
-    pack: texture_2d<f32>,
-    xz: vec2<f32>,
-    tile: f32,
-    g: Grad,
-) -> SetSample {
-    let taps = hex_taps(xz / tile);
-    let p0 = textureSampleGrad(pack, surface_sampler, taps.uv0, g.dx, g.dy).rgb;
-    let p1 = textureSampleGrad(pack, surface_sampler, taps.uv1, g.dx, g.dy).rgb;
-    let p2 = textureSampleGrad(pack, surface_sampler, taps.uv2, g.dx, g.dy).rgb;
+fn sample_set(layer: u32, xz: vec2<f32>, g: Grad) -> SetSample {
+    let taps = hex_taps(xz / ground.layers[layer].x);
+    let p0 = textureSampleGrad(pack_maps, surface_sampler, taps.uv0, layer, g.dx, g.dy).rgb;
+    let p1 = textureSampleGrad(pack_maps, surface_sampler, taps.uv1, layer, g.dx, g.dy).rgb;
+    let p2 = textureSampleGrad(pack_maps, surface_sampler, taps.uv2, layer, g.dx, g.dy).rgb;
     let w = tap_weights(taps.w, vec3(p0.b, p1.b, p2.b));
     var out: SetSample;
-    out.albedo = w.x * textureSampleGrad(albedo_map, surface_sampler, taps.uv0, g.dx, g.dy).rgb
-        + w.y * textureSampleGrad(albedo_map, surface_sampler, taps.uv1, g.dx, g.dy).rgb
-        + w.z * textureSampleGrad(albedo_map, surface_sampler, taps.uv2, g.dx, g.dy).rgb;
-    out.normal = w.x * textureSampleGrad(normal_map, surface_sampler, taps.uv0, g.dx, g.dy).rg
-        + w.y * textureSampleGrad(normal_map, surface_sampler, taps.uv1, g.dx, g.dy).rg
-        + w.z * textureSampleGrad(normal_map, surface_sampler, taps.uv2, g.dx, g.dy).rg;
+    out.albedo = w.x * textureSampleGrad(albedo_maps, surface_sampler, taps.uv0, layer, g.dx, g.dy).rgb
+        + w.y * textureSampleGrad(albedo_maps, surface_sampler, taps.uv1, layer, g.dx, g.dy).rgb
+        + w.z * textureSampleGrad(albedo_maps, surface_sampler, taps.uv2, layer, g.dx, g.dy).rgb;
+    out.normal = w.x * textureSampleGrad(normal_maps, surface_sampler, taps.uv0, layer, g.dx, g.dy).rg
+        + w.y * textureSampleGrad(normal_maps, surface_sampler, taps.uv1, layer, g.dx, g.dy).rg
+        + w.z * textureSampleGrad(normal_maps, surface_sampler, taps.uv2, layer, g.dx, g.dy).rg;
     out.normal = out.normal * 2.0 - 1.0;
     let packed = w.x * p0 + w.y * p1 + w.z * p2;
     out.roughness = packed.r;
@@ -242,34 +250,64 @@ fn base_weights(cell: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(turf, soil, mud);
 }
 
-fn height_blend(w: vec3<f32>, h: vec3<f32>) -> vec3<f32> {
-    let score = w + h * HEIGHT_BLEND * step(vec3(1e-3), w);
-    let top = max(max(score.x, score.y), score.z) - HEIGHT_BAND;
-    let b = max(score - vec3(top), vec3(0.0)) * step(vec3(1e-3), w);
-    return b / max(b.x + b.y + b.z, 1e-6);
+// The weight of every layer at a place, before height blending: what the
+// ground map makes of turf, soil and mud, with the rim of a puddle (`rim`,
+// 0 to 1) turned to mud.
+fn layer_weights(cell: vec4<f32>, rim: f32) -> array<f32, 16> {
+    var w = array<f32, 16>();
+    let base = mix(base_weights(cell), vec3<f32>(0.0, 0.0, 1.0), 0.85 * rim);
+    w[LAYER_TURF] = base.x;
+    w[LAYER_SOIL] = base.y;
+    w[LAYER_MUD] = base.z;
+    return w;
 }
 
-fn dominant_height(index: u32, xz: vec2<f32>, g: Grad) -> f32 {
-    if index == 0u {
-        return set_height(turf_pack, xz, ground.tile_metres.x, g);
-    } else if index == 1u {
-        return set_height(soil_pack, xz, ground.tile_metres.y, g);
+// The `SLOTS` heaviest layers of a place and their weights, heaviest
+// first, the weights adding up to one.
+struct Picks {
+    layer: vec4<u32>,
+    weight: vec4<f32>,
+}
+
+fn pick_layers(weights: array<f32, 16>) -> Picks {
+    var w = weights;
+    var out: Picks;
+    for (var slot = 0u; slot < SLOTS; slot += 1u) {
+        var best = 0u;
+        var top = 0.0;
+        for (var layer = 0u; layer < LAYERS; layer += 1u) {
+            if w[layer] > top {
+                top = w[layer];
+                best = layer;
+            }
+        }
+        out.layer[slot] = best;
+        out.weight[slot] = top;
+        w[best] = 0.0;
     }
-    return set_height(mud_pack, xz, ground.tile_metres.z, g);
+    out.weight /= max(out.weight.x + out.weight.y + out.weight.z + out.weight.w, 1e-6);
+    return out;
+}
+
+fn height_blend(w: vec4<f32>, h: vec4<f32>) -> vec4<f32> {
+    let score = w + h * HEIGHT_BLEND * step(vec4(1e-3), w);
+    let top = max(max(score.x, score.y), max(score.z, score.w)) - HEIGHT_BAND;
+    let b = max(score - vec4(top), vec4(0.0)) * step(vec4(1e-3), w);
+    return b / max(b.x + b.y + b.z + b.w, 1e-6);
 }
 
 // Parallax occlusion: walks the view ray down through the dominant set's
 // relief and returns the world XZ where it meets the surface.
-fn parallax(xz: vec2<f32>, V: vec3<f32>, N: vec3<f32>, index: u32, depth: f32, steps: f32, g: Grad) -> vec2<f32> {
+fn parallax(xz: vec2<f32>, V: vec3<f32>, N: vec3<f32>, layer: u32, depth: f32, steps: f32, g: Grad) -> vec2<f32> {
     // World displacement per metre of depth along the ray into the ground.
     let ray = -V / max(dot(V, N), 0.2);
     let n = max(steps, 1.0);
     var previous_depth = 0.0;
-    var previous_gap = -depth * (1.0 - dominant_height(index, xz, g));
+    var previous_gap = -depth * (1.0 - set_height(layer, xz, g));
     for (var i = 1.0; i <= n; i += 1.0) {
         let d = depth * i / n;
         let p = xz + ray.xz * d;
-        let surface = depth * (1.0 - dominant_height(index, p, g));
+        let surface = depth * (1.0 - set_height(layer, p, g));
         let gap = d - surface;
         if gap >= 0.0 {
             // Linear refinement between the last two steps.
@@ -300,59 +338,55 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let bed = select(textureSample(puddle_map, ground_map_sampler, map_uv).r, 1.0, off_map);
     let level = ground.water.z;
 
-    let tiles = ground.tile_metres.xyz;
-    let g_turf = Grad(dxz / tiles.x, dyz / tiles.x);
-    let g_soil = Grad(dxz / tiles.y, dyz / tiles.y);
-    let g_mud = Grad(dxz / tiles.z, dyz / tiles.z);
-
     // The rim of a puddle is mud.
-    var base = base_weights(cell);
     let rim = (1.0 - smoothstep(0.0, PUDDLE_SHORE, bed - level)) * smoothstep(0.0, 0.05, level);
-    base = mix(base, vec3<f32>(0.0, 0.0, 1.0), 0.85 * rim);
-    var dominant = 0u;
-    if base.y > base.x && base.y >= base.z {
-        dominant = 1u;
-    } else if base.z > base.x && base.z > base.y {
-        dominant = 2u;
-    }
+    let picks = pick_layers(layer_weights(cell, rim));
 
-    // Relief: parallax within range, fading its depth out towards the limit.
+    // Relief: parallax on the heaviest set within range, fading its depth
+    // out towards the limit.
     var xz = world.xz;
     let parallax_fade = 1.0 - smoothstep(0.6 * ground.parallax_distance, ground.parallax_distance, distance);
     if parallax_fade > 0.0 {
-        let depth = ground.relief_metres[dominant] * parallax_fade;
+        let dominant = picks.layer.x;
+        let depth = ground.layers[dominant].y * parallax_fade;
         let steps = ceil(PARALLAX_MAX_STEPS * parallax_fade);
-        var g = g_turf;
-        if dominant == 1u {
-            g = g_soil;
-        } else if dominant == 2u {
-            g = g_mud;
+        xz = parallax(xz, V, geometric_n, dominant, depth, steps, layer_grad(dominant, dxz, dyz));
+    }
+
+    var sets = array<SetSample, 4>();
+    for (var slot = 0u; slot < SLOTS; slot += 1u) {
+        if picks.weight[slot] > 0.0 {
+            let layer = picks.layer[slot];
+            sets[slot] = sample_set(layer, xz, layer_grad(layer, dxz, dyz));
         }
-        xz = parallax(xz, V, geometric_n, dominant, depth, steps, g);
     }
+    let w = height_blend(
+        picks.weight,
+        vec4(sets[0].height, sets[1].height, sets[2].height, sets[3].height),
+    );
 
-    var turf: SetSample;
-    var soil: SetSample;
-    var mud: SetSample;
-    if base.x > 0.0 {
-        turf = sample_set(turf_albedo, turf_normal, turf_pack, xz, tiles.x, g_turf);
+    var albedo = vec3<f32>(0.0);
+    var roughness = 0.0;
+    var occlusion = 0.0;
+    var relief = 0.0;
+    var nt = vec2<f32>(0.0);
+    // Per-layer answers to water, blended as the sets are.
+    var soaked_albedo = 0.0;
+    var film_share = 0.0;
+    for (var slot = 0u; slot < SLOTS; slot += 1u) {
+        let share = w[slot];
+        albedo += share * sets[slot].albedo;
+        roughness += share * sets[slot].roughness;
+        occlusion += share * sets[slot].occlusion;
+        relief += share * sets[slot].height;
+        nt += share * sets[slot].normal;
+        let layer = ground.layers[picks.layer[slot]];
+        soaked_albedo += share * layer.z;
+        film_share += share * layer.w;
     }
-    if base.y > 0.0 {
-        soil = sample_set(soil_albedo, soil_normal, soil_pack, xz, tiles.y, g_soil);
-    }
-    if base.z > 0.0 {
-        mud = sample_set(mud_albedo, mud_normal, mud_pack, xz, tiles.z, g_mud);
-    }
-    let w = height_blend(base, vec3(turf.height, soil.height, mud.height));
-
-    var albedo = w.x * turf.albedo + w.y * soil.albedo + w.z * mud.albedo;
-    var roughness = w.x * turf.roughness + w.y * soil.roughness + w.z * mud.roughness;
-    var occlusion = w.x * turf.occlusion + w.y * soil.occlusion + w.z * mud.occlusion;
     // How far the water stands over this point of the surface, in units of
     // the level (negative: above the water).
-    let relief = w.x * turf.height + w.y * soil.height + w.z * mud.height;
     let over = level - bed - PUDDLE_RELIEF * (relief - 0.5);
-    let nt = w.x * turf.normal + w.y * soil.normal + w.z * mud.normal;
 
     // Macro variation over tens of metres: brightness and an olive/brown
     // hue drift, both within a few percent.
@@ -371,11 +405,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // dry weather leaves the ground a little damp.
     let shore = (1.0 - smoothstep(0.0, PUDDLE_SHORE, -over)) * step(1e-4, level);
     let wet = max(clamp(mix(0.1, 1.0, ground.water.x) + 0.6 * cell.g, 0.0, 1.0), shore);
-    albedo *= mix(1.0, dot(w, SOAKED_ALBEDO), wet);
+    albedo *= mix(1.0, soaked_albedo, wet);
     roughness = mix(roughness, roughness * 0.85, wet * wet);
     // The film stands on ground that cannot take it in, least on turf,
     // whose litter holds it between the stalks.
-    let film = max(ground.water.y, shore) * smoothstep(0.35, 0.9, wet) * (1.0 - 0.5 * w.x);
+    let film = max(ground.water.y, shore) * smoothstep(0.35, 0.9, wet) * film_share;
     roughness = mix(roughness, FILM_ROUGHNESS, 0.2 * film);
 
     // Tangent frame of the world-aligned UVs: U along +X, image up (+Y of the

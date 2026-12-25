@@ -1,0 +1,650 @@
+/*
+ * Copyright (C), 2026 Hibiscus Software. Some rights reserved. This work is
+ * licensed under the terms of the MIT license which can be found in the
+ * root directory of this project.
+ */
+
+//! The roads of a map: their centre lines (`roads.json`) and the raster of
+//! their surfaces (`road_surface.png`), both kept on the CPU.
+//!
+//! The centre lines answer how far a place is from a road (the plants'
+//! clearance), carry the ribbons of ruts and wear, and are drawn on the map
+//! sheet. The raster says what the ground is made of on and beside a road:
+//! the ground shader, the ground map and the grip all read it, through
+//! [`RoadAt`], so what is drawn, what grows and what a tyre holds agree.
+
+#![allow(
+    dead_code,
+    reason = "read by the ground map, the plants and the grip from handoff M2's next commit points"
+)]
+
+use std::{path::Path, sync::Arc};
+
+use bevy::prelude::*;
+use serde::Deserialize;
+
+use crate::world::terrain::Surface;
+
+/// A class of road, as `roads.json` names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RoadClass {
+    /// Plant Road, Bridge Street, the bridge: 7 m of asphalt.
+    PavedMain,
+    /// The town's side streets: 5.5 m of older asphalt.
+    PavedStreet,
+    /// A dirt track: two wheel strips.
+    Track,
+    /// The sandy track to the forester's lodge.
+    ForestTrack,
+    /// A footpath.
+    Path,
+}
+
+impl RoadClass {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "paved_main" => Self::PavedMain,
+            "paved_street" => Self::PavedStreet,
+            "track" => Self::Track,
+            "forest_track" => Self::ForestTrack,
+            "path" => Self::Path,
+            _ => return None,
+        })
+    }
+
+    pub fn paved(self) -> bool {
+        matches!(self, Self::PavedMain | Self::PavedStreet)
+    }
+
+    /// How far a tree stands clear of the road's outer edge (its shoulder's,
+    /// where it has one), metres.
+    pub fn tree_clearance(self) -> f32 {
+        match self {
+            Self::PavedMain | Self::PavedStreet => 2.5,
+            Self::Track | Self::ForestTrack => 1.2,
+            Self::Path => 0.6,
+        }
+    }
+}
+
+/// One point of a baked centre line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoadPoint {
+    /// World position; `y` is on the terrain (on the deck, on the bridge).
+    pub at: Vec3,
+    /// No surface is laid here: the bridge deck, a brook crossing, the ford.
+    pub gap: bool,
+}
+
+/// A road: its class and its centre line, a point every 2 m.
+#[derive(Clone, Debug)]
+pub struct Road {
+    pub name: String,
+    pub class: RoadClass,
+    /// Width of the carriageway, metres.
+    pub width: f32,
+    /// Width of the shoulder on either side, metres.
+    pub shoulder: f32,
+    pub points: Vec<RoadPoint>,
+}
+
+impl Road {
+    /// From the centre line to the outer edge of the shoulder, metres.
+    pub fn half_reach(&self) -> f32 {
+        0.5 * self.width + self.shoulder
+    }
+
+    /// The runs of points with no surface, as index ranges (inclusive).
+    pub fn gaps(&self) -> Vec<(usize, usize)> {
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for (index, point) in self.points.iter().enumerate() {
+            if !point.gap {
+                continue;
+            }
+            match runs.last_mut() {
+                Some(run) if run.1 + 1 == index => run.1 = index,
+                _ => runs.push((index, index)),
+            }
+        }
+        runs
+    }
+}
+
+/// Edge of a cell of the segment grid, metres.
+const GRID_CELL: f32 = 16.0;
+/// How far from a centre line the grid still finds it, metres: more than
+/// the widest road's half reach and the largest clearance together.
+pub const GRID_REACH: f32 = 10.0;
+
+/// The centre lines of a map, with a grid over them to find the ones near
+/// a point. Cheap to clone.
+#[derive(Clone, Debug, Default)]
+pub struct Roads {
+    roads: Arc<[Road]>,
+    /// Per cell: the segments within [`GRID_REACH`] of it, as (road,
+    /// index of the segment's first point).
+    cells: Arc<[Vec<(u16, u16)>]>,
+    origin: Vec2,
+    side: usize,
+}
+
+/// `roads.json`, as far as the game reads it.
+mod file {
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    pub struct Roads {
+        pub roads: Vec<Road>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Road {
+        pub name: String,
+        pub class: String,
+        pub width: f32,
+        pub shoulder: f32,
+        /// `[x, y, z, gap]`.
+        pub points: Vec<[f32; 4]>,
+    }
+}
+
+/// The distance from a point to a segment, and how far along it (0 to 1)
+/// the nearest point lies.
+fn to_segment(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+    (p.distance(a + ab * t), t)
+}
+
+impl Roads {
+    /// Reads `roads.json` of a map covering `size` metres from `origin`.
+    pub fn load(path: &Path, origin: Vec2, size: f32) -> Result<Self, String> {
+        let text =
+            std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
+        let file: file::Roads =
+            serde_json::from_str(&text).map_err(|err| format!("{}: {err}", path.display()))?;
+        let roads = file
+            .roads
+            .into_iter()
+            .map(|road| {
+                let class = RoadClass::from_name(&road.class)
+                    .ok_or(format!("{}: {} is not a road class", road.name, road.class))?;
+                if road.points.len() < 2 || road.points.len() > usize::from(u16::MAX) {
+                    return Err(format!("{}: {} points", road.name, road.points.len()));
+                }
+                Ok(Road {
+                    name: road.name,
+                    class,
+                    width: road.width,
+                    shoulder: road.shoulder,
+                    points: road
+                        .points
+                        .into_iter()
+                        .map(|[x, y, z, gap]| RoadPoint {
+                            at: Vec3::new(x, y, z),
+                            gap: gap != 0.0,
+                        })
+                        .collect(),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(Self::new(roads, origin, size))
+    }
+
+    pub fn new(roads: Vec<Road>, origin: Vec2, size: f32) -> Self {
+        let side = (size / GRID_CELL).ceil().max(1.0) as usize;
+        let mut cells = vec![Vec::new(); side * side];
+        let cell = |v: f32, origin: f32| {
+            (((v - origin) / GRID_CELL).floor().max(0.0) as usize).min(side - 1)
+        };
+        for (r, road) in roads.iter().enumerate() {
+            for (s, pair) in road.points.windows(2).enumerate() {
+                let (a, b) = (pair[0].at.xz(), pair[1].at.xz());
+                let (low, high) = (a.min(b) - GRID_REACH, a.max(b) + GRID_REACH);
+                for row in cell(low.y, origin.y)..=cell(high.y, origin.y) {
+                    for col in cell(low.x, origin.x)..=cell(high.x, origin.x) {
+                        cells[row * side + col].push((r as u16, s as u16));
+                    }
+                }
+            }
+        }
+        Self {
+            roads: roads.into(),
+            cells: cells.into(),
+            origin,
+            side,
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Road> {
+        self.roads.iter()
+    }
+
+    pub fn named(&self, name: &str) -> Option<&Road> {
+        self.roads.iter().find(|road| road.name == name)
+    }
+
+    /// Calls `each` with every stretch of road within [`GRID_REACH`] of a
+    /// point: the road and the distance to that stretch's centre line. A
+    /// road is passed once for each of its segments near the point.
+    pub fn near(&self, p: Vec2, mut each: impl FnMut(&Road, f32)) {
+        if self.side == 0 {
+            return;
+        }
+        let at = ((p - self.origin) / GRID_CELL).floor();
+        let last = (self.side - 1) as f32;
+        if at.x < 0.0 || at.y < 0.0 || at.x > last || at.y > last {
+            return;
+        }
+        for &(r, s) in &self.cells[at.y as usize * self.side + at.x as usize] {
+            let road = &self.roads[usize::from(r)];
+            let (a, b) = (
+                road.points[usize::from(s)].at.xz(),
+                road.points[usize::from(s) + 1].at.xz(),
+            );
+            let (distance, _) = to_segment(p, a, b);
+            if distance <= GRID_REACH {
+                each(road, distance);
+            }
+        }
+    }
+
+    /// How far a point lies beyond the outer edge (carriageway and
+    /// shoulder) of the road that comes nearest to it by `margin(road)`
+    /// more: negative when it is inside that. `f32::MAX` far from any
+    /// road.
+    pub fn clearance(&self, p: Vec2, margin: impl Fn(&Road) -> f32) -> f32 {
+        let mut clear = f32::MAX;
+        self.near(p, |road, distance| {
+            clear = clear.min(distance - road.half_reach() - margin(road));
+        });
+        clear
+    }
+
+    /// Every sample of every line, for hashing.
+    pub fn words(&self) -> impl Iterator<Item = u32> + '_ {
+        self.roads.iter().flat_map(|road| {
+            road.points
+                .iter()
+                .flat_map(|point| point.at.to_array().map(f32::to_bits))
+        })
+    }
+}
+
+/// What a road's surface is, as the surface raster and the ground shader
+/// number them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum RoadKind {
+    #[default]
+    None = 0,
+    /// Asphalt of a main road.
+    AsphaltMain = 1,
+    /// Asphalt of a side street.
+    AsphaltStreet = 2,
+    Dirt = 3,
+    /// The forest track's sand.
+    Sand = 4,
+    Footpath = 5,
+    /// Under the bridge's deck: no surface on the ground itself.
+    Bridge = 6,
+}
+
+impl RoadKind {
+    fn from_id(id: u8) -> Self {
+        match id {
+            1 => Self::AsphaltMain,
+            2 => Self::AsphaltStreet,
+            3 => Self::Dirt,
+            4 => Self::Sand,
+            5 => Self::Footpath,
+            6 => Self::Bridge,
+            _ => Self::None,
+        }
+    }
+
+    pub fn asphalt(self) -> bool {
+        matches!(self, Self::AsphaltMain | Self::AsphaltStreet)
+    }
+
+    /// Half the carriageway of the class that lays this surface, metres.
+    /// The shader has the same numbers (`terrain/roads.wesl`).
+    pub fn half_width(self) -> f32 {
+        match self {
+            Self::AsphaltMain | Self::Bridge => 3.5,
+            Self::AsphaltStreet => 2.75,
+            Self::Dirt => 1.6,
+            Self::Sand => 1.5,
+            Self::Footpath => 0.45,
+            Self::None => 0.0,
+        }
+    }
+}
+
+/// The wheel strips of a track: their centres' distance from the centre
+/// line (a 1.45 m track) and where they fade out to either side of their
+/// own middle (0.7 m wide), metres.
+pub const WHEEL_OFFSET: f32 = 0.725;
+pub const WHEEL_STRIP: (f32, f32) = (0.25, 0.45);
+/// The worn strip of a footpath: bare to the first distance from the
+/// centre line, grown over at the second (0.5 m wide), metres.
+pub const PATH_STRIP: (f32, f32) = (0.12, 0.38);
+/// A dirt track is mud where the ground map is wetter than this.
+pub const TRACK_MUD: f32 = 0.6;
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// What the surface raster says at a place.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RoadAt {
+    /// The surface of the nearest road.
+    pub kind: RoadKind,
+    /// Metres inside its carriageway's edge; negative outside. The raster
+    /// holds 2 m either way.
+    pub inside: f32,
+    /// The gravel shoulder, 0 to 1.
+    pub shoulder: f32,
+}
+
+impl RoadAt {
+    /// Distance from the road's centre line, metres. Right within 2 m of
+    /// the carriageway's edge, which is all of a track or a path, but for
+    /// the last 0.3 m at the centre line, which the raster's texels blunt.
+    pub fn centre_distance(&self) -> f32 {
+        self.kind.half_width() - self.inside
+    }
+
+    /// Whether this is asphalt: on the carriageway of a paved road.
+    pub fn sealed(&self) -> bool {
+        self.kind.asphalt() && self.inside > 0.0
+    }
+
+    /// How bare the ground is worn here, 0 to 1: the wheel strips of a
+    /// track, the middle of a footpath. The shader draws the same strips.
+    pub fn strip(&self) -> f32 {
+        let on = smoothstep(-0.1, 0.1, self.inside);
+        match self.kind {
+            RoadKind::Dirt | RoadKind::Sand => {
+                let off = (self.centre_distance() - WHEEL_OFFSET).abs();
+                on * (1.0 - smoothstep(WHEEL_STRIP.0, WHEEL_STRIP.1, off))
+            }
+            RoadKind::Footpath => {
+                1.0 - smoothstep(PATH_STRIP.0, PATH_STRIP.1, self.centre_distance())
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// What a foot or a tyre is on here, where the road decides it;
+    /// `wetness` is the ground map's. Nothing where the ground is as the
+    /// land has it, and under the bridge, whose deck answers for itself.
+    pub fn surface(&self, wetness: f32) -> Option<Surface> {
+        let on = self.inside > 0.0;
+        match self.kind {
+            RoadKind::AsphaltMain | RoadKind::AsphaltStreet if on => Some(Surface::Tarmac),
+            RoadKind::Dirt if on && wetness >= TRACK_MUD => Some(Surface::Mud),
+            RoadKind::Dirt if on => Some(Surface::Gravel),
+            RoadKind::Sand if on => Some(Surface::Sand),
+            RoadKind::Footpath if self.strip() > 0.5 => Some(Surface::Gravel),
+            RoadKind::None | RoadKind::Bridge => None,
+            _ => (self.shoulder > 0.5).then_some(Surface::Gravel),
+        }
+    }
+}
+
+/// The value of the raster's edge channel on the carriageway's edge, and
+/// its steps per metre.
+const EDGE: f32 = 128.0;
+const EDGE_PER_METRE: f32 = 63.5;
+
+/// `road_surface.png`'s surface classes.
+mod code {
+    pub const ASPHALT: u8 = 1;
+    pub const DIRT: u8 = 3;
+    pub const SAND: u8 = 4;
+    pub const FOOTPATH: u8 = 5;
+    pub const BRIDGE: u8 = 6;
+}
+
+/// The raster of road surfaces: per texel the kind of the nearest road,
+/// the signed distance to its carriageway's edge and its gravel shoulder.
+/// Cheap to clone.
+#[derive(Clone, Debug)]
+pub struct RoadSurface {
+    side: usize,
+    origin: Vec2,
+    texel: f32,
+    /// `[kind, edge, shoulder]`, row by row.
+    texels: Arc<[[u8; 3]]>,
+}
+
+impl RoadSurface {
+    /// From the raster as the generator writes it (RGB, row by row). Its
+    /// asphalt is one class; which road laid it, a main road or a street,
+    /// is read from the centre lines.
+    pub fn new(
+        rgb: &[u8],
+        side: usize,
+        origin: Vec2,
+        texel: f32,
+        roads: &Roads,
+    ) -> Result<Self, String> {
+        if rgb.len() != side * side * 3 {
+            return Err(format!("road surface is not {side} x {side} RGB"));
+        }
+        let texels = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(index, rgb)| {
+                let kind = match rgb[0] {
+                    code::ASPHALT => {
+                        let at = origin
+                            + (Vec2::new((index % side) as f32, (index / side) as f32) + 0.5)
+                                * texel;
+                        let mut nearest = (f32::MAX, RoadKind::AsphaltStreet);
+                        roads.near(at, |road, distance| {
+                            // Measured from each road's own edge, so a
+                            // side street does not claim the main road.
+                            let from_edge = distance - 0.5 * road.width;
+                            if road.class.paved() && from_edge < nearest.0 {
+                                nearest = (
+                                    from_edge,
+                                    match road.class {
+                                        RoadClass::PavedMain => RoadKind::AsphaltMain,
+                                        _ => RoadKind::AsphaltStreet,
+                                    },
+                                );
+                            }
+                        });
+                        nearest.1
+                    }
+                    code::DIRT => RoadKind::Dirt,
+                    code::SAND => RoadKind::Sand,
+                    code::FOOTPATH => RoadKind::Footpath,
+                    code::BRIDGE => RoadKind::Bridge,
+                    _ => RoadKind::None,
+                };
+                [kind as u8, rgb[1], rgb[2]]
+            })
+            .collect();
+        Ok(Self {
+            side,
+            origin,
+            texel,
+            texels,
+        })
+    }
+
+    /// Texels per side.
+    pub fn side(&self) -> usize {
+        self.side
+    }
+
+    /// World XZ of the raster's (0, 0) corner.
+    pub fn origin(&self) -> Vec2 {
+        self.origin
+    }
+
+    /// Edge length of the covered square, metres.
+    pub fn size(&self) -> f32 {
+        self.side as f32 * self.texel
+    }
+
+    /// The texels, `[kind, edge, shoulder]` row by row.
+    pub fn texels(&self) -> &[[u8; 3]] {
+        &self.texels
+    }
+
+    /// What the raster says at world XZ: the kind of the texel the point
+    /// is in, the edge distance and the shoulder between texel centres.
+    pub fn at(&self, p: Vec2) -> RoadAt {
+        let last = (self.side - 1) as f32;
+        let g = (p - self.origin) / self.texel;
+        let nearest = g.floor().clamp(Vec2::ZERO, Vec2::splat(last));
+        let kind =
+            RoadKind::from_id(self.texels[nearest.y as usize * self.side + nearest.x as usize][0]);
+        if kind == RoadKind::None {
+            return RoadAt::default();
+        }
+        // Texel centres lie at half texels.
+        let g = (g - 0.5).clamp(Vec2::ZERO, Vec2::splat(last));
+        let (c0, r0) = (g.x as usize, g.y as usize);
+        let (c1, r1) = ((c0 + 1).min(self.side - 1), (r0 + 1).min(self.side - 1));
+        let (fx, fz) = (g.x - c0 as f32, g.y - r0 as f32);
+        let lerp = |channel: usize| {
+            let value = |c: usize, r: usize| f32::from(self.texels[r * self.side + c][channel]);
+            let north = value(c0, r0) + fx * (value(c1, r0) - value(c0, r0));
+            let south = value(c0, r1) + fx * (value(c1, r1) - value(c0, r1));
+            north + fz * (south - north)
+        };
+        RoadAt {
+            kind,
+            inside: (lerp(1) - EDGE) / EDGE_PER_METRE,
+            shoulder: lerp(2) / 255.0,
+        }
+    }
+}
+
+/// The raster's entry in a map's definition.
+#[derive(Deserialize)]
+pub(super) struct RoadSurfaceFile {
+    pub file: String,
+    pub side: usize,
+    pub texel_m: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::map::tests::slice01;
+
+    #[test]
+    fn a_point_finds_the_roads_near_it() {
+        let line = |name: &str, class, z: f32| Road {
+            name: name.to_owned(),
+            class,
+            width: 4.0,
+            shoulder: 1.0,
+            points: (0..=10)
+                .map(|i| RoadPoint {
+                    at: Vec3::new(i as f32 * 2.0, 0.0, z),
+                    gap: (3..=5).contains(&i),
+                })
+                .collect(),
+        };
+        let roads = Roads::new(
+            vec![
+                line("a", RoadClass::Track, 0.0),
+                line("b", RoadClass::Path, 40.0),
+            ],
+            Vec2::splat(-64.0),
+            128.0,
+        );
+        let mut found = Vec::new();
+        roads.near(Vec2::new(7.0, 4.0), |road, distance| {
+            found.push((road.name.clone(), distance));
+        });
+        assert!(found.iter().all(|(name, _)| name == "a"));
+        let nearest = found.iter().map(|(_, d)| *d).fold(f32::MAX, f32::min);
+        assert!((nearest - 4.0).abs() < 1e-4);
+        // 4 m from the centre line, 3 m to the shoulder's edge.
+        assert!((roads.clearance(Vec2::new(7.0, 4.0), |_| 0.0) - 1.0).abs() < 1e-4);
+        assert_eq!(roads.clearance(Vec2::new(7.0, 20.0), |_| 0.0), f32::MAX);
+        assert_eq!(roads.named("a").unwrap().gaps(), vec![(3, 5)]);
+    }
+
+    /// The first slice's 19 lines, 10.2 km of them, and the raster's
+    /// answers on and beside them.
+    #[test]
+    fn slice01_roads_load_and_the_raster_agrees_with_the_lines() {
+        let (map, _) = slice01();
+        assert_eq!(map.roads.iter().count(), 19);
+        let length: f32 = map
+            .roads
+            .iter()
+            .map(|road| {
+                road.points
+                    .windows(2)
+                    .map(|pair| pair[0].at.xz().distance(pair[1].at.xz()))
+                    .sum::<f32>()
+            })
+            .sum();
+        assert!((length - 10_200.0).abs() < 150.0, "{length} m of road");
+
+        // Bridge Street's middle: a main road's asphalt, 3.5 m inside
+        // (the raster stops counting at 2 m).
+        let on = map.road_surface.at(Vec2::new(300.0, -200.0));
+        assert_eq!(on.kind, RoadKind::AsphaltMain);
+        assert!(on.inside > 1.9 && on.sealed());
+        // Its edge is where the width says, to a few centimetres.
+        let edge = map.road_surface.at(Vec2::new(303.5, -200.0));
+        assert!(edge.inside.abs() < 0.05, "{edge:?}");
+        // The shoulder beside it, and open ground beyond.
+        let beside = map.road_surface.at(Vec2::new(304.3, -200.0));
+        assert!(!beside.sealed() && beside.shoulder > 0.9, "{beside:?}");
+        assert_eq!(
+            map.road_surface.at(Vec2::new(312.0, -200.0)),
+            RoadAt::default()
+        );
+        // A side street is a street.
+        let street = map.road_surface.at(Vec2::new(130.0, -200.0));
+        assert_eq!(street.kind, RoadKind::AsphaltStreet);
+
+        // Along the Kalynivka track: bare in the wheel strips, not between.
+        let track = map.roads.named("kalynivka_track").unwrap();
+        let (a, b) = (track.points[300].at.xz(), track.points[301].at.xz());
+        let across = (b - a).normalize().perp();
+        let strip = map.road_surface.at(a + across * WHEEL_OFFSET);
+        assert_eq!(strip.kind, RoadKind::Dirt);
+        assert!(strip.strip() > 0.9, "{strip:?}");
+        assert!(map.road_surface.at(a).strip() < 0.1);
+        // The raster's half-metre texels blunt the ridge on the centre line.
+        assert!((map.road_surface.at(a).centre_distance()).abs() < 0.35);
+    }
+
+    /// Handoff M2: the baked lines lie on the ground, within 3 cm, where a
+    /// surface is laid.
+    #[test]
+    fn the_baked_lines_lie_on_the_terrain() {
+        let (map, heightmap) = slice01();
+        let mut checked = 0;
+        for road in map.roads.iter() {
+            for point in road.points.iter().filter(|point| !point.gap) {
+                let y = heightmap.height_at(point.at.x, point.at.z);
+                assert!(
+                    (y - point.at.y).abs() <= 0.03,
+                    "{} at {}: the ground is at {y} m",
+                    road.name,
+                    point.at
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 4500, "{checked} points");
+    }
+}

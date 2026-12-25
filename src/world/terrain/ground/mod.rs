@@ -4,13 +4,15 @@
  * root directory of this project.
  */
 
-//! The ground under the grass: a PBR material blending turf, damp soil and
-//! mud through the ground map, with anti-tiling and parallax relief.
+//! The ground under the grass: a PBR material blending turf, damp soil,
+//! mud and the sets of the roads and the land through the ground map and
+//! the surface maps, with anti-tiling and parallax relief.
 
 mod cache;
 mod map;
 mod material;
 mod puddles;
+mod surfaces;
 mod textures;
 
 use bevy::prelude::*;
@@ -134,7 +136,7 @@ pub fn maps(name: &str, heightmap: &Heightmap, def: Option<&MapDef>) -> (GroundM
 }
 
 /// Makes the ground map of the map `name` and creates the material (with
-/// stand-in textures; the tier's files are picked up right after).
+/// one-texel arrays; the tier's files are picked up right after).
 pub(super) fn create(
     name: &str,
     heightmap: &Heightmap,
@@ -146,59 +148,44 @@ pub(super) fn create(
     let (map, puddles) = maps(name, heightmap, def);
     let map_image = images.add(map.to_image());
     let puddle_image = images.add(puddles.to_image());
-    let mut fallbacks = textures::GroundFallbacks::default();
-    let [turf, soil, mud] =
-        std::array::from_fn(|index| fallbacks_set(index, &mut fallbacks, images));
-    let sets = &textures::SETS;
+    let (road_map, floor_map, road_texels) = {
+        let _span = crate::core::profile::span("world::terrain::ground::surfaces");
+        surfaces::images(heightmap, def, GROUND_SEED)
+    };
+    let arrays = textures::placeholder_arrays(images);
     let material = GroundMaterial {
         params: GroundParams {
-            tile_metres: Vec4::new(
-                sets[0].tile_metres,
-                sets[1].tile_metres,
-                sets[2].tile_metres,
-                1.0,
-            ),
-            relief_metres: Vec4::new(
-                sets[0].relief_metres,
-                sets[1].relief_metres,
-                sets[2].relief_metres,
-                0.0,
-            ),
+            layers: textures::SETS.each_ref().map(|set| {
+                Vec4::new(
+                    set.tile_metres,
+                    set.relief_metres,
+                    set.soaked_albedo,
+                    set.film,
+                )
+            }),
             map_origin: map.origin(),
             map_inv_size: 1.0 / map.size(),
             parallax_distance: 15.0,
             grass_fade_start: 1.0e6,
             grass_fade_end: 2.0e6,
+            road_texels,
             water: SurfaceWater::default().gpu(),
             wind: Vec4::ZERO,
         },
         ground_map: map_image.clone(),
         puddle_map: puddle_image,
-        turf_albedo: turf.albedo,
-        turf_normal: turf.normal,
-        turf_pack: turf.pack,
-        soil_albedo: soil.albedo,
-        soil_normal: soil.normal,
-        soil_pack: soil.pack,
-        mud_albedo: mud.albedo,
-        mud_normal: mud.normal,
-        mud_pack: mud.pack,
+        albedo: arrays.albedo,
+        normal: arrays.normal,
+        pack: arrays.pack,
+        road_map: images.add(road_map),
+        floor_map: images.add(floor_map),
     };
     let handle = materials.add(material);
-    commands.insert_resource(fallbacks);
     commands.insert_resource(GroundMaterialHandle(handle.clone()));
     commands.insert_resource(GroundMapImage(map_image));
     commands.insert_resource(map);
     commands.insert_resource(puddles);
     handle
-}
-
-fn fallbacks_set(
-    index: usize,
-    fallbacks: &mut textures::GroundFallbacks,
-    images: &mut Assets<Image>,
-) -> textures::SetTextures {
-    fallbacks.get(index, images)
 }
 
 /// The wind as the water's ripples need it: its direction to about a

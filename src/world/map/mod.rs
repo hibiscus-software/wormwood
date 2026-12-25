@@ -15,6 +15,7 @@
 //! The choice is `Settings::map`, overridden by `WORMWOOD_MAP`.
 
 mod raster;
+mod roads;
 
 use std::{
     fs,
@@ -25,6 +26,8 @@ use bevy::{asset::io::file::FileAssetReader, prelude::*};
 use serde::{Deserialize, Serialize};
 
 pub use raster::{ForestDepth, LandClass, LandUse};
+#[allow(unused_imports, reason = "read from handoff M2's next commit points")]
+pub use roads::{Road, RoadAt, RoadClass, RoadKind, RoadSurface, Roads};
 
 use crate::world::terrain::Heightmap;
 
@@ -140,6 +143,10 @@ pub struct MapDef {
     pub spawn: Poi,
     pub land_use: LandUse,
     pub forest_depth: ForestDepth,
+    /// The roads' centre lines (`roads.json`) and the raster of their
+    /// surfaces.
+    pub roads: Roads,
+    pub road_surface: RoadSurface,
 }
 
 /// `slice01.json`, as far as the game reads it.
@@ -154,6 +161,7 @@ mod file {
         pub height: Height,
         pub landuse: Raster,
         pub forest_depth: Raster,
+        pub road_surface: crate::world::map::roads::RoadSurfaceFile,
         pub town: Rect,
         pub village: Rect,
         pub fields: Rect,
@@ -251,6 +259,23 @@ fn grey8(path: &Path, side: usize) -> Result<Vec<u8>, String> {
     Ok(grey.into_raw())
 }
 
+/// An 8-bit RGB PNG's samples, three a texel, and its side.
+fn rgb8(path: &Path, side: usize) -> Result<Vec<u8>, String> {
+    let image = image::open(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    let image::DynamicImage::ImageRgb8(rgb) = image else {
+        return Err(format!("{} is not 8-bit RGB", path.display()));
+    };
+    if rgb.width() as usize != side || rgb.height() as usize != side {
+        return Err(format!(
+            "{} is {} x {}, not {side} x {side}",
+            path.display(),
+            rgb.width(),
+            rgb.height()
+        ));
+    }
+    Ok(rgb.into_raw())
+}
+
 /// A 16-bit grey PNG's samples. Bevy's image loader is not used for it:
 /// it would have to be told to keep 16 bits, and the heights are needed
 /// before any asset has loaded. A file of any other depth is refused, so
@@ -306,6 +331,15 @@ impl MapDef {
             map.forest_depth.texel_m,
         );
 
+        let roads = Roads::load(&folder.join("roads.json"), origin, heightmap.size())?;
+        let road_surface = RoadSurface::new(
+            &rgb8(&folder.join(&map.road_surface.file), map.road_surface.side)?,
+            map.road_surface.side,
+            origin,
+            map.road_surface.texel_m,
+            &roads,
+        )?;
+
         let def = Self {
             name: map.name,
             seed: map.seed,
@@ -346,6 +380,8 @@ impl MapDef {
             },
             land_use,
             forest_depth,
+            roads,
+            road_surface,
         };
         Ok((def, heightmap))
     }

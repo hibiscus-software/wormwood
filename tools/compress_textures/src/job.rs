@@ -107,6 +107,12 @@ pub struct Job {
     /// like textures (the plant impostors).
     #[serde(default)]
     pub each: Option<Vec<String>>,
+    /// Stacks one texture per entry into the layers of a texture array, in
+    /// this order: each entry is an asset's id and the resolution of its
+    /// files, standing for `{}` and `{res}` in `source` and the `pack`
+    /// sources. Every layer has the tier's size, whatever its source's.
+    #[serde(default)]
+    pub layers: Option<Vec<(String, String)>>,
     /// Also writes the largest tier's image, at most 1024 wide, as a plain
     /// 8-bit PNG here, for tools that read textures but not KTX2 (the
     /// impostor baker reads the leaf atlases this way).
@@ -126,6 +132,26 @@ pub struct Tier {
 }
 
 impl Job {
+    /// The job of one layer of an array: this job with the layer's id and
+    /// resolution filled into its sources.
+    pub fn layer(&self, id: &str, resolution: &str) -> Job {
+        let fill = |path: &PathBuf| {
+            PathBuf::from(
+                path.to_string_lossy()
+                    .replace("{}", id)
+                    .replace("{res}", resolution),
+            )
+        };
+        let mut one = self.clone();
+        one.layers = None;
+        one.source = fill(&self.source);
+        if let Some(pack) = one.pack.as_mut() {
+            pack.green = fill(&pack.green);
+            pack.blue = fill(&pack.blue);
+        }
+        one
+    }
+
     pub fn output_path(&self, tier: &Tier) -> PathBuf {
         PathBuf::from(format!("{}.{}.ktx2", self.output, tier.name))
     }
@@ -215,6 +241,21 @@ impl Job {
             bake.validate()
                 .map_err(|e| format!("job {}: {e}", self.name))?;
         }
+        if let Some(layers) = &self.layers {
+            let plain_map = self.normal_map.is_none()
+                && self.alpha.is_none()
+                && self.strips.is_none()
+                && self.leaves.is_none()
+                && self.star_bake.is_none()
+                && self.each.is_none()
+                && self.plain.is_none();
+            if layers.is_empty() || !plain_map {
+                return Err(format!(
+                    "job {}: `layers` stacks plain colour, RGB normal or packed maps",
+                    self.name
+                ));
+            }
+        }
         if self.tiers.is_empty() {
             return Err(format!("job {}: no tiers", self.name));
         }
@@ -274,9 +315,16 @@ mod tests {
         let ground = file
             .jobs
             .iter()
-            .find(|j| j.name == "ground_turf_normal")
+            .find(|j| j.name == "ground_normal")
             .unwrap();
         assert!(ground.rgb_normal);
+        let layers = ground.layers.as_ref().unwrap();
+        assert_eq!(layers.len(), 16);
+        assert_eq!(layers[0], ("grass_ground".to_owned(), "16k".to_owned()));
+        assert_eq!(
+            ground.layer("asphalt_02", "8k").source,
+            PathBuf::from("assets/source/ground/asphalt_02/asphalt_02_nor_gl_8k.png")
+        );
         let blade = file.jobs.iter().find(|j| j.name == "blade_albedo").unwrap();
         assert!(blade.strips.is_some());
         let normal = file.jobs.iter().find(|j| j.name == "moon_normal").unwrap();
