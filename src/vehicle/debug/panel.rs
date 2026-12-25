@@ -54,6 +54,7 @@ use crate::{
     world::terrain::Heightmap,
 };
 
+use super::wear;
 use super::{
     super::{
         AutoClutch, Cab, DefId, Definitions, Drivetrain, EngineState, LevelRig, Occupants, Panels,
@@ -145,6 +146,8 @@ enum Row {
     /// A fluid's level or the battery's charge: the two tanks, the
     /// coolant, the oil, the charge.
     Fluid(usize),
+    /// One of the wear's rows (handoff V7, `wear`).
+    Wear(usize),
     /// Whether work on parts asks for its tools.
     Tools,
     /// Puts the tools, cans and one of each part on the ground.
@@ -273,7 +276,7 @@ const SAID_FOR: f32 = 8.0;
 
 /// What the powertrain last said, newest last, with when.
 #[derive(Resource, Default)]
-struct Said(Vec<(f32, String)>);
+pub(super) struct Said(Vec<(f32, String)>);
 
 /// What can be spawned: every definition in each of its finishes.
 #[derive(Resource, Default)]
@@ -387,6 +390,9 @@ fn rows(def: Option<&VehicleDef>, group: usize) -> Vec<Row> {
         if def.fittings.is_some() {
             rows.extend([Row::Preset, Row::Slot]);
             rows.extend((0..FLUIDS.len()).map(Row::Fluid));
+            if def.wear.is_some() {
+                rows.extend((0..wear::ROWS).map(Row::Wear));
+            }
             rows.extend([Row::Tools, Row::Kit]);
         }
         rows.push(Row::Group);
@@ -520,7 +526,7 @@ fn listen(
 
 impl Said {
     /// Keeps the newest lines and drops the old.
-    fn hear(&mut self, now: f32, heard: Vec<String>) {
+    pub(super) fn hear(&mut self, now: f32, heard: Vec<String>) {
         let old = self
             .0
             .iter()
@@ -1178,6 +1184,14 @@ fn steer(
             commands.queue_handled(WakeBody(entity), bevy::ecs::error::ignore);
         }
     }
+    if let Row::Wear(which) = row
+        && (accept || press.x != 0)
+    {
+        let slot = panel.slot;
+        commands.queue(move |world: &mut World| {
+            wear::press(world, entity, which, (turn, accept), slot);
+        });
+    }
     match row {
         Row::Tools if accept || press.x != 0 => commands.queue(|world: &mut World| {
             let mut waived = world.resource_mut::<ToolsWaived>();
@@ -1322,13 +1336,22 @@ type Looking<'a> = (Entity, &'a Interact);
 /// What is open and who is in.
 type Aboard<'a> = (&'a Panels, &'a Occupants);
 
+/// What else the panel shows.
+type Besides<'w> = (
+    Res<'w, DashTest>,
+    Res<'w, Said>,
+    Res<'w, Settings>,
+    Res<'w, ToolsWaived>,
+    Res<'w, wear::WearPanel>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn show_panel(
     open: Res<OpenPanel>,
     list: Res<SpawnList>,
     defs: Res<Definitions>,
     state: Res<Panel>,
-    (needles, said, settings, waived): (Res<DashTest>, Res<Said>, Res<Settings>, Res<ToolsWaived>),
+    (needles, said, settings, waived, worn): Besides,
     mut cost: ResMut<StepCost>,
     pieces: Query<(), With<CoursePiece>>,
     cameras: Query<&GlobalTransform, With<MainCamera>>,
@@ -1436,6 +1459,11 @@ fn show_panel(
                     3 => write!(out, "{name:<15} {:.1} L", parts.oil),
                     _ => write!(out, "{name:<15} {:.0}%", parts.charge * 100.0),
                 };
+            }
+            (Row::Wear(which), Some(((.., Some(parts)), _))) => {
+                if let Some(def) = def {
+                    out.push_str(&wear::line(which, def, parts, &worn, state.slot));
+                }
             }
             (Row::Tools, _) => {
                 let _ = write!(

@@ -278,8 +278,15 @@ pub(super) fn step(
                 } else {
                     (&gear.drum, radius - drum)
                 };
+                // A flat tyre lets its corner down as soft ground does.
+                let flat = if wheel.fitted {
+                    supplies.tyres.get(at_wheel).map_or(0.0, |tyre| tyre.drop)
+                } else {
+                    0.0
+                };
                 let top = suspension.travel_up + HEADROOM;
-                let reach = top + suspension.travel_down + short + wheel.sink.max(0.0) + 0.01;
+                let reach =
+                    top + suspension.travel_down + short + wheel.sink.max(0.0) + flat + 0.01;
                 let steered = turn * Quat::from_rotation_y(wheel.steer);
                 let axis = steered * Vec3::X;
                 let origin = at + turn * (centres[at_wheel] + Vec3::Y * top);
@@ -307,7 +314,7 @@ pub(super) fn step(
                 let point = centre - spoke * (radius - short);
                 Some(Landing {
                     entity: hit.entity,
-                    travel: top - hit.distance - wheel.sink,
+                    travel: top - hit.distance - wheel.sink - flat,
                     centre,
                     point,
                     normal,
@@ -451,7 +458,17 @@ pub(super) fn step(
                     grip.rolling + wetness * grip.wet_rolling + sink_share * tyres.sink_resistance;
                 let mut scale = (1.0 - wetness * (1.0 - grip.wet_grip))
                     * tyre::load_factor(tyres.load_sensitivity, load, resting);
+                // The tyre as it is (handoff V7): worn tread tells on
+                // wet and loose ground only, a flat everywhere.
+                let tyre = supplies.tyres.get(at_wheel).copied().unwrap_or_default();
+                let loose = match found {
+                    Some(Surface::Tarmac) | None => wetness,
+                    Some(_) => 1.0,
+                };
+                wheel.grip = if wheel.fitted { tyre.scale(loose) } else { 1.0 };
+                scale *= wheel.grip;
                 let (resist, contact_radius) = if wheel.fitted {
+                    let rolling_share = rolling_share.max(tyre.rolling);
                     (brake[at_wheel] + rolling_share * load * radius, radius)
                 } else {
                     // A bare drum does not roll: it drags.
@@ -730,7 +747,12 @@ pub(super) fn step(
             wheel.side_force = (ahead * push + aside * side).dot(right);
             wheel.slip_ratio = rolled.slip_ratio;
             wheel.slip_angle = rolled.slip_angle;
-            wheel.centre = tread.landing.centre - up * wheel.sink;
+            let flat = if wheel.fitted {
+                supplies.tyres.get(at_wheel).map_or(0.0, |tyre| tyre.drop)
+            } else {
+                0.0
+            };
+            wheel.centre = tread.landing.centre - up * (wheel.sink + flat);
             wheel.point = point;
             wheel.normal = normal;
             wheel.surface = tread.found;

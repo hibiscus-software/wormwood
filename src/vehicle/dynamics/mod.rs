@@ -108,6 +108,10 @@ pub struct WheelState {
     pub travel: f32,
     /// Metres settled into soft ground.
     pub sink: f32,
+    /// What its tyre's grip is multiplied by as it is, where it stands:
+    /// worn tread on wet or loose ground, a flat (handoff V7). 1 for a
+    /// sound tyre.
+    pub grip: f32,
     pub grounded: bool,
     /// Newtons on the ground.
     pub load: f32,
@@ -147,6 +151,7 @@ impl Default for WheelState {
             steer: 0.0,
             travel: 0.0,
             sink: 0.0,
+            grip: 1.0,
             grounded: false,
             load: 0.0,
             slip_ratio: 0.0,

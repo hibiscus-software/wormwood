@@ -15,11 +15,13 @@ mod draw;
 mod drive;
 pub mod panel;
 mod place;
+mod wear;
 
 use bevy::prelude::*;
 
 pub(super) fn build(app: &mut App) {
     panel::build(app);
+    wear::build(app);
     draw::build(app);
     place::build(app);
     drive::build(app);

@@ -43,7 +43,8 @@ use crate::{
     },
     render::MainCamera,
     vehicle::{
-        AtTheWheel, Cab, Definitions, EngineState, Panels, Parts, Vehicle, VehicleControls,
+        AtTheWheel, Cab, Definitions, EngineState, Panels, Parts, PartsState, Vehicle,
+        VehicleControls,
         controls::gate,
         definition::powertrain::Lean,
         parts::{
@@ -317,25 +318,31 @@ type OnFoot<'w, 's> = Single<'w, 's, &'static GlobalTransform, (With<Player>, Wi
 fn inspect(
     defs: Option<Res<Definitions>>,
     player: Option<OnFoot>,
-    vehicles: Query<(&Vehicle, &GlobalTransform, &Parts, &Panels)>,
+    vehicles: Query<(
+        &Vehicle,
+        &GlobalTransform,
+        &Parts,
+        &Panels,
+        Option<&PartsState>,
+    )>,
     mut hud: ResMut<HudCondition>,
 ) {
     let sections = defs.zip(player).and_then(|(defs, player)| {
         let at = player.translation();
         vehicles
             .iter()
-            .filter_map(|(vehicle, place, fitted, panels)| {
+            .filter_map(|(vehicle, place, fitted, panels, state)| {
                 let def = defs.get(vehicle.def);
                 let status = &def.fittings.as_ref()?.status;
                 let panel = def.rig.fittings.status_panel?;
                 let filler = Vec3::from(def.fittings.as_ref()?.fluids.coolant_at);
                 let away = place.transform_point(filler).distance(at);
                 (panels.fraction(panel) >= status.open_from && away <= status.within)
-                    .then_some((away, def, fitted))
+                    .then_some((away, def, fitted, state))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, def, fitted)| {
-                condition(def, fitted)
+            .map(|(_, def, fitted, state)| {
+                condition(def, fitted, state.is_some_and(|state| state.overheating))
                     .into_iter()
                     .map(|group| Section {
                         title: group.title.to_owned(),
@@ -345,8 +352,8 @@ fn inspect(
                             .map(|line| Entry {
                                 tone: match line.standing {
                                     Standing::Fitted => Tone::Fitted,
-                                    Standing::Missing => Tone::Missing,
-                                    Standing::Flat => Tone::Poor,
+                                    Standing::Missing | Standing::Failed => Tone::Missing,
+                                    Standing::Flat | Standing::Worn => Tone::Poor,
                                     Standing::Level => Tone::Level,
                                 },
                                 name: line.name,

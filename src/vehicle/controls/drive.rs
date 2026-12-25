@@ -58,12 +58,28 @@ pub(crate) fn standing(chassis: &Chassis, gear: &RunningGear, axle: &Axle) -> (f
     for wheel in &down {
         let ground = chassis.tyres.grip(wheel.surface.unwrap_or(Surface::Tarmac));
         let lat = axle.grip(ground).lat;
-        grip += lat.peak * (1.0 - wheel.wetness * (1.0 - ground.wet_grip));
+        grip += lat.peak * (1.0 - wheel.wetness * (1.0 - ground.wet_grip)) * wheel.grip;
         peak += (lat.peak / lat.stiffness).atan();
         slip += wheel.slip_angle;
     }
     let count = down.len() as f32;
     (grip / count, peak / count, slip / count)
+}
+
+/// What an axle's tyres have of their grip as they are, worn or flat:
+/// the mean of the wheels that are down, 1 with none.
+fn worn(gear: &RunningGear, axle: &Axle) -> f32 {
+    let down: Vec<f32> = [axle.left, axle.right]
+        .into_iter()
+        .map(|at| &gear.wheels[at])
+        .filter(|wheel| wheel.fitted && wheel.grounded)
+        .map(|wheel| wheel.grip)
+        .collect();
+    if down.is_empty() {
+        1.0
+    } else {
+        down.iter().sum::<f32>() / down.len() as f32
+    }
 }
 
 type Driven<'a> = (
@@ -188,6 +204,9 @@ pub(super) fn drive(
     let wheelbase = (centres[rear.left].z - centres[front.left].z).abs();
     let track = (centres[front.right].x - centres[front.left].x).abs();
     let (front_grip, ..) = standing(chassis, gear, front);
+    // The grip the limit is worked out from is the ground's as the tyres
+    // have it: worn or flat tyres at either end lower it (handoff V7).
+    let front_grip = front_grip * (worn(gear, rear) / worn(gear, front)).min(1.0);
     let limit = hands::steer_limit(
         &chassis.steering,
         &data.steering,

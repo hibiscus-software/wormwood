@@ -32,6 +32,7 @@ use super::{
     parts::{Fitout, Parts, PartsState, Preset},
     pose::VehiclePose,
     powertrain::{AutoClutch, Drivetrain, EngineState},
+    wear::{WearRun, WearState},
 };
 
 /// A vehicle may sleep once it is slower than this (m/s and rad/s): well
@@ -94,6 +95,8 @@ fn add_body(
                     Name::new(name.clone()),
                     VehicleCollider(at),
                     collider(def, shape, name),
+                    // What it hits is told of, for the damage (handoff V7).
+                    CollisionEventsEnabled,
                     GameLayer::vehicle(),
                     pose.to_root(def, node),
                     ChildOf(add.entity),
@@ -134,6 +137,8 @@ fn add_body(
                     EngineState::default(),
                     PartsState::of(def, &parts, chassis.powertrain.cooling.air_c),
                     parts,
+                    WearRun::default(),
+                    WearState::default(),
                     AutoClutch::default(),
                     DashShown::default(),
                     Cab::default(),

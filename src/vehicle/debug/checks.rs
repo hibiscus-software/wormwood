@@ -444,7 +444,6 @@ impl CheckRun {
     }
 
     /// A measured value by name.
-    #[cfg(test)]
     pub fn value(&self, name: &str) -> Option<f32> {
         self.values
             .iter()
@@ -1185,6 +1184,21 @@ fn run_checks(
                 // left alone; after ten seconds the throttle is blipped.
                 shift = Shift::Manual;
                 next.starter = !drivetrain.running && run.starts == 0;
+                // The choke as a driver who knows the engine works it:
+                // out for a cold start, eased home as it warms.
+                let running_for = if run.phase == 0 {
+                    0.0
+                } else {
+                    run.time - run.value("started_s").unwrap_or(run.time)
+                };
+                next.choke = def.wear.as_ref().map_or(0.0, |wear| {
+                    crate::vehicle::wear::health::wants(
+                        &wear.heat,
+                        &wear.choke,
+                        drivetrain.temperature,
+                        running_for,
+                    )
+                });
                 if run.phase == 0 && drivetrain.running {
                     run.phase = 1;
                     run.set("started_s", run.time);

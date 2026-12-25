@@ -27,6 +27,7 @@ pub mod parts;
 pub mod pose;
 pub mod powertrain;
 mod spawn;
+pub mod wear;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -56,6 +57,7 @@ impl Plugin for VehiclePlugin {
         dynamics::build(app);
         powertrain::build(app);
         parts::build(app);
+        wear::build(app);
         controls::build(app);
         dash::build(app);
         debug::build(app);

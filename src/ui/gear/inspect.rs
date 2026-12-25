@@ -532,10 +532,16 @@ impl Inspector {
                 String::new(),
             ),
             third,
+            // The word a vehicle's condition panel has for it, and what
+            // is wrong with a tyre first (handoff V7).
             (
                 "CONDITION".to_owned(),
+                match item.puncture {
+                    Some(left) if left <= 0.0 => "Flat".to_owned(),
+                    Some(_) => "Leaking".to_owned(),
+                    None => crate::vehicle::wear::health::item_word(item.condition).to_owned(),
+                },
                 format!("{:.0}%", item.condition),
-                String::new(),
             ),
         ];
         let top = rects.readouts;

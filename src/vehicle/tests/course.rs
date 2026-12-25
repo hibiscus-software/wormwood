@@ -53,6 +53,7 @@ pub(super) fn course_app(frames_a_second: f64) -> App {
     body::build(&mut app);
     dynamics::build(&mut app);
     powertrain::build(&mut app);
+    crate::vehicle::wear::build(&mut app);
     crate::vehicle::parts::build(&mut app);
     crate::vehicle::access::build(&mut app);
     checks::build(&mut app);
@@ -93,6 +94,18 @@ pub(super) fn run_laden(
     frames_a_second: f64,
     water: Option<SurfaceWater>,
     aboard: &[(&str, f32)],
+) -> CheckRun {
+    run_prepared(check, frames_a_second, water, aboard, &|_| {})
+}
+
+/// Runs a check on a jeep whose parts `prepare` has seen to first: worn,
+/// holed or short of something (handoff V7).
+pub(super) fn run_prepared(
+    check: Check,
+    frames_a_second: f64,
+    water: Option<SurfaceWater>,
+    aboard: &[(&str, f32)],
+    prepare: &dyn Fn(&mut Parts),
 ) -> CheckRun {
     let mut app = course_app(frames_a_second);
     if let Some(water) = water {
@@ -143,6 +156,9 @@ pub(super) fn run_laden(
         false,
     );
     world.flush();
+    // The check makes the jeep complete: what is wrong with it comes
+    // after.
+    prepare(&mut world.get_mut::<Parts>(entity).unwrap());
     // Five minutes of the course's time at most.
     for _ in 0..(300.0 * frames_a_second) as usize {
         app.update();

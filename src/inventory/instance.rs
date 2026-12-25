@@ -89,6 +89,9 @@ pub struct Instance {
     /// The value of each of its definition's states (a stock folded, a
     /// sight raised), in their order; 0 is the model's rest pose.
     pub states: Vec<u8>,
+    /// A tyre's puncture: seconds until it is flat, and flat at none.
+    /// Nothing in a tyre that holds its air, or in anything else.
+    pub puncture: Option<f32>,
 }
 
 /// Every instance there is.
@@ -134,6 +137,7 @@ impl Items {
                 contents: None,
                 power: defs.get(def).charged.then_some(1.0),
                 states: vec![0; defs.get(def).states().len()],
+                puncture: None,
             },
         );
         id

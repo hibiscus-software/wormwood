@@ -750,6 +750,153 @@
         // its travel) to someone on foot this near the radiator's filler.
         status: (panel: "hood", within: 2.2, open_from: 0.9),
     )),
+    // Wear and failure (handoff V7, decision 0045). Conditions are 0
+    // (gone) to 1 (new). Every wear rate is multiplied by `wear_scale`.
+    wear: Some((
+        wear_scale: 1.0,
+        seed: 469,
+        heat: (
+            // Standing, the fan alone does 45% of the radiator's work;
+            // the road's air does the rest, all of it from 65 km/h.
+            fan: 0.45,
+            ram_speed: 18.0,
+            radiator_worst: 0.5,
+            hood_open: 2.0,
+            dry_heat: 1.3,
+            // Above 105 C (`fluids.overheat_c`) 85% of the torque; above
+            // 115 C 60%, and the coolant boils off at 0.1 L/s; at 125 C
+            // none. Stopped there, it starts again below 95 C. Turned
+            // for 20 s within 2 C of 125, it seizes.
+            hot_power: 0.85,
+            boil_c: 115.0,
+            boil_power: 0.6,
+            boil_lps: 0.1,
+            stop_c: 125.0,
+            restart_c: 95.0,
+            seize_s: 20.0,
+            seize_band_c: 2.0,
+            cold_c: 0.0,
+            warm_c: 50.0,
+        ),
+        oil: (
+            // 0.012 L/h at 2,000 rpm is 0.3 L in 1,000 km at 40 km/h;
+            // ten times that in a worn engine.
+            burn_lph: 0.012,
+            burn_rpm: 2000.0,
+            burn_worn: 10.0,
+            low_wear: 3.0,
+            dry_s: 60.0,
+            dry_idle: 4.0,
+            dry_wear: 0.01,
+            thin_c: 95.0,
+            thin_per_c: 0.012,
+            worn_pressure: 0.5,
+        ),
+        engine: (
+            per_hour: 0.004,
+            fast_rpm: 4000.0,
+            fast: 4.0,
+            hot: 100.0,
+            boiling: 1500.0,
+            cold_hard: 8.0,
+            hard_rpm: 3000.0,
+            hard_load: 0.7,
+            torque_low: 0.6,
+            low_at: 0.2,
+            dead_below: 0.1,
+            start_worn: 1.5,
+            idle_wander_rpm: 90.0,
+            idle_wander_s: 0.7,
+        ),
+        plugs: (
+            per_hour: 0.01,
+            rich: 150.0,
+            worn_engine: 4.0,
+            misfire_from: 0.5,
+            misfire_most: 0.15,
+            misfire_idle: 0.5,
+            start_slow: 2.0,
+            weak_below: 0.2,
+            three_cylinders: 0.75,
+            start_chance: 0.4,
+        ),
+        choke: (
+            stumble_s: 60.0,
+            lean_start: 3.0,
+            lean_power: 0.3,
+            lean_miss: 0.25,
+            rich_fuel: 0.5,
+            rich_idle_rpm: 400.0,
+        ),
+        battery: (
+            capacity_worst: 0.4,
+            crank_exponent: 0.3,
+            full_c: 5.0,
+            per_c: 0.0133,
+            click_below: 0.55,
+            torque_least: 0.85,
+            deep_below: 0.2,
+            deep_cost: 0.02,
+        ),
+        radiator: (
+            leak_from: 0.7,
+            leak_at: 0.1,
+            leak_most: 0.05,
+        ),
+        tyres: (
+            // 40,000 km of gentle road in a tyre.
+            per_km: 0.000025,
+            slide_wear: 30.0,
+            tread_from: 0.6,
+            tread_gone: 0.1,
+            tread_cut: 0.25,
+            puncture_per_km: 0.0002,
+            puncture_worn: 40.0,
+            // Gravel, grass, mud.
+            rough: (2.0, 1.5, 1.5),
+            slow_s: (120.0, 300.0),
+            flat_drop: 0.06,
+            flat_grip: 0.5,
+            flat_rolling: 0.10,
+            walk_speed: 1.5,
+            flat_per_km: 1.0,
+            // A 15 cm kerb at 30 km/h is a knock of 22 to 28; nothing
+            // in ordinary driving is above 6.
+            knock_from: 10.0,
+            knock_cost: 0.01,
+            knock_burst: 40.0,
+        ),
+        impacts: (
+            least_kmh: 8.0,
+            radiator_per_kmh: 0.015,
+            lamp_from: 25.0,
+            lamp_sure: 60.0,
+            engine_from: 50.0,
+            engine_per_kmh: 0.01,
+            under_chance: 0.5,
+            oil_leak_lps: 0.003,
+            fuel_leak_lps: 0.02,
+            fuel_leak_to: 0.2,
+        ),
+        fuel: (
+            reserve_l: 5.0,
+            surge_slope: 8.0,
+            surge_off_s: 9.0,
+            surge_on_s: 1.0,
+        ),
+        repairs: (
+            engine_item: "VEH_REPAIR_ENGINE_KIT",
+            engine_tools: ["VEH_TOOL_WRENCH_SET"],
+            engine_s: 45.0,
+            engine_restores: 0.35,
+            engine_ceiling: 0.8,
+            engine_cool_c: 60.0,
+            tyre_item: "VEH_REPAIR_TIRE_PATCH",
+            tyre_s: 30.0,
+            tyre_least: 0.2,
+        ),
+        words: (good: 0.7, worn: 0.4),
+    )),
     seating: Some((
         // From standing to the seat, from the seat to standing, and from
         // one seat to another.

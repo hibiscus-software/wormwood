@@ -31,12 +31,17 @@ use crate::inventory::{
 };
 
 use super::{
-    Drivetrain, LevelRig, RunningGear, Vehicle, VehicleLod, VehiclePose,
+    Drivetrain, LevelRig, RunningGear, Vehicle, VehicleControls, VehicleLod, VehiclePose,
     definition::{
         Definitions, VehicleDef,
         parts::{Drawn, Role},
     },
+    wear::{
+        Wear,
+        health::{self, Health, Seen, Tyre},
+    },
 };
+use crate::weather::WeatherState;
 
 pub use work::{Handy, Job, Step, ToolsWaived};
 
@@ -58,6 +63,40 @@ pub struct Fit {
     /// The instance that was fitted; none for a part the vehicle was made
     /// with, which gets one when it is taken off.
     pub instance: Option<Instance>,
+    /// A tyre's puncture: seconds until it is flat, and flat at none.
+    /// Nothing in a tyre that holds its air.
+    pub puncture: Option<f32>,
+}
+
+impl Fit {
+    /// A new part of the slot's first kind.
+    pub fn new() -> Self {
+        Self {
+            kind: 0,
+            condition: 100.0,
+            instance: None,
+            puncture: None,
+        }
+    }
+
+    /// Its tyre has no air in it.
+    pub fn flat(&self) -> bool {
+        self.puncture.is_some_and(|left| left <= 0.0)
+    }
+}
+
+impl Default for Fit {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The share of the starter's torque a battery of this charge gives by
+/// its charge alone.
+pub fn charge_share(charge: f32) -> f32 {
+    let (none, all) = STARTER_CHARGE;
+    let share = ((charge - none) / (all - none)).clamp(0.0, 1.0);
+    share * share * (3.0 - 2.0 * share)
 }
 
 /// The jack under a corner.
@@ -82,6 +121,8 @@ pub struct Parts {
     /// The fitted battery's charge, 0 to 1.
     pub charge: f32,
     pub jack: Option<Jacked>,
+    /// What of its wear is not a part's own condition (handoff V7).
+    pub wear: Wear,
 }
 
 /// The road wheels a bare vehicle is without: front left, rear right.
@@ -124,11 +165,8 @@ impl Parts {
         let (coolant, oil) = def.fittings.as_ref().map_or((0.0, 0.0), |fittings| {
             (fittings.fluids.coolant_l, fittings.fluids.oil_l)
         });
-        let new = Fit {
-            kind: 0,
-            condition: 100.0,
-            instance: None,
-        };
+        let new = Fit::new();
+        let wear = Wear::new(def.wear.as_ref().map_or(0, |wear| wear.seed));
         match preset {
             Preset::Complete => Self {
                 slots: vec![Some(new); slots.len()],
@@ -137,6 +175,7 @@ impl Parts {
                 oil,
                 charge: 1.0,
                 jack: None,
+                wear,
             },
             // Two road wheels gone, on opposite corners, so that it
             // stands level on the other two and two drums.
@@ -149,6 +188,7 @@ impl Parts {
                         _ => None,
                     })
                     .collect(),
+                wear,
                 ..default()
             },
             Preset::Custom(loadout) => Self {
@@ -161,6 +201,7 @@ impl Parts {
                 oil: loadout.oil.clamp(0.0, oil),
                 charge: loadout.charge.clamp(0.0, 1.0),
                 jack: None,
+                wear,
             },
         }
     }
@@ -177,11 +218,7 @@ impl Parts {
     /// Fits a new part of the slot's first kind, or takes what is there
     /// away for good: for the debug panel and the presets.
     pub fn set(&mut self, slot: usize, fitted: bool) {
-        self.slots[slot] = fitted.then_some(Fit {
-            kind: 0,
-            condition: 100.0,
-            instance: None,
-        });
+        self.slots[slot] = fitted.then(Fit::new);
     }
 }
 
@@ -209,10 +246,39 @@ pub struct PartsState {
     pub oil_low: bool,
     /// Each slot's condition, 0 to 100; none where nothing is fitted.
     pub condition: Vec<Option<f32>>,
+    /// What the engine and its starter can do as they are (handoff V7).
+    pub engine: Health,
+    /// Each road wheel's tyre.
+    pub tyres: Vec<Tyre>,
+    /// Each headlamp is whole: left, right.
+    pub lamps: [bool; 2],
 }
 
 impl PartsState {
+    /// The state with the coolant at `temperature`, on a mild day, the
+    /// choke where the engine wants it.
     pub fn of(def: &VehicleDef, parts: &Parts, temperature: f32) -> Self {
+        let air_c = def
+            .chassis
+            .as_ref()
+            .map_or(temperature, |chassis| chassis.powertrain.cooling.air_c);
+        let choke = def.wear.as_ref().map_or(0.0, |wear| {
+            health::wants(&wear.heat, &wear.choke, temperature, parts.wear.run_for)
+        });
+        Self::seen(
+            def,
+            parts,
+            &Seen {
+                engine_c: temperature,
+                air_c,
+                choke,
+            },
+        )
+    }
+
+    /// The state as the engine's heat, the air and the choke have it.
+    pub fn seen(def: &VehicleDef, parts: &Parts, seen: &Seen) -> Self {
+        let temperature = seen.engine_c;
         let fluids = def.fittings.as_ref().map(|fittings| &fittings.fluids);
         let radiator = parts.has(def, Role::Radiator);
         let share = |litres: f32, full: Option<f32>| match full {
@@ -234,8 +300,23 @@ impl PartsState {
             fuel: parts.fuel,
             coolant,
             oil,
+            // A tyre run to nothing is no tyre: the corner is on its
+            // drum.
             wheels: (0..def.wheels.nodes.len())
-                .map(|wheel| parts.has(def, Role::Wheel(wheel)))
+                .map(|wheel| {
+                    let slot = def
+                        .fittings
+                        .as_ref()
+                        .and_then(|f| f.role(Role::Wheel(wheel)));
+                    match slot {
+                        Some(slot) => parts
+                            .slots
+                            .get(slot)
+                            .and_then(Option::as_ref)
+                            .is_some_and(|fit| fit.condition > 0.0 || !fit.flat()),
+                        None => true,
+                    }
+                })
                 .collect(),
             spare: parts.has(def, Role::Spare),
             jacked: parts.jack.as_ref().map(|jack| (jack.wheel, jack.raised)),
@@ -246,6 +327,9 @@ impl PartsState {
                 .iter()
                 .map(|slot| slot.as_ref().map(|fit| fit.condition))
                 .collect(),
+            engine: health::engine(def, parts, seen),
+            tyres: health::tyres(def, parts),
+            lamps: parts.wear.lamps_broken.map(|broken| !broken),
         }
     }
 
@@ -261,12 +345,7 @@ impl PartsState {
 
     /// The share of the starter's torque the battery gives.
     pub fn starter(&self) -> f32 {
-        let Some(charge) = self.battery else {
-            return 0.0;
-        };
-        let (none, all) = STARTER_CHARGE;
-        let share = ((charge - none) / (all - none)).clamp(0.0, 1.0);
-        share * share * (3.0 - 2.0 * share)
+        self.engine.starter
     }
 }
 
@@ -415,17 +494,32 @@ pub(super) fn build(app: &mut App) {
 /// wheels it has.
 pub(super) fn publish(
     defs: Res<Definitions>,
+    air: Option<Res<WeatherState>>,
     mut vehicles: Query<(
         &Vehicle,
         &Parts,
         &Drivetrain,
+        &VehicleControls,
         &mut PartsState,
         &mut RunningGear,
     )>,
 ) {
-    for (vehicle, parts, drivetrain, mut state, mut gear) in &mut vehicles {
+    for (vehicle, parts, drivetrain, controls, mut state, mut gear) in &mut vehicles {
         let def = defs.get(vehicle.def);
-        let now = PartsState::of(def, parts, drivetrain.temperature);
+        let air_c = match (&air, &def.chassis) {
+            (Some(air), _) => air.temperature,
+            (None, Some(chassis)) => chassis.powertrain.cooling.air_c,
+            (None, None) => drivetrain.temperature,
+        };
+        let now = PartsState::seen(
+            def,
+            parts,
+            &Seen {
+                engine_c: drivetrain.temperature,
+                air_c,
+                choke: controls.choke,
+            },
+        );
         for (wheel, fitted) in gear.wheels.iter_mut().zip(&now.wheels) {
             if wheel.fitted != *fitted {
                 wheel.fitted = *fitted;

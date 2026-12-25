@@ -175,5 +175,11 @@ pub(super) fn check(def: &VehicleDef) -> Result<(), String> {
         }
         _ => {}
     }
+    if let Some(wear) = &def.wear {
+        wear.check().map_err(|reason| format!("{id}: {reason}"))?;
+        if def.fittings.is_none() || def.chassis.is_none() {
+            return Err(format!("{id}: `wear` needs `fittings` and `chassis`"));
+        }
+    }
     Ok(())
 }

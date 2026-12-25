@@ -22,9 +22,14 @@ use super::{
             powertrain::{Electrics, Gear},
         },
         parts::{Parts, PartsState},
+        wear::WearRun,
     },
     Drivetrain, engine,
 };
+
+/// The supplies' step, for what must come before it (the wear).
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SupplySystems;
 
 /// The fuel pump fills the bowl this fast while the engine turns, litres
 /// a second.
@@ -112,7 +117,7 @@ pub fn drawn(electrics: &Electrics, loads: &Loads) -> f32 {
 }
 
 pub(super) fn build(app: &mut App) {
-    app.add_systems(FixedUpdate, supply);
+    app.add_systems(FixedUpdate, supply.in_set(SupplySystems));
 }
 
 type Supplied<'a> = (
@@ -124,11 +129,12 @@ type Supplied<'a> = (
     &'a PartsState,
     &'a mut EngineState,
     Option<&'a Cab>,
+    Option<&'a WearRun>,
 );
 
 fn supply(time: Res<Time>, defs: Res<Definitions>, mut vehicles: Query<Supplied>) {
     let dt = time.delta_secs();
-    for (vehicle, controls, gear, mut drivetrain, mut parts, fitted, mut state, cab) in
+    for (vehicle, controls, gear, mut drivetrain, mut parts, fitted, mut state, cab, run) in
         &mut vehicles
     {
         let def = defs.get(vehicle.def);
@@ -142,14 +148,21 @@ fn supply(time: Res<Time>, defs: Res<Definitions>, mut vehicles: Query<Supplied>
 
         // Fuel: burnt out of the bowl, pumped into it from the tank the
         // selector is on while the engine turns.
+        // Too rich a mixture (the choke out on a warm engine) burns more.
+        let rich = def
+            .wear
+            .as_ref()
+            .map_or(1.0, |wear| 1.0 + wear.choke.rich_fuel * fitted.engine.rich);
         drivetrain.fuel_lph = if drivetrain.running {
-            engine::fuel_rate(&train.fuel, power)
+            engine::fuel_rate(&train.fuel, power) * rich
         } else {
             0.0
         };
         drivetrain.bowl = (drivetrain.bowl - drivetrain.fuel_lph * dt / 3600.0).max(0.0);
         let tank = controls.tank.min(1);
-        if rpm.abs() > PUMP_ABOVE {
+        // The last of a tank on a slope: the pick-up draws air.
+        let starved = run.is_some_and(|run| run.starved);
+        if rpm.abs() > PUMP_ABOVE && !starved {
             let pumped = (train.fuel.bowl_l - drivetrain.bowl)
                 .min(PUMP * dt)
                 .min(parts.fuel[tank])
@@ -162,24 +175,27 @@ fn supply(time: Res<Time>, defs: Res<Definitions>, mut vehicles: Query<Supplied>
 
         // Coolant: warmed by the engine's work, cooled by the air past it
         // and, above the thermostat's temperature, by the radiator, as
-        // far as there is one with water in it.
+        // far as there is one with water in it. A vehicle that wears has
+        // its heat from the wear's own step (`wear::step::heat`).
         let cooling = &train.cooling;
-        let peak = train
-            .engine
-            .torque_curve
-            .iter()
-            .map(|&(at, torque)| torque * engine::rad_s(at))
-            .fold(1.0, f32::max);
-        let warmed = if drivetrain.running {
-            cooling.warm_idle + cooling.warm_power * (power / peak).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let over_air = drivetrain.temperature - cooling.air_c;
-        let over_thermostat = (drivetrain.temperature - cooling.thermostat_c).max(0.0);
-        let shed = over_air * (cooling.shed + cooling.shed_speed * gear.speed.abs())
-            + over_thermostat * cooling.radiator * fitted.coolant;
-        drivetrain.temperature = (drivetrain.temperature + (warmed - shed) * dt).min(HOTTEST);
+        if def.wear.is_none() {
+            let peak = train
+                .engine
+                .torque_curve
+                .iter()
+                .map(|&(at, torque)| torque * engine::rad_s(at))
+                .fold(1.0, f32::max);
+            let warmed = if drivetrain.running {
+                cooling.warm_idle + cooling.warm_power * (power / peak).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let over_air = drivetrain.temperature - cooling.air_c;
+            let over_thermostat = (drivetrain.temperature - cooling.thermostat_c).max(0.0);
+            let shed = over_air * (cooling.shed + cooling.shed_speed * gear.speed.abs())
+                + over_thermostat * cooling.radiator * fitted.coolant;
+            drivetrain.temperature = (drivetrain.temperature + (warmed - shed) * dt).min(HOTTEST);
+        }
 
         // The battery: what is switched on draws from it, the generator
         // feeds them and charges it.
@@ -206,7 +222,9 @@ fn supply(time: Res<Time>, defs: Res<Definitions>, mut vehicles: Query<Supplied>
         } else {
             0.0
         };
-        let charge = parts.charge + drivetrain.amps * dt / 3600.0 / electrics.battery_ah;
+        // A tired battery holds less: it empties and fills the sooner.
+        let holds = electrics.battery_ah * fitted.engine.capacity;
+        let charge = parts.charge + drivetrain.amps * dt / 3600.0 / holds;
         let charge = charge.clamp(0.0, 1.0);
         if battery && parts.charge != charge {
             parts.charge = charge;
@@ -217,7 +235,9 @@ fn supply(time: Res<Time>, defs: Res<Definitions>, mut vehicles: Query<Supplied>
             Some(fittings) if fitted.oil_low => fitted.oil / fittings.fluids.oil_low,
             _ => 1.0,
         };
-        drivetrain.oil = engine::oil_pressure(cooling, rpm, drivetrain.temperature) * oil;
+        drivetrain.oil = engine::oil_pressure(cooling, rpm, drivetrain.temperature)
+            * oil
+            * fitted.engine.oil_pressure;
 
         let next = EngineState {
             running: drivetrain.running,

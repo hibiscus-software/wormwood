@@ -25,6 +25,7 @@ use crate::{
             SiphonStopped, Step,
             work::{Pace, work},
         },
+        wear::{RepairEnded, RepairStarted},
     },
 };
 
@@ -53,6 +54,9 @@ fn told_start(world: &mut World, vehicle: Entity, job: Job) {
         Job::Siphon(tank) => {
             world.write_message(SiphonStarted { vehicle, tank });
         }
+        Job::RepairEngine | Job::PatchTyre(_) => {
+            world.write_message(RepairStarted { vehicle, job });
+        }
         _ => {
             world.write_message(PartWorkStarted { vehicle, job });
         }
@@ -67,6 +71,9 @@ fn told_end(world: &mut World, vehicle: Entity, job: Job, done: bool) {
         Job::Siphon(tank) => {
             world.write_message(SiphonStopped { vehicle, tank });
         }
+        Job::RepairEngine | Job::PatchTyre(_) => {
+            world.write_message(RepairEnded { vehicle, job, done });
+        }
         _ => {
             world.write_message(PartWorkEnded { vehicle, job, done });
         }
@@ -78,13 +85,9 @@ pub fn begin(world: &mut World, who: Entity, vehicle: Entity, job: Job) -> Resul
     let none = String::new;
     let now = world.resource::<Time>().elapsed_secs();
     let def = world.get::<Vehicle>(vehicle).ok_or_else(none)?.def;
-    let fittings = world
-        .resource::<Definitions>()
-        .get(def)
-        .fittings
-        .as_ref()
-        .ok_or_else(none)?;
-    let (pace, slack) = (job.pace(fittings), fittings.work_slack);
+    let def = world.resource::<Definitions>().get(def);
+    let fittings = def.fittings.as_ref().ok_or_else(none)?;
+    let (pace, slack) = (job.pace(def), fittings.work_slack);
     let at = world.get::<Transform>(who).ok_or_else(none)?.translation;
     let health = world.get::<Health>(who).map_or(0.0, Health::total);
     let mut interact = world.get_mut::<Interact>(who).ok_or_else(none)?;

@@ -16,6 +16,7 @@ pub mod model;
 pub mod parts;
 pub mod powertrain;
 pub mod save;
+pub mod wear;
 
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -233,6 +234,10 @@ pub struct VehicleDef {
     /// on.
     #[serde(default)]
     pub chassis: Option<Chassis>,
+    /// How its parts wear and fail (handoff V7, `wear`). Without it
+    /// nothing wears.
+    #[serde(default)]
+    pub wear: Option<wear::WearDef>,
     /// The file this was read from, for writing tuned numbers back.
     #[serde(skip)]
     pub source: std::path::PathBuf,
