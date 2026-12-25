@@ -4,29 +4,31 @@
  * root directory of this project.
  */
 
-//! The weapon panel (F11): everything that moves on the weapon in the
-//! player's hands, or the nearest one within reach, with a row for each
-//! move it can make now. Up and down choose, Enter does it. "Cycle all"
-//! runs every state through its values and back and every cycle, one
-//! after another; "Contact points" draws where the hands go
+//! The Weapon tab of the debug panel (`debug::panel`): everything that
+//! moves on the weapon in the player's hands, or the nearest one within
+//! reach. Each state of each part has a button for every value it can
+//! have, and each cycle a button that plays it. "Cycle all" runs every
+//! state through its values and back and every cycle, one after another;
+//! "Draw them" under the contact points draws where the hands go
 //! (`inventory::model::contacts`) as small labelled axes: red +X, green
 //! +Y (out of the surface), blue +Z (the way the fingers point).
 //!
-//! It shares the arrow keys with the other debug panels, so only one is
-//! open at a time. This is how the clips are checked until hands and
-//! firing exist.
+//! This is how the clips are checked until hands and firing exist.
 //!
-//! `WORMWOOD_WEAPON_PANEL=<1|contacts>` starts the game with the panel
-//! open (and the contact points drawn), for captures, whose keys are
-//! held still.
+//! `WORMWOOD_WEAPON_PANEL=<1|contacts>` starts the game with the debug
+//! panel open (and the contact points drawn), for captures, whose keys
+//! are held still.
 
 use std::{collections::VecDeque, fmt::Write};
 
 use bevy::{color::palettes::css, prelude::*};
+use bevy_mod_imgui::ImguiContext;
+use imgui::{TreeNodeFlags, Ui};
 
 use super::{WeaponPartMoved, WeaponSystems, cycle};
 use crate::{
-    input::{Actions, OpenPanel},
+    debug::panel::{self, PanelSystems},
+    input::OpenPanel,
     inventory::{
         Definitions, Items, fitting,
         instance::{Holder, ItemId, Location},
@@ -37,9 +39,6 @@ use crate::{
     player::{Player, PlayerCamera},
 };
 
-/// Held arrows repeat after this delay, at this interval (seconds).
-const REPEAT_DELAY: f32 = 0.35;
-const REPEAT_INTERVAL: f32 = 0.08;
 /// Seconds between the steps of "cycle all": longer than the longest
 /// clip.
 const STEP_SECONDS: f32 = 0.75;
@@ -52,39 +51,36 @@ const LABELS: usize = 32;
 #[derive(Default, Reflect, GizmoConfigGroup)]
 struct ContactGizmos;
 
-#[derive(Component)]
-struct WeaponPanel;
-
 /// The name of one contact point, kept over it on the screen.
 #[derive(Component)]
 struct ContactLabel(usize);
 
-/// One thing the panel can do.
+/// One thing the tab can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row {
+enum Act {
     /// Put a state of an instance to a value.
     Move(ItemId, u8, u8),
     /// Play a cycle of an instance.
     Cycle(ItemId, u8),
+    /// Start "cycle all".
     All,
-    Contacts,
+    /// Stop "cycle all" where it is.
+    Stop,
+    /// Draw the contact points, or not.
+    Contacts(bool),
 }
 
 const ENV_VAR: &str = "WORMWOOD_WEAPON_PANEL";
 
 #[derive(Resource, Default)]
 struct Panel {
-    row: usize,
-    held: i32,
-    held_for: f32,
-    repeat: f32,
-    /// The weapon the panel is on.
+    /// The weapon the tab is on.
     weapon: Option<ItemId>,
     /// What the last thing done came to.
     said: String,
     /// "Cycle all": what is still to be done, and the seconds to the
     /// next of it.
-    steps: VecDeque<Row>,
+    steps: VecDeque<Act>,
     wait: f32,
     contacts: bool,
 }
@@ -92,16 +88,17 @@ struct Panel {
 pub(super) fn build(app: &mut App) {
     app.init_resource::<Panel>()
         .init_gizmo_group::<ContactGizmos>()
-        .add_systems(Startup, (spawn_panel, set_up_gizmos, open_as_asked))
+        .add_systems(Startup, (spawn_labels, set_up_gizmos, open_as_asked))
         .add_systems(
             Update,
-            (toggle_panel, choose, steer, show_panel, draw_contacts)
+            (choose, draw, draw_contacts)
                 .chain()
+                .in_set(PanelSystems::Tabs)
                 .before(WeaponSystems),
         );
 }
 
-/// Opens the panel as the environment asks.
+/// Opens the debug panel as the environment asks.
 fn open_as_asked(mut open: ResMut<OpenPanel>, mut panel: ResMut<Panel>) {
     if let Ok(asked) = std::env::var(ENV_VAR) {
         *open = OpenPanel::Weapon;
@@ -116,31 +113,8 @@ fn set_up_gizmos(mut store: ResMut<GizmoConfigStore>) {
     config.line.width = 2.0;
 }
 
-fn spawn_panel(mut commands: Commands) {
-    commands
-        .spawn((
-            Name::new("Weapon panel"),
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(80.0),
-                right: px(8.0),
-                padding: px(6.0).all(),
-                border_radius: BorderRadius::all(px(4.0)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            Visibility::Hidden,
-            GlobalZIndex(200),
-            WeaponPanel,
-        ))
-        .with_child((
-            Text::default(),
-            TextFont {
-                font_size: FontSize::Px(14.0),
-                ..default()
-            },
-            TextColor(Color::WHITE),
-        ));
+/// The names of the contact points, hidden until there is one to name.
+fn spawn_labels(mut commands: Commands) {
     for index in 0..LABELS {
         commands.spawn((
             Name::new("Contact label"),
@@ -161,28 +135,7 @@ fn spawn_panel(mut commands: Commands) {
     }
 }
 
-/// The panels share the arrow keys, so only one is open at a time.
-fn toggle_panel(
-    actions: Res<Actions>,
-    mut open: ResMut<OpenPanel>,
-    mut panel: Single<&mut Visibility, With<WeaponPanel>>,
-) {
-    if actions.toggle_weapon_panel {
-        *open = match *open {
-            OpenPanel::Weapon => OpenPanel::None,
-            _ => OpenPanel::Weapon,
-        };
-    }
-    let wanted = match *open {
-        OpenPanel::Weapon => Visibility::Visible,
-        _ => Visibility::Hidden,
-    };
-    if **panel != wanted {
-        **panel = wanted;
-    }
-}
-
-/// The weapon the panel is on: what the player has in both hands if it is
+/// The weapon the tab is on: what the player has in both hands if it is
 /// put together from parts, else the nearest such thing within reach.
 fn choose(
     open: Res<OpenPanel>,
@@ -222,37 +175,13 @@ fn choose(
     let weapon = held.or(kept).or_else(near);
     if panel.weapon != weapon {
         panel.weapon = weapon;
-        panel.row = 0;
         panel.steps.clear();
     }
 }
 
-/// The rows of the panel for a weapon as it is now.
-fn rows(items: &Items, defs: &Definitions, weapon: Option<ItemId>) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for part in weapon
-        .map(|weapon| fitting::parts(items, defs, weapon))
-        .unwrap_or_default()
-    {
-        let Some(item) = items.get(part) else {
-            continue;
-        };
-        let def = defs.get(item.def);
-        for (state, (state_def, now)) in def.states().iter().zip(&item.states).enumerate() {
-            for value in (0..state_def.values.len() as u8).filter(|value| value != now) {
-                rows.push(Row::Move(part, state as u8, value));
-            }
-        }
-        rows.extend((0..def.cycles().len() as u8).map(|cycle| Row::Cycle(part, cycle)));
-    }
-    rows.push(Row::All);
-    rows.push(Row::Contacts);
-    rows
-}
-
 /// Every state of the weapon through its values and back to rest, and
 /// every cycle, with whatever a cycle leaves moved put back after it.
-fn all_steps(items: &Items, defs: &Definitions, weapon: ItemId) -> VecDeque<Row> {
+fn all_steps(items: &Items, defs: &Definitions, weapon: ItemId) -> VecDeque<Act> {
     let mut steps = VecDeque::new();
     for part in fitting::parts(items, defs, weapon) {
         let Some(item) = items.get(part) else {
@@ -261,15 +190,15 @@ fn all_steps(items: &Items, defs: &Definitions, weapon: ItemId) -> VecDeque<Row>
         let def = defs.get(item.def);
         for (state, state_def) in def.states().iter().enumerate() {
             for value in 1..state_def.values.len() as u8 {
-                steps.push_back(Row::Move(part, state as u8, value));
+                steps.push_back(Act::Move(part, state as u8, value));
             }
-            steps.push_back(Row::Move(part, state as u8, 0));
+            steps.push_back(Act::Move(part, state as u8, 0));
         }
         for (cycle, cycle_def) in def.cycles().iter().enumerate() {
-            steps.push_back(Row::Cycle(part, cycle as u8));
+            steps.push_back(Act::Cycle(part, cycle as u8));
             for (state, _) in &cycle_def.sets {
                 if let Some(state) = def.state(state) {
-                    steps.push_back(Row::Move(part, state, 0));
+                    steps.push_back(Act::Move(part, state, 0));
                 }
             }
         }
@@ -277,171 +206,192 @@ fn all_steps(items: &Items, defs: &Definitions, weapon: ItemId) -> VecDeque<Row>
     steps
 }
 
-/// Up or down presses this frame, with a held key repeating.
-fn presses(panel: &mut Panel, axis: i32, dt: f32) -> i32 {
-    if axis != panel.held {
-        panel.held = axis;
-        panel.held_for = 0.0;
-        panel.repeat = 0.0;
-        return axis;
-    }
-    if axis == 0 {
-        return 0;
-    }
-    panel.held_for += dt;
-    if panel.held_for < REPEAT_DELAY {
-        return 0;
-    }
-    panel.repeat += dt;
-    if panel.repeat >= REPEAT_INTERVAL {
-        panel.repeat = 0.0;
-        return axis;
-    }
-    0
-}
-
+/// The Weapon tab, and "cycle all", which goes on whether or not the tab
+/// shows.
 #[allow(clippy::too_many_arguments)]
-fn steer(
-    time: Res<Time<Real>>,
-    actions: Res<Actions>,
+fn draw(
+    mut context: NonSendMut<ImguiContext>,
     open: Res<OpenPanel>,
+    time: Res<Time<Real>>,
     defs: Res<Definitions>,
     mut panel: ResMut<Panel>,
     mut items: ResMut<Items>,
     mut player: Single<(&Holder, &mut Ground), With<Player>>,
     mut told: (MessageWriter<PlayCycle>, MessageWriter<WeaponPartMoved>),
 ) {
-    let dt = time.delta_secs();
     let (holder, ground) = &mut *player;
     let mut todo = None;
-    // "Cycle all" goes on whether or not the panel is looked at.
     if !panel.steps.is_empty() {
-        panel.wait -= dt;
+        panel.wait -= time.delta_secs();
         if panel.wait <= 0.0 {
             todo = panel.steps.pop_front();
             panel.wait = STEP_SECONDS;
         }
     }
-    if *open == OpenPanel::Weapon {
-        let rows = rows(&items, &defs, panel.weapon);
-        let press = presses(&mut panel, actions.panel_axis.y, dt);
-        if press != 0 {
-            panel.row = (panel.row as i32 - press).rem_euclid(rows.len() as i32) as usize;
-        }
-        panel.row = panel.row.min(rows.len() - 1);
-        if actions.panel_accept {
-            // A press stops a run that is going.
-            panel.steps.clear();
-            todo = Some(rows[panel.row]);
-        }
+    let mut clicked = None;
+    panel::tab(&mut context, &open, OpenPanel::Weapon, |ui| {
+        clicked = widgets(ui, &items, &defs, &panel);
+    });
+    if let Some(act) = clicked {
+        // A click stops a run that is going.
+        panel.steps.clear();
+        todo = Some(act);
     }
-    let Some(row) = todo else {
+    let Some(act) = todo else {
         return;
     };
-    let done = match row {
-        Row::Move(id, state, value) => {
+    let done = match act {
+        Act::Move(id, state, value) => {
             fitting::set_state(&mut items, &defs, ground, **holder, id, state, value)
         }
-        Row::Cycle(id, index) => cycle(&mut items, &defs, id, index, &mut told.0, &mut told.1),
-        Row::All => {
+        Act::Cycle(id, index) => cycle(&mut items, &defs, id, index, &mut told.0, &mut told.1),
+        Act::All => {
             if let Some(weapon) = panel.weapon {
                 panel.steps = all_steps(&items, &defs, weapon);
                 panel.wait = 0.0;
             }
             Ok(())
         }
-        Row::Contacts => {
-            panel.contacts = !panel.contacts;
+        Act::Stop => Ok(()),
+        Act::Contacts(drawn) => {
+            panel.contacts = drawn;
             Ok(())
         }
     };
-    let what = describe(&items, &defs, row, false);
+    let what = describe(&items, &defs, act);
     panel.said = match done {
         Ok(()) => what,
         Err(reject) => format!("{what}: {}", reject.text()),
     };
 }
 
-/// A row in words; `before` as something to do, else as something done.
-fn describe(items: &Items, defs: &Definitions, row: Row, before: bool) -> String {
+/// The widgets of the tab for the weapon as it is now, and what was
+/// clicked among them.
+fn widgets(ui: &Ui, items: &Items, defs: &Definitions, panel: &Panel) -> Option<Act> {
+    let mut clicked = None;
+    match panel.weapon.and_then(|id| items.get(id)) {
+        Some(item) => {
+            let def = defs.get(item.def);
+            let parts = fitting::parts(items, defs, item.id).len();
+            let (w, h) = fitting::footprint(items, defs, item.id);
+            let mut line = format!(
+                "{}   {parts} parts   {w} x {h} cells   {:.2} kg",
+                def.name,
+                fitting::weight(items, defs, item.id)
+            );
+            if let Some(mode) = fitting::fire_mode(items, defs, item.id) {
+                let _ = write!(line, "   {}", mode.label());
+            }
+            if fitting::incomplete(items, defs, item.id) {
+                line.push_str("   incomplete");
+            }
+            ui.text(line);
+        }
+        None => ui.text_disabled("no weapon in the hands or within reach (the Items tab has them)"),
+    }
+    // What the last thing done came to.
+    if panel.said.is_empty() {
+        ui.text_disabled("nothing done yet");
+    } else {
+        ui.text_wrapped(format!("Last: {}", panel.said));
+    }
+    ui.separator();
+    if ui.collapsing_header("Moving parts", TreeNodeFlags::DEFAULT_OPEN) {
+        ui.disabled(panel.weapon.is_none(), || {
+            if ui.button("Cycle all") {
+                clicked = Some(Act::All);
+            }
+        });
+        if !panel.steps.is_empty() {
+            ui.same_line();
+            if ui.button("Stop") {
+                clicked = Some(Act::Stop);
+            }
+            ui.same_line();
+            ui.text(format!("{} to go", panel.steps.len()));
+        }
+        let parts = panel
+            .weapon
+            .map(|weapon| fitting::parts(items, defs, weapon))
+            .unwrap_or_default();
+        let mut moving = 0;
+        for (at, part) in parts.into_iter().enumerate() {
+            let Some(item) = items.get(part) else {
+                continue;
+            };
+            let def = defs.get(item.def);
+            if def.states().is_empty() && def.cycles().is_empty() {
+                continue;
+            }
+            moving += 1;
+            // Two parts of one kind have the same names.
+            let _part = ui.push_id_usize(at);
+            ui.separator();
+            ui.text(&def.label);
+            ui.indent();
+            for (state, (state_def, now)) in def.states().iter().zip(&item.states).enumerate() {
+                let _state = ui.push_id_usize(state);
+                ui.align_text_to_frame_padding();
+                ui.text(&state_def.label);
+                for (value, name) in state_def.values.iter().enumerate() {
+                    let value = value as u8;
+                    ui.same_line();
+                    if ui.radio_button_bool(name, value == *now) && value != *now {
+                        clicked = Some(Act::Move(part, state as u8, value));
+                    }
+                }
+            }
+            let _cycles = ui.push_id("cycles");
+            for (index, cycle_def) in def.cycles().iter().enumerate() {
+                let _cycle = ui.push_id_usize(index);
+                if index > 0 {
+                    ui.same_line();
+                }
+                if ui.button(&cycle_def.label) {
+                    clicked = Some(Act::Cycle(part, index as u8));
+                }
+            }
+            ui.unindent();
+        }
+        if panel.weapon.is_some() && moving == 0 {
+            ui.text_disabled("nothing on it moves");
+        }
+    }
+    if ui.collapsing_header("Contact points", TreeNodeFlags::DEFAULT_OPEN) {
+        let mut drawn = panel.contacts;
+        if ui.checkbox("Draw them", &mut drawn) {
+            clicked = Some(Act::Contacts(drawn));
+        }
+        ui.text_disabled("red +X, green +Y (out of the surface), blue +Z (along the fingers)");
+    }
+    clicked
+}
+
+/// What was done, in words.
+fn describe(items: &Items, defs: &Definitions, act: Act) -> String {
     let def_of = |id: ItemId| items.get(id).map(|item| defs.get(item.def));
-    match row {
-        Row::Move(id, state, value) => def_of(id)
+    match act {
+        Act::Move(id, state, value) => def_of(id)
             .and_then(|def| {
                 let state = def.states().get(usize::from(state))?;
                 let value = state.values.get(usize::from(value))?;
-                Some(format!("{:<16} {} -> {value}", def.label, state.label))
+                Some(format!("{}: {} -> {value}", def.label, state.label))
             })
             .unwrap_or_default(),
-        Row::Cycle(id, cycle) => def_of(id)
+        Act::Cycle(id, cycle) => def_of(id)
             .and_then(|def| {
                 let cycle = def.cycles().get(usize::from(cycle))?;
-                Some(format!("{:<16} {}", def.label, cycle.label))
+                Some(format!("{}: {}", def.label, cycle.label))
             })
             .unwrap_or_default(),
-        Row::All if before => "Cycle all".to_owned(),
-        Row::All => "Cycling all".to_owned(),
-        Row::Contacts => "Contact points".to_owned(),
+        Act::All => "Cycling all".to_owned(),
+        Act::Stop => "Stopped cycling all".to_owned(),
+        Act::Contacts(true) => "Contact points drawn".to_owned(),
+        Act::Contacts(false) => "Contact points off".to_owned(),
     }
 }
 
-fn show_panel(
-    open: Res<OpenPanel>,
-    items: Res<Items>,
-    defs: Res<Definitions>,
-    state: Res<Panel>,
-    panel: Single<&Children, With<WeaponPanel>>,
-    mut texts: Query<&mut Text>,
-) {
-    let changed = state.is_changed() || open.is_changed() || items.is_changed();
-    if *open != OpenPanel::Weapon || !changed {
-        return;
-    }
-    let Some(mut text) = panel.first().and_then(|child| texts.get_mut(*child).ok()) else {
-        return;
-    };
-    let mut out = String::from("Weapon (F11)   Up/Down choose   Enter do\n");
-    match state.weapon.and_then(|id| items.get(id)) {
-        Some(item) => {
-            let def = defs.get(item.def);
-            let parts = fitting::parts(&items, &defs, item.id).len();
-            let (w, h) = fitting::footprint(&items, &defs, item.id);
-            let _ = write!(
-                out,
-                "{}   {parts} parts   {w} x {h} cells   {:.2} kg",
-                def.name,
-                fitting::weight(&items, &defs, item.id)
-            );
-            if let Some(mode) = fitting::fire_mode(&items, &defs, item.id) {
-                let _ = write!(out, "   {}", mode.label());
-            }
-            if fitting::incomplete(&items, &defs, item.id) {
-                out.push_str("   incomplete");
-            }
-            out.push('\n');
-        }
-        None => out.push_str("no weapon in the hands or within reach (F8 spawns one)\n"),
-    }
-    for (at, row) in rows(&items, &defs, state.weapon).into_iter().enumerate() {
-        let mark = if at == state.row { '>' } else { ' ' };
-        let _ = write!(out, "{mark} {}", describe(&items, &defs, row, true));
-        match row {
-            Row::Contacts if state.contacts => out.push_str(": drawn"),
-            Row::Contacts => out.push_str(": off"),
-            Row::All if !state.steps.is_empty() => {
-                let _ = write!(out, ": {} to go", state.steps.len());
-            }
-            _ => {}
-        }
-        out.push('\n');
-    }
-    if !state.said.is_empty() {
-        let _ = write!(out, "{}", state.said.trim());
-    }
-    text.0 = out;
-}
-
-/// Draws the contact points of the panel's weapon on its model in the
+/// Draws the contact points of the tab's weapon on its model in the
 /// world, each with its name.
 fn draw_contacts(
     panel: Res<Panel>,

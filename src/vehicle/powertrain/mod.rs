@@ -25,6 +25,8 @@ pub mod helper;
 pub mod line;
 mod supplies;
 
+pub use supplies::SupplySystems;
+
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use self::{
@@ -161,6 +163,9 @@ pub struct Drivetrain {
     pub helper: Helper,
     /// The helper worked the clutch this step.
     helped: bool,
+    /// The engine can make power as it is: the helper does not keep one
+    /// alive that cannot.
+    able: bool,
     /// Seconds until a refused gear grinds again.
     grind_in: f32,
     /// The throttle a moment ago, to see a sharp lift.
@@ -198,6 +203,7 @@ impl Drivetrain {
             clutch_locked: false,
             helper: Helper::Home,
             helped: false,
+            able: true,
             grind_in: 0.0,
             throttle_was: 0.0,
             lifted: false,
@@ -271,12 +277,19 @@ impl Drivetrain {
         let (motor, gearbox, transfer) = (&train.engine, &train.gearbox, &train.transfer);
         let rpm = self.rpm();
 
-        // The key and the starter.
-        let sparks = controls.ignition && supplies.sparks();
+        // The key and the starter. An engine that cannot run as it is
+        // (seized, worn out, its plugs dead) stops as if it had stalled.
+        let health = &supplies.engine;
+        let sparks = controls.ignition && supplies.sparks() && health.runs;
         if self.running && !sparks {
             self.running = false;
-            told.stopped.write(EngineStopped { vehicle });
+            if controls.ignition && supplies.sparks() {
+                told.stalled.write(EngineStalled { vehicle });
+            } else {
+                told.stopped.write(EngineStopped { vehicle });
+            }
         }
+        self.able = health.power > 0.0;
         let starter = if controls.starter && controls.ignition {
             supplies.starter()
         } else {
@@ -284,12 +297,25 @@ impl Drivetrain {
         };
         self.cranking = starter > 0.0;
         let fed = self.bowl > 0.0;
-        if self.cranking && !self.running && sparks && fed && rpm > motor.catch_rpm {
+        let catches = sparks && fed && health.starts && rpm > motor.catch_rpm;
+        if self.cranking && !self.running && catches {
             self.turned_for += dt;
-            if self.turned_for >= engine::catch_time(motor, &train.cooling, self.temperature) {
-                self.running = true;
-                self.since_catch = 0.0;
-                told.started.write(EngineStarted { vehicle });
+            let after = engine::catch_time(motor, &train.cooling, self.temperature) * health.start;
+            if self.turned_for >= after {
+                // Weak plugs fire only some of the times they would: the
+                // starter has to turn it as long again.
+                let turn = self
+                    .crank
+                    .turn
+                    .wrapping_add(health.salt)
+                    .wrapping_add(104_729);
+                if engine::fires(turn, health.start_chance) {
+                    self.running = true;
+                    self.since_catch = 0.0;
+                    told.started.write(EngineStarted { vehicle });
+                } else {
+                    self.turned_for = 0.0;
+                }
             }
         } else {
             self.turned_for = 0.0;
@@ -411,6 +437,12 @@ impl Drivetrain {
             throttle,
             fuel: (self.bowl / (BOWL_LOW * train.fuel.bowl_l)).clamp(0.0, 1.0),
             starter,
+            starter_speed: health.starter_speed,
+            power: health.power,
+            spark: 1.0 - health.misses(throttle),
+            salt: health.salt,
+            idle_shift: health.idle_shift,
+            shake: health.shake,
         };
         (line, firing)
     }
@@ -432,7 +464,7 @@ impl Drivetrain {
         self.since_catch += dt;
         if self.running && rpm < motor.stall_rpm && !self.cranking && self.since_catch > CATCH_GRACE
         {
-            if self.helped && self.bowl > 0.0 {
+            if self.helped && self.bowl > 0.0 && self.able {
                 // The helper's foot is quicker than this: wheels that
                 // lock, or a wall, stop the gearbox within a step. The
                 // clutch goes out, the engine is left turning at the

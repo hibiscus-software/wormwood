@@ -47,6 +47,12 @@ pub struct KeySteering {
     pub limit_g: f32,
     pub limit_grip: f32,
     pub least_angle: f32,
+    /// The vehicle pushes wide of where its front wheels point: this
+    /// many degrees more at the road wheels for each g it corners at.
+    /// The key's lock has it added, so that a key gets the g it asks
+    /// for at speed too (Cody, after V6b: it turned too little and too
+    /// slowly when going fast).
+    pub understeer: f32,
     /// Let go, the wheel comes back to the middle at this rate (locks a
     /// second) at `centre_speed` m/s with the front tyres carrying what
     /// they do at rest: in proportion to the speed up to `centre_most`

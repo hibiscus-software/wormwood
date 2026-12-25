@@ -92,7 +92,7 @@ pub fn oil_pressure(cooling: &Cooling, rpm: f32, temperature: f32) -> f32 {
 }
 
 /// What is asked of the engine in a step.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Firing {
     /// It burns fuel.
     pub running: bool,
@@ -104,6 +104,39 @@ pub struct Firing {
     /// The share of the starter's torque the battery gives; 0 with the
     /// starter off.
     pub starter: f32,
+    /// The share of the starter's free speed a tired or cold battery
+    /// turns it at.
+    pub starter_speed: f32,
+    /// The share of its torque the engine gives as it is: worn, hot,
+    /// lean, a cylinder short (handoff V7).
+    pub power: f32,
+    /// The share of its turns that get a spark, and what salts which
+    /// ones do not.
+    pub spark: f32,
+    pub salt: u32,
+    /// What is added to the speed the idle circuit holds, rpm.
+    pub idle_shift: f32,
+    /// A dead cylinder: the share of the lugging shudder it shakes with
+    /// at any speed, once a turn.
+    pub shake: f32,
+}
+
+impl Default for Firing {
+    /// A stopped, sound engine.
+    fn default() -> Self {
+        Self {
+            running: false,
+            throttle: 0.0,
+            fuel: 0.0,
+            starter: 0.0,
+            starter_speed: 1.0,
+            power: 1.0,
+            spark: 1.0,
+            salt: 0,
+            idle_shift: 0.0,
+            shake: 0.0,
+        }
+    }
 }
 
 /// What the engine does at one speed.
@@ -129,8 +162,8 @@ pub fn fires(turn: u32, share: f32) -> bool {
 /// round.
 pub fn turn(engine: &Engine, firing: &Firing, speed: f32, angle: f32, turn: u32) -> Turned {
     let at = rpm(speed);
-    let starter =
-        firing.starter * engine.starter_torque * (1.0 - at / engine.starter_rpm).clamp(0.0, 1.0);
+    let free = engine.starter_rpm * firing.starter_speed;
+    let starter = firing.starter * engine.starter_torque * (1.0 - at / free).clamp(0.0, 1.0);
     if !firing.running {
         // Turned over, not firing: compression and friction hold it still
         // and, once it turns, the friction drags on it.
@@ -141,14 +174,24 @@ pub fn turn(engine: &Engine, firing: &Firing, speed: f32, angle: f32, turn: u32)
             throttle: 0.0,
         };
     }
-    let fed = if fires(turn, firing.fuel) { 1.0 } else { 0.0 };
-    let open = firing
-        .throttle
-        .clamp(0.0, 1.0)
-        .max(idle_throttle(engine, at));
+    let fed = fires(turn, firing.fuel) && fires(turn.wrapping_add(firing.salt), firing.spark);
+    let fed = if fed { 1.0 } else { 0.0 };
+    // The idle circuit opens further for an engine that gives less: a
+    // worn one idles rough, not at half speed.
+    let idle = idle_throttle(engine, at - firing.idle_shift);
+    let idle = if firing.power < 1.0 && firing.power > 0.0 {
+        (idle / firing.power).min(1.0)
+    } else {
+        idle
+    };
+    let open = firing.throttle.clamp(0.0, 1.0).max(idle);
     let throttle = open * limiter(engine, at) * fed;
+    // What it does not give of its torque it takes as friction: an
+    // engine with no power left is only dragged round.
+    let pulls = throttle * firing.power;
     let mut torque =
-        throttle * full_torque(engine, at) - (1.0 - throttle) * friction(engine, at) + starter;
+        pulls * full_torque(engine, at) - (1.0 - pulls) * friction(engine, at) + starter;
+    torque += engine.lug_shudder * firing.shake * angle.sin();
     // Lugged below idle it fires unevenly: two pulses a turn.
     let lug = ((engine.idle_rpm - at) / (engine.idle_rpm - engine.stall_rpm)).clamp(0.0, 1.0);
     torque += engine.lug_shudder * lug * lug * (2.0 * angle).sin();
@@ -247,7 +290,7 @@ pub(crate) mod tests {
             running: true,
             throttle: 1.0,
             fuel: 1.0,
-            starter: 0.0,
+            ..Default::default()
         };
         let open = turn(&engine, &firing, rad_s(2200.0), 0.0, 0);
         assert!((open.torque - 167.0).abs() < 1e-3);

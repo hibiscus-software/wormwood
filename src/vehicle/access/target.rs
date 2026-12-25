@@ -21,11 +21,12 @@ use super::{
         definition::{
             VehicleDef,
             access::{ActionDef, ActionRig, Condition, TargetRig, UseDef, Way},
+            parts::Reservoir,
             powertrain::Gear,
         },
         parts::{
             Handy, Job, Parts,
-            work::{Line, fill_offers, jack_offers, slot_offers},
+            work::{Line, fill_offers, jack_offers, repair_offers, slot_offers},
         },
         pose::VehiclePose,
     },
@@ -276,7 +277,15 @@ pub fn offered(vehicle: &Found, interaction: usize, seat: Option<usize>) -> Vec<
                 if !open(panel) {
                     return Vec::new();
                 }
-                work(fill_offers(def, parts, hand, into)).collect()
+                // The engine's repair kit goes in where its oil does.
+                let mut lines = fill_offers(def, parts, hand, into);
+                if into == Reservoir::Oil {
+                    let engine = controls.map_or((false, 0.0), |(_, state)| {
+                        (state.running, state.temperature)
+                    });
+                    lines.extend(repair_offers(def, parts, hand, engine));
+                }
+                work(lines).collect()
             }
             _ => one(action, rig, vehicle, seat).into_iter().collect(),
         })

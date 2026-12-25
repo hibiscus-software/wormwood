@@ -63,17 +63,21 @@ standing in for the Tysna bridge until the real one is built. See
 | - / =             | Halve / double the time scale       |
 | PageDown / PageUp | Previous / next day                 |
 
+### The debug panel
+
+F4 opens one window (Dear ImGui) with a tab for each debug panel:
+Weather, Character, Items, Vitals, Vehicle and Weapon. The tabs scroll
+when they do not fit, and the Vehicle tab has pages of its own. It is
+worked with the mouse: while it is open the pointer is the window's, so
+the view does not turn and the gear lever does not move; shut it (F4 or
+its cross) to have them back. A text field that is being typed in has
+the keyboard. The sections below say what each tab does.
+
 ### Weather (temporary debug controls)
 
 | Input             | Action                                                   |
 | ----------------- | -------------------------------------------------------- |
-| F4                | Toggle the weather panel                                 |
-| 1 2 3 4 5         | Panel open: force clear, scattered, broken, overcast, low overcast |
-| 0                 | Panel open: hand the weather back to the simulation      |
-| Up / Down         | Panel: pick a row                                        |
-| Left / Right      | Panel: change the row (hold to repeat)                   |
-| Delete            | Panel: hand the row back to the simulation               |
-| Backspace         | Panel: hand every value back to the simulation           |
+| F4                | The debug panel; this is its Weather tab                 |
 | F6                | Bring a storm cell in from upwind                        |
 | F7                | Strike lightning in front of the camera                  |
 
@@ -88,9 +92,7 @@ energy. A forced value is marked with `*`. A regime blends in over about
 
 | Input             | Action                                                   |
 | ----------------- | -------------------------------------------------------- |
-| F8                | Toggle the item spawn panel                              |
-| Up / Down         | Panel: pick an item and finish, or a weapon build        |
-| Enter             | Panel: put one on the ground in front of you             |
+| F4                | The debug panel; this is its Items tab                   |
 
 The builds (`assets/data/weapon_builds.ron`) are whole weapons put
 together from their parts: "BRN-180 default" and "BRN-180 full" (with the
@@ -100,9 +102,7 @@ foregrip and the suppressor).
 
 | Input             | Action                                                   |
 | ----------------- | -------------------------------------------------------- |
-| F11               | Toggle the weapon panel                                  |
-| Up / Down         | Panel: pick a row                                        |
-| Enter             | Panel: make that move (selector, hammer, bolt, magazine, stock, sights), play that cycle, run "Cycle all", or show the contact points |
+| F4                | The debug panel; this is its Weapon tab                  |
 
 The panel is on the weapon in your hands, or the nearest one within
 reach. Nothing fires yet (`docs/decisions/0033-weapon-parts.md`).
@@ -134,16 +134,11 @@ two sights are the buttons under the tree.
 
 | Input             | Action                                                   |
 | ----------------- | -------------------------------------------------------- |
-| F9                | Toggle the vitals panel                                  |
-| Up / Down         | Panel: pick a row                                        |
-| Left / Right      | Panel: change the zone, the damage, or a need by 10      |
-| Enter             | Panel: damage the zone, switch a condition, refill a need |
-| Delete            | Panel: clear the chosen zone's conditions                |
-| Backspace         | Panel: full health and needs, no active effects          |
+| F4                | The debug panel; this is its Vitals tab                  |
 
 ### Driving
 
-In the driver's seat (and, with the F10 panel's debug drive on, for the
+In the driver's seat (and, with the Vehicle tab's debug drive on, for the
 nearest vehicle with nobody in its driving seat). The defaults, in the
 settings file under `controls.vehicle_keys`:
 
@@ -210,12 +205,7 @@ came of it or why it could not be done
 
 | Input             | Action                                                   |
 | ----------------- | -------------------------------------------------------- |
-| F10               | Toggle the vehicle panel                                 |
-| Up / Down         | Panel: pick a row                                        |
-| Left / Right      | Panel: change the vehicle and finish to spawn, the detail level, the corner to shove, a part's angle, the clip, what the dashboard shows, what the engine is left without, the check, the wheel, a tuning value, the seat |
-| Enter             | Panel: spawn 5 m ahead, remove, shove, play the clip, turn the debug drive on or off, set the vehicle upright, put up the test course, run the check, fit or take off the wheel, write the tuning to the data file, open or close a door or lid, put the player in the seat, put them out |
-| Delete            | Panel: put the chosen part back at rest                  |
-| Backspace         | Panel: put the whole pose back at rest                   |
+| F4                | The debug panel; this is its Vehicle tab                 |
 
 The panel works on the vehicle nearest the camera. `WORMWOOD_VEHICLES`
 (see `src/vehicle/debug/place.rs`) parks vehicles at the start of play, handbrake on.
@@ -245,11 +235,7 @@ suspension and tyres and of the engine and gears run on the test course
 
 | Input             | Action                                                   |
 | ----------------- | -------------------------------------------------------- |
-| F5                | Toggle the character panel (closes the weather panel)    |
-| Up / Down         | Panel: pick a row                                        |
-| Left / Right      | Panel: change the row (hold to repeat)                   |
-| Delete            | Panel: put a colour row back to the character's own      |
-| Enter             | Panel: play the picked rifle handling take again         |
+| F4                | The debug panel; this is its Character tab               |
 
 The panel looks at the player's body. Its rows switch the character
 (every entry of `assets/data/characters.ron`), take the garment off and

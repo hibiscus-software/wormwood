@@ -4,16 +4,16 @@
  * root directory of this project.
  */
 
-//! The rifle review of the character panel (handoff 11c): the nine rifle
+//! The rifle review of the character tab (handoff 11c): the nine rifle
 //! takes and the ten finger poses, one at a time, on the inspected
 //! character with the rifle in its hands.
 //!
-//! The rows: the take (off, or one of the nine; a handling take plays
-//! over its hold), playing or stopped, a step of one frame either way,
-//! whether a handling take starts again at its end, how fast, a finger
-//! pose held on the hands it is of, and the camera (out of the eyes, or
-//! free of the body). Enter plays the handling take again from its
-//! start. Below them: where the take is, how much of the body the layer
+//! The controls: the take (off, or one of the nine; a handling take plays
+//! over its hold), playing or stopped, a step of one frame either way
+//! (held, the buttons repeat), the handling take again from its start,
+//! whether it starts again at its end, how fast, a finger pose held on
+//! the hands it is of, and the camera (out of the eyes, or free of the
+//! body). Below them: where the take is, how much of the body the layer
 //! has, what each hand is on at this moment, how far the left wrist is
 //! from where the take's grip has it, and the events of the takes as
 //! they are passed.
@@ -21,12 +21,11 @@
 //! The character goes on being moved by its owner meanwhile: stand, walk
 //! or crouch, and the take is laid over it.
 //!
-//! The camera is the owner's: the row only says what is wanted
+//! The camera is the owner's: the control only says what is wanted
 //! ([`RifleReview::wanted`]) and shows what the owner says it is.
 
-use std::fmt::Write;
-
 use bevy::prelude::*;
+use imgui::Ui;
 
 use super::Inspected;
 use crate::character::{
@@ -40,7 +39,7 @@ use crate::character::{
 /// The speeds the takes can be played at.
 const SPEEDS: [f32; 5] = [0.1, 0.25, 0.5, 1.0, 2.0];
 const FULL_SPEED: usize = 3;
-/// How many events the panel lists, and for how long, seconds.
+/// How many events the tab lists, and for how long, seconds.
 const EVENTS_SHOWN: usize = 6;
 const EVENT_SHOWN_S: f32 = 4.0;
 
@@ -54,16 +53,25 @@ pub enum ReviewCamera {
     Free,
 }
 
-/// A row of the review.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RifleRow {
-    Take,
-    Playing,
-    Step,
-    Loop,
-    Speed,
-    Pose,
-    Camera,
+/// What a click on the review's controls asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Asked {
+    /// This take, or the review off.
+    Take(Option<TakeId>),
+    /// Playing, or stopped.
+    Playing(bool),
+    /// The take stopped and moved this many frames on.
+    Step(i32),
+    /// A handling take starts again at its end, or plays once.
+    Looping(bool),
+    /// One of [`SPEEDS`], by its place among them.
+    Speed(usize),
+    /// This finger pose, by its place among [`HandPoses::poses`], or none.
+    Pose(Option<usize>),
+    /// The camera here.
+    Camera(ReviewCamera),
+    /// The take again, from its start.
+    Replay,
 }
 
 /// An event of a take, as it was passed.
@@ -125,128 +133,145 @@ impl RifleReview {
     pub fn speed(&self) -> f32 {
         SPEEDS[self.speed]
     }
-
-    /// The review has something on the character: the measurements of
-    /// the body make room for it in the panel.
-    pub fn on(&self) -> bool {
-        self.take.is_some() || self.pose.is_some()
-    }
 }
 
-/// One of `count` choices after an optional one, `step` on: none, the
-/// first, ..., the last, none.
-fn around(now: Option<usize>, count: usize, step: i32) -> Option<usize> {
-    let at = now.map_or(0, |now| now as i32 + 1);
-    match (at + step).rem_euclid(count as i32 + 1) {
-        0 => None,
-        next => Some(next as usize - 1),
-    }
-}
-
-/// Left or Right on a row of the review.
-pub fn steer(
-    review: &mut RifleReview,
-    drive: &mut RifleDrive,
-    motion: &RifleMotion,
-    poses: &HandPoses,
-    row: RifleRow,
-    step: i32,
-) {
-    match row {
-        RifleRow::Take => {
-            let next = around(review.take.map(|take| take.0), motion.takes.len(), step);
-            review.take = next.map(TakeId);
+/// Does what was asked of the review.
+pub fn apply(review: &mut RifleReview, drive: &mut RifleDrive, motion: &RifleMotion, asked: Asked) {
+    match asked {
+        Asked::Take(take) => {
+            review.take = take;
             review.worst = 0.0;
             review.events.clear();
             // A handling take is played from its start.
             drive.play = review.take;
         }
-        RifleRow::Playing => review.paused = !review.paused,
-        RifleRow::Step => {
+        Asked::Playing(playing) => review.paused = !playing,
+        Asked::Step(frames) => {
             review.paused = true;
-            drive.step += step as f32 / motion.rate;
+            drive.step += frames as f32 / motion.rate;
         }
-        RifleRow::Loop => {
-            review.looping = !review.looping;
+        Asked::Looping(looping) => {
+            review.looping = looping;
             if review.looping {
                 drive.play = review.take;
             }
         }
-        RifleRow::Speed => {
-            review.speed = (review.speed as i32 + step).clamp(0, SPEEDS.len() as i32 - 1) as usize;
-        }
-        RifleRow::Pose => review.pose = around(review.pose, poses.poses.len(), step),
-        RifleRow::Camera => {
-            review.wanted = Some(match review.camera {
-                ReviewCamera::FirstPerson => ReviewCamera::Free,
-                ReviewCamera::Free => ReviewCamera::FirstPerson,
-            });
-        }
+        Asked::Speed(speed) => review.speed = speed.min(SPEEDS.len() - 1),
+        Asked::Pose(pose) => review.pose = pose,
+        Asked::Camera(camera) => review.wanted = Some(camera),
+        Asked::Replay => drive.play = review.take,
     }
 }
 
-/// Enter: the take again, from its start.
-pub fn replay(review: &RifleReview, drive: &mut RifleDrive) {
-    drive.play = review.take;
+/// What a take is called in the list: its name, and whether it is a hold
+/// or a handling take played over one.
+fn take_name(motion: &RifleMotion, take: Option<TakeId>) -> String {
+    let Some(take) = take else {
+        return "off".to_owned();
+    };
+    let take = motion.get(take);
+    match &take.over {
+        Some(hold) => format!("{} (over {hold})", take.name),
+        None => format!("{} (hold)", take.name),
+    }
 }
 
-/// A row's label and what it shows.
-pub fn row(
+/// What a finger pose is called in the list: its name and the hands it
+/// is of.
+fn pose_name(poses: &HandPoses, pose: Option<usize>) -> String {
+    let Some(pose) = pose.and_then(|pose| poses.poses.get(pose)) else {
+        return "off".to_owned();
+    };
+    let hands = match (pose.sets(Side::Left), pose.sets(Side::Right)) {
+        (true, true) => "both hands",
+        (true, false) => "left hand",
+        _ => "right hand",
+    };
+    format!("{} ({hands})", pose.name)
+}
+
+/// The review's controls. `driven` is whether the character has a rifle
+/// layer to put a take on; without one they are greyed out.
+pub(super) fn controls(
+    ui: &Ui,
     review: &RifleReview,
     motion: &RifleMotion,
     poses: &HandPoses,
-    row: RifleRow,
-) -> (&'static str, String) {
-    match row {
-        RifleRow::Take => (
-            "rifle take",
-            match review.take {
-                None => "off".to_owned(),
-                Some(take) => {
-                    let take = motion.get(take);
-                    match &take.over {
-                        Some(hold) => format!("{} (over {hold}, Enter plays it)", take.name),
-                        None => format!("{} (hold)", take.name),
-                    }
-                }
-            },
-        ),
-        RifleRow::Playing => (
-            "rifle playing",
-            if review.paused { "stopped" } else { "playing" }.to_owned(),
-        ),
-        RifleRow::Step => ("rifle step", "a frame back or on".to_owned()),
-        RifleRow::Loop => (
-            "rifle loop",
-            if review.looping { "on" } else { "once" }.to_owned(),
-        ),
-        RifleRow::Speed => ("rifle speed", format!("{} x", review.speed())),
-        RifleRow::Pose => (
-            "finger pose",
-            review
-                .pose
-                .and_then(|pose| poses.poses.get(pose))
-                .map_or_else(
-                    || "off".to_owned(),
-                    |pose| {
-                        let hands = match (pose.sets(Side::Left), pose.sets(Side::Right)) {
-                            (true, true) => "both hands",
-                            (true, false) => "left hand",
-                            _ => "right hand",
-                        };
-                        format!("{} ({hands})", pose.name)
-                    },
-                ),
-        ),
-        RifleRow::Camera => (
-            "review camera",
-            match review.camera {
-                ReviewCamera::FirstPerson => "first person",
-                ReviewCamera::Free => "free",
-            }
-            .to_owned(),
-        ),
+    driven: bool,
+) -> Option<Asked> {
+    let mut asked = None;
+    let _id = ui.push_id("rifle");
+    if !driven {
+        ui.text_disabled("this character has no rifle layer");
     }
+    ui.disabled(!driven, || {
+        if let Some(_combo) = ui.begin_combo("take", take_name(motion, review.take)) {
+            let choices = std::iter::once(None).chain((0..motion.takes.len()).map(Some));
+            for choice in choices.map(|choice| choice.map(TakeId)) {
+                let picked = ui
+                    .selectable_config(take_name(motion, choice))
+                    .selected(review.take == choice)
+                    .build();
+                if picked {
+                    asked = Some(Asked::Take(choice));
+                }
+            }
+        }
+        let mut playing = !review.paused;
+        if ui.checkbox("playing", &mut playing) {
+            asked = Some(Asked::Playing(playing));
+        }
+        {
+            // Held, the two step buttons go on stepping.
+            let _repeat = ui.push_button_repeat(true);
+            ui.same_line();
+            if ui.button("a frame back") {
+                asked = Some(Asked::Step(-1));
+            }
+            ui.same_line();
+            if ui.button("a frame on") {
+                asked = Some(Asked::Step(1));
+            }
+        }
+        ui.same_line();
+        if ui.button("play it again") {
+            asked = Some(Asked::Replay);
+        }
+        let mut looping = review.looping;
+        if ui.checkbox("a handling take starts again at its end", &mut looping) {
+            asked = Some(Asked::Looping(looping));
+        }
+        ui.text("speed");
+        for (at, speed) in SPEEDS.iter().enumerate() {
+            ui.same_line();
+            if ui.radio_button_bool(format!("{speed} x"), review.speed == at) {
+                asked = Some(Asked::Speed(at));
+            }
+        }
+        if let Some(_combo) = ui.begin_combo("finger pose", pose_name(poses, review.pose)) {
+            let choices = std::iter::once(None).chain((0..poses.poses.len()).map(Some));
+            for choice in choices {
+                let picked = ui
+                    .selectable_config(pose_name(poses, choice))
+                    .selected(review.pose == choice)
+                    .build();
+                if picked {
+                    asked = Some(Asked::Pose(choice));
+                }
+            }
+        }
+        ui.text("camera");
+        for (name, camera) in [
+            ("out of the eyes", ReviewCamera::FirstPerson),
+            ("free of the body", ReviewCamera::Free),
+        ] {
+            ui.same_line();
+            if ui.radio_button_bool(name, review.camera == camera) {
+                asked = Some(Asked::Camera(camera));
+            }
+        }
+    });
+    asked
 }
 
 /// What a hand is on at a moment of a take.
@@ -265,36 +290,42 @@ fn on(grips: &Grips, take: TakeId, side: Side, seconds: f32) -> String {
     }
 }
 
-/// The lines under the rows: where the take is and what happened in it.
+/// Where the take is and what the hands are on: a label and what to say
+/// of it, for each line.
 pub fn describe(
-    out: &mut String,
     review: &RifleReview,
     layer: &RifleLayer,
     motion: &RifleMotion,
     grips: &Grips,
-) {
+) -> Vec<(&'static str, String)> {
     let Some(share) = layer
         .shares
         .iter()
         .max_by(|a, b| a.weight.total_cmp(&b.weight))
     else {
-        return;
+        return Vec::new();
     };
     let take = motion.get(share.take);
     let (frame, _, _) = motion.frames_at(share.take, share.time);
-    let _ = writeln!(
-        out,
-        "\nrifle              {} {:.3} of {:.2} s, frame {frame} of {}",
-        take.name,
-        share.time,
-        take.duration,
-        take.frames - 1
-    );
-    let _ = writeln!(
-        out,
-        "layer              upper {:.2}, whole {:.2}, sights {:.2}",
-        layer.upper, layer.full, layer.sighted
-    );
+    let mut lines = vec![
+        (
+            "rifle",
+            format!(
+                "{} {:.3} of {:.2} s, frame {frame} of {}",
+                take.name,
+                share.time,
+                take.duration,
+                take.frames - 1
+            ),
+        ),
+        (
+            "layer",
+            format!(
+                "upper {:.2}, whole {:.2}, sights {:.2}",
+                layer.upper, layer.full, layer.sighted
+            ),
+        ),
+    ];
     for side in Side::BOTH {
         let label = match side {
             Side::Left => "left hand on",
@@ -305,28 +336,57 @@ pub fn describe(
             .into_iter()
             .map(|(pose, weight)| format!("{pose} {weight:.2}"))
             .collect();
-        let _ = writeln!(
-            out,
-            "{label:<18} {}; {}",
-            on(grips, share.take, side, share.time),
-            fingers.join(", ")
-        );
+        lines.push((
+            label,
+            format!(
+                "{}; {}",
+                on(grips, share.take, side, share.time),
+                fingers.join(", ")
+            ),
+        ));
     }
     if let Some(drift) = review.drift {
-        let _ = writeln!(
-            out,
-            "left wrist off     {:.1} mm (most {:.1} mm)",
-            drift * 1000.0,
-            review.worst * 1000.0
-        );
+        lines.push((
+            "left wrist off",
+            format!(
+                "{:.1} mm (most {:.1} mm)",
+                drift * 1000.0,
+                review.worst * 1000.0
+            ),
+        ));
     }
-    for passed in &review.events {
-        let _ = writeln!(
-            out,
-            "  {:<12} {:<14} {:.1} s ago",
-            passed.take, passed.name, passed.ago
-        );
+    lines
+}
+
+/// The readouts under the controls: the lines of [`describe`], and the
+/// events of the takes as they were passed, newest first.
+pub(super) fn readouts(
+    ui: &Ui,
+    review: &RifleReview,
+    layer: &RifleLayer,
+    motion: &RifleMotion,
+    grips: &Grips,
+) {
+    let lines = describe(review, layer, motion, grips);
+    if lines.is_empty() {
+        return;
     }
+    super::readout(ui, "rifle lines", &lines);
+    if review.events.is_empty() {
+        return;
+    }
+    ui.text_disabled("events passed");
+    let events: Vec<(&str, String)> = review
+        .events
+        .iter()
+        .map(|passed| {
+            (
+                passed.take.as_str(),
+                format!("{}, {:.1} s ago", passed.name, passed.ago),
+            )
+        })
+        .collect();
+    super::readout(ui, "rifle events", &events);
 }
 
 /// Puts the review on the inspected character's rifle layer, and takes
@@ -374,7 +434,7 @@ fn drive(
     }
 }
 
-/// Keeps the events of the inspected character's takes for the panel.
+/// Keeps the events of the inspected character's takes for the tab.
 fn listen(
     time: Res<Time<Real>>,
     mut review: ResMut<RifleReview>,
@@ -480,8 +540,8 @@ pub(super) fn build(app: &mut App) {
     use crate::character::animation::AnimationStages;
 
     app.init_resource::<RifleReview>()
-        .add_systems(Update, drive.after(super::steer).before(RifleSystems))
-        .add_systems(Update, listen.after(RifleSystems).before(super::show_panel))
+        .add_systems(Update, drive.after(super::draw).before(RifleSystems))
+        .add_systems(Update, listen.after(RifleSystems))
         .add_systems(PostUpdate, hold_pose.in_set(AnimationStages::Ik))
         .add_systems(
             PostUpdate,
@@ -494,37 +554,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_rows_go_round_every_take_and_pose() {
+    fn the_controls_reach_every_take_and_pose() {
         let motion = RifleMotion::from_repository();
         let poses = HandPoses::from_repository();
         let mut review = RifleReview::default();
         let mut drive = RifleDrive::default();
-        assert!(!review.on());
+        assert_eq!(take_name(&motion, review.take), "off");
 
-        // Right from off: the nine takes in the pilot's order, and off.
+        // The nine takes in the pilot's order.
         let mut seen = Vec::new();
-        for _ in 0..10 {
-            steer(&mut review, &mut drive, &motion, &poses, RifleRow::Take, 1);
-            seen.push(row(&review, &motion, &poses, RifleRow::Take).1);
+        for at in 0..motion.takes.len() {
+            apply(
+                &mut review,
+                &mut drive,
+                &motion,
+                Asked::Take(Some(TakeId(at))),
+            );
+            seen.push(take_name(&motion, review.take));
             // Each is asked to be played as it is picked.
             assert_eq!(drive.play, review.take);
         }
+        assert_eq!(seen.len(), 9);
         assert!(seen[0].starts_with("Ready (hold)"), "{}", seen[0]);
         assert!(seen[5].starts_with("MagOut (over Ready"), "{}", seen[5]);
-        assert_eq!(seen[9], "off");
-        assert_eq!(seen.iter().filter(|take| *take != "off").count(), 9);
-        // Left from off is the last of them.
-        steer(&mut review, &mut drive, &motion, &poses, RifleRow::Take, -1);
         assert_eq!(review.take, motion.find("SafeOff"));
-        assert!(review.on());
+        // And off again, with nothing left to play.
+        review.worst = 0.3;
+        apply(&mut review, &mut drive, &motion, Asked::Take(None));
+        assert_eq!(review.take, None);
+        assert_eq!(drive.play, None);
+        assert_eq!(review.worst, 0.0);
 
         // The ten finger poses, and off.
-        let mut seen = Vec::new();
-        for _ in 0..11 {
-            steer(&mut review, &mut drive, &motion, &poses, RifleRow::Pose, 1);
-            seen.push(row(&review, &motion, &poses, RifleRow::Pose).1);
+        let mut seen = vec![pose_name(&poses, None)];
+        for at in 0..poses.poses.len() {
+            apply(&mut review, &mut drive, &motion, Asked::Pose(Some(at)));
+            seen.push(pose_name(&poses, review.pose));
         }
-        assert_eq!(seen[10], "off");
+        assert_eq!(seen[0], "off");
         seen.dedup();
         assert_eq!(seen.len(), 11);
         assert!(
@@ -533,37 +600,42 @@ mod tests {
         );
 
         // A step stops the take and moves it a frame.
-        review.paused = false;
+        apply(&mut review, &mut drive, &motion, Asked::Playing(true));
+        assert!(!review.paused);
         drive.step = 0.0;
-        steer(&mut review, &mut drive, &motion, &poses, RifleRow::Step, -1);
+        apply(&mut review, &mut drive, &motion, Asked::Step(-1));
         assert!(review.paused);
         assert!((drive.step + 1.0 / 30.0).abs() < 1e-6);
 
-        // The speed stops at its ends.
-        for _ in 0..9 {
-            steer(&mut review, &mut drive, &motion, &poses, RifleRow::Speed, 1);
-        }
-        assert_eq!(review.speed(), 2.0);
-        for _ in 0..9 {
-            steer(
-                &mut review,
-                &mut drive,
-                &motion,
-                &poses,
-                RifleRow::Speed,
-                -1,
-            );
-        }
-        assert_eq!(review.speed(), 0.1);
-
-        // The camera row only asks.
-        steer(
+        // Playing again from the start, and a take that loops, ask for
+        // the take.
+        apply(
             &mut review,
             &mut drive,
             &motion,
-            &poses,
-            RifleRow::Camera,
-            1,
+            Asked::Take(Some(TakeId(5))),
+        );
+        drive.play = None;
+        apply(&mut review, &mut drive, &motion, Asked::Replay);
+        assert_eq!(drive.play, Some(TakeId(5)));
+        drive.play = None;
+        apply(&mut review, &mut drive, &motion, Asked::Looping(false));
+        assert_eq!(drive.play, None);
+        apply(&mut review, &mut drive, &motion, Asked::Looping(true));
+        assert_eq!(drive.play, Some(TakeId(5)));
+
+        // The speed stops at its ends.
+        apply(&mut review, &mut drive, &motion, Asked::Speed(99));
+        assert_eq!(review.speed(), 2.0);
+        apply(&mut review, &mut drive, &motion, Asked::Speed(0));
+        assert_eq!(review.speed(), 0.1);
+
+        // The camera control only asks.
+        apply(
+            &mut review,
+            &mut drive,
+            &motion,
+            Asked::Camera(ReviewCamera::Free),
         );
         assert_eq!(review.wanted, Some(ReviewCamera::Free));
         assert_eq!(review.camera, ReviewCamera::FirstPerson);

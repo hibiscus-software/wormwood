@@ -24,10 +24,8 @@
 //! - `jump`, `crouch` (a tap), `prone`, `walk`, `interact`, `inventory`:
 //!   press that key
 //! - `quick <1 to 0>`: press that Quick Use key
-//! - `vitals`: open or close the vitals panel (F9)
-//! - `vehicles`: open or close the vehicle panel (F10)
-//! - `panel <up|down|left|right|enter|delete|backspace>`: press that key
-//!   of the open debug panel
+//! - `vitals`: the debug panel at its Vitals tab, or shut if it is there
+//! - `vehicles`: the same for its Vehicle tab
 //! - `leap <metres>`: a jump that high, for a fall the level ground does
 //!   not offer
 //! - `scroll <notches>`: turn the wheel with the crouch key held
@@ -91,7 +89,7 @@
 //! - `battery <percent>`: the charge of the first vehicle's battery
 //! - `heat <celsius>`: the temperature of the first vehicle's coolant
 //! - `kit`: put the tools, a can of each fluid and one of each part on
-//!   the ground beside the nearest vehicle (the F10 panel's kit)
+//!   the ground beside the nearest vehicle (the Vehicle tab's kit)
 //! - `give <item> [petrol|water|oil]`: hand the player a new item of
 //!   that id, a can full of that: into both hands if it is carried so
 //!   and they are empty, else into a pocket or the pack
@@ -107,7 +105,7 @@
 //! - `part <slot> <0|1>`: that part of the nearest vehicle fitted or
 //!   gone, without the work
 //! - `open <panel> <0|1>`: a door, lid or the windshield of the nearest
-//!   vehicle open or closed, whatever it needs (as the F10 panel does)
+//!   vehicle open or closed, whatever it needs (as the Vehicle tab does)
 //! - `dash <live|low|half|high|free>`: what the dashboards show
 //!   (`vehicle::dash::DashTest`)
 //! - `watch <right> <up> <back>`: film the checked vehicle from a camera
@@ -145,7 +143,7 @@ use bevy::{
 use super::{gear::GearCommand, overlay::DebugOverlay, profile::FrameReport};
 use crate::{
     core::Settings,
-    input::{Actions, VehicleActions},
+    input::{Actions, OpenPanel, VehicleActions},
     inventory::{
         Definitions as ItemDefs, Items,
         actions::receive,
@@ -254,7 +252,6 @@ enum Command {
     Quick(u8),
     Vitals,
     Vehicles,
-    Panel(Press),
     Scroll(f32),
     Wheel(f32),
     HoldInteract(f32),
@@ -301,15 +298,6 @@ enum Command {
         seconds: f32,
     },
     End,
-}
-
-/// A key of the debug panels.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Press {
-    Axis(IVec2),
-    Accept,
-    Clear,
-    ClearAll,
 }
 
 /// Where the camera that films a checked vehicle is.
@@ -413,16 +401,6 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
             Some("quick") => Command::Quick((number(words.next(), line) as u8 + 9) % 10),
             Some("vitals") => Command::Vitals,
             Some("vehicles") => Command::Vehicles,
-            Some("panel") => Command::Panel(match words.next() {
-                Some("up") => Press::Axis(IVec2::Y),
-                Some("down") => Press::Axis(IVec2::NEG_Y),
-                Some("left") => Press::Axis(IVec2::NEG_X),
-                Some("right") => Press::Axis(IVec2::X),
-                Some("enter") => Press::Accept,
-                Some("delete") => Press::Clear,
-                Some("backspace") => Press::ClearAll,
-                _ => panic!("{SCRIPT_ENV_VAR}: no such panel key in {line:?}"),
-            }),
             Some("scroll") => Command::Scroll(number(words.next(), line)),
             Some("wheel") => Command::Wheel(number(words.next(), line)),
             Some("hold_interact") => Command::HoldInteract(number(words.next(), line)),
@@ -873,6 +851,14 @@ type Driven = (
     &'static RunningGear,
 );
 
+/// Opens the debug panel at a tab, or shuts it if it is at that tab.
+fn turn_to(commands: &mut Commands, tab: OpenPanel) {
+    commands.queue(move |world: &mut World| {
+        let mut open = world.resource_mut::<OpenPanel>();
+        *open = if *open == tab { OpenPanel::None } else { tab };
+    });
+}
+
 /// Presses the keys the script says are down this frame. Runs after the
 /// capture has cleared the frame's input.
 pub(super) fn act(
@@ -932,12 +918,8 @@ pub(super) fn act(
             }
             Command::Inventory => actions.toggle_inventory = true,
             Command::Quick(slot) => actions.quick_use = Some(slot),
-            Command::Vitals => actions.toggle_vitals_panel = true,
-            Command::Vehicles => actions.toggle_vehicle_panel = true,
-            Command::Panel(Press::Axis(axis)) => actions.panel_axis = axis,
-            Command::Panel(Press::Accept) => actions.panel_accept = true,
-            Command::Panel(Press::Clear) => actions.panel_clear = true,
-            Command::Panel(Press::ClearAll) => actions.panel_clear_all = true,
+            Command::Vitals => turn_to(&mut vehicles.commands, OpenPanel::Vitals),
+            Command::Vehicles => turn_to(&mut vehicles.commands, OpenPanel::Vehicle),
             Command::Scroll(notches) => actions.crouch_scroll = notches,
             Command::Wheel(notches) => actions.scroll = notches,
             Command::HoldInteract(seconds) => {

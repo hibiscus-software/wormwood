@@ -24,7 +24,7 @@ use crate::inventory::{
 
 use super::{
     super::{
-        Definitions, Vehicle,
+        Definitions, EngineState, Vehicle,
         definition::{
             VehicleDef,
             parts::{Fittings, Reservoir, Role, SlotDef},
@@ -54,6 +54,10 @@ pub enum Job {
     Siphon(usize),
     /// Let the coolant out onto the ground.
     Drain,
+    /// Put an engine repair kit into the engine (handoff V7).
+    RepairEngine,
+    /// Patch the punctured tyre of the wheel in this slot.
+    PatchTyre(usize),
 }
 
 /// How a job goes on.
@@ -68,12 +72,16 @@ pub enum Pace {
 }
 
 impl Job {
-    pub fn pace(self, fittings: &Fittings) -> Pace {
+    pub fn pace(self, def: &VehicleDef) -> Pace {
+        let slots = |slot: usize| def.fittings.as_ref().map(|fittings| &fittings.slots[slot]);
+        let repairs = def.wear.as_ref().map(|wear| &wear.repairs);
         match self {
-            Job::Fit(slot) => Pace::Timed(fittings.slots[slot].fit_s),
-            Job::Remove(slot) => Pace::Timed(fittings.slots[slot].remove_s),
+            Job::Fit(slot) => Pace::Timed(slots(slot).map_or(0.0, |slot| slot.fit_s)),
+            Job::Remove(slot) => Pace::Timed(slots(slot).map_or(0.0, |slot| slot.remove_s)),
             Job::Jack { .. } => Pace::Runs,
             Job::Pour(_) | Job::Siphon(_) | Job::Drain => Pace::Held,
+            Job::RepairEngine => Pace::Timed(repairs.map_or(0.0, |repairs| repairs.engine_s)),
+            Job::PatchTyre(_) => Pace::Timed(repairs.map_or(0.0, |repairs| repairs.tyre_s)),
         }
     }
 
@@ -88,6 +96,8 @@ impl Job {
             Job::Remove(slot) => Some(format!("{} removed", name(slot)?)),
             Job::Jack { up: true, .. } => Some("Jack raised".to_owned()),
             Job::Jack { up: false, .. } => Some("Jack lowered".to_owned()),
+            Job::RepairEngine => Some("Engine repaired".to_owned()),
+            Job::PatchTyre(_) => Some("Tyre patched".to_owned()),
         }
     }
 }
@@ -222,9 +232,22 @@ pub fn slot_offers(def: &VehicleDef, parts: &Parts, hand: &Handy, slot: usize) -
                     && !hands_take(hand.items, hand.defs, hand.holder, id)
             });
             let blocked = on_jack
+                .clone()
                 .or_else(tools)
                 .or(full.then(|| "Hands full".to_owned()));
-            vec![(Job::Remove(slot), format!("Remove {name}"), blocked)]
+            let mut lines = vec![(Job::Remove(slot), format!("Remove {name}"), blocked)];
+            // A punctured tyre is patched where it is, off the ground.
+            if let (Some(wear), Some(_), Role::Wheel(_)) = (&def.wear, fit.puncture, data.role) {
+                let repairs = &wear.repairs;
+                let past = fit.condition <= 100.0 * repairs.tyre_least;
+                let blocked = past
+                    .then(|| "Tyre is past patching".to_owned())
+                    .or(on_jack)
+                    .or_else(tools)
+                    .or_else(|| hand.lacking(std::slice::from_ref(&repairs.tyre_item)));
+                lines.push((Job::PatchTyre(slot), "Patch tyre".to_owned(), blocked));
+            }
+            lines
         }
         None => {
             let blocked = match hand.part(data) {
@@ -276,6 +299,30 @@ pub fn jack_offers(
             Some("The jack is under another wheel".to_owned()),
         )],
     }
+}
+
+/// What is offered at the engine for a repair kit. `engine`: it runs,
+/// and its coolant's temperature, °C. Nothing while it needs none.
+pub fn repair_offers(
+    def: &VehicleDef,
+    parts: &Parts,
+    hand: &Handy,
+    (running, engine_c): (bool, f32),
+) -> Vec<Line> {
+    let Some(wear) = &def.wear else {
+        return Vec::new();
+    };
+    let (repairs, state) = (&wear.repairs, &parts.wear);
+    let wanted = state.seized || state.engine < repairs.engine_ceiling || state.oil_leak > 0.0;
+    if !wanted {
+        return Vec::new();
+    }
+    let blocked = running
+        .then(|| "Stop the engine".to_owned())
+        .or((engine_c > repairs.engine_cool_c).then(|| "Engine is too hot".to_owned()))
+        .or_else(|| hand.lacking(&repairs.engine_tools))
+        .or_else(|| hand.lacking(std::slice::from_ref(&repairs.engine_item)));
+    vec![(Job::RepairEngine, "Repair engine".to_owned(), blocked)]
 }
 
 /// What a reservoir takes, what it is called and what it holds, litres.
@@ -376,9 +423,24 @@ pub struct Bench<'a> {
     pub holder: Holder,
     pub near: &'a [ItemId],
     pub waived: bool,
+    /// The engine runs, and its coolant's temperature, °C.
+    pub engine: (bool, f32),
 }
 
 impl Bench<'_> {
+    /// Uses up the kit of this item that is to hand. With the tools
+    /// waived a kit that is not there is not needed.
+    fn spend(&mut self, item: &str) -> Result<(), String> {
+        match self.hand().tool(item) {
+            Some(id) => {
+                self.items.take(id).ok_or(String::new())?;
+                Ok(())
+            }
+            None if self.waived => Ok(()),
+            None => Err(needs(self.defs, item)),
+        }
+    }
+
     fn hand(&self) -> Handy<'_> {
         Handy {
             items: self.items,
@@ -418,6 +480,7 @@ pub fn fit(bench: &mut Bench, slot: usize) -> Result<Vec<Event>, String> {
     bench.parts.slots[slot] = Some(Fit {
         kind,
         condition: instance.condition,
+        puncture: instance.puncture,
         instance: Some(instance),
     });
     let mut events = vec![Event::Fitted(slot)];
@@ -439,6 +502,7 @@ pub fn remove(bench: &mut Bench, slot: usize) -> Result<Vec<Event>, String> {
     let mut instance =
         instance_of(bench.items, bench.defs, item, fit.instance).ok_or(String::new())?;
     instance.condition = fit.condition;
+    instance.puncture = fit.puncture;
     match data.role {
         Role::Battery => {
             instance.power = Some(bench.parts.charge);
@@ -456,6 +520,42 @@ pub fn remove(bench: &mut Bench, slot: usize) -> Result<Vec<Event>, String> {
         instance,
     );
     Ok(vec![Event::Removed(slot)])
+}
+
+/// Puts an engine kit into the engine: its condition comes up by what
+/// a kit restores, as far as the ceiling; a holed sump is mended; a
+/// seized engine takes two kits and is then as good as one kit makes it.
+pub fn repair_engine(bench: &mut Bench) -> Result<(), String> {
+    let lines = repair_offers(bench.def, bench.parts, &bench.hand(), bench.engine);
+    bench.refusal(lines, Job::RepairEngine)?;
+    let repairs = &bench.def.wear.as_ref().ok_or(String::new())?.repairs;
+    bench.spend(&repairs.engine_item)?;
+    let state = &mut bench.parts.wear;
+    state.oil_leak = 0.0;
+    if state.seized {
+        state.kits += 1;
+        if state.kits >= 2 {
+            state.seized = false;
+            state.kits = 0;
+            state.engine = repairs.engine_restores.min(repairs.engine_ceiling);
+            (state.hot_for, state.dry_for) = (0.0, 0.0);
+        }
+    } else if state.engine < repairs.engine_ceiling {
+        state.engine = (state.engine + repairs.engine_restores).min(repairs.engine_ceiling);
+    }
+    Ok(())
+}
+
+/// Patches the punctured tyre in a slot: it holds its air again, as
+/// worn as it was.
+pub fn patch_tyre(bench: &mut Bench, slot: usize) -> Result<(), String> {
+    let lines = slot_offers(bench.def, bench.parts, &bench.hand(), slot);
+    bench.refusal(lines, Job::PatchTyre(slot))?;
+    let repairs = &bench.def.wear.as_ref().ok_or(String::new())?.repairs;
+    bench.spend(&repairs.tyre_item)?;
+    let fit = bench.parts.slots[slot].as_mut().ok_or(String::new())?;
+    fit.puncture = None;
+    Ok(())
 }
 
 /// Winds the jack a step up or down. Going up it is first put under,
@@ -668,6 +768,47 @@ pub fn advance(
         Job::Pour(into) => pour(bench, into, dt),
         Job::Siphon(tank) => siphon(bench, tank, dt),
         Job::Drain => drain(bench, dt),
+        Job::RepairEngine => {
+            let seconds = Job::RepairEngine.pace(bench.def);
+            let Pace::Timed(seconds) = seconds else {
+                return Err(String::new());
+            };
+            let done = elapsed >= seconds;
+            if done {
+                repair_engine(bench)?;
+            } else {
+                let lines = repair_offers(bench.def, bench.parts, &bench.hand(), bench.engine);
+                bench.refusal(lines, job)?;
+            }
+            // A seized engine wants a second kit.
+            let more = bench.parts.wear.seized && done;
+            Ok(Step {
+                share: Some((elapsed / seconds).clamp(0.0, 1.0)),
+                text: if more {
+                    "It needs another kit".to_owned()
+                } else {
+                    "Repairing engine".to_owned()
+                },
+                done,
+            })
+        }
+        Job::PatchTyre(slot) => {
+            let Pace::Timed(seconds) = job.pace(bench.def) else {
+                return Err(String::new());
+            };
+            let done = elapsed >= seconds;
+            if done {
+                patch_tyre(bench, slot)?;
+            } else {
+                let lines = slot_offers(bench.def, bench.parts, &bench.hand(), slot);
+                bench.refusal(lines, job)?;
+            }
+            Ok(Step {
+                share: Some((elapsed / seconds).clamp(0.0, 1.0)),
+                text: "Patching tyre".to_owned(),
+                done,
+            })
+        }
     }
 }
 
@@ -702,6 +843,9 @@ pub fn work(
     let ground = world.get::<Ground>(who).ok_or_else(none)?.clone();
     let mut parts = world.get::<Parts>(vehicle).ok_or_else(none)?.clone();
     let waived = world.resource::<ToolsWaived>().0;
+    let engine = world
+        .get::<EngineState>(vehicle)
+        .map_or((false, 0.0), |state| (state.running, state.temperature));
     let reach = world
         .resource::<Definitions>()
         .get(def)
@@ -724,6 +868,7 @@ pub fn work(
             holder,
             near: &near,
             waived,
+            engine,
         };
         advance(&mut bench, job, elapsed, dt, &mut events)
     });

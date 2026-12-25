@@ -101,6 +101,7 @@ impl Yard {
             holder: WHO,
             near: &self.near,
             waived: false,
+            engine: (false, 20.0),
         }
     }
 
@@ -518,9 +519,14 @@ fn the_parts_decide_whether_it_starts() {
     let mut parts = complete.clone();
     parts.charge = 0.0;
     assert!(!state(&parts).live() && state(&parts).starter() == 0.0);
-    parts.charge = 0.3;
+    parts.charge = 0.45;
     let weak = state(&parts);
     assert!(weak.sparks() && weak.starter() > 0.0 && weak.starter() < 1.0);
+    assert!(weak.engine.starter_speed < 0.9 && !weak.engine.clicks);
+    // A weaker one only clicks its solenoid.
+    parts.charge = 0.3;
+    let weaker = state(&parts);
+    assert!(weaker.sparks() && weaker.starter() == 0.0 && weaker.engine.clicks);
     // No plugs: it cranks and never catches.
     let mut parts = complete.clone();
     parts.set(fittings.role(Role::Plugs).unwrap(), false);
@@ -547,7 +553,7 @@ fn the_condition_panel_says_what_is_there() {
     let def = jeep_def();
     // (group, name, value, standing)
     let read = |parts: &Parts| -> Vec<(&'static str, String, String, Standing)> {
-        condition(def, parts)
+        condition(def, parts, false)
             .into_iter()
             .flat_map(|group| {
                 group
@@ -566,19 +572,22 @@ fn the_condition_panel_says_what_is_there() {
         (line.2.clone(), line.3)
     };
     let titles = |parts: &Parts| -> Vec<&'static str> {
-        condition(def, parts)
+        condition(def, parts, false)
             .iter()
             .map(|group| group.title)
             .collect()
     };
-    let fitted = ("Fitted".to_owned(), Standing::Fitted);
+    // The jeep wears (handoff V7): a new part that is there is Good.
+    let fitted = ("Good".to_owned(), Standing::Fitted);
     let missing = ("Missing".to_owned(), Standing::Missing);
 
     let complete = Parts::new(def, &Preset::Complete);
     assert_eq!(titles(&complete), ["Engine", "Fluids", "Wheels"]);
     let lines = read(&complete);
-    // Three of the engine, four levels, four road wheels and the spare.
-    assert_eq!(lines.len(), 12);
+    // The engine and its three parts, four levels, four road wheels and
+    // the spare.
+    assert_eq!(lines.len(), 13);
+    assert_eq!(of(&lines, "Engine", "Engine"), fitted);
     assert!(lines.iter().all(|line| line.3 != Standing::Missing));
     assert_eq!(of(&lines, "Engine", "Battery"), fitted);
     assert_eq!(of(&lines, "Fluids", "Oil").0, "5.8 / 5.8 L");
@@ -586,10 +595,10 @@ fn the_condition_panel_says_what_is_there() {
     assert_eq!(of(&lines, "Fluids", "Left tank").0, "39.0 / 39 L");
     assert_eq!(of(&lines, "Wheels", "Spare"), fitted);
 
-    // The bare jeep is the guide's eleven lines.
+    // The bare jeep is the guide's eleven lines and the engine's own.
     let mut parts = Parts::new(def, &Preset::Bare);
     let bare = read(&parts);
-    assert_eq!(bare.len(), 11);
+    assert_eq!(bare.len(), 12);
     for name in ["Battery", "Radiator", "Spark plugs"] {
         assert_eq!(of(&bare, "Engine", name), missing, "{name}");
     }
@@ -632,11 +641,10 @@ fn the_condition_panel_says_what_is_there() {
     assert_eq!(of(&half, "Engine", "Spark plugs"), missing);
     // A battery that cannot turn the starter is a fault of its own.
     parts.charge = 0.05;
-    let flat = condition(def, &parts);
-    let battery = &flat[0].lines[0];
+    let flat = read(&parts);
     assert_eq!(
-        (battery.value.as_str(), battery.standing),
-        ("Flat", Standing::Flat)
+        of(&flat, "Engine", "Battery"),
+        ("Flat".to_owned(), Standing::Flat)
     );
 
     // With the spare taken off and every road wheel on, only the spare
@@ -649,7 +657,7 @@ fn the_condition_panel_says_what_is_there() {
 
     // A vehicle without fittings has no panel.
     let wreck = crate::vehicle::tests::wreck_def();
-    assert!(condition(wreck, &Parts::new(wreck, &Preset::Bare)).is_empty());
+    assert!(condition(wreck, &Parts::new(wreck, &Preset::Bare), false).is_empty());
 }
 
 /// What a job says when it ends.
@@ -674,4 +682,160 @@ fn a_job_says_what_came_of_it() {
     assert_eq!(said(jack(false), true).as_deref(), Some("Jack lowered"));
     assert_eq!(said(Job::Pour(Reservoir::Oil), true), None);
     assert_eq!(said(Job::Siphon(0), false), None);
+}
+
+use crate::vehicle::parts::work::{patch_tyre, repair_engine, repair_offers};
+
+const ENGINE_KIT: &str = "VEH_REPAIR_ENGINE_KIT";
+const PATCH: &str = "VEH_REPAIR_TIRE_PATCH";
+
+/// Why the engine repair is refused as things are, or `None` when it is
+/// offered freely; `Err` when it is not offered at all.
+fn engine_repair(yard: &Yard, engine: (bool, f32)) -> Result<Option<String>, ()> {
+    repair_offers(yard.def, &yard.parts, &yard.hand(), engine)
+        .into_iter()
+        .next()
+        .map(|(_, _, blocked)| blocked)
+        .ok_or(())
+}
+
+/// An engine repair kit gives a worn engine 0.35 back, up to 0.8 and no
+/// further; it wants the engine stopped and cool, the wrenches and the
+/// kit, in that order, and the kit is used up (handoff V7).
+#[test]
+fn an_engine_kit_mends_a_worn_engine_up_to_its_ceiling() {
+    let mut yard = Yard::new(Preset::Complete);
+    assert_eq!(
+        engine_repair(&yard, (false, 20.0)),
+        Err(()),
+        "nothing to mend"
+    );
+    yard.parts.wear.engine = 0.3;
+    let why = |yard: &Yard, engine| engine_repair(yard, engine).unwrap();
+    assert_eq!(why(&yard, (true, 90.0)).as_deref(), Some("Stop the engine"));
+    assert_eq!(
+        why(&yard, (false, 90.0)).as_deref(),
+        Some("Engine is too hot")
+    );
+    let no_tools = why(&yard, (false, 20.0)).unwrap();
+    yard.pocket(WRENCHES);
+    let no_kit = why(&yard, (false, 20.0)).unwrap();
+    assert_ne!(no_tools, no_kit);
+    assert_eq!(repair_engine(&mut yard.bench()), Err(no_kit));
+    assert_eq!(yard.parts.wear.engine, 0.3);
+    let kit = yard.pocket(ENGINE_KIT);
+    assert_eq!(why(&yard, (false, 20.0)), None);
+    // Hot or running it is refused and the kit is kept.
+    let mut bench = yard.bench();
+    bench.engine = (false, 90.0);
+    assert!(repair_engine(&mut bench).is_err());
+    assert!(yard.items.get(kit).is_some());
+    assert!(repair_engine(&mut yard.bench()).is_ok());
+    assert!((yard.parts.wear.engine - 0.65).abs() < 1e-6);
+    assert!(yard.items.get(kit).is_none(), "the kit is used up");
+    // The next one only reaches the ceiling, and at the ceiling none is
+    // taken.
+    yard.pocket(ENGINE_KIT);
+    assert!(repair_engine(&mut yard.bench()).is_ok());
+    assert!((yard.parts.wear.engine - 0.8).abs() < 1e-6);
+    let spare = yard.pocket(ENGINE_KIT);
+    assert_eq!(engine_repair(&yard, (false, 20.0)), Err(()));
+    assert!(repair_engine(&mut yard.bench()).is_err());
+    assert!(yard.items.get(spare).is_some());
+    // A holed sump is mended by one, whatever the engine is like.
+    yard.parts.wear.engine = 1.0;
+    yard.parts.wear.oil_leak = 0.003;
+    assert!(repair_engine(&mut yard.bench()).is_ok());
+    assert_eq!(
+        (yard.parts.wear.oil_leak, yard.parts.wear.engine),
+        (0.0, 1.0)
+    );
+    assert!(yard.items.get(spare).is_none());
+}
+
+/// A seized engine takes two kits, and comes back at 0.35.
+#[test]
+fn a_seized_engine_takes_two_kits() {
+    let mut yard = Yard::new(Preset::Complete);
+    yard.pocket(WRENCHES);
+    yard.parts.wear.seized = true;
+    yard.parts.wear.engine = 0.0;
+    assert!(!yard.state().engine.runs, "seized");
+    yard.pocket(ENGINE_KIT);
+    assert!(repair_engine(&mut yard.bench()).is_ok());
+    assert!(yard.parts.wear.seized, "one kit is not enough");
+    assert!(!yard.state().engine.runs);
+    assert!(repair_engine(&mut yard.bench()).is_err(), "no second kit");
+    yard.pocket(ENGINE_KIT);
+    assert!(repair_engine(&mut yard.bench()).is_ok());
+    assert!(!yard.parts.wear.seized);
+    assert!((yard.parts.wear.engine - 0.35).abs() < 1e-6);
+    assert!(yard.state().engine.runs);
+    let status = crate::vehicle::parts::status::condition(yard.def, &yard.parts, false);
+    let engine = status
+        .iter()
+        .flat_map(|group| &group.lines)
+        .find(|line| line.name == "Engine")
+        .unwrap();
+    assert_eq!(engine.value, "Poor");
+}
+
+/// Winds the jack up under a wheel.
+fn jack_up(yard: &mut Yard, wheel: usize) {
+    yard.lying(JACK);
+    let up = Job::Jack { wheel, up: true };
+    let mut events = Vec::new();
+    while !advance(&mut yard.bench(), up, 0.0, 0.1, &mut events)
+        .unwrap()
+        .done
+    {}
+}
+
+/// A flat tyre is patched on its wheel with the wheel off the ground:
+/// the patch kit is used up and the tyre holds air again, as worn as it
+/// was. One worn past 0.2 is past patching. A wheel taken off flat is
+/// still flat when it is put back (handoff V7).
+#[test]
+fn a_patch_kit_mends_a_flat_tyre() {
+    let mut yard = Yard::new(Preset::Complete);
+    let slot = yard.slot("wheel_fl");
+    let patch = |yard: &Yard| {
+        slot_offers(yard.def, &yard.parts, &yard.hand(), slot)
+            .into_iter()
+            .find(|(job, ..)| *job == Job::PatchTyre(slot))
+            .map(|(_, _, blocked)| blocked)
+    };
+    assert_eq!(patch(&yard), None, "a tyre that holds air is not patched");
+    {
+        let tyre = yard.parts.slots[slot].as_mut().unwrap();
+        tyre.puncture = Some(0.0);
+        tyre.condition = 15.0;
+    }
+    assert_eq!(yard.state().tyres[0].drop, 0.06, "flat");
+    assert_eq!(
+        patch(&yard).unwrap().as_deref(),
+        Some("Tyre is past patching")
+    );
+    yard.parts.slots[slot].as_mut().unwrap().condition = 60.0;
+    assert_eq!(patch(&yard).unwrap().as_deref(), Some("Jack it up first"));
+    jack_up(&mut yard, 0);
+    let no_tool = patch(&yard).unwrap().unwrap();
+    yard.pocket(LUG);
+    let no_kit = patch(&yard).unwrap().unwrap();
+    assert_ne!(no_tool, no_kit);
+    assert_eq!(patch_tyre(&mut yard.bench(), slot), Err(no_kit));
+    let kit = yard.pocket(PATCH);
+    assert_eq!(patch(&yard), Some(None));
+    assert!(patch_tyre(&mut yard.bench(), slot).is_ok());
+    assert!(yard.items.get(kit).is_none(), "the kit is used up");
+    let tyre = yard.parts.slots[slot].as_ref().unwrap();
+    assert_eq!((tyre.puncture, tyre.condition), (None, 60.0));
+    assert_eq!(yard.state().tyres[0].drop, 0.0);
+    // Flat again, and changed: the flat goes with the wheel.
+    yard.parts.slots[slot].as_mut().unwrap().puncture = Some(0.0);
+    assert!(remove(&mut yard.bench(), slot).is_ok());
+    let wheel = yard.items.in_hands(WHO).unwrap();
+    assert_eq!(yard.items.get(wheel).unwrap().puncture, Some(0.0));
+    assert!(fit(&mut yard.bench(), slot).is_ok());
+    assert!(yard.parts.slots[slot].as_ref().unwrap().flat());
 }

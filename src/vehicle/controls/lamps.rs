@@ -43,7 +43,7 @@ use crate::{
     render::{MainCamera, light_layers},
     sky::LampLight,
     vehicle::{
-        Vehicle, VehiclePose,
+        PartsState, Vehicle, VehiclePose,
         definition::{
             Definitions,
             controls::{Beam, Lens},
@@ -303,7 +303,7 @@ fn light_lamps(
     defs: Res<Definitions>,
     tier: Res<ShadowQuality>,
     mask: Option<Res<DippedMask>>,
-    vehicles: Query<(&Vehicle, &Cab)>,
+    vehicles: Query<(&Vehicle, &Cab, Option<&PartsState>)>,
     mut heads: Query<(
         Entity,
         &HeadLamp,
@@ -327,16 +327,20 @@ fn light_lamps(
         }
     };
     let lamps_of = |parent: &ChildOf| {
-        let (vehicle, cab) = vehicles.get(parent.parent()).ok()?;
+        let (vehicle, cab, state) = vehicles.get(parent.parent()).ok()?;
         let chassis = defs.get(vehicle.def).chassis.as_ref()?;
-        Some((&chassis.controls.lamps, cab))
+        Some((&chassis.controls.lamps, cab, state))
     };
     for (entity, lamp, parent, mut light, mut transform, mut visibility, masked) in &mut heads {
-        let Some((lamps, cab)) = lamps_of(parent) else {
+        let Some((lamps, cab, state)) = lamps_of(parent) else {
             continue;
         };
-        show(&mut visibility, cab.head > 0);
-        if cab.head == 0 {
+        // A headlamp broken in a crash stays dark (handoff V7): the
+        // left is the one on the -X side.
+        let side = usize::from(transform.translation.x > 0.0);
+        let whole = state.is_none_or(|state| state.lamps[side]);
+        show(&mut visibility, cab.head > 0 && whole);
+        if cab.head == 0 || !whole {
             continue;
         }
         let dipped = cab.head == 1;
@@ -376,7 +380,7 @@ fn light_lamps(
         }
     }
     for (parent, mut light, mut visibility) in &mut tails {
-        let Some((lamps, cab)) = lamps_of(parent) else {
+        let Some((lamps, cab, _)) = lamps_of(parent) else {
             continue;
         };
         show(&mut visibility, cab.tail > 0);
@@ -390,7 +394,7 @@ fn light_lamps(
         }
     }
     for (parent, mut light, mut visibility) in &mut dashes {
-        let Some((lamps, cab)) = lamps_of(parent) else {
+        let Some((lamps, cab, _)) = lamps_of(parent) else {
             continue;
         };
         show(&mut visibility, cab.head > 0);

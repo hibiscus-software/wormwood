@@ -207,27 +207,29 @@ stage and take precedence over any tool default.
 ## Debug keys
 
 - Function keys in use: F1 check HUD (a game key, rebindable; Shift+F1 is
-  the free-fly camera), F2 physics debug, F3 overlay, F4 weather panel, F5
-  character panel, F6 summon a storm cell, F7 strike lightning, F8 item
-  spawn panel, F9 vitals panel, F10 vehicle panel, F11 weapon panel, F12
-  screenshot. F1 to F12 are all taken; the next debug view needs a key
-  agreed with Cody.
-- A new debug view takes the next free key, is bound in
+  the free-fly camera), F2 physics debug, F3 overlay, F4 the debug panel,
+  F6 summon a storm cell, F7 strike lightning, F12 screenshot. F5, F8,
+  F9, F10 and F11 are free.
+- The debug panel (F4, `src/debug/panel.rs`) is one Dear ImGui window
+  with a tab for each category's panel: Weather, Character, Items,
+  Vitals, Vehicle, Weapon (`input::OpenPanel` is the tab that shows). A
+  new debug panel is a new tab, drawn by its own category's `debug`
+  module in `PanelSystems::Tabs`; it does not take a key. It is worked
+  with the mouse: while it is open the pointer is the window's. See
+  `docs/decisions/0046-debug-panel.md`.
+- A debug view that is not a panel takes the next free key, is bound in
   `src/input/actions.rs` and is recorded here and in `README.md`.
-- The debug panels (F4, F5, F8, F9, F10, F11) share the arrow keys, Delete, Backspace
-  and Enter; only one is open at a time (`input::OpenPanel`).
 - The driving keys (`Settings.controls.vehicle_keys`, defaults; live only
   in the driving seat): W throttle, S brake, A/D steer, Left Shift
   clutch, Left Alt held the shifter (the mouse moves the gear lever),
   Space handbrake, I key and starter, H horn, L lights, O wipers (P is
   the debug clock's pause), Q/E indicators, G front axle, T range.
-- While the F10 panel's debug drive is on, the nearest vehicle with
+- While the Vehicle tab's debug drive is on, the nearest vehicle with
   nobody in its driving seat is driven by those same keys and the player
   stands still. A vehicle with a driver is the driver's alone.
 - V is the view key (a game key, rebindable): in a seat, from the eyes or
   round the vehicle. It does nothing on foot.
-- The number keys are Quick Use in play. They are the weather presets
-  only while the F4 panel is open. 2 and 3 are not Quick Use: they are
+- The number keys are Quick Use in play. 2 and 3 are not Quick Use: they are
   the weapon on the sling and the weapon on the back
   (`Settings.controls.weapon_keys`, rebindable on the Weapons page).
 - With a weapon in the hands (the same keys, rebindable): B the fire

@@ -857,7 +857,7 @@ fn hold_input(
 ) {
     *actions = Actions::default();
     // Opens the weather panel once (frame 0 here, the run counts in Last).
-    actions.toggle_weather_panel = run.weather_panel && run.frame == 1;
+    actions.toggle_debug_panel = run.weather_panel && run.frame == 1;
     if let Some((azimuth, pitch)) = run.view {
         let azimuth = azimuth + run.pan * time.elapsed_secs();
         // Yaw turns -Z (north) towards -X (west); azimuth turns it east.

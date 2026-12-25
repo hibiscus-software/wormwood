@@ -13,6 +13,7 @@ mod course;
 mod engine;
 mod handling;
 mod pull;
+mod wear;
 
 use std::time::Duration;
 
@@ -195,6 +196,7 @@ impl Sim {
         body::build(&mut app);
         dynamics::build(&mut app);
         powertrain::build(&mut app);
+        crate::vehicle::wear::build(&mut app);
         super::parts::build(&mut app);
         checks::build(&mut app);
         let tilt = Quat::from_rotation_x(slope.to_radians());

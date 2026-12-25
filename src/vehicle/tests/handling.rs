@@ -32,7 +32,7 @@ use crate::{
         VehicleControls, body,
         controls::{self, AtTheWheel, hands},
         debug::checks,
-        definition::{chassis::Chassis, powertrain::Gear},
+        definition::{chassis::Chassis, parts::Role, powertrain::Gear},
         dynamics::{self, steering},
         powertrain,
     },
@@ -129,6 +129,15 @@ impl Sample {
     }
 }
 
+thread_local! {
+    /// How the next rig's plain is tilted, degrees up towards -Z, and
+    /// whether its gearbox is the automatic one.
+    static SLOPE: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    static MANUAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The next rigs' tyres: each wheel's condition, flat below nothing.
+    static TYRES: std::cell::Cell<[f32; 4]> = const { std::cell::Cell::new([1.0; 4]) };
+}
+
 /// What the scripted driver holds.
 #[derive(Clone, Copy, Debug, Default)]
 struct Script {
@@ -183,6 +192,7 @@ impl Rig {
         body::build(&mut app);
         dynamics::build(&mut app);
         powertrain::build(&mut app);
+        crate::vehicle::wear::build(&mut app);
         crate::vehicle::parts::build(&mut app);
         crate::vehicle::access::build(&mut app);
         checks::build(&mut app);
@@ -194,7 +204,11 @@ impl Rig {
             Collider::cuboid(PLAIN, 1.0, PLAIN),
             GameLayer::terrain(),
             SurfaceTag(plain.surface),
-            Transform::from_xyz(0.0, -0.5, 150.0 - 0.5 * PLAIN),
+            {
+                let tilt = Quat::from_rotation_x(SLOPE.get().to_radians());
+                Transform::from_translation(tilt * Vec3::new(0.0, -0.5, 150.0 - 0.5 * PLAIN))
+                    .with_rotation(tilt)
+            },
         ));
         app.finish();
         app.cleanup();
@@ -202,12 +216,16 @@ impl Rig {
         app.update();
         controls::build_keys(&mut app);
         let mut settings = Settings::default();
-        settings.controls.automatic_gearbox = true;
+        settings.controls.automatic_gearbox = !MANUAL.get();
         settings.controls.automatic_clutch_always = true;
         settings.controls.steering_help = help;
         app.insert_resource(settings)
             .insert_resource(Actions::default());
-        let jeep = jeep(&mut app, Transform::IDENTITY);
+        // Standing on the plain as it lies.
+        let jeep = jeep(
+            &mut app,
+            Transform::from_rotation(Quat::from_rotation_x(SLOPE.get().to_radians())),
+        );
         app.update();
         let world = app.world_mut();
         let def = {
@@ -233,6 +251,18 @@ impl Rig {
             },
         ));
         world.resource_mut::<AtTheWheel>().debug = Some(jeep);
+        if let Some(fittings) = &def.fittings {
+            let mut parts = world.get_mut::<crate::vehicle::Parts>(jeep).unwrap();
+            for (wheel, tyre) in TYRES.get().into_iter().enumerate() {
+                let slot = fittings.role(Role::Wheel(wheel)).unwrap();
+                let fit = parts.slots[slot].as_mut().unwrap();
+                if tyre < 0.0 {
+                    fit.puncture = Some(0.0);
+                } else if tyre < 1.0 {
+                    fit.condition = 100.0 * tyre;
+                }
+            }
+        }
         let centres = &def.rig.wheel_centres;
         let (front, rear) = (&chassis.axles[0], &chassis.axles[1]);
         let wheelbase = (centres[rear.left].z - centres[front.left].z).abs();
@@ -254,9 +284,9 @@ impl Rig {
             lever: Gear::Neutral,
             eased: 1.0,
         };
-        // Onto its springs.
+        // Onto its springs (held on the brake on a hill).
         for _ in 0..60 {
-            rig.keys(false, false, 0.0);
+            rig.keys(false, SLOPE.get() != 0.0, 0.0);
         }
         rig
     }
@@ -1339,4 +1369,243 @@ fn abuse_still_spins_it_and_the_help_catches_a_slide() {
     // A second of it is a slide that comes back by itself.
     let short = handbrake_turn(WET_GRASS, 40.0, 1.0, false);
     assert!(!short.spun && short.peak_slip > 5.0, "{}", short.row());
+}
+
+/// A steering key held at speed gets nearly the 0.6 g it asks for (Cody,
+/// after V6b: turning was too hard and too slow when going fast; it got
+/// 0.39 g at 80 km/h and 0.35 at 90), the front tyres still short of
+/// their peak, and a second of it at 90 km/h comes straight again.
+/// The throttle key held for ten seconds from a standstill in first, up
+/// a slope: the metres climbed.
+fn climb(plain: Plain, slope: f32, four: bool) -> f32 {
+    SLOPE.set(slope);
+    MANUAL.set(true);
+    let mut rig = Rig::new(plain, four, true);
+    SLOPE.set(0.0);
+    MANUAL.set(false);
+    rig.app
+        .world_mut()
+        .get_mut::<VehicleControls>(rig.jeep)
+        .unwrap()
+        .gear = Gear::First;
+    let from = rig.last();
+    for _ in 0..(10.0 / DT) as usize {
+        rig.keys(true, false, 0.0);
+    }
+    from.at.y - rig.last().at.y
+}
+
+/// Loose hills want the front axle (Cody, after V6b: "I can't seem to
+/// drive up hills"). With the rear wheels driving alone a held throttle
+/// key spins them away on a 10 degree slope of gravel or grass; with
+/// the front axle in the same key climbs 15 degrees of either.
+#[test]
+fn loose_hills_want_the_front_axle() {
+    for plain in [GRAVEL, GRASS, WET_GRASS] {
+        for slope in [10.0, 15.0] {
+            let (rear, four) = (climb(plain, slope, false), climb(plain, slope, true));
+            println!(
+                "{} at {slope:.0} deg, ten seconds of the key: rear drive {rear:.1} m, four-wheel drive {four:.1} m",
+                plain.name
+            );
+            assert!(four > 20.0, "{} at {slope} deg: {four} m", plain.name);
+            if slope > 10.0 {
+                assert!(rear < 5.0, "{} at {slope} deg: {rear} m", plain.name);
+            }
+        }
+    }
+    let tarmac = climb(TARMAC, 15.0, false);
+    assert!(
+        tarmac > 25.0,
+        "tarmac at 15 deg with the rear wheels: {tarmac} m"
+    );
+}
+
+/// A rig on these tyres: each wheel's condition (front left, front
+/// right, rear left, rear right), or flat below nothing.
+fn on_tyres<T>(tyres: [f32; 4], run: impl FnOnce() -> T) -> T {
+    TYRES.set(tyres);
+    let found = run();
+    TYRES.set([1.0; 4]);
+    found
+}
+
+/// Forty km/h with one tyre flat: what it pulls by with the keys let go
+/// (degrees of heading and metres aside after three seconds, to the
+/// left positive), and a steering key then held for three seconds
+/// towards the flat.
+fn on_a_flat(plain: Plain, wheel: usize) -> (f32, f32, Outcome) {
+    let mut tyres = [1.0; 4];
+    tyres[wheel] = -1.0;
+    on_tyres(tyres, || {
+        let mut rig = Rig::new(plain, false, true);
+        rig.cruise(40.0);
+        let from = rig.last();
+        for _ in 0..(3.0 / DT) as usize {
+            rig.keys(rig.feather(40.0), false, 0.0);
+        }
+        let last = rig.last();
+        let pull = (
+            (last.heading - from.heading).to_degrees(),
+            from.at.x - last.at.x,
+        );
+        (pull.0, pull.1, key_turn(plain, 40.0, 3.0, false, true))
+    })
+}
+
+/// Handling on worn and flat tyres (handoff V7). Fresh tyres are the
+/// seven tests above, unchanged.
+#[test]
+fn worn_and_flat_tyres_keep_it_in_hand() {
+    // All four at 0.2: the nose still lets go first on the 40 m circle,
+    // and the key turn at 30 km/h stays a small slide on loose ground.
+    for (name, tyres) in [
+        ("four tyres at 0.2", [0.2; 4]),
+        ("rear tyres at 0.2", [1.0, 1.0, 0.2, 0.2]),
+    ] {
+        let all = tyres[0] < 1.0;
+        let round = on_tyres(tyres, || circle(TARMAC, 40.0, false));
+        println!(
+            "{name}, 40 m circle on tarmac: {} first, {:.2} g, ended {}",
+            round.first(),
+            round.limit_g,
+            round.ended
+        );
+        if all {
+            assert_eq!(round.first(), "front", "{name}");
+        }
+        assert_ne!(round.ended, "spun", "{name}");
+        for plain in [GRAVEL, GRASS, WET_GRASS] {
+            let turn = on_tyres(tyres, || key_turn(plain, 30.0, 2.0, false, true));
+            println!(
+                "{name}, key turn at 30 km/h on {}: side-slip {:.1} deg, spun {}",
+                plain.name, turn.peak_slip, turn.spun
+            );
+            assert!(!turn.spun, "{name} on {}", plain.name);
+            if all {
+                assert!(
+                    turn.peak_slip < 10.0,
+                    "{name} on {}: {}",
+                    plain.name,
+                    turn.row()
+                );
+            }
+        }
+    }
+    // One flat at 40 km/h.
+    for plain in [TARMAC, GRAVEL] {
+        for (name, wheel) in [("front left", 0), ("rear left", 2)] {
+            let (turned, aside, held) = on_a_flat(plain, wheel);
+            println!(
+                "{name} flat at 40 km/h on {}: pulls {turned:.1} deg and {aside:.1} m in 3 s; key held: side-slip {:.1} deg, spun {}",
+                plain.name, held.peak_slip, held.spun
+            );
+            if plain.surface == TARMAC.surface {
+                assert!(!held.spun, "{name} flat on tarmac: {}", held.row());
+            }
+        }
+    }
+}
+
+/// A tyre bursts at 40 km/h, each wheel in turn: a second of nothing
+/// done, then the brake key to a stop. It stays in its lane and
+/// stops; and 500 m driven on a flat costs the tyre half of what it
+/// had left (handoff V7).
+#[test]
+fn a_burst_at_40_is_brought_to_a_stop() {
+    let tyre = |rig: &mut Rig, wheel: usize, flat: bool| {
+        let def = crate::vehicle::tests::jeep_def();
+        let slot = def
+            .fittings
+            .as_ref()
+            .unwrap()
+            .role(Role::Wheel(wheel))
+            .unwrap();
+        let mut parts = rig
+            .app
+            .world_mut()
+            .get_mut::<crate::vehicle::Parts>(rig.jeep)
+            .unwrap();
+        let fit = parts.slots[slot].as_mut().unwrap();
+        if flat {
+            fit.puncture = Some(0.0);
+        }
+        fit.condition / 100.0
+    };
+    for (wheel, name) in ["front left", "front right", "rear left", "rear right"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut rig = Rig::new(TARMAC, false, true);
+        rig.cruise(40.0);
+        tyre(&mut rig, wheel, true);
+        let from = rig.last();
+        let (mut swing, mut slip) = (0.0f32, 0.0f32);
+        let mut steps = 0;
+        while rig.last().speed > 0.3 && steps < 1200 {
+            let sample = rig.keys(false, steps > 60, 0.0);
+            swing = swing.max((sample.heading - from.heading).abs());
+            slip = slip.max(sample.slip_deg().abs());
+            steps += 1;
+        }
+        let last = rig.last();
+        println!(
+            "{name} bursts at 40 km/h on tarmac: stopped in {:.1} m and {:.1} s, {:.1} m aside, heading out by {:.1} deg at the most, side-slip {slip:.1} deg",
+            from.at.y - last.at.y,
+            steps as f32 * DT,
+            from.at.x - last.at.x,
+            swing.to_degrees(),
+        );
+        assert!(steps < 1200, "{name}: it stops");
+        assert!((from.at.x - last.at.x).abs() < 1.5, "{name}: in its lane");
+        assert!(swing.to_degrees() < 10.0 && slip < 10.0, "{name}");
+    }
+    // 500 m on a flat at 20 km/h.
+    let mut rig = on_tyres([1.0, 1.0, -1.0, 1.0], || Rig::new(TARMAC, false, true));
+    rig.cruise(20.0);
+    let from = rig.last();
+    while from.at.y - rig.last().at.y < 500.0 {
+        rig.keys(rig.feather(20.0), false, 0.0);
+    }
+    let left = tyre(&mut rig, 2, false);
+    println!("500 m on a flat rear tyre at 20 km/h: the tyre is at {left:.2}");
+    assert!((0.45..=0.55).contains(&left), "{left}");
+}
+
+#[test]
+fn a_held_key_turns_it_at_speed() {
+    for kmh in [60.0, 80.0, 90.0] {
+        let mut rig = Rig::new(TARMAC, false, false);
+        rig.cruise(kmh);
+        let from = rig.time;
+        let mut log = Vec::new();
+        for _ in 0..(2.0 / DT) as usize {
+            log.push(rig.keys(rig.feather(kmh), false, 1.0));
+        }
+        let late: Vec<&Sample> = log.iter().filter(|s| s.time - from > 1.0).collect();
+        let mean = |of: &dyn Fn(&Sample) -> f32| {
+            late.iter().map(|s| of(s)).sum::<f32>() / late.len() as f32
+        };
+        let (side_g, yaw) = (
+            mean(&|s| s.side_g.abs()),
+            mean(&|s| s.yaw_rate.to_degrees()),
+        );
+        let last = rig.last();
+        let front = rig.axle_slip(&last, false) / rig.peak_slip(false);
+        println!(
+            "{kmh:.0} km/h: lock {:.3}, {side_g:.2} g, {yaw:.1} deg/s, side-slip {:.1} deg, front at {front:.2} of its peak",
+            last.steer,
+            mean(&|s| s.slip_deg().abs()),
+        );
+        assert!((0.52..=0.62).contains(&side_g), "{kmh} km/h: {side_g} g");
+        assert!(front < 0.85, "{kmh} km/h: front at {front} of its peak");
+        assert!(log.iter().all(|s| s.slip_deg().abs() < 6.0), "{kmh} km/h");
+    }
+    let outcome = flick(TARMAC, 90.0, 1.0, false, false);
+    assert!(!outcome.spun, "{}", outcome.row());
+    assert!(
+        outcome.settled.is_some_and(|after| after <= 2.5) && outcome.overshoots <= 1,
+        "{}",
+        outcome.row()
+    );
 }
