@@ -254,6 +254,19 @@ pub fn contacts(spec: &Spec, defs: &Definitions) -> Vec<Reach> {
     found
 }
 
+/// One part's own contact point in the root's space, once nothing is
+/// moving, whatever other part offers one of the same name.
+pub fn contact_of(spec: &Spec, defs: &Definitions, part: usize, name: &str) -> Option<Affine3A> {
+    let def = defs.get(spec.parts.get(part)?.def);
+    let contact = def.contacts().iter().find(|contact| contact.name == name)?;
+    let placed = spec.places(defs).into_iter().nth(part)?;
+    let node = contact.node.as_ref().and_then(|name| {
+        let rig = defs.rig_of(def)?;
+        Some(rig.world(placed.pose.as_ref()?)[rig.node(name)?])
+    });
+    Some(placed.at * node.unwrap_or(Affine3A::IDENTITY) * contact.frame().compute_affine())
+}
+
 /// Shows a spec. With `follow` it is kept as that instance is: its parts
 /// as they are fitted and taken off, its states as they change.
 #[derive(Component, Clone, Debug)]

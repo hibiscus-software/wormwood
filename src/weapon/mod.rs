@@ -91,9 +91,9 @@ impl Plugin for WeaponPlugin {
             .add_message::<AimStarted>()
             .add_message::<AimEnded>()
             .insert_resource(carry::CarryTuning::load())
-            .insert_resource(aim::AimTuning::load())
             .add_systems(Update, tell.in_set(WeaponSystems).before(ModelSystems));
         modding::build(app);
+        aim::build(app);
         held::build(app);
         grip::build(app);
         debug::build(app);

@@ -4,4 +4,25 @@
 (
     // From the eye back to the ready.
     back_s: 0.2,
+    // The field of view through raised sights, as a share of the
+    // setting's. Along the rail, with a sight folded or missing, the
+    // view is not narrowed.
+    fov: 0.8,
+    // How far in front of the eye the rear sight is held, metres, by
+    // the body's key in `characters.ron`: what the `Sight` take has on
+    // each, so the butt is as far from the shoulder as the take has it.
+    // The takes were made on the male; the female's arms hold the rifle
+    // 7 cm further out.
+    eye_relief: {
+        "male": 0.107,
+        "female": 0.176,
+    },
+    // Seconds the sight line takes to go from the sights to the rail and
+    // back when a sight is folded or raised.
+    line_s: 0.15,
+    // Working a part with the weapon in the hands (a sight, the stock):
+    // seconds the left hand takes to go to the part, and to come back;
+    // and seconds it stays there while the part moves.
+    part_reach_s: 0.3,
+    part_hold_s: 0.25,
 )

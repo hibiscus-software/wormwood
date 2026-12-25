@@ -18,12 +18,35 @@
 //!
 //! The times are data (`assets/data/weapon_aim.ron`, and the weapon's
 //! own `aim_seconds`).
+//!
+//! At the eye the rifle is placed from the view, not from the posed
+//! body ([`aimed`]): the line its parts say the eye looks along
+//! ([`SightLine`]: from the rear aperture through the front post, or
+//! along the top rail when a sight is folded or missing) is laid on the
+//! line through the eye along the view ([`AimView`]), the rear sight the
+//! eye relief in front of the eye. The hands are then solved to it
+//! (`weapon::grip`). The view is never moved to the rifle.
+
+use std::collections::HashMap;
 
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use super::carry::ease;
-use crate::core::tiered_textures::on_disk;
+use super::{carry::ease, held::HeldRifle};
+use crate::{
+    core::tiered_textures::on_disk,
+    inventory::{
+        Definitions,
+        model::{Assembly, ModelSystems, Spec, contacts},
+    },
+};
+
+/// The contact points the eye goes by (`items/weapons.ron`).
+pub const APERTURE: &str = "aperture";
+pub const POST: &str = "post";
+pub const RAIL_LINE: &str = "rail_line";
+/// The state of a sight that is folded at its rest value.
+const LEAF: &str = "leaf";
 
 const AIM_FILE: &str = "data/weapon_aim.ron";
 
@@ -38,6 +61,20 @@ pub const PRONE_SIGHT: &str = "ProneSight";
 pub struct AimTuning {
     /// Seconds from the eye back to the ready.
     pub back_s: f32,
+    /// The field of view through raised sights, as a share of the
+    /// setting's.
+    pub fov: f32,
+    /// How far in front of the eye the rear sight is held, metres, by
+    /// the body's key in `characters.ron`.
+    pub eye_relief: HashMap<String, f32>,
+    /// Seconds the sight line takes to change when a sight is folded
+    /// or raised.
+    pub line_s: f32,
+    /// Seconds the left hand takes to go to a part it works, and to
+    /// come back.
+    pub part_reach_s: f32,
+    /// Seconds it stays on the part.
+    pub part_hold_s: f32,
 }
 
 impl AimTuning {
@@ -51,10 +88,33 @@ impl AimTuning {
     fn parse(text: &str, from: &str) -> Self {
         let tuning: Self = ron::from_str(text).unwrap_or_else(|error| panic!("{from}: {error}"));
         assert!(
-            tuning.back_s > 0.0,
-            "{AIM_FILE}: lowering a weapon takes time"
+            tuning.back_s > 0.0
+                && tuning.line_s > 0.0
+                && tuning.part_reach_s > 0.0
+                && tuning.part_hold_s >= 0.0,
+            "{AIM_FILE}: lowering a weapon and changing its sight line take time"
+        );
+        assert!(
+            (0.1..=1.0).contains(&tuning.fov),
+            "{AIM_FILE}: fov is a share of the view, 0.1 to 1"
+        );
+        assert!(
+            tuning.eye_relief.values().all(|relief| *relief > 0.0),
+            "{AIM_FILE}: the rear sight is in front of the eye"
         );
         tuning
+    }
+
+    /// The eye relief of a body, by its key; the nearest there is for
+    /// one that has none.
+    pub fn relief(&self, body: &str) -> f32 {
+        self.eye_relief.get(body).copied().unwrap_or_else(|| {
+            self.eye_relief
+                .values()
+                .copied()
+                .fold(f32::MAX, f32::min)
+                .min(0.1)
+        })
     }
 }
 
@@ -95,6 +155,172 @@ impl AimBlend {
     }
 }
 
+/// The line the eye looks along over a weapon, in the weapon's own
+/// space.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct SightLine {
+    /// The point of it nearest the eye: the middle of the rear
+    /// aperture, or a point over the back of the rail.
+    pub eye: Vec3,
+    /// The way it runs, away from the eye.
+    pub along: Vec3,
+    /// How much it is the line of raised sights, 0 to 1; the rest is the
+    /// rail's.
+    pub sights: f32,
+}
+
+impl SightLine {
+    /// The line of a thing put together so, once nothing on it is
+    /// moving: through its sights if it has a rear and a front one and
+    /// both are up, or else along its rail; nothing for a thing with
+    /// neither.
+    pub fn of(spec: &Spec, defs: &Definitions) -> Option<Self> {
+        let all = contacts(spec, defs);
+        let find = |name: &str| all.iter().find(|reach| reach.name == name);
+        // A sight is up unless it has a leaf and the leaf is down.
+        let up = |part: usize| {
+            let part = &spec.parts[part];
+            defs.get(part.def)
+                .state(LEAF)
+                .is_none_or(|state| part.states[usize::from(state)] != 0)
+        };
+        if let (Some(aperture), Some(post)) = (find(APERTURE), find(POST))
+            && up(aperture.part)
+            && up(post.part)
+        {
+            let eye = Vec3::from(aperture.at.translation);
+            let along = (Vec3::from(post.at.translation) - eye).try_normalize()?;
+            return Some(Self {
+                eye,
+                along,
+                sights: 1.0,
+            });
+        }
+        let rail = find(RAIL_LINE)?;
+        Some(Self {
+            eye: rail.at.translation.into(),
+            along: rail.at.transform_vector3(Vec3::NEG_Z).try_normalize()?,
+            sights: 0.0,
+        })
+    }
+
+    /// This line gone toward `to` by `share`.
+    pub fn toward(&self, to: &Self, share: f32) -> Self {
+        Self {
+            eye: self.eye.lerp(to.eye, share),
+            along: self.along.lerp(to.along, share).normalize_or(to.along),
+            sights: self.sights + (to.sights - self.sights) * share,
+        }
+    }
+}
+
+/// The line a weapon's parts give it now, which [`SightLine`] follows.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct SightLineWanted(pub SightLine);
+
+/// Where a character with a weapon at the eye looks from, by whoever
+/// owns the character, in the character's own space: the rifle is
+/// placed on it by `blend`.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct AimView {
+    /// The eye.
+    pub eye: Vec3,
+    /// How the view is turned: it looks down its own -Z.
+    pub turn: Quat,
+    /// The share of the way to the eye the weapon has come, eased.
+    pub blend: f32,
+}
+
+/// Where a rifle that is in the hands at `in_hands` is at the eye: its
+/// sight line on the view's, the near end of it `relief` metres in
+/// front of the eye, and otherwise turned as the hands have it (a rifle
+/// canted with a lean stays canted). Everything in the character's own
+/// space.
+pub fn aimed(in_hands: Transform, line: &SightLine, view: &AimView, relief: f32) -> Transform {
+    let ahead = view.turn * Vec3::NEG_Z;
+    let now = in_hands.rotation * line.along;
+    let rotation = (Quat::from_rotation_arc(now, ahead) * in_hands.rotation).normalize();
+    Transform {
+        translation: view.eye + ahead * relief - rotation * line.eye,
+        rotation,
+        scale: Vec3::ONE,
+    }
+}
+
+/// A rifle `share` of the way from the hands' place for it to the
+/// eye's.
+pub fn brought(in_hands: Transform, aimed: Transform, share: f32) -> Transform {
+    let share = share.clamp(0.0, 1.0);
+    Transform {
+        translation: in_hands.translation.lerp(aimed.translation, share),
+        rotation: in_hands.rotation.slerp(aimed.rotation, share),
+        scale: Vec3::ONE,
+    }
+}
+
+type Lined<'a> = (
+    Entity,
+    &'a Assembly,
+    Option<&'a SightLineWanted>,
+    Option<&'a SightLine>,
+);
+
+/// Works out each held weapon's sight line when it is given and
+/// whenever what is fitted to it, or how its parts are set, changes.
+fn find_lines(
+    mut commands: Commands,
+    defs: Res<Definitions>,
+    rifles: Query<Lined, (With<HeldRifle>, Changed<Assembly>)>,
+) {
+    for (rifle, assembly, wanted, now) in &rifles {
+        let Some(line) = SightLine::of(&assembly.spec, &defs) else {
+            if wanted.is_some() {
+                commands
+                    .entity(rifle)
+                    .remove::<(SightLineWanted, SightLine)>();
+            }
+            continue;
+        };
+        if wanted.map(|wanted| wanted.0) != Some(line) {
+            commands.entity(rifle).insert(SightLineWanted(line));
+        }
+        // The first one is where it is at once.
+        if now.is_none() {
+            commands.entity(rifle).insert(line);
+        }
+    }
+}
+
+/// Moves each sight line toward the one its weapon's parts give it.
+fn follow_lines(
+    time: Res<Time>,
+    tuning: Res<AimTuning>,
+    mut rifles: Query<(&SightLineWanted, &mut SightLine)>,
+) {
+    for (wanted, mut line) in &mut rifles {
+        if *line == wanted.0 {
+            continue;
+        }
+        // Straight there at an even rate, all of the way in `line_s`.
+        let step = time.delta_secs() / tuning.line_s;
+        let left = (wanted.0.eye - line.eye).length() / 0.02
+            + (wanted.0.sights - line.sights).abs()
+            + line.along.angle_between(wanted.0.along) / 0.05;
+        *line = if left <= step {
+            wanted.0
+        } else {
+            line.toward(&wanted.0, step / left)
+        };
+    }
+}
+
+pub(super) fn build(app: &mut App) {
+    app.insert_resource(AimTuning::load()).add_systems(
+        Update,
+        (find_lines.after(ModelSystems), follow_lines).chain(),
+    );
+}
+
 /// The share of the rifle layer each hold has: `aim` the aim blend,
 /// `crouch` the stance (0 standing, 1 the lowest crouch), `prone` how
 /// far down the body is lying (1 prone). They add up to one.
@@ -111,6 +337,14 @@ pub fn holds(aim: f32, crouch: f32, prone: f32) -> [(&'static str, f32); 4] {
         (CROUCH_SIGHT, up * aim * crouch),
         (PRONE_SIGHT, prone),
     ]
+}
+
+/// As `held::check_systems`.
+#[cfg(test)]
+pub fn check_systems(world: &mut World) {
+    use bevy::ecs::system::IntoSystem;
+    IntoSystem::into_system(find_lines).initialize(world);
+    IntoSystem::into_system(follow_lines).initialize(world);
 }
 
 #[cfg(test)]

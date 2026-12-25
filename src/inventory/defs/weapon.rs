@@ -102,6 +102,24 @@ pub enum Motion {
     },
 }
 
+/// The weapon keys that work a part while the weapon is in the hands
+/// (handoff W3, `Settings.controls.weapon_keys`).
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PartKey {
+    RearSight,
+    FrontSight,
+    FoldStock,
+    StockLength,
+}
+
+/// How a state is worked with the weapon in the hands: the key that
+/// steps it and the contact point of its part the left hand goes to.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct Handled {
+    pub key: PartKey,
+    pub contact: String,
+}
+
 /// Something on a part that stays where it is put: a hinge, a slide, a
 /// leaf, a lever. Its value is kept on the instance.
 #[derive(Deserialize, Clone, PartialEq, Debug)]
@@ -116,6 +134,10 @@ pub struct StateDef {
     /// has no button for the state.
     #[serde(default)]
     pub menu: Option<Vec<String>>,
+    /// The weapon key that steps it while the weapon is in the hands,
+    /// and where the hand goes to do it.
+    #[serde(default)]
+    pub handled: Option<Handled>,
 }
 
 /// A clip played once that is not a move between two values of one state

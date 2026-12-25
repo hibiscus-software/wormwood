@@ -24,15 +24,23 @@
 //! being off the ground lower it again, and it does not come up until
 //! they are over.
 //!
+//! Four keys work a part of the weapon that is up ([`work_parts`]): the
+//! rear and the front sight are raised and folded, the stock is folded
+//! and drawn out. The left hand goes to the part, the part moves by its
+//! own clip while the hand is there, and the hand comes back. Which
+//! state a key steps and where the hand goes is data (`handled` in
+//! `items/weapons.ron`).
+//!
 //! The body shows it ([`show`]): it bears the holder's weapons
 //! (`weapon::held`), and its rifle layer is in the holds the weapon in
 //! its hands asks for (`weapon::aim::holds`).
 
-use bevy::prelude::*;
+use bevy::{math::Affine3A, prelude::*};
 
 use super::{
-    CharacterState, Locomotion, Player, Posture, Stance, body::PlayerBody, carry::Carrying,
-    interact::Interact, seat::Seated, vitals::using::UseSaid, vitals::using::Using,
+    CharacterState, Eye, Locomotion, Movement, Player, Posture, Stance, body::PlayerBody,
+    carry::Carrying, interact::Interact, movement::SightBase, seat::Seated, vitals::using::UseSaid,
+    vitals::using::Using,
 };
 use crate::{
     character::{
@@ -43,21 +51,26 @@ use crate::{
     core::Settings,
     input::Actions,
     inventory::{
-        Definitions, Items, fitting,
+        Definitions, Items,
+        defs::weapon::PartKey,
+        fitting,
         instance::{Holder, ItemId, WeaponSlot},
+        model::{Assembly, contact_of},
         placement::Reject,
+        storage::Ground,
     },
     weapon::{
         AimEnded, AimStarted, WeaponRaised, WeaponSlung,
-        aim::{AimBlend, AimTuning, holds},
+        aim::{AimBlend, AimTuning, AimView, SightLine, holds},
         carry::{CarryTuning, ease},
+        grip::LeftReach,
         held::{Bearer, HeldRifle},
     },
 };
 
 /// What the player's hands are to do with the weapons, between frames.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
-#[require(AimBlend)]
+#[require(AimBlend, PartHands)]
 pub struct WeaponHands {
     /// The slot whose weapon was slung for something else the hands had
     /// to do: it comes up again when they are free.
@@ -286,6 +299,168 @@ pub(super) fn handle(
     }
 }
 
+/// A part of the weapon in the hands being worked by the left hand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartWork {
+    /// The part, the state of it that is stepped and the value it goes
+    /// to.
+    pub part: ItemId,
+    pub state: u8,
+    pub to: u8,
+    /// Where the palm goes, in the weapon's own space.
+    pub at: Affine3A,
+    /// Seconds since the hand set off.
+    pub seconds: f32,
+    /// The part has been moved.
+    pub done: bool,
+}
+
+/// What the player's left hand is doing to a part of the weapon.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct PartHands(pub Option<PartWork>);
+
+/// How much of the way to a part the hand is, `seconds` after it set
+/// off: there in `reach_s`, on it for `hold_s`, back in `reach_s`.
+pub fn part_share(seconds: f32, reach_s: f32, hold_s: f32) -> f32 {
+    if seconds < reach_s {
+        ease(seconds / reach_s)
+    } else if seconds < reach_s + hold_s {
+        1.0
+    } else {
+        1.0 - ease((seconds - reach_s - hold_s) / reach_s)
+    }
+}
+
+/// The part of a weapon that a key works: the part, its state, the
+/// value the key takes it to and the contact point the hand goes to.
+pub fn part_for(
+    items: &Items,
+    defs: &Definitions,
+    weapon: ItemId,
+    key: PartKey,
+) -> Option<(ItemId, u8, u8, String)> {
+    fitting::parts(items, defs, weapon)
+        .into_iter()
+        .find_map(|id| {
+            let item = items.get(id)?;
+            let states = defs.get(item.def).states();
+            let (state, handled) = states.iter().enumerate().find_map(|(at, state)| {
+                let handled = state.handled.as_ref()?;
+                (handled.key == key).then_some((at, handled))
+            })?;
+            let now = *item.states.get(state)?;
+            let to = (now + 1) % states[state].values.len().max(1) as u8;
+            Some((id, state as u8, to, handled.contact.clone()))
+        })
+}
+
+type Worker<'a> = (
+    &'a Holder,
+    &'a WeaponHands,
+    &'a mut PartHands,
+    &'a mut Ground,
+);
+
+/// Reads the part keys and works the part: the hand out, the part
+/// moved, the hand back.
+pub(super) fn work_parts(
+    mut commands: Commands,
+    (time, actions, tuning, defs): (Res<Time>, Res<Actions>, Res<AimTuning>, Res<Definitions>),
+    mut items: ResMut<Items>,
+    mut player: Single<Worker, With<Player>>,
+    body: Query<(Entity, Has<LeftReach>), With<PlayerBody>>,
+    rifles: Query<(&HeldRifle, &Assembly)>,
+    mut said: MessageWriter<UseSaid>,
+) {
+    let (holder, hands, work, ground) = &mut *player;
+    let Some((body, reaching)) = body.iter().next() else {
+        return;
+    };
+    let weapon = items
+        .raised(**holder)
+        .map(|(id, _)| id)
+        .filter(|_| hands.settle <= 0.0);
+    let Some(weapon) = weapon else {
+        // Put away: whatever the hand was at is dropped.
+        if work.0.is_some() {
+            work.0 = None;
+        }
+        if reaching {
+            commands.entity(body).remove::<LeftReach>();
+        }
+        return;
+    };
+    let keys = &actions.weapon;
+    let key = [
+        (keys.rear_sight, PartKey::RearSight),
+        (keys.front_sight, PartKey::FrontSight),
+        (keys.fold_stock, PartKey::FoldStock),
+        (keys.stock_length, PartKey::StockLength),
+    ]
+    .into_iter()
+    .find_map(|(pressed, key)| pressed.then_some(key));
+    // One part at a time: a key pressed while the hand is out is lost.
+    if let (None, Some(key)) = (work.0, key) {
+        let found = part_for(&items, &defs, weapon, key).and_then(|(part, state, to, contact)| {
+            let (_, assembly) = rifles.iter().find(|(held, _)| {
+                held.holder == body && held.weapon.map(|(id, _)| id) == Some(weapon)
+            })?;
+            let index = assembly
+                .spec
+                .parts
+                .iter()
+                .position(|of| of.item == Some(part))?;
+            let at = contact_of(&assembly.spec, &defs, index, &contact)?;
+            Some(PartWork {
+                part,
+                state,
+                to,
+                at,
+                seconds: 0.0,
+                done: false,
+            })
+        });
+        match found {
+            Some(found) => work.0 = Some(found),
+            None => {
+                said.write(UseSaid {
+                    text: "Not fitted".to_owned(),
+                    refused: true,
+                });
+            }
+        }
+    }
+    let Some(mut now) = work.0 else {
+        if reaching {
+            commands.entity(body).remove::<LeftReach>();
+        }
+        return;
+    };
+    now.seconds += time.delta_secs();
+    if !now.done && now.seconds >= tuning.part_reach_s {
+        now.done = true;
+        let moved = fitting::set_state(
+            &mut items, &defs, ground, **holder, now.part, now.state, now.to,
+        );
+        if let Err(reject) = moved {
+            said.write(UseSaid {
+                text: reject.text().to_owned(),
+                refused: true,
+            });
+        }
+    }
+    let over = now.seconds >= tuning.part_reach_s * 2.0 + tuning.part_hold_s;
+    work.0 = (!over).then_some(now);
+    if over {
+        commands.entity(body).remove::<LeftReach>();
+    } else {
+        commands.entity(body).insert(LeftReach {
+            at: now.at,
+            share: part_share(now.seconds, tuning.part_reach_s, tuning.part_hold_s),
+        });
+    }
+}
+
 /// Whether the aim is on. `latched` is the toggle, kept between
 /// frames; `button` the aim button, down and pressed this frame; `up`
 /// whether a weapon is up and the hands have finished with bringing
@@ -367,16 +542,6 @@ pub(super) fn aim(
     }
 }
 
-/// How far down the body is lying: 1 prone, 0 on its feet.
-fn lying(posture: Posture) -> f32 {
-    match posture {
-        Posture::Prone => 1.0,
-        Posture::ToProne { progress, .. } => ease(progress),
-        Posture::FromProne { progress, .. } => 1.0 - ease(progress),
-        Posture::Upright | Posture::Airborne => 0.0,
-    }
-}
-
 /// The player's body and what of it the weapons need.
 type Body<'a> = (
     Entity,
@@ -391,6 +556,7 @@ type Body<'a> = (
 pub(super) fn show(
     mut commands: Commands,
     (items, motion, library): (Res<Items>, Res<RifleMotion>, Res<CharacterLibrary>),
+    movement: Res<Movement>,
     review: Option<Res<RifleReview>>,
     player: Single<(&Holder, &AimBlend, &Stance, &Posture), With<Player>>,
     mut body: Query<Body, With<PlayerBody>>,
@@ -426,7 +592,7 @@ pub(super) fn show(
     }
     // The holds the weapon is in, and the one with most of it.
     let mut mix: Vec<_> = if raised {
-        holds(aim.blend(), stance.height, lying(*posture))
+        holds(aim.blend(), stance.height, posture.lying())
             .into_iter()
             .filter(|(_, share)| *share > 0.0)
             .filter_map(|(name, share)| Some((motion.find(name)?, share)))
@@ -447,6 +613,64 @@ pub(super) fn show(
     }
     if drive.mix != mix {
         drive.mix = mix;
+    }
+    // Whose the eye is with the weapon up to it.
+    let take_view = match movement.sight.base {
+        SightBase::StanceEye => 0.0,
+        SightBase::TakeEye => 1.0,
+    };
+    if drive.take_view != take_view {
+        drive.take_view = take_view;
+    }
+}
+
+/// The player's body as the view needs it.
+type Viewed<'a> = (Entity, &'a Transform, Option<&'a mut AimView>);
+
+/// Tells the body where the player looks from, for a weapon at the eye
+/// to be placed on it, and narrows the view through raised sights. The
+/// eye has just been found for the frame (`camera::find_eye`).
+pub(super) fn view(
+    mut commands: Commands,
+    tuning: Res<AimTuning>,
+    mut player: Single<(&mut Eye, &AimBlend), With<Player>>,
+    mut body: Query<Viewed, With<PlayerBody>>,
+    rifles: Query<(&HeldRifle, Option<&SightLine>)>,
+) {
+    let (eye, aim) = &mut *player;
+    let Some((entity, placed, view)) = body.iter_mut().next() else {
+        return;
+    };
+    let blend = aim.blend();
+    // Through raised sights the view is narrower; along the rail it is
+    // not.
+    let sights = rifles
+        .iter()
+        .filter(|(held, _)| held.holder == entity && held.up >= 1.0)
+        .find_map(|(_, line)| line.map(|line| line.sights))
+        .unwrap_or(0.0);
+    let narrow = 1.0 - (1.0 - tuning.fov) * blend * sights;
+    if eye.narrow != narrow {
+        eye.narrow = narrow;
+    }
+    // The view in the body's own space: the body is the player's child,
+    // as the eye is from the point under the player's feet.
+    let own = placed.compute_affine().inverse();
+    let next = AimView {
+        eye: own.transform_point3(eye.point),
+        turn: placed.rotation.inverse() * eye.turn,
+        blend,
+    };
+    match view {
+        Some(mut view) => {
+            // Lowered, it is left as it was.
+            if (blend > 0.0 || view.blend > 0.0) && *view != next {
+                *view = next;
+            }
+        }
+        None => {
+            commands.entity(entity).insert(next);
+        }
     }
 }
 
@@ -534,29 +758,64 @@ mod tests {
         assert!(!aim_on(&mut latched, true, (false, false), true, true));
     }
 
-    /// Lying down takes the whole body's take in as the body goes down
-    /// and gives it back as it gets up.
+    /// The systems of the weapons take nothing twice: a clash of their
+    /// parameters would stop the game as it starts.
     #[test]
-    fn lying_follows_the_posture() {
-        assert_eq!(lying(Posture::Upright), 0.0);
-        assert_eq!(lying(Posture::Airborne), 0.0);
-        assert_eq!(lying(Posture::Prone), 1.0);
-        let down = |progress| {
-            lying(Posture::ToProne {
-                progress,
-                from_crouch: false,
-            })
+    fn the_systems_can_be_run() {
+        use crate::player::camera;
+        use bevy::ecs::system::IntoSystem;
+        let mut world = World::new();
+        macro_rules! check {
+            ($($system:expr),* $(,)?) => {
+                $( IntoSystem::into_system($system).initialize(&mut world); )*
+            };
+        }
+        check!(
+            handle,
+            aim,
+            work_parts,
+            show,
+            view,
+            camera::find_eye,
+            camera::place_eye,
+            camera::follow_fov,
+        );
+        crate::weapon::held::check_systems(&mut world);
+    }
+
+    /// Each part key finds its part on the rifle and steps it; the hand
+    /// goes out, stays and comes back with no jump.
+    #[test]
+    fn the_part_keys_find_their_parts() {
+        let mut bench = Bench::new();
+        let rifle = bench.rifle(WeaponSlot::Sling);
+        let label = |key| {
+            let (part, state, to, contact) =
+                part_for(&bench.items, &bench.defs, rifle, key).unwrap();
+            let def = bench.defs.get(bench.items.get(part).unwrap().def);
+            assert!(def.contacts().iter().any(|of| of.name == contact));
+            let state = &def.states()[usize::from(state)];
+            (state.label.clone(), state.values[usize::from(to)].clone())
         };
-        let up = |progress| {
-            lying(Posture::FromProne {
-                progress,
-                to_crouch: false,
-                to: 0.0,
-            })
-        };
-        assert_eq!((down(0.0), down(1.0)), (0.0, 1.0));
-        assert_eq!((up(0.0), up(1.0)), (1.0, 0.0));
-        assert!((down(0.5) - 0.5).abs() < 1e-6 && (up(0.5) - 0.5).abs() < 1e-6);
+        let named = |label: &str, to: &str| (label.to_owned(), to.to_owned());
+        assert_eq!(label(PartKey::RearSight), named("Rear sight", "Raised"));
+        assert_eq!(label(PartKey::FrontSight), named("Front sight", "Raised"));
+        assert_eq!(label(PartKey::FoldStock), named("Stock hinge", "Folded"));
+        assert_eq!(
+            label(PartKey::StockLength),
+            named("Stock length", "Extended")
+        );
+
+        assert_eq!(part_share(0.0, 0.3, 0.25), 0.0);
+        assert_eq!(part_share(0.3, 0.3, 0.25), 1.0);
+        assert_eq!(part_share(0.5, 0.3, 0.25), 1.0);
+        assert!(part_share(0.85, 0.3, 0.25) < 1e-6);
+        let mut last = 0.0;
+        for step in 0..=170 {
+            let now = part_share(step as f32 * 0.005, 0.3, 0.25);
+            assert!((now - last).abs() < 0.03);
+            last = now;
+        }
     }
 
     /// A slot's key brings its weapon up and puts it away again; the

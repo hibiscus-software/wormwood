@@ -278,6 +278,7 @@ fn slider() -> (Rig, StateDef) {
             with: None,
         },
         menu: None,
+        handled: None,
     };
     (rig, state)
 }
@@ -326,6 +327,7 @@ fn a_turn_eases_from_where_it_is() {
             seconds: 0.18,
         },
         menu: None,
+        handled: None,
     };
     let angle = |moving: &Moving| {
         let mut pose = rig.rest();

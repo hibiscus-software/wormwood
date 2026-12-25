@@ -127,6 +127,18 @@ impl Plugin for PlayerPlugin {
                     .in_set(AnimationStages::Camera)
                     .run_if(in_state(AppState::InGame)),
             )
+            // The eye is found once the feet are placed, and a weapon at
+            // the eye is placed from it before the hands are solved.
+            .add_systems(
+                PostUpdate,
+                (camera::find_eye, weapon::view)
+                    .chain()
+                    .in_set(AnimationStages::Ik)
+                    .after(crate::character::ik::IkSystems::Feet)
+                    .before(crate::weapon::held::HeldPlaced)
+                    .run_if(in_state(AppState::InGame))
+                    .run_if(seat::on_foot),
+            )
             .add_systems(
                 Update,
                 (
@@ -179,7 +191,7 @@ impl Plugin for PlayerPlugin {
             // frame is known.
             .add_systems(
                 Update,
-                (weapon::handle, weapon::aim, weapon::show)
+                (weapon::handle, weapon::aim, weapon::work_parts, weapon::show)
                     .chain()
                     .after(carry::hold)
                     .after(vitals::using::work)
@@ -194,7 +206,7 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 Update,
-                camera::follow_fov.run_if(resource_changed::<Settings>),
+                camera::follow_fov,
             )
             .add_systems(
                 FixedUpdate,

@@ -978,6 +978,8 @@ pub(super) struct Standing {
     /// Degrees: the lean to the right and the look up.
     pub lean: f32,
     pub pitch: f32,
+    /// The take's own eye is asked of the layers (`Posed::sight`).
+    pub sighted: bool,
 }
 
 impl Stand {
@@ -1013,7 +1015,7 @@ impl Stand {
         use crate::character::{
             animation::of_lower_body as lower,
             ik::feet::{self, Footing, Ground},
-            procedural::{UpperBody, pose as lay_layers},
+            procedural::{Hold, UpperBody, pose as lay_layers},
             skeleton::Joints,
         };
         let info = self.motion.get(how.take);
@@ -1049,7 +1051,15 @@ impl Stand {
             eye: Some(eye),
             ..default()
         };
-        let posed = lay_layers(&mut pose, &self.tuning, &upper, 1.0, Default::default()).unwrap();
+        let hold = Hold {
+            held: 1.0,
+            sight: self
+                .motion
+                .view(how.take, how.seconds)
+                .filter(|_| how.sighted)
+                .map(|(eye, _)| (eye, 1.0)),
+        };
+        let posed = lay_layers(&mut pose, &self.tuning, &upper, hold, Default::default()).unwrap();
         let mut footing = Footing::default();
         let flat = Some(Ground {
             height: 0.0,
@@ -1226,6 +1236,7 @@ fn the_hands_are_on_the_fitted_parts() {
                                         stride: length * step as f32 / 4.0,
                                         lean,
                                         pitch,
+                                        sighted: false,
                                     },
                                 );
                                 let rifle = pose.placed(Bone::Hand(Side::Right)).unwrap() * in_hand;
@@ -1337,4 +1348,250 @@ fn the_hands_are_on_the_fitted_parts() {
             .grips
             .poses(&stand.motion, shot.take, Side::Right, shot.time)
     );
+}
+
+/// A build put together, with its sights up or folded.
+fn built(
+    defs: &Definitions,
+    builds: &Builds,
+    name: &str,
+    sights_up: bool,
+) -> crate::inventory::model::Spec {
+    use crate::inventory::{Items, fitting::assemble, instance::Location, model::Spec};
+    let mut items = Items::default();
+    let build = builds.0.iter().find(|build| build.name == name).unwrap();
+    let root = assemble(&mut items, defs, build, Location::World);
+    let mut spec = Spec::of(&items, defs, root);
+    for part in &mut spec.parts {
+        if let Some(state) = defs.get(part.def).state("leaf") {
+            part.states[usize::from(state)] = u8::from(sights_up);
+        }
+    }
+    spec
+}
+
+/// Handoff W3, step 5. With the weapon at the eye the rifle is placed
+/// from the view: on both bodies, standing, half way down and crouched,
+/// over the whole pitch range and at full lean each way, the sight line
+/// is within 0.2 degrees of the way the camera looks and within 3 mm of
+/// the camera, on the default build, with the suppressor and with the
+/// sights folded (along the rail). The hands are then solved to the
+/// rifle, and how far each is left from its grip is given. Run with
+/// `--nocapture` for the figures.
+#[test]
+fn the_sights_are_on_the_view_at_the_eye() {
+    use crate::{
+        character::{ik::hands::place_hand, procedural::aim::look, skeleton::Joints},
+        inventory::model::contacts,
+        weapon::{
+            aim::{AimTuning, AimView, SightLine, aimed},
+            grip::GripShift,
+            held::in_hands_at,
+        },
+    };
+
+    let Some(stand) = Stand::new() else {
+        eprintln!("skipped: the bodies, clips or takes are not on disk (git lfs pull)");
+        return;
+    };
+    let defs = Definitions::from_repository();
+    let builds = Builds::from_repository(&defs);
+    let tuning = AimTuning::from_repository();
+    let movement = crate::player::Movement::from_repository();
+    let made_on =
+        spec_of_takes(&stand.motion, stand.grips.build.as_deref(), &defs, &builds).unwrap();
+    let rifles = [
+        ("default", built(&defs, &builds, "BRN-180 default", true)),
+        ("suppressed", built(&defs, &builds, "BRN-180 full", true)),
+        (
+            "sights folded",
+            built(&defs, &builds, "BRN-180 default", false),
+        ),
+    ];
+    // A sight that is not there: the line is the rail's, as with one
+    // folded. One sight up alone is no line either.
+    {
+        use crate::inventory::{
+            Items,
+            fitting::{self, assemble},
+            instance::Location,
+            model::Spec,
+        };
+        let mut items = Items::default();
+        let root = assemble(&mut items, &defs, &builds.0[0], Location::World);
+        let front = items
+            .iter()
+            .find(|item| defs.get(item.def).id.ends_with("PRO_FRONT"))
+            .map(|item| item.id)
+            .unwrap();
+        fitting::remove(&mut items, front).unwrap();
+        let mut spec = Spec::of(&items, &defs, root);
+        for part in &mut spec.parts {
+            if let Some(state) = defs.get(part.def).state("leaf") {
+                part.states[usize::from(state)] = 1;
+            }
+        }
+        let rail = SightLine::of(&rifles[2].1, &defs).unwrap();
+        assert_eq!(SightLine::of(&spec, &defs), Some(rail));
+        assert_eq!(rail.along, Vec3::NEG_Z);
+        // The rail's line clears the folded sights: it is above where
+        // the raised ones' line leaves the rear sight's base.
+        let raised = SightLine::of(&rifles[0].1, &defs).unwrap();
+        assert!(rail.eye.y < raised.eye.y && rail.eye.y > raised.eye.y - 0.03);
+    }
+    let stances = [
+        ("standing", "Sight", 0.0),
+        ("half way down", "Sight", 0.5),
+        ("crouched", "CrouchSight", 1.0),
+    ];
+    for (which, spec) in &rifles {
+        let line = SightLine::of(spec, &defs).unwrap();
+        assert_eq!(
+            line.sights,
+            if *which == "sights folded" { 0.0 } else { 1.0 }
+        );
+        // The line looks along the barrel, give or take what the sights
+        // are set to.
+        assert!(
+            line.along.angle_between(Vec3::NEG_Z).to_degrees() < 1.0,
+            "{line:?}"
+        );
+        let shift = GripShift::between(&made_on, spec, &defs, stand.grips.reach);
+        let all = contacts(spec, &defs);
+        let butt = Vec3::from(
+            all.iter()
+                .find(|reach| reach.name == "shoulder")
+                .unwrap()
+                .at
+                .translation,
+        );
+        for (name, body) in &stand.bodies {
+            let relief = tuning.relief(name);
+            for with_offset in [true, false] {
+                for (what, take_name, crouch) in stances {
+                    let take = stand.motion.find(take_name).unwrap();
+                    let (mut off, mut aside) = (0.0_f32, 0.0_f32);
+                    let (mut left, mut right) =
+                        ((0.0_f32, String::new()), (0.0_f32, String::new()));
+                    let (mut opened, mut from_base) = (0.0_f32, 0.0_f32);
+                    for step in 0..=6 {
+                        let pitch = -60.0 + 20.0 * step as f32;
+                        for lean in [0.0_f32, 22.0, -22.0] {
+                            let (mut pose, in_hand, posed) = stand.pose(
+                                body,
+                                Standing {
+                                    legs: "idle",
+                                    crouch,
+                                    take,
+                                    seconds: 0.0,
+                                    stride: 0.0,
+                                    lean,
+                                    pitch,
+                                    sighted: false,
+                                },
+                            );
+                            // The view: the stance's eye, looking where
+                            // the player does, rolled a share of the lean.
+                            let steady =
+                                stand
+                                    .clips
+                                    .set
+                                    .still_eye(body.measurements.eye.y, crouch, 0.0);
+                            let base =
+                                posed.first_person_eye(steady, &stand.tuning.aim.eye, 0.0, 0.0);
+                            let turn = look(pitch.to_radians(), 0.0)
+                                * Quat::from_rotation_y(PI)
+                                * Quat::from_rotation_z(
+                                    -lean.to_radians() * movement.lean.view_roll,
+                                );
+                            let by = if with_offset {
+                                movement.sight.offset(name, crouch)
+                            } else {
+                                Vec3::ZERO
+                            };
+                            let view = AimView {
+                                eye: base + turn * by,
+                                turn,
+                                blend: 1.0,
+                            };
+                            from_base = from_base.max((view.eye - base).length());
+                            let hand = pose.placed(Bone::Hand(Side::Right)).unwrap();
+                            let carried = in_hands_at(hand, Transform::from_matrix(in_hand.into()));
+                            // Where the take has the butt from the
+                            // shoulder, in the rifle's space.
+                            let shoulder = pose.position(Bone::UpperArm(Side::Right)).unwrap();
+                            let was = carried
+                                .compute_affine()
+                                .inverse()
+                                .transform_point3(shoulder)
+                                - butt;
+                            let rifle = aimed(carried, &line, &view, relief);
+                            let now =
+                                rifle.compute_affine().inverse().transform_point3(shoulder) - butt;
+                            opened = opened.max((now - was).length());
+
+                            let ahead = turn * Vec3::NEG_Z;
+                            let along = rifle.rotation * line.along;
+                            off = off.max(along.angle_between(ahead).to_degrees());
+                            let from = view.eye - rifle.transform_point(line.eye);
+                            aside = aside.max((from - along * from.dot(along)).length());
+                            // The near end of the line is the relief in
+                            // front of the eye.
+                            assert!((-from.dot(along) - relief).abs() < 1e-4);
+
+                            // The hands, the right first and in full.
+                            let grip = |side| {
+                                let wrist = stand.grips.wrist(&stand.motion, take, side, 0.0);
+                                let on_rifle = shift.moved(side, wrist);
+                                let (_, turn, at) = (rifle.compute_affine()
+                                    * on_rifle.compute_affine())
+                                .to_scale_rotation_translation();
+                                (at, turn)
+                            };
+                            for (side, worst) in
+                                [(Side::Right, &mut right), (Side::Left, &mut left)]
+                            {
+                                let target = grip(side);
+                                place_hand(&mut pose, side, target, 1.0).unwrap();
+                                let short =
+                                    pose.position(Bone::Hand(side)).unwrap().distance(target.0);
+                                if short > worst.0 {
+                                    *worst = (short, format!("look {pitch:+}, lean {lean:+}"));
+                                }
+                                // Looking level the arms reach, and the
+                                // butt is about where the take has it
+                                // from the shoulder.
+                                if pitch == 0.0 && with_offset {
+                                    assert!(
+                                        short < 0.005,
+                                        "{which}, {name} {what}, lean {lean}: {side:?} {short} m short"
+                                    );
+                                    assert!(
+                                        (now - was).length() < 0.1,
+                                        "{which}, {name} {what}, lean {lean}: the butt {} m off",
+                                        (now - was).length()
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    println!(
+                        "{which}, {name} {what}{}: sight line {off:.3} deg and {:.2} mm off the view; \
+                         the eye {:.0} mm from the stance's; right hand at most {:.0} mm short ({}), \
+                         left {:.0} mm ({}); the butt up to {:.0} mm from where the take has it",
+                        if with_offset { "" } else { ", no eye offset" },
+                        aside * 1000.0,
+                        from_base * 1000.0,
+                        right.0 * 1000.0,
+                        right.1,
+                        left.0 * 1000.0,
+                        left.1,
+                        opened * 1000.0
+                    );
+                    assert!(off < 0.2, "{which}, {name} {what}: {off} degrees");
+                    assert!(aside < 0.003, "{which}, {name} {what}: {aside} m");
+                }
+            }
+        }
+    }
 }

@@ -45,6 +45,7 @@
 use bevy::{math::Affine3A, prelude::*};
 
 use super::{
+    aim::AimView,
     carry::ease,
     held::{self, HeldRifle},
 };
@@ -205,6 +206,31 @@ impl GripShift {
     }
 }
 
+/// A character whose left hand is off its grip to work a part of the
+/// rifle (a sight, the stock; handoff W3), by whoever owns the
+/// character: the palm goes to `at`, a contact frame in the rifle's own
+/// space, by `share`.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct LeftReach {
+    pub at: Affine3A,
+    pub share: f32,
+}
+
+impl LeftReach {
+    /// The left wrist `share` of the way from `grip` to the part, both
+    /// in the rifle's own space.
+    fn wrist(&self, grip: Transform) -> Transform {
+        let (_, rotation, translation) =
+            (self.at * palm(Side::Left).inverse()).to_scale_rotation_translation();
+        let share = self.share.clamp(0.0, 1.0);
+        Transform {
+            translation: grip.translation.lerp(translation, share),
+            rotation: grip.rotation.slerp(rotation, share),
+            scale: Vec3::ONE,
+        }
+    }
+}
+
 /// The most the right hand's target weighs.
 pub const RIGHT_WEIGHT: f32 = 0.3;
 /// Seconds the left hand takes to let go of its grip and to take it.
@@ -288,13 +314,21 @@ pub fn on_the_way_weights(up: f32) -> (f32, f32) {
     (right, ease(part * 2.0 - 1.0))
 }
 
+/// How much the right hand is held to a rifle that is `aim` of the way
+/// to the eye: in the hands the rifle rides the right hand and the
+/// target only steadies it; at the eye the rifle is placed from the
+/// view and the hand is held to it in full (handoff W3).
+pub fn right_weight(aim: f32) -> f32 {
+    RIGHT_WEIGHT + (1.0 - RIGHT_WEIGHT) * aim.clamp(0.0, 1.0)
+}
+
 /// The hand targets of a character with `rifle` in its hands, `up` of
-/// the way there, its grips moved by `shift`, in the takes `shares` with
-/// `held` of its upper body theirs; `left` is how much the left hand is
-/// held, as it has eased.
+/// the way there and `aim` of the way to the eye, its grips moved by
+/// `shift`, in the takes `shares` with `held` of its upper body theirs;
+/// `left` is how much the left hand is held, as it has eased.
 pub fn targets(
     data: (&RifleMotion, &Grips, &HandPoses),
-    (rifle, up, shift): (Entity, f32, &GripShift),
+    (rifle, up, aim, shift): (Entity, f32, f32, &GripShift),
     shares: &[Share],
     held: f32,
     left: f32,
@@ -304,6 +338,7 @@ pub fn targets(
     };
     let held = held.clamp(0.0, 1.0);
     let (right, late) = on_the_way_weights(up);
+    let right = right.max(right_weight(aim));
     let rifle = (rifle, shift);
     HandTargets {
         left: Some(target(data, rifle, share, Side::Left, left * late * held)),
@@ -317,6 +352,8 @@ type Holding<'a> = (
     Option<&'a mut RifleGrip>,
     Option<&'a mut HandTargets>,
     Option<&'a HandsReached>,
+    Option<&'a AimView>,
+    Option<&'a LeftReach>,
 );
 
 /// Fills the hand targets of every character with a rifle, and gives
@@ -328,7 +365,7 @@ fn fill(
     mut holders: Query<Holding>,
     mut commands: Commands,
 ) {
-    for (holder, layer, grip, hands, reached) in &mut holders {
+    for (holder, layer, grip, hands, reached, view, reach) in &mut holders {
         let rifle = held::in_hands(holder, rifles.iter().map(|(rifle, held, _)| (rifle, held)))
             .map(|(rifle, held)| {
                 let shift = rifles
@@ -365,7 +402,9 @@ fn fill(
         let short = reached
             .and_then(|reached| reached.left)
             .map_or(0.0, |left| left.short);
-        if next.left >= 1.0 && short > REACHED {
+        // A hand that is off to a part is not held to its grip.
+        let reach = reach.filter(|reach| reach.share > 0.0);
+        if next.left >= 1.0 && short > REACHED && reach.is_none() {
             if next.unreached.is_none_or(|(take, ..)| take != share.take) {
                 let note = format!(
                     "the left hand was {:.0} mm short of its grip in {} at {:.2} s",
@@ -379,13 +418,24 @@ fn fill(
             next.unreached = Some((share.take, share.time, short));
         }
         let held = layer.upper + layer.full;
-        let wanted = targets(
+        let mut wanted = targets(
             (&motion, &grips, &poses),
-            (rifle.0, rifle.1, &rifle.2),
+            (
+                rifle.0,
+                rifle.1,
+                view.map_or(0.0, |view| view.blend),
+                &rifle.2,
+            ),
             &layer.shares,
             held,
             next.left,
         );
+        if let (Some(reach), Some(left)) = (reach, wanted.left.as_mut()) {
+            left.grip = reach.wrist(left.grip);
+            // It is the reach's whether or not the take has the hand on
+            // the rifle.
+            left.weight = left.weight.max(reach.share * held.clamp(0.0, 1.0));
+        }
         if *hands != wanted {
             *hands = wanted;
         }
@@ -473,4 +523,12 @@ mod tests {
             last = now;
         }
     }
+}
+
+/// As `held::check_systems`.
+#[cfg(test)]
+pub fn check_systems(world: &mut World) {
+    use bevy::ecs::system::IntoSystem;
+    IntoSystem::into_system(fill).initialize(world);
+    IntoSystem::into_system(shift_grips).initialize(world);
 }

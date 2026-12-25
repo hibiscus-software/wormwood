@@ -31,7 +31,7 @@ use crate::{
     render::{MainCamera, OWN_HEAD_LAYER},
 };
 pub use eye::Eye;
-pub(super) use eye::{place_eye, posed_eyes, posed_point, steady_eye};
+pub(super) use eye::{find_eye, place_eye, posed_eyes, posed_point, steady_eye};
 
 /// The near plane, metres: near enough that the body's own hands and
 /// chest are not cut open when they come close to the eyes (it was 0.05
@@ -216,12 +216,15 @@ pub(super) fn free_fly(
     camera.translation += direction * speed * time.delta_secs();
 }
 
-/// Follows the field-of-view setting.
+/// Follows the field-of-view setting, narrowed by what the player looks
+/// through (`Eye::narrow`).
 pub(super) fn follow_fov(
     settings: Res<Settings>,
+    eye: Query<&Eye, With<Player>>,
     mut cameras: Query<&mut Projection, With<MainCamera>>,
 ) {
-    let fov = settings.video.fov_degrees.to_radians();
+    let narrow = eye.iter().next().map_or(1.0, |eye| eye.narrow);
+    let fov = settings.video.fov_degrees.to_radians() * narrow;
     for mut projection in &mut cameras {
         let stale = matches!(&*projection, Projection::Perspective(p) if p.fov != fov);
         if stale && let Projection::Perspective(perspective) = projection.as_mut() {

@@ -43,6 +43,7 @@ pub struct Movement {
     pub stance: StanceTuning,
     pub lean: LeanTuning,
     pub look: LookTuning,
+    pub sight: SightTuning,
     pub breath: BreathTuning,
     /// How the procedural layers are shared out over the body's joints
     /// (`character::procedural`).
@@ -244,6 +245,62 @@ impl BreathTuning {
             self.rest_rate + (self.hard_rate - self.rest_rate) * worked,
             self.rest_depth + (self.hard_depth - self.rest_depth) * worked,
         )
+    }
+}
+
+/// Where the view is from with a weapon at the eye (handoff W3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum SightBase {
+    /// Where the stance has the eye: the rifle is brought to it.
+    StanceEye,
+    /// Where the sighted take has the eye, blended in with the aim.
+    TakeEye,
+}
+
+/// How far the stance's eye is moved as the aim comes up, by the crouch
+/// height: metres to the right, up and back in the view's own frame.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SightOffsets {
+    pub standing: Vec3,
+    pub half: Vec3,
+    pub crouched: Vec3,
+}
+
+impl SightOffsets {
+    /// At a stance: 0 standing, 1 the lowest crouch.
+    pub fn at(&self, stance: f32) -> Vec3 {
+        let stance = stance.clamp(0.0, 1.0);
+        if stance < 0.5 {
+            self.standing.lerp(self.half, stance * 2.0)
+        } else {
+            self.half.lerp(self.crouched, stance * 2.0 - 1.0)
+        }
+    }
+}
+
+/// The view with a weapon at the eye (`sight` in `movement.ron`).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SightTuning {
+    pub base: SightBase,
+    pub male: SightOffsets,
+    pub female: SightOffsets,
+}
+
+impl SightTuning {
+    /// How far the eye is moved with the aim all the way up, for a body
+    /// by its key in `characters.ron`, at a stance; nothing with
+    /// `TakeEye`, where the take has the eye.
+    pub fn offset(&self, body: &str, stance: f32) -> Vec3 {
+        if self.base == SightBase::TakeEye {
+            return Vec3::ZERO;
+        }
+        match body {
+            "male" => self.male.at(stance),
+            "female" => self.female.at(stance),
+            _ => Vec3::ZERO,
+        }
     }
 }
 

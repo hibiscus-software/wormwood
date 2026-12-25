@@ -15,6 +15,14 @@
 // space of `node` (the part's root without one): the origin on the
 // surface, +Y out of it, +Z the way the fingers point, +X to the thumb's
 // side of a right hand; `rotation` in degrees about X, Y and Z.
+// Three contacts are not for a hand but for the eye (handoff W3):
+// `aperture`, the middle of a rear sight's hole, and `post`, the tip of
+// a front sight's post, each on its leaf so that it folds with it (the
+// sight line runs from the one through the other while both are up);
+// and `rail_line`, a point over the back of the top rail from which the
+// line without sights runs along the weapon's -Z, clear of folded ones.
+// `handled` on a state: the weapon key that steps it while the weapon is
+// in the hands, and the contact point of its part the left hand goes to.
 // `anchor` and `callout` are the Modding window's (handoff W2): the point
 // a slot's cell is joined to (on a slot, in the space of the part that
 // has the slot, used while the slot is empty; on a part, in its own
@@ -140,6 +148,7 @@
             contacts: [
                 (name: "charging_handle", hand: Left, node: Some("Charging_handle"), position: (-0.0370, 0.0440, -0.0620), rotation: (-90.0, 90.0, 0.0)),
                 (name: "ejection_port", hand: Either, position: (0.0240, 0.0320, -0.0400), rotation: (180.0, 0.0, -90.0)),
+                (name: "rail_line", hand: Either, position: (0.0065, 0.0810, 0.0284)),
             ],
         )),
         slots: [
@@ -356,6 +365,7 @@
                     values: ["Unfolded", "Folded"],
                     motion: Clips(to_moved: "SIG_Fold", to_rest: "SIG_Unfold"),
                     menu: Some(["Unfold stock", "Fold stock"]),
+                    handled: Some((key: FoldStock, contact: "stock_latch")),
                 ),
             ],
             contacts: [
@@ -392,6 +402,7 @@
                     values: ["Retracted", "Extended"],
                     motion: Clips(to_moved: "CTR_Extend", to_rest: "CTR_Retract"),
                     menu: Some(["Retract stock", "Extend stock"]),
+                    handled: Some((key: StockLength, contact: "length_lever")),
                 ),
             ],
             contacts: [
@@ -443,10 +454,12 @@
                     values: ["Folded", "Raised"],
                     motion: Clips(to_moved: "Front_FlipUp", to_rest: "Front_FlipDown"),
                     menu: Some(["Fold front sight", "Raise front sight"]),
+                    handled: Some((key: FrontSight, contact: "leaf")),
                 ),
             ],
             contacts: [
                 (name: "leaf", hand: Either, node: Some("Front_Leaf"), position: (0.0000, 0.0051, 0.0278), rotation: (180.0, 0.0, 180.0)),
+                (name: "post", hand: Either, node: Some("Front_Leaf"), position: (0.0000, 0.0003, 0.0295)),
             ],
         )),
     ),
@@ -470,10 +483,12 @@
                     values: ["Folded", "Raised"],
                     motion: Clips(to_moved: "Rear_FlipUp", to_rest: "Rear_FlipDown"),
                     menu: Some(["Fold rear sight", "Raise rear sight"]),
+                    handled: Some((key: RearSight, contact: "leaf")),
                 ),
             ],
             contacts: [
                 (name: "leaf", hand: Either, node: Some("Rear_Leaf"), position: (0.0000, 0.0069, 0.0301), rotation: (180.0, 0.0, 180.0)),
+                (name: "aperture", hand: Either, node: Some("Rear_Leaf"), position: (0.0000, -0.0004, 0.0303)),
             ],
         )),
     ),

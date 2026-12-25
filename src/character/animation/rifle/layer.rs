@@ -60,6 +60,10 @@ pub struct RifleDrive {
     /// W3). The owner eases them: the layer takes them as they are.
     /// Empty, and it is in `hold` alone.
     pub mix: Vec<(TakeId, f32)>,
+    /// How much of the sighted takes' own view is the owner's view: 1
+    /// and the eye is where the takes have it, 0 and the owner keeps
+    /// the eye where it is and brings the rifle to it (handoff W3).
+    pub take_view: f32,
     /// A handling take to start, taken by the layer. It is played over
     /// its own hold, which the layer goes to.
     pub play: Option<TakeId>,
@@ -77,6 +81,7 @@ impl Default for RifleDrive {
         Self {
             hold: None,
             mix: Vec::new(),
+            take_view: 1.0,
             play: None,
             rate: 1.0,
             repeat: false,
@@ -301,6 +306,7 @@ impl RifleLayer {
             eye = eye.lerp(at, part);
             sway = sway.slerp(turned, part);
         }
+        let sighted = sighted * drive.take_view.clamp(0.0, 1.0);
         (self.sighted, self.eye, self.sway) = (sighted, eye, sway);
         passed
     }
@@ -550,6 +556,12 @@ mod tests {
         }
         assert!((layer.upper - 1.0).abs() < 1e-4);
         assert!((layer.sighted - 0.75).abs() < 1e-4);
+
+        // An owner that keeps the eye has none of the takes' view.
+        drive.take_view = 0.0;
+        layer.advance(&motion, &mut drive, 1.0 / 60.0, 1.0 / 60.0);
+        assert_eq!(layer.sighted, 0.0);
+        drive.take_view = 1.0;
 
         // Going prone the whole body's take has its share.
         drive.mix = vec![(ready, 0.5), (prone, 0.5)];

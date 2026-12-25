@@ -197,6 +197,22 @@
         still_below: 0.3,
     ),
 
+    // The view with a weapon at the eye (handoff W3). `base`: `StanceEye`,
+    // the eye stays where the stance has it and the rifle is brought to
+    // it; or `TakeEye`, the eye goes to where the sighted take has it,
+    // blended in with the aim (handoff 11c's view). With `StanceEye` the
+    // eye is moved by this much as the aim comes up, for each body
+    // standing, half way down and at the full crouch (between them by
+    // the crouch height; nothing lying down): metres to the right, up
+    // and back, in the view's own frame. It is where the take has the
+    // aiming eye in the head once the body has settled under the stance
+    // eye, measured (`weapon::measure`).
+    sight: (
+        base: StanceEye,
+        male: (standing: (0.025, -0.148, 0.011), half: (0.025, 0.008, 0.011), crouched: (0.097, -0.013, 0.032)),
+        female: (standing: (0.038, -0.130, -0.016), half: (0.038, 0.013, -0.016), crouched: (0.081, -0.003, 0.003)),
+    ),
+
     // How the body breathes when no rifle take holds its chest: breaths a
     // minute and their depth (0 to 1) at rest, and after moving at
     // `hard_speed` m/s for a while; seconds to quicken and to settle.

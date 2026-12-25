@@ -349,6 +349,8 @@ fn drive(
         hold: drive.hold.filter(|_| on),
         // The review shows one hold at a time.
         mix: Vec::new(),
+        // And from where its takes have the eye.
+        take_view: 1.0,
         rate,
         repeat: review.looping,
         ..drive.clone()

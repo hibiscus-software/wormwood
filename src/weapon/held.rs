@@ -34,7 +34,10 @@
 
 use bevy::prelude::*;
 
-use super::carry::{CarryTuning, Torso, on_the_way};
+use super::{
+    aim::{AimTuning, AimView, SightLine, aimed, brought},
+    carry::{CarryTuning, Torso, on_the_way},
+};
 use crate::{
     character::{
         animation::{
@@ -59,6 +62,11 @@ use crate::{
 /// Giving characters their rifles and carrying them.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HeldSystems;
+
+/// When the held weapons are put where they are for the frame, in
+/// `PostUpdate`: after the feet are placed, before the hands are.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HeldPlaced;
 
 /// The model of a rifle on a character: in its hands, in one of its
 /// weapon slots, or on the way between them.
@@ -430,13 +438,19 @@ type Placing<'w> = (
 /// space: in the hands, in its slot or between the two.
 fn place(
     (motion, handling, tuning, defs, items): Placing,
-    bodies: Query<(&CharacterSkeleton, &RifleLayer, Option<&Bearer>)>,
-    rifles: Query<(Entity, &HeldRifle)>,
+    aim: Res<AimTuning>,
+    bodies: Query<(
+        &CharacterSkeleton,
+        &RifleLayer,
+        Option<&Bearer>,
+        Option<&AimView>,
+    )>,
+    rifles: Query<(Entity, &HeldRifle, Option<&SightLine>)>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&'static mut Transform>,
 ) {
-    for (rifle, held) in &rifles {
-        let Ok((skeleton, layer, bearer)) = bodies.get(held.holder) else {
+    for (rifle, held, line) in &rifles {
+        let Ok((skeleton, layer, bearer, view)) = bodies.get(held.holder) else {
             continue;
         };
         let Some(joints) = BodyJoints::new(held.holder, skeleton, &parents, &mut transforms) else {
@@ -446,6 +460,15 @@ fn place(
             continue;
         };
         let in_hands = in_hands_at(hand, handling.in_hand(&motion, &layer.shares));
+        // At the eye the rifle is where the view has it, not where the
+        // hand does: the hands are then solved to it.
+        let in_hands = match (view, line) {
+            (Some(view), Some(line)) if view.blend > 0.0 && held.up >= 1.0 => {
+                let relief = aim.relief(bearer.map_or("", |bearer| bearer.body.as_str()));
+                brought(in_hands, aimed(in_hands, line, view, relief), view.blend)
+            }
+            _ => in_hands,
+        };
         let carried =
             held.weapon
                 .filter(|_| held.up < 1.0)
@@ -504,6 +527,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(
             PostUpdate,
             place
+                .in_set(HeldPlaced)
                 .in_set(AnimationStages::Ik)
                 .after(IkSystems::Feet)
                 .before(IkSystems::Hands),
@@ -705,4 +729,17 @@ mod tests {
         }
         assert_eq!(raised, 2);
     }
+}
+
+/// Initializes the systems of the held weapons in a world, for a test:
+/// a clash of their parameters would stop the game as it starts.
+#[cfg(test)]
+pub fn check_systems(world: &mut World) {
+    use bevy::ecs::system::IntoSystem;
+    IntoSystem::into_system(give).initialize(world);
+    IntoSystem::into_system(travel).initialize(world);
+    IntoSystem::into_system(carry).initialize(world);
+    IntoSystem::into_system(place).initialize(world);
+    super::grip::check_systems(world);
+    super::aim::check_systems(world);
 }

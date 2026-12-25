@@ -27,17 +27,23 @@
 //! the view is perfectly steady, at 1 it is the head's own. A landing
 //! dips it (`movement.ron`). Rotation is the mouse's alone.
 //!
-//! Down the sights of a rifle the steady place is where the take being
-//! played has the eye with the view level, on the sight line behind the
-//! rear sight, and the view takes the take's sway
-//! (`character::animation::rifle`). A look carries it no further than
-//! the same reach: the camera is not moved to keep the sights on it
-//! (the weapons series places the rifle from the camera).
+//! With a rifle at the eye the base is a choice (`sight.base` in
+//! `movement.ron`, handoff W3). `StanceEye`: the eye stays where the
+//! stance has it, moved only by a small offset from data as the aim
+//! comes up, and the rifle is brought to it. `TakeEye`: the steady place
+//! goes to where the take being played has the eye with the view level,
+//! on the sight line behind the rear sight, and the view takes the
+//! take's sway (`character::animation::rifle`), both by the aim blend.
+//! Either way a look carries it no further than the same reach, and the
+//! camera is never moved to keep the sights on it: the rifle is placed
+//! from the camera (`weapon::aim`).
 //!
-//! This runs after the frame's pose is on the joints
-//! ([`AnimationStages::Camera`]), and reads the head from the joints'
-//! own transforms, so the camera is never a frame behind the body. See
-//! `docs/decisions/0038-update-order.md`.
+//! The eye is found after the frame's pose is on the joints and the
+//! feet are placed ([`find_eye`], in `AnimationStages::Ik`), so that a
+//! rifle can be placed from it before the hands are solved; the camera
+//! is put there after everything ([`place_eye`], in
+//! `AnimationStages::Camera`), so it is never a frame behind the body.
+//! See `docs/decisions/0038-update-order.md`.
 
 use bevy::{ecs::query::QueryFilter, prelude::*};
 
@@ -53,6 +59,7 @@ use crate::{
     player::{
         Facing, Lie, Locomotion, Movement, Player, Posture, Stance, body::PlayerBody, body_rotation,
     },
+    weapon::{aim::AimBlend, held::Bearer},
 };
 
 /// How long the steady eye takes to follow the stance, seconds: the
@@ -60,13 +67,29 @@ use crate::{
 const SETTLE_S: f32 = 0.045;
 
 /// The player's eye point.
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Copy, Debug)]
 pub struct Eye {
     /// Where the camera is in first person, from the point under the
     /// feet.
     pub point: Vec3,
+    /// How the first-person view is turned.
+    pub turn: Quat,
+    /// The share of the field of view setting the view has (a weapon's
+    /// sights narrow it, `player::weapon`).
+    pub narrow: f32,
     /// The steady eye in the body's own space, as it has settled.
     steady: Option<Vec3>,
+}
+
+impl Default for Eye {
+    fn default() -> Self {
+        Self {
+            point: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            narrow: 1.0,
+            steady: None,
+        }
+    }
 }
 
 /// The steady eye of a body at a stance and posture, in the body's own
@@ -122,6 +145,7 @@ type Body<'a> = (
     &'a UpperBody,
     Option<&'a RifleLayer>,
     Option<&'a Footing>,
+    Option<&'a Bearer>,
 );
 
 type Looking<'a> = (
@@ -131,22 +155,22 @@ type Looking<'a> = (
     &'a Facing,
     &'a Lie,
     &'a Locomotion,
+    Option<&'a AimBlend>,
     &'a mut Eye,
 );
 
-/// Finds the eye point and, in first person, keeps the camera there.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::player) fn place_eye(
+/// Finds the eye point and how the first-person view is turned.
+pub(in crate::player) fn find_eye(
     (time, fixed): (Res<Time>, Res<Time<Fixed>>),
-    (mode, look): (Res<CameraMode>, Res<PlayerLook>),
+    look: Res<PlayerLook>,
     (settings, movement, set): (Res<Settings>, Res<Movement>, Res<ClipSet>),
     player: Single<Looking, With<Player>>,
     body: Single<Body, With<PlayerBody>>,
     transforms: Query<&Transform, Without<PlayerCamera>>,
-    mut camera: Single<&mut Transform, With<PlayerCamera>>,
 ) {
-    let (measurements, stance, posture, facing, lie, locomotion, mut eye) = player.into_inner();
-    let (body, posed, upper, rifle, footing) = *body;
+    let (measurements, stance, posture, facing, lie, locomotion, aim, mut eye) =
+        player.into_inner();
+    let (body, posed, upper, rifle, footing, bearer) = *body;
 
     let wanted = steady_eye(&set, measurements, stance.height, *posture);
     let follow = 1.0 - (-time.delta_secs() / SETTLE_S).exp();
@@ -189,17 +213,38 @@ pub(in crate::player) fn place_eye(
         point.y -= landed.dip(&movement.air, now - landed.at) * (1.0 - down_sights);
     }
 
+    // `mouse_look` set the view to the look; this is the look still,
+    // whether or not it ran this frame.
+    // The view rolls a share of the lean with the head. The camera
+    // looks down -Z: about that, a roll to the right is below zero.
+    let rolled = look.rotation() * Quat::from_rotation_z(-upper.lean * movement.lean.view_roll);
+    let turn = sighted.map_or(rolled, |rifle| {
+        rolled * Quat::IDENTITY.slerp(rifle.sway, rifle.sighted.min(1.0))
+    });
+
+    // With a weapon at the eye and the eye the stance's, the aiming eye
+    // is a little way from the point between the eyes: the view goes
+    // there as the aim comes up, in its own frame. Not lying down.
+    if let (Some(aim), Some(bearer)) = (aim, bearer) {
+        let share = aim.blend() * (1.0 - posture.lying());
+        if share > 0.0 {
+            point += turn * movement.sight.offset(&bearer.body, stance.height) * share;
+        }
+    }
+
     eye.point = point;
+    eye.turn = turn;
+}
+
+/// In first person, keeps the camera at the eye.
+pub(in crate::player) fn place_eye(
+    mode: Res<CameraMode>,
+    eye: Single<&Eye, With<Player>>,
+    mut camera: Single<&mut Transform, With<PlayerCamera>>,
+) {
     if *mode == CameraMode::FirstPerson {
-        camera.translation = point;
-        // `mouse_look` set the view to the look; this is the look still,
-        // whether or not it ran this frame.
-        // The view rolls a share of the lean with the head. The camera
-        // looks down -Z: about that, a roll to the right is below zero.
-        let rolled = look.rotation() * Quat::from_rotation_z(-upper.lean * movement.lean.view_roll);
-        camera.rotation = sighted.map_or(rolled, |rifle| {
-            rolled * Quat::IDENTITY.slerp(rifle.sway, rifle.sighted.min(1.0))
-        });
+        camera.translation = eye.point;
+        camera.rotation = eye.turn;
     }
 }
 
