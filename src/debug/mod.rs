@@ -16,6 +16,7 @@ mod items;
 mod keys;
 mod loading;
 mod overlay;
+pub mod panel;
 mod profile;
 mod shelter;
 
@@ -45,6 +46,7 @@ impl Plugin for DebugToolsPlugin {
             app.insert_resource(view);
         }
         overlay::build(app);
+        panel::build(app);
         capture::build(app);
         profile::build(app);
         calibrate::build(app);

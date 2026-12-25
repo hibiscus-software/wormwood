@@ -14,7 +14,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 
-use super::actions::PointerFree;
+use super::actions::{OpenPanel, PointerFree};
 use crate::app::{PauseState, Play};
 
 /// Set by a tool that runs the game with nobody at it (`debug::capture`,
@@ -32,7 +32,7 @@ pub(super) fn update_cursor_grab(
     mut resumed: MessageReader<StateTransitionEvent<PauseState>>,
     window: Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
     mut grab: ResMut<CursorGrab>,
-    (pointer, unattended): (Res<PointerFree>, Res<Unattended>),
+    (pointer, panel, unattended): (Res<PointerFree>, Res<OpenPanel>, Res<Unattended>),
     mut was_free: Local<bool>,
 ) {
     let (window, mut cursor) = window.into_inner();
@@ -41,9 +41,11 @@ pub(super) fn update_cursor_grab(
     let just_resumed = resumed.read().any(|transition| {
         transition.exited != transition.entered && transition.entered == Some(PauseState::Running)
     });
-    let handed_back = *was_free && !pointer.0;
-    *was_free = pointer.0;
-    let wanted = if !window.focused || paused || pointer.0 || unattended.0 {
+    // The debug panel is worked with the pointer too.
+    let free = pointer.0 || *panel != OpenPanel::None;
+    let handed_back = *was_free && !free;
+    *was_free = free;
+    let wanted = if !window.focused || paused || free || unattended.0 {
         false
     } else if just_resumed || handed_back || mouse.just_pressed(MouseButton::Left) {
         true

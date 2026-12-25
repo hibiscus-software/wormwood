@@ -66,6 +66,9 @@ pub struct KeyBindings {
     pub toggle_free_fly: KeyCode,
     pub toggle_physics_debug: KeyCode,
     pub toggle_overlay: KeyCode,
+    /// The debug panel (`debug::panel`): one window, a tab for each
+    /// category's panel.
+    pub toggle_debug_panel: KeyCode,
     pub toggle_weather_panel: KeyCode,
     pub toggle_character_panel: KeyCode,
     pub toggle_spawn_panel: KeyCode,
@@ -139,6 +142,7 @@ impl Default for KeyBindings {
             toggle_free_fly: KeyCode::F1,
             toggle_physics_debug: KeyCode::F2,
             toggle_overlay: KeyCode::F3,
+            toggle_debug_panel: KeyCode::F4,
             toggle_weather_panel: KeyCode::F4,
             toggle_character_panel: KeyCode::F5,
             toggle_spawn_panel: KeyCode::F8,
@@ -239,6 +243,11 @@ pub struct VehicleActions {
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PointerFree(pub bool);
 
+/// Set while the debug panel has a text field that is being typed in:
+/// the keys are its, and none of them is an action.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeysTaken(pub bool);
+
 /// Action state for the current frame. Updated in `PreUpdate`.
 #[derive(Resource, Default, Debug)]
 pub struct Actions {
@@ -297,6 +306,7 @@ pub struct Actions {
     pub toggle_free_fly: bool,
     pub toggle_physics_debug: bool,
     pub toggle_overlay: bool,
+    pub toggle_debug_panel: bool,
     pub toggle_weather_panel: bool,
     pub toggle_character_panel: bool,
     pub toggle_spawn_panel: bool,
@@ -419,20 +429,22 @@ type Routing<'w> = (
     Res<'w, OpenPanel>,
     Res<'w, PointerFree>,
     Res<'w, Driving>,
+    Res<'w, KeysTaken>,
 );
 
 pub(super) fn collect_actions(
     keys: Res<ButtonInput<KeyCode>>,
     (mouse_motion, mouse_scroll): (Res<AccumulatedMouseMotion>, Res<AccumulatedMouseScroll>),
-    (bindings, grab, panel, pointer, driving): Routing,
+    (bindings, grab, panel, pointer, driving, typing): Routing,
     time: Res<Time>,
     play: Play,
     mut actions: ResMut<Actions>,
     (mut crouch_scrolled, mut chord): (Local<bool>, Local<bool>),
 ) {
     // The pause menu owns the keyboard and mouse while it is open, and
-    // nothing is played before the loading screen lifts.
-    if !play.running() {
+    // nothing is played before the loading screen lifts. A text field of
+    // the debug panel owns the keyboard while it is typed in.
+    if !play.running() || typing.0 {
         *actions = Actions {
             jump_pressed_at: actions.jump_pressed_at,
             ..default()
@@ -547,6 +559,7 @@ pub(super) fn collect_actions(
         .map(|slot| slot as u8);
     actions.toggle_physics_debug = keys.just_pressed(bindings.toggle_physics_debug);
     actions.toggle_overlay = keys.just_pressed(bindings.toggle_overlay);
+    actions.toggle_debug_panel = keys.just_pressed(bindings.toggle_debug_panel);
     actions.toggle_weather_panel = keys.just_pressed(bindings.toggle_weather_panel);
     actions.toggle_character_panel = keys.just_pressed(bindings.toggle_character_panel);
     actions.toggle_spawn_panel = keys.just_pressed(bindings.toggle_spawn_panel);
