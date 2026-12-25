@@ -21,9 +21,10 @@
 //!   the grip, by no more than 85 degrees either way from where the
 //!   clips have it;
 //! - the wrist bends no more than 75 degrees toward the palm and 70
-//!   back, measured from the line of the forearm to the line of the
-//!   hand. It does not turn about the forearm at all: that is the
-//!   forearm's.
+//!   back, and to the side no more than 20 degrees toward the thumb and
+//!   35 toward the little finger (handoff 12a), each measured from the
+//!   line of the forearm to the lines of the hand. It does not turn
+//!   about the forearm at all: that is the forearm's.
 //!
 //! What a limit leaves undone is told ([`Reached::turned_short`]), not
 //! hidden.
@@ -46,6 +47,10 @@ const FOREARM_TURN: f32 = 85.0 * std::f32::consts::PI / 180.0;
 /// The furthest the wrist bends toward the palm, and back, radians.
 const WRIST_TO_PALM: f32 = 75.0 * std::f32::consts::PI / 180.0;
 const WRIST_BACK: f32 = 70.0 * std::f32::consts::PI / 180.0;
+/// The furthest the wrist bends to the side: toward the thumb, and
+/// toward the little finger, radians.
+const WRIST_TO_THUMB: f32 = 20.0 * std::f32::consts::PI / 180.0;
+const WRIST_TO_LITTLE: f32 = 35.0 * std::f32::consts::PI / 180.0;
 
 /// Where one hand is to be.
 #[derive(Clone, Debug, PartialEq)]
@@ -106,9 +111,12 @@ pub struct HandsReached {
 }
 
 /// The lines of a hand in the space of its wrist joint: along the
-/// fingers, and out of the palm. They are read off where the knuckles
-/// are from the wrist, which no pose changes.
-fn hand_lines(joints: &impl Joints, side: Side) -> Option<(Vec3, Vec3)> {
+/// fingers, out of the palm, and across it toward the thumb.
+type HandLines = (Vec3, Vec3, Vec3);
+
+/// The lines of a hand. They are read off where the knuckles are from
+/// the wrist, which no pose changes.
+fn hand_lines(joints: &impl Joints, side: Side) -> Option<HandLines> {
     let knuckle = |finger| Some(joints.local(Bone::Finger(side, finger, 0))?.translation);
     let (index, middle, pinky) = (
         knuckle(Finger::Index)?,
@@ -126,13 +134,47 @@ fn hand_lines(joints: &impl Joints, side: Side) -> Option<(Vec3, Vec3)> {
         across
     };
     let fingers = (middle - palm * middle.dot(palm)).try_normalize()?;
-    Some((fingers, palm))
+    // The index finger is on the thumb's side of the hand.
+    let across = index - pinky;
+    let thumbward =
+        (across - palm * across.dot(palm) - fingers * across.dot(fingers)).try_normalize()?;
+    Some((fingers, palm, thumbward))
 }
 
 /// How far a hand turned `turn` in the character's space is bent at the
 /// wrist from the line `forearm`: radians toward the palm.
-fn wrist_bend(turn: Quat, (fingers, palm): (Vec3, Vec3), forearm: Vec3) -> f32 {
+fn wrist_bend(turn: Quat, (fingers, palm, _): HandLines, forearm: Vec3) -> f32 {
     (-forearm.dot(turn * palm)).atan2(forearm.dot(turn * fingers))
+}
+
+/// How far a hand turned `turn` in the character's space is bent to the
+/// side at the wrist from the line `forearm`: radians toward the thumb.
+/// With the fingers toward the thumb's side, the forearm lies toward the
+/// little finger's side of the hand.
+fn wrist_side(turn: Quat, (_, _, thumbward): HandLines, forearm: Vec3) -> f32 {
+    -forearm.dot(turn * thumbward).clamp(-1.0, 1.0).asin()
+}
+
+/// Turns a hand back about `axis`, whichever way round, until `bend`
+/// says it is inside `limits` (the least and the most).
+fn within(
+    faced: Quat,
+    axis: Vec3,
+    bend: impl Fn(Quat) -> f32,
+    (least, most): (f32, f32),
+) -> Option<Quat> {
+    let over = |turn: Quat| {
+        let bend = bend(turn);
+        bend - bend.clamp(least, most)
+    };
+    let by = over(faced);
+    if by == 0.0 {
+        return Some(faced);
+    }
+    [by, -by]
+        .map(|by| Quat::from_axis_angle(axis, by) * faced)
+        .into_iter()
+        .min_by(|a, b| over(*a).abs().total_cmp(&over(*b).abs()))
 }
 
 /// Bends an arm of a pose so that its wrist is at `at` and turned to
@@ -180,26 +222,21 @@ pub fn place_hand(
     // not make of the turn is not made.
     let mut faced = Quat::from_axis_angle(forearm, turned - angle) * wanted;
     if let Some(lines) = hand_lines(joints, side) {
-        let bend = wrist_bend(faced, lines, forearm);
-        let over = bend - bend.clamp(-WRIST_BACK, WRIST_TO_PALM);
-        if over != 0.0 {
-            // Back about the line across the hand, whichever way round
-            // that takes the bend off.
-            let across = (faced * lines.1)
-                .cross(faced * lines.0)
-                .normalize_or(Vec3::X);
-            let back = [over, -over]
-                .map(|by| Quat::from_axis_angle(across, by) * faced)
-                .into_iter()
-                .min_by(|a, b| {
-                    let off = |turn: &Quat| {
-                        let bend = wrist_bend(*turn, lines, forearm);
-                        (bend - bend.clamp(-WRIST_BACK, WRIST_TO_PALM)).abs()
-                    };
-                    off(a).total_cmp(&off(b))
-                })?;
-            faced = back;
-        }
+        // To the side first, about the line out of the palm; then toward
+        // the palm and back, about the line across the hand, which
+        // leaves the bend to the side as it is.
+        faced = within(
+            faced,
+            faced * lines.1,
+            |turn| wrist_side(turn, lines, forearm),
+            (-WRIST_TO_LITTLE, WRIST_TO_THUMB),
+        )?;
+        faced = within(
+            faced,
+            faced * lines.2,
+            |turn| wrist_bend(turn, lines, forearm),
+            (-WRIST_BACK, WRIST_TO_PALM),
+        )?;
     }
     joints.face(arm[2], faced)?;
     Some(Reached {
@@ -437,6 +474,119 @@ mod tests {
                         asked.to_degrees()
                     );
                 }
+
+                // The wrist bent right over to the side, each way, from
+                // lying in line with the forearm: it stops at 20 degrees
+                // toward the thumb and 35 toward the little finger, and
+                // inside those it goes where it is asked.
+                let out_of_palm = (in_line * lines.1).normalize();
+                for (by, wanted) in [(1.2, None), (-1.2, None), (0.25, Some(0.25))] {
+                    let over = Quat::from_axis_angle(out_of_palm, by) * in_line;
+                    let asked = wrist_side(over, lines, lying);
+                    let mut pose = was.clone();
+                    let done = place_hand(&mut pose, side, (grip, over), 1.0).unwrap();
+                    let fore = (at(&pose, arm[2]) - at(&pose, arm[1])).normalize();
+                    let bent = wrist_side(pose.rotation(arm[2]).unwrap(), lines, fore);
+                    assert!(
+                        (-35.5..=20.5).contains(&bent.to_degrees()),
+                        "{name} {side:?}: asked {} and the wrist is bent {} to the side",
+                        asked.to_degrees(),
+                        bent.to_degrees()
+                    );
+                    match wanted {
+                        // Past a limit it stops there and says so.
+                        None => {
+                            let stop = if asked > 0.0 { 20.0 } else { -35.0 };
+                            assert!((bent.to_degrees() - stop).abs() < 1.0, "{name} {side:?}");
+                            assert!(done.turned_short > 0.3, "{name} {side:?}");
+                        }
+                        Some(angle) => {
+                            assert!((bent.abs() - angle).abs() < 0.02, "{name} {side:?}: {bent}");
+                            assert!(done.turned_short < 0.01, "{name} {side:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Handoff 12a, step 5: what the wrist's range to the side does to
+    /// the rifle takes. Each of the nine, at each of its frames, on both
+    /// bodies standing: how far each wrist is bent to the side as the
+    /// take has it, and how far the solver, asked for the hand exactly
+    /// where the take has it, leaves it turned short. The limit stays on
+    /// whatever this says; it is the report. Run with `--nocapture`.
+    #[test]
+    fn the_rifle_takes_against_the_wrists_range_to_the_side() {
+        use crate::character::animation::{
+            of_lower_body,
+            rifle::{Layer, RifleMotion, TakeId, layer::chest_turn},
+        };
+        use crate::character::skeleton::SPINE_JOINTS;
+
+        let Some((bodies, clips)) = bench::bodies() else {
+            eprintln!("skipped: the bodies or clips are not on disk (git lfs pull)");
+            return;
+        };
+        let motion = RifleMotion::from_repository();
+        let Some(takes) = bench::read_glb(&motion.file) else {
+            eprintln!("skipped: the takes are not on disk (git lfs pull)");
+            return;
+        };
+        let idle = clips.set.name(clips.set.idle).to_owned();
+        for (name, body) in &bodies {
+            for (id, info) in motion.takes.iter().enumerate() {
+                let id = TakeId(id);
+                let clip = takes.clip(&info.name).unwrap();
+                let upper = info.layer == Layer::Upper;
+                // Per hand: the least and the most it is bent toward the
+                // thumb, and the most the solver leaves undone and when.
+                let mut seen = [(f32::MAX, f32::MIN, 0.0_f32, 0.0_f32); 2];
+                for frame in 0..info.frames {
+                    let at = (frame as f32 / motion.rate).min(info.duration);
+                    let mut pose = clips.pose(body, &idle, 0.0);
+                    clips.lay_from(&mut pose, &takes, clip, at, |bone| {
+                        !upper || !of_lower_body(bone)
+                    });
+                    if upper {
+                        let wanted = motion.chest(id, at);
+                        for n in 1..=SPINE_JOINTS {
+                            let chest = pose.rotation(Bone::Spine(SPINE_JOINTS)).unwrap();
+                            let turn =
+                                chest_turn(chest, wanted, 1.0 / f32::from(SPINE_JOINTS - n + 1));
+                            pose.turn(Bone::Spine(n), turn).unwrap();
+                        }
+                    }
+                    for (hand, side) in Side::BOTH.into_iter().enumerate() {
+                        let lines = hand_lines(&pose, side).unwrap();
+                        let wrist = pose.position(Bone::Hand(side)).unwrap();
+                        let elbow = pose.position(Bone::LowerArm(side)).unwrap();
+                        let turn = pose.rotation(Bone::Hand(side)).unwrap();
+                        let bent =
+                            wrist_side(turn, lines, (wrist - elbow).normalize()).to_degrees();
+                        let mut solved = pose.clone();
+                        let done = place_hand(&mut solved, side, (wrist, turn), 1.0).unwrap();
+                        let (least, most, short, when) = &mut seen[hand];
+                        *least = least.min(bent);
+                        *most = most.max(bent);
+                        if done.turned_short.to_degrees() > *short {
+                            *short = done.turned_short.to_degrees();
+                            *when = at;
+                        }
+                    }
+                }
+                for ((least, most, short, when), hand) in seen.into_iter().zip(["left", "right"]) {
+                    println!(
+                        "{name} {}: {hand} wrist {least:+.1} to {most:+.1} deg toward the thumb; \
+                         the solver leaves it {short:.1} deg off the take's hold{}",
+                        info.name,
+                        if short > 1.0 {
+                            format!(" (worst at {when:.2} s)")
+                        } else {
+                            String::new()
+                        }
+                    );
+                }
             }
         }
     }
@@ -453,7 +603,7 @@ mod tests {
         for (name, body) in &bodies {
             for side in Side::BOTH {
                 let open = clips.pose(body, "idle", 0.0);
-                let (_, palm) = hand_lines(&open, side).unwrap();
+                let (_, palm, _) = hand_lines(&open, side).unwrap();
                 let tip = |pose: &bench::Pose| {
                     let hand = pose.placed(Bone::Hand(side)).unwrap().inverse();
                     hand.transform_point3(
