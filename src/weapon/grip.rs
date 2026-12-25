@@ -228,15 +228,26 @@ pub struct LeftReach {
 }
 
 impl LeftReach {
-    /// The left wrist `share` of the way from `grip` to the part, both
-    /// in the rifle's own space.
-    fn wrist(&self, grip: Transform) -> Transform {
+    /// The left wrist with the palm on the part, in the rifle's own
+    /// space.
+    pub fn on_part(&self) -> Transform {
         let (_, rotation, translation) =
             (self.at * palm(Side::Left).inverse()).to_scale_rotation_translation();
+        Transform {
+            translation,
+            rotation,
+            scale: Vec3::ONE,
+        }
+    }
+
+    /// The left wrist `share` of the way from `grip` to the part, both
+    /// in the rifle's own space.
+    pub fn wrist(&self, grip: Transform) -> Transform {
+        let on_part = self.on_part();
         let share = self.share.clamp(0.0, 1.0);
         Transform {
-            translation: grip.translation.lerp(translation, share),
-            rotation: grip.rotation.slerp(rotation, share),
+            translation: grip.translation.lerp(on_part.translation, share),
+            rotation: grip.rotation.slerp(on_part.rotation, share),
             scale: Vec3::ONE,
         }
     }
@@ -443,7 +454,9 @@ fn fill(
                 // where the right hand has it either: the hand is held
                 // to it as it is at the eye.
                 view.map_or(0.0, |view| view.blend)
-                    .max(block.map_or(0.0, |block| (block.share * 8.0).min(1.0))),
+                    .max(block.map_or(0.0, |block| (block.share * 8.0).min(1.0)))
+                    // Nor is one that has come to the left hand.
+                    .max(reach.map_or(0.0, |reach| reach.share)),
                 &rifle.2,
             ),
             &layer.shares,

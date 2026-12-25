@@ -20,6 +20,7 @@ use super::{
     aim::SightLine,
     held::HeldRifle,
     muzzle::{Bore, MuzzleBlock},
+    reach::ToHand,
 };
 use crate::{
     character::{ik::hands::HandsReached, procedural::Posed},
@@ -56,6 +57,7 @@ type RifleNow<'a> = (
     &'a GlobalTransform,
     Option<&'a SightLine>,
     Option<&'a Bore>,
+    &'a ToHand,
 );
 
 fn draw(
@@ -96,7 +98,7 @@ fn draw(
             .find(|(held, ..)| held.holder == body && held.up >= 1.0);
         // The sight line against the view, as both were last frame.
         match (rifle, camera.iter().next()) {
-            (Some((_, placed, Some(line), _)), Some(view)) => {
+            (Some((_, placed, Some(line), ..)), Some(view)) => {
                 let (angle, off) = sight_error(
                     placed.transform_point(line.eye),
                     placed.affine().transform_vector3(line.along),
@@ -145,11 +147,20 @@ fn draw(
             "muzzle: {:.0}% of {:.0} mm blocked, back {:.0} mm, tipped {:.1} deg",
             block.share * 100.0,
             rifle
-                .and_then(|(.., bore)| bore)
+                .and_then(|(_, _, _, bore, _)| bore)
                 .map_or(0.0, |bore| bore.fore() * 1000.0),
             block.back * 1000.0,
             block.tip.to_degrees(),
         ));
+        match rifle.and_then(|(.., to_hand)| to_hand.0) {
+            Some(bring) => ui.text(format!(
+                "to the left hand: back {:.0} mm, tipped {:.1} deg, {:.0} mm short",
+                bring.back * 1000.0,
+                bring.tip.to_degrees(),
+                bring.short * 1000.0,
+            )),
+            None => ui.text_disabled("to the left hand: no reach"),
+        }
         ui.separator();
         ui.checkbox("hands on the weapon", &mut next.hands);
         ui.same_line();
@@ -159,6 +170,8 @@ fn draw(
         ui.checkbox("aiming eye", &mut next.view_offset);
         ui.same_line();
         ui.checkbox("muzzle clearance", &mut next.muzzle);
+        ui.same_line();
+        ui.checkbox("rifle to the hand", &mut next.reach);
     });
     if *corrections != next {
         *corrections = next;

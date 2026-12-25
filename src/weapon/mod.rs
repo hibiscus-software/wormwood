@@ -21,6 +21,7 @@ pub mod held;
 mod measure;
 pub mod modding;
 pub mod muzzle;
+pub mod reach;
 mod readout;
 
 use bevy::prelude::*;
@@ -104,6 +105,8 @@ pub struct Corrections {
     pub view_offset: bool,
     /// The rifle is drawn back and tipped up from what is in its way.
     pub muzzle: bool,
+    /// The rifle comes to a hand that reaches for a part of it.
+    pub reach: bool,
 }
 
 impl Default for Corrections {
@@ -114,6 +117,7 @@ impl Default for Corrections {
             sight_line: true,
             view_offset: true,
             muzzle: true,
+            reach: true,
         }
     }
 }

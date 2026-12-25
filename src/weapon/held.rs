@@ -36,9 +36,11 @@ use bevy::prelude::*;
 
 use super::{
     Corrections,
-    aim::{AimView, SightLine, aimed, brought},
+    aim::{AimTuning, AimView, SightLine, aimed, brought},
     carry::{CarryTuning, Torso, on_the_way},
+    grip::LeftReach,
     muzzle::{Bore, HeldFree, MuzzleBlock, cleared},
+    reach::{Bring, ReachTuning, ToHand, bring, brought as brought_to_hand},
 };
 use crate::{
     character::{
@@ -73,7 +75,7 @@ pub struct HeldPlaced;
 /// The model of a rifle on a character: in its hands, in one of its
 /// weapon slots, or on the way between them.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
-#[require(HeldFree)]
+#[require(HeldFree, ToHand)]
 pub struct HeldRifle {
     /// The character that has it.
     pub holder: Entity,
@@ -443,6 +445,7 @@ type PlacedOn<'a> = (
     Option<&'a Bearer>,
     Option<&'a AimView>,
     Option<&'a MuzzleBlock>,
+    Option<&'a LeftReach>,
 );
 
 type Placed<'a> = (
@@ -451,20 +454,48 @@ type Placed<'a> = (
     Option<&'a SightLine>,
     Option<&'a Bore>,
     &'a mut HeldFree,
+    &'a mut ToHand,
 );
+
+/// What a reach of the left hand for a part asks of a rifle at
+/// `in_hands`: how it is to come to the hand, by the arm as it is posed.
+pub fn to_hand(
+    joints: &impl Joints,
+    in_hands: Transform,
+    pivot: Vec3,
+    reach: &LeftReach,
+    tuning: &ReachTuning,
+) -> Option<Bring> {
+    let [shoulder, elbow, wrist] = [
+        Bone::UpperArm(Side::Left),
+        Bone::LowerArm(Side::Left),
+        Bone::Hand(Side::Left),
+    ]
+    .map(|bone| joints.position(bone));
+    let (shoulder, elbow, wrist) = (shoulder?, elbow?, wrist?);
+    let arm = (shoulder.distance(elbow) + elbow.distance(wrist)) * tuning.arm;
+    Some(bring(
+        in_hands,
+        reach.on_part().translation,
+        pivot,
+        shoulder,
+        arm,
+        tuning,
+    ))
+}
 
 /// Puts each rifle where it is on its character, in the character's own
 /// space: in the hands, in its slot or between the two.
 fn place(
     (motion, handling, tuning, defs, items): Placing,
-    corrections: Res<Corrections>,
+    (aim, corrections): (Res<AimTuning>, Res<Corrections>),
     bodies: Query<PlacedOn>,
     mut rifles: Query<Placed>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&'static mut Transform>,
 ) {
-    for (rifle, held, line, bore, mut free) in &mut rifles {
-        let Ok((skeleton, layer, bearer, view, block)) = bodies.get(held.holder) else {
+    for (rifle, held, line, bore, mut free, mut to_hand_now) in &mut rifles {
+        let Ok((skeleton, layer, bearer, view, block, reach)) = bodies.get(held.holder) else {
             continue;
         };
         let Some(joints) = BodyJoints::new(held.holder, skeleton, &parents, &mut transforms) else {
@@ -483,6 +514,24 @@ fn place(
                 brought(in_hands, aimed(in_hands, line, view), view.blend)
             }
             _ => in_hands,
+        };
+        // A hand that reaches for a part further than the arm is long
+        // has the rifle come to it. Not at the eye: that would take the
+        // sights off the view, and whoever asked lowers it first.
+        let pivot = bore.map_or(Vec3::ZERO, |bore| bore.pivot);
+        let needs = reach
+            .filter(|_| held.up >= 1.0 && corrections.reach)
+            .and_then(|reach| Some((reach, to_hand(&joints, in_hands, pivot, reach, &aim.reach)?)));
+        let asked = needs.map(|(_, bring)| bring);
+        if to_hand_now.0 != asked {
+            to_hand_now.0 = asked;
+        }
+        let in_hands = match needs {
+            Some((reach, bring)) => {
+                let lowered = 1.0 - view.map_or(0.0, |view| view.blend);
+                brought_to_hand(in_hands, pivot, &bring, reach.share * lowered)
+            }
+            None => in_hands,
         };
         // Where it would be with nothing in the way is kept for the
         // muzzle's cast; what is in the way draws it back and tips it.

@@ -17,6 +17,17 @@
     // and seconds it stays there while the part moves.
     part_reach_s: 0.3,
     part_hold_s: 0.25,
+    // The rifle comes to the reaching hand (`src/weapon/reach.rs`,
+    // handoff W3a): where the part is further than the arm, the rifle is
+    // drawn back along its own axis, as far as `max_back` metres, and
+    // tipped toward the hand for the rest, as far as `max_tip` degrees,
+    // and goes back with the hand. `arm` is the share of the arm's
+    // length the wrist is brought within: short of straight.
+    reach: (
+        max_back: 0.14,
+        max_tip: 12.0,
+        arm: 0.97,
+    ),
     // The muzzle and the world (`src/weapon/muzzle.rs`). A ball of this
     // radius (half the handguard's width) is cast along the bore. What
     // is in the way draws the rifle back, as far as `max_back`, and tips

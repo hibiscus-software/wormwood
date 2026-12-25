@@ -29,7 +29,10 @@
 //! and drawn out. The left hand goes to the part, the part moves by its
 //! own clip while the hand is there, and the hand comes back. Which
 //! state a key steps and where the hand goes is data (`handled` in
-//! `items/weapons.ron`).
+//! `items/weapons.ron`). A part further than the arm has the rifle come
+//! to the hand (`weapon::reach`, handoff W3a); at the eye that would
+//! take the sights off the view, so the weapon is lowered to the ready
+//! first and stays there until the hand is back.
 //!
 //! The fire mode key steps the selector of the weapon that is up
 //! ([`select`]): Safe, Semi, Auto and round again. From Safe to Semi the
@@ -74,6 +77,7 @@ use crate::{
         grip::{LeftReach, SelectorThumb},
         held::{Bearer, HeldRifle},
         muzzle::MuzzleBlock,
+        reach::ToHand,
     },
 };
 
@@ -346,6 +350,13 @@ pub struct PartWork {
     pub seconds: f32,
     /// The part has been moved.
     pub done: bool,
+    /// The rifle has been asked what the reach takes of it, and the
+    /// hand has set off.
+    pub asked: bool,
+    pub started: bool,
+    /// The rifle comes to the hand: the weapon is not at the eye while
+    /// this goes on.
+    pub needs_ready: bool,
 }
 
 /// What the player's left hand is doing to a part of the weapon.
@@ -392,6 +403,7 @@ type Worker<'a> = (
     &'a WeaponHands,
     &'a mut PartHands,
     &'a mut Ground,
+    &'a AimBlend,
 );
 
 /// Reads the part keys and works the part: the hand out, the part
@@ -402,10 +414,10 @@ pub(super) fn work_parts(
     mut items: ResMut<Items>,
     mut player: Single<Worker, With<Player>>,
     body: Query<(Entity, Has<LeftReach>), With<PlayerBody>>,
-    rifles: Query<(&HeldRifle, &Assembly)>,
+    rifles: Query<(&HeldRifle, &Assembly, &ToHand)>,
     mut said: MessageWriter<UseSaid>,
 ) {
-    let (holder, hands, work, ground) = &mut *player;
+    let (holder, hands, work, ground, aim) = &mut *player;
     let Some((body, reaching)) = body.iter().next() else {
         return;
     };
@@ -432,12 +444,12 @@ pub(super) fn work_parts(
     ]
     .into_iter()
     .find_map(|(pressed, key)| pressed.then_some(key));
+    let ours =
+        |held: &HeldRifle| held.holder == body && held.weapon.map(|(id, _)| id) == Some(weapon);
     // One part at a time: a key pressed while the hand is out is lost.
     if let (None, Some(key)) = (work.0, key) {
         let found = part_for(&items, &defs, weapon, key).and_then(|(part, state, to, contact)| {
-            let (_, assembly) = rifles.iter().find(|(held, _)| {
-                held.holder == body && held.weapon.map(|(id, _)| id) == Some(weapon)
-            })?;
+            let (_, assembly, _) = rifles.iter().find(|(held, ..)| ours(held))?;
             let index = assembly
                 .spec
                 .parts
@@ -451,6 +463,9 @@ pub(super) fn work_parts(
                 at,
                 seconds: 0.0,
                 done: false,
+                asked: false,
+                started: false,
+                needs_ready: false,
             })
         });
         match found {
@@ -469,6 +484,31 @@ pub(super) fn work_parts(
         }
         return;
     };
+    if !now.started {
+        // The rifle is first asked what the reach takes of it: the hand
+        // is wanted there with none of the way gone.
+        if !now.asked {
+            now.asked = true;
+            work.0 = Some(now);
+            commands.entity(body).insert(LeftReach {
+                at: now.at,
+                share: 0.0,
+            });
+            return;
+        }
+        let moves = rifles
+            .iter()
+            .find(|(held, ..)| ours(held))
+            .and_then(|(.., to_hand)| to_hand.0)
+            .is_some_and(|bring| bring.moves());
+        now.needs_ready |= moves;
+        // From the eye the weapon is lowered first (`aim` sees it).
+        if now.needs_ready && aim.blend() > 0.0 {
+            work.0 = Some(now);
+            return;
+        }
+        now.started = true;
+    }
     now.seconds += time.delta_secs();
     if !now.done && now.seconds >= tuning.part_reach_s {
         now.done = true;
@@ -681,6 +721,7 @@ type Aimer<'a> = (
     &'a Locomotion,
     &'a CharacterState,
     &'a Posture,
+    &'a PartHands,
 );
 
 /// Reads the aim button and moves the aim on.
@@ -693,17 +734,23 @@ pub(super) fn aim(
     mut latched: Local<bool>,
     (mut started, mut ended): (MessageWriter<AimStarted>, MessageWriter<AimEnded>),
 ) {
-    let (holder, hands, blend, locomotion, state, posture) = &mut *player;
+    let (holder, hands, blend, locomotion, state, posture, parts) = &mut *player;
     let weapon = items.raised(**holder).map(|(id, _)| id);
     let up = weapon.is_some() && hands.settle <= 0.0;
+    // The rifle has come, or is to come, to the left hand: not at the
+    // eye meanwhile.
+    let at_hand = parts.0.is_some_and(|work| work.needs_ready);
     // Something in the muzzle's way refuses the aim (`weapon::muzzle`).
     let blocked = body
         .iter()
         .next()
         .flatten()
         .is_some_and(|block| block.blocked);
-    let free =
-        state.grounded && !locomotion.sprinting && **posture != Posture::Airborne && !blocked;
+    let free = state.grounded
+        && !locomotion.sprinting
+        && **posture != Posture::Airborne
+        && !blocked
+        && !at_hand;
     let on = aim_on(
         &mut latched,
         settings.controls.aim_toggle,

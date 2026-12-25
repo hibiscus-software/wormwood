@@ -1605,6 +1605,134 @@ fn the_sights_are_on_the_view_at_the_eye() {
     }
 }
 
+/// Handoff W3a, step 4. The left hand reaches the parts it works: on
+/// both bodies, standing, half way down and crouched, looking level, up
+/// and down and leaning, in `Ready`, the wrist comes within 10 mm of
+/// where the palm is on the stock's latch and on its length lever, with
+/// the rifle drawn back and tipped toward the hand where the arm is too
+/// short. (The sights are not worked by hand: they stand by themselves
+/// when no optic is fitted. The front one was 209 mm past the male arm
+/// with the rifle drawn back and tipped as far as it goes.) Run with
+/// `--nocapture` for which reaches move the rifle and by how much.
+#[test]
+fn the_rifle_comes_to_the_reaching_hand() {
+    use crate::{
+        character::{ik::hands::place_hand, skeleton::Joints},
+        inventory::{defs::weapon::PartKey, model::contact_of},
+        weapon::{
+            aim::AimTuning,
+            grip::{GripShift, LeftReach},
+            held::{in_hands_at, to_hand},
+            muzzle::Bore,
+            reach::brought,
+        },
+    };
+
+    let Some(stand) = Stand::new() else {
+        eprintln!("skipped: the bodies, clips or takes are not on disk (git lfs pull)");
+        return;
+    };
+    let defs = Definitions::from_repository();
+    let builds = Builds::from_repository(&defs);
+    let tuning = AimTuning::from_repository();
+    let made_on =
+        spec_of_takes(&stand.motion, stand.grips.build.as_deref(), &defs, &builds).unwrap();
+    let take = stand.motion.find("Ready").unwrap();
+    let keys = [
+        ("stock latch", PartKey::FoldStock),
+        ("stock length lever", PartKey::StockLength),
+    ];
+    let stances = [("standing", 0.0), ("half way down", 0.5), ("crouched", 1.0)];
+    let looks: [(f32, f32); 5] = [
+        (0.0, 0.0),
+        (0.0, 40.0),
+        (0.0, -40.0),
+        (22.0, 0.0),
+        (-22.0, 0.0),
+    ];
+    for sights_up in [true, false] {
+        let spec = built(&defs, &builds, "BRN-180 default", sights_up);
+        let shift = GripShift::between(&made_on, &spec, &defs, stand.grips.reach);
+        let pivot = Bore::of(&spec, &defs).unwrap().pivot;
+        for (what, key) in keys {
+            // The part the key works and where the hand goes on it.
+            let at =
+                spec.parts
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, part)| {
+                        let handled =
+                            defs.get(part.def).states().iter().find_map(|state| {
+                                state.handled.as_ref().filter(|of| of.key == key)
+                            })?;
+                        contact_of(&spec, &defs, index, &handled.contact)
+                    })
+                    .unwrap_or_else(|| panic!("no part for the {what}"));
+            let reach = LeftReach { at, share: 1.0 };
+            for (name, body) in &stand.bodies {
+                let (mut worst, mut where_worst) = (0.0_f32, String::new());
+                let (mut back, mut tip, mut short) = (0.0_f32, 0.0_f32, 0.0_f32);
+                for (stance, crouch) in stances {
+                    for (lean, pitch) in looks {
+                        let (mut pose, in_hand, _) = stand.pose(
+                            body,
+                            Standing {
+                                legs: "idle",
+                                crouch,
+                                take,
+                                seconds: 0.0,
+                                stride: 0.0,
+                                lean,
+                                pitch,
+                                sighted: false,
+                            },
+                        );
+                        let hand = pose.placed(Bone::Hand(Side::Right)).unwrap();
+                        let carried = in_hands_at(hand, Transform::from_matrix(in_hand.into()));
+                        let needs = to_hand(&pose, carried, pivot, &reach, &tuning.reach).unwrap();
+                        let rifle = brought(carried, pivot, &needs, 1.0).compute_affine();
+                        (back, tip) = (back.max(needs.back), tip.max(needs.tip));
+                        short = short.max(needs.short);
+                        // The right hand on its grip of the rifle as it
+                        // has come, then the left on the part.
+                        let wrist = stand.grips.wrist(&stand.motion, take, Side::Right, 0.0);
+                        let (_, turn, to) = (rifle
+                            * shift.moved(Side::Right, wrist).compute_affine())
+                        .to_scale_rotation_translation();
+                        place_hand(&mut pose, Side::Right, (to, turn), 1.0).unwrap();
+                        let (_, turn, to) = (rifle * reach.on_part().compute_affine())
+                            .to_scale_rotation_translation();
+                        place_hand(&mut pose, Side::Left, (to, turn), 1.0).unwrap();
+                        let off = pose.position(Bone::Hand(Side::Left)).unwrap().distance(to);
+                        if off >= worst {
+                            worst = off;
+                            where_worst = format!("{stance}, lean {lean:+}, look {pitch:+}");
+                        }
+                    }
+                }
+                println!(
+                    "{what} ({}), {name}: the wrist at most {:.1} mm from the part ({where_worst}); \
+                     the rifle drawn back up to {:.0} mm and tipped up to {:.1} deg, {:.0} mm \
+                     left past the arm",
+                    if sights_up {
+                        "sights up"
+                    } else {
+                        "sights folded"
+                    },
+                    worst * 1000.0,
+                    back * 1000.0,
+                    tip.to_degrees(),
+                    short * 1000.0
+                );
+                assert!(
+                    worst < 0.01,
+                    "{what}, {name}: {worst} m from the part ({where_worst})"
+                );
+            }
+        }
+    }
+}
+
 /// Handoff W3, step 7. The bore that is cast along runs from the butt
 /// to the muzzle end of what is fitted: a suppressor makes it longer,
 /// and it is the line the sights look along, a little under them.
