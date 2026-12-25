@@ -443,7 +443,7 @@ pub(crate) mod tests {
             .flat_map(|row| (0..heightmap.side()).map(move |col| (col, row)))
             .map(|(col, row)| heightmap.sample(col, row))
             .fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)));
-        assert!((lowest + 4.81).abs() < 0.02, "lowest {lowest}");
+        assert!((lowest + 7.44).abs() < 0.02, "lowest {lowest}");
         assert!((highest - 25.76).abs() < 0.02, "highest {highest}");
     }
 

@@ -350,3 +350,13 @@ camera's fog then took all but the nearest patch of it away.
   the water is brighter looking up (`CEILING_GLOW`).
 - The murk a thing in the water is seen through is unchanged: 1.5 m, the
   peat-brown of `water.ron`.
+
+## After M4: a deeper river
+
+Cody: the Tysna was too shallow for a river this wide. Its deepest line
+went from about 3.3 to 4.3 m down to 5.6 to 6.9 m (`depth_max` in
+`tools/map/gen_slice01.py`); the ford is as it was, knee deep. The same
+water now runs through a larger section, so it runs slower: 0.46 m/s under
+the bridge where it was over 0.5. The shallows a reed can stand in are
+narrower, about a metre off the bank. The height file's range went from
+-6..27 to -8..27 m.

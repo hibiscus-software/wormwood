@@ -537,7 +537,7 @@ pub(crate) mod tests {
                 .unwrap_or_else(|| panic!("no water at {centre}"));
             assert_eq!(at.body, WaterBody::River);
             assert_eq!(at.surface, 0.0);
-            assert!(at.depth > 0.3 && at.depth < 5.0, "{centre}: {at:?}");
+            assert!(at.depth > 0.3 && at.depth < 8.0, "{centre}: {at:?}");
             // Wet most of the way across, too.
             for share in [-0.8, -0.4, 0.4, 0.8] {
                 assert!(water.at(centre + across * (half * share)).is_some());
@@ -594,7 +594,7 @@ pub(crate) mod tests {
         let flow = |p: Vec2| water.at(p).unwrap().flow;
         let under = flow(bridge);
         assert!(
-            under.x > 0.5 && under.y.abs() < 0.3 * under.x,
+            under.x > 0.4 && under.y.abs() < 0.3 * under.x,
             "under the bridge the flow is {under}"
         );
         assert!(under.length() > flow(upstream).length() + 0.1);

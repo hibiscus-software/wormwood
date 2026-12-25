@@ -402,7 +402,7 @@ mod tests {
                     assert_eq!(p[1], river.level);
                     let local = (Vec2::new(p[0], p[2]) - heightmap.origin()) / cell - at.as_vec2();
                     assert!(local.min_element() >= 0.0 && local.max_element() <= 1.0);
-                    assert!(w[2] >= 0.0 && w[2] <= 1.0 && w[3] >= 0.0 && w[3] < 5.0);
+                    assert!(w[2] >= 0.0 && w[2] <= 1.0 && w[3] >= 0.0 && w[3] < 8.0);
                 }
                 for triangle in geometry.indices.chunks_exact(6) {
                     let low = triangle
@@ -465,7 +465,7 @@ mod tests {
         assert!(broken(pier.at - Vec2::X * (pier.reach + 3.0)) < 0.05);
         assert!(broken(end + Vec2::X * 20.0) < 0.05);
         let mouth = breaks.mouth.unwrap();
-        assert!(mouth.distance(Vec2::new(-23.5, -482.0)) < 3.0, "{mouth}");
+        assert!(mouth.distance(Vec2::new(-23.5, -474.0)) < 3.0, "{mouth}");
         assert!(broken(mouth) > 0.6);
     }
 

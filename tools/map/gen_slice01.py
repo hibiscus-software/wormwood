@@ -402,7 +402,8 @@ def build():
     shift = np.clip(river.at(curv), -0.45, 0.45)
     t = np.clip(off / half_w, -1.0, 1.0)
     tt = np.clip((t - shift) / np.where(t > shift, 1.0 - shift, 1.0 + shift), -1.0, 1.0)
-    depth_max = 3.3 + 0.4 * river.at(river.noise(300, "depth")) + 0.6 * bridge
+    # (Cody, after M4: 3.3 m was too shallow for a river this wide.)
+    depth_max = 5.6 + 0.5 * river.at(river.noise(300, "depth")) + 0.8 * bridge
     # The ford: a sand and gravel bar lying slantwise across, knee deep at most.
     fd = rx - FORD_X + 0.35 * off
     ford_bar = smoothstep(-100.0, -42.0, fd) * smoothstep(100.0, 42.0, fd)

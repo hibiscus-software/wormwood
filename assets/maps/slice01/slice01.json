@@ -14,10 +14,10 @@
   "side": 2049,
   "spacing_m": 1.0,
   "format": "16-bit grey PNG",
-  "min_m": -6.0,
+  "min_m": -8.0,
   "max_m": 27.0,
   "decode": "y = min_m + value / 65535 * (max_m - min_m)",
-  "lowest": -4.81,
+  "lowest": -7.44,
   "highest": 25.76
  },
  "landuse": {
@@ -195,7 +195,7 @@
    "name": "Tysna bridge (deck +7.0)",
    "x": 300,
    "z": -530,
-   "y": -4.37
+   "y": -7.05
   },
   {
    "name": "Bridge checkpoint",
@@ -213,7 +213,7 @@
    "name": "Old mill",
    "x": -12,
    "z": -466,
-   "y": 0.66
+   "y": 0.55
   },
   {
    "name": "Market Square",
@@ -237,7 +237,7 @@
    "name": "Kalynivka",
    "x": -620,
    "z": 661,
-   "y": 10.01
+   "y": 10.02
   },
   {
    "name": "Farm yard",
