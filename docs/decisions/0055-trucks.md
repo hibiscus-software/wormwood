@@ -1,4 +1,4 @@
-# 0050 — The trucks: GAZ-66 and Ural-4320 (handoff VT1)
+# 0055 — The trucks: GAZ-66 and Ural-4320 (handoff VT1)
 
 Both trucks spawn from the Vehicle tab, drive, and work as the jeep does:
 doors, seats, lights, gauges, parts at sockets, fuel and fluids, wear and

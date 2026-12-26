@@ -240,7 +240,7 @@ steam, drips, what the wheels throw, lamp glow, beams, rain on the
 glass): a switch, the strength now and the live quads for each, and
 "Hold a state" to hold a cold engine, smoke, steam, a leak, a ground
 under the wheels or rain on the glass without having to bring it about.
-See `docs/decisions/0052-vehicle-effects.md`.
+See `docs/decisions/0056-vehicle-effects.md`.
 The panel also lists every door, lid and cap with its state and how far
 open it is, who sits where and what they weigh, and what the player is
 looking at with what F offers there; with the panel open the things F

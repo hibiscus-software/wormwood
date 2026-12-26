@@ -52,7 +52,7 @@ kept under the new work (hulls, rig, sockets, detail levels, finishes,
 wrecks). The archives name no author, link or licence for those two
 models, and the glTF files carry no `asset.copyright`. Until Cody names
 them here, with the licence they were got under, the trucks' binaries are
-not to be distributed. See `docs/decisions/0050-trucks.md`.
+not to be distributed. See `docs/decisions/0055-trucks.md`.
 
 ## Surfaces
 

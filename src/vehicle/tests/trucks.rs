@@ -8,7 +8,7 @@
 //! what was measured of the models, where their riders stand, and what
 //! a cover or a rack left off takes with it. Each test prints what it
 //! found (`cargo test vehicle::tests::trucks -- --nocapture`); the
-//! numbers in `docs/decisions/0050-trucks.md` are these. The driving is
+//! numbers in `docs/decisions/0055-trucks.md` are these. The driving is
 //! in `handling::trucks`.
 
 use avian3d::prelude::*;

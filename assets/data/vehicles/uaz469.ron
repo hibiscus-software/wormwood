@@ -1157,7 +1157,7 @@
         },
     )),
     // What it leaves in the air and on the ground (handoff V10,
-    // `src/vehicle/effects`; see `docs/decisions/0052-vehicle-effects.md`).
+    // `src/vehicle/effects`; see `docs/decisions/0056-vehicle-effects.md`).
     // Points are in the vehicle's frame (x right, y up, z back). What
     // each kind of ground throws from under a wheel is in
     // `assets/data/vehicle_effects.ron`. Every strength here is a first
