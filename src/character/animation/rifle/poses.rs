@@ -193,7 +193,7 @@ impl HandPoses {
 mod tests {
     use super::*;
 
-    const POSES: [&str; 10] = [
+    const POSES: [&str; 13] = [
         "HP_Relaxed",
         "HP_Fist",
         "HP_FlatPalm",
@@ -204,10 +204,13 @@ mod tests {
         "HP_MagGrip",
         "HP_ChargingHandle",
         "HP_ThumbSafety",
+        "HP_Foregrip",
+        "HP_ChargeHook",
+        "HP_BoltCatch",
     ];
 
     #[test]
-    fn data_file_has_the_ten_poses() {
+    fn data_file_has_the_poses() {
         let poses = HandPoses::from_repository();
         let mut names: Vec<&str> = poses.poses.iter().map(|pose| pose.name.as_str()).collect();
         let mut wanted = POSES.to_vec();
@@ -231,7 +234,14 @@ mod tests {
         ] {
             assert_eq!(sides(name), (false, true), "{name}");
         }
-        for name in ["HP_Handguard", "HP_MagGrip", "HP_ChargingHandle"] {
+        for name in [
+            "HP_Handguard",
+            "HP_MagGrip",
+            "HP_ChargingHandle",
+            "HP_Foregrip",
+            "HP_ChargeHook",
+            "HP_BoltCatch",
+        ] {
             assert_eq!(sides(name), (true, false), "{name}");
         }
         // A fist is more bent than a flat palm.
@@ -257,7 +267,8 @@ mod tests {
                 .any(|range| *range == (min, max))
         };
         for pose in &poses.poses {
-            assert!(pose.checks.len() >= 15 * 3, "{}", pose.name);
+            // Three angles of each joint, but two of the thumb's base.
+            assert!(pose.checks.len() >= 15 * 3 - 1, "{}", pose.name);
             for check in &pose.checks {
                 let label = format!("{} {}: {}", pose.name, check.what, check.value);
                 assert!(

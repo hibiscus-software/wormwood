@@ -4,11 +4,11 @@
  * root directory of this project.
  */
 
-//! The rifle review of the character tab (handoff 11c): the nine rifle
-//! takes and the ten finger poses, one at a time, on the inspected
-//! character with the rifle in its hands.
+//! The rifle review of the character tab (handoff 11c): the rifle takes
+//! and the finger poses, one at a time, on the inspected character with
+//! the rifle in its hands.
 //!
-//! The controls: the take (off, or one of the nine; a handling take plays
+//! The controls: the take (off, or one of them; a handling take plays
 //! over its hold), playing or stopped, a step of one frame either way
 //! (held, the buttons repeat), the handling take again from its start,
 //! whether it starts again at its end, how fast, a finger pose held on
@@ -561,7 +561,7 @@ mod tests {
         let mut drive = RifleDrive::default();
         assert_eq!(take_name(&motion, review.take), "off");
 
-        // The nine takes in the pilot's order.
+        // The takes in the file's order.
         let mut seen = Vec::new();
         for at in 0..motion.takes.len() {
             apply(
@@ -574,10 +574,10 @@ mod tests {
             // Each is asked to be played as it is picked.
             assert_eq!(drive.play, review.take);
         }
-        assert_eq!(seen.len(), 9);
+        assert_eq!(seen.len(), 37);
         assert!(seen[0].starts_with("Ready (hold)"), "{}", seen[0]);
-        assert!(seen[5].starts_with("MagOut (over Ready"), "{}", seen[5]);
-        assert_eq!(review.take, motion.find("SafeOff"));
+        assert!(seen[25].starts_with("MagOut (over Ready"), "{}", seen[25]);
+        assert_eq!(review.take, motion.find("StockAdjust"));
         // And off again, with nothing left to play.
         review.worst = 0.3;
         apply(&mut review, &mut drive, &motion, Asked::Take(None));
@@ -585,7 +585,7 @@ mod tests {
         assert_eq!(drive.play, None);
         assert_eq!(review.worst, 0.0);
 
-        // The ten finger poses, and off.
+        // The finger poses, and off.
         let mut seen = vec![pose_name(&poses, None)];
         for at in 0..poses.poses.len() {
             apply(&mut review, &mut drive, &motion, Asked::Pose(Some(at)));
@@ -593,7 +593,7 @@ mod tests {
         }
         assert_eq!(seen[0], "off");
         seen.dedup();
-        assert_eq!(seen.len(), 11);
+        assert_eq!(seen.len(), 14);
         assert!(
             seen.iter().any(|pose| pose == "HP_Handguard (left hand)"),
             "{seen:?}"

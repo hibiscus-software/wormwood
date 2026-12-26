@@ -623,14 +623,14 @@ mod tests {
         drive.play = motion.find("Cycle");
         layer.advance(&motion, &mut drive, 0.0, 1.0 / 60.0);
         assert_eq!(layer.playing().unwrap().at, 0.0);
-        let told = layer.advance(&motion, &mut drive, 0.35, 0.0);
+        let told = layer.advance(&motion, &mut drive, 0.58, 0.0);
         assert_eq!(told.len(), 1);
-        assert!((layer.playing().unwrap().at - 0.35).abs() < 1e-6);
+        assert!((layer.playing().unwrap().at - 0.58).abs() < 1e-6);
 
         // Repeating, it starts again at its end.
         drive.repeat = true;
         let told = run(&mut layer, &motion, &mut drive, 1.2);
-        assert_eq!(told.len(), 4, "{told:?}");
+        assert_eq!(told.len(), 6, "{told:?}");
         assert!(layer.playing().is_some());
     }
 

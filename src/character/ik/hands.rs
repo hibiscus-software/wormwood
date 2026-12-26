@@ -511,7 +511,7 @@ mod tests {
     }
 
     /// Handoff 12a, step 5: what the wrist's range to the side does to
-    /// the rifle takes. Each of the nine, at each of its frames, on both
+    /// the rifle takes. Each of them, at each of its frames, on both
     /// bodies standing: how far each wrist is bent to the side as the
     /// take has it, and how far the solver, asked for the hand exactly
     /// where the take has it, leaves it turned short. The limit stays on

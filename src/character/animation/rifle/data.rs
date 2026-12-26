@@ -114,7 +114,36 @@ pub struct Take {
     pub view: Option<View>,
 }
 
+/// The takes in which the butt is in the shoulder, by name, without
+/// the `_Bare` of a hold: the low ready, the sighted holds, and the
+/// handling that is done with the rifle still there (handoff 12c). In
+/// the others it is deliberately off the shoulder.
+const SHOULDERED: [&str; 11] = [
+    "Ready",
+    "Sight",
+    "CrouchSight",
+    "ProneSight",
+    "BoltBackHold",
+    "SightShot",
+    "AimIn",
+    "AimOut",
+    "Cycle",
+    "BoltRelease",
+    "ChamberCheck",
+];
+/// And every take of the selector.
+const SELECTOR: &str = "SafeOff";
+
 impl Take {
+    /// Whether the take has the butt of the rifle in the shoulder.
+    pub fn shouldered(&self) -> bool {
+        let name = self
+            .name
+            .strip_suffix(super::grips::BARE)
+            .unwrap_or(&self.name);
+        SHOULDERED.contains(&name) || name.starts_with(SELECTOR)
+    }
+
     /// A hold: a take that is stayed in, not played through.
     pub fn is_hold(&self) -> bool {
         self.over.is_none()
@@ -142,6 +171,8 @@ struct MotionFile {
     rifle: String,
     rate: f32,
     optic: Vec3,
+    butt: Vec3,
+    pocket: Vec3,
     states: Vec<PartState>,
     clips: Vec<Take>,
 }
@@ -160,6 +191,13 @@ pub struct RifleMotion {
     /// A point of the sight line, in the rifle's space; the line runs
     /// along the rifle's -Z.
     pub optic: Vec3,
+    /// The middle of the butt pad's rear face, in the rifle's space, as
+    /// the takes have the stock.
+    pub butt: Vec3,
+    /// Where that is in the low ready, in the space of the right collar
+    /// bone: the pocket of the shoulder, which a rifle held to the
+    /// shoulder has its butt in.
+    pub pocket: Vec3,
     pub states: Vec<PartState>,
     /// By [`TakeId`].
     pub takes: Vec<Take>,
@@ -270,6 +308,8 @@ impl RifleMotion {
             rifle: file.rifle,
             rate: file.rate,
             optic: file.optic,
+            butt: file.butt,
+            pocket: file.pocket,
             states: file.states,
             takes,
         })
@@ -331,102 +371,181 @@ impl RifleMotion {
 mod tests {
     use super::*;
 
-    /// The pilot's takes, in its order.
-    const TAKES: [&str; 9] = [
+    /// The holds of the set (handoff 12c); each is there again for a
+    /// rifle with no foregrip, with `_Bare` after its name.
+    const HOLDS: [&str; 8] = [
         "Ready",
         "Sight",
-        "SightShot",
         "CrouchSight",
         "ProneSight",
+        "Patrol",
+        "SprintHold",
+        "FoldedHold",
+        "BoltBackHold",
+    ];
+    /// Its other takes, in the file's order.
+    const TAKES: [&str; 21] = [
+        "SightShot",
+        "AimIn",
+        "AimOut",
+        "PatrolIn",
+        "PatrolOut",
+        "Raise",
+        "Lower",
+        "FromBack",
+        "ToBack",
         "MagOut",
         "MagIn",
+        "MagOutDrop",
         "Cycle",
+        "BoltRelease",
         "SafeOff",
+        "SafeOff_SemiToAuto",
+        "SafeOff_AutoToSemi",
+        "SafeOff_SemiToSafe",
+        "MagCheck",
+        "ChamberCheck",
+        "StockAdjust",
     ];
 
     #[test]
-    fn data_file_has_the_nine_takes() {
+    fn data_file_has_the_takes_of_the_set() {
         let motion = RifleMotion::from_repository();
-        let names: Vec<&str> = motion.takes.iter().map(|take| take.name.as_str()).collect();
-        assert_eq!(names, TAKES);
+        let names: Vec<String> = motion.takes.iter().map(|take| take.name.clone()).collect();
+        let wanted: Vec<String> = HOLDS
+            .iter()
+            .map(|hold| hold.to_string())
+            .chain(HOLDS.iter().map(|hold| format!("{hold}_Bare")))
+            .chain(TAKES.iter().map(|take| take.to_string()))
+            .collect();
+        assert_eq!(names, wanted);
         let take = |name: &str| motion.get(motion.find(name).unwrap());
-        for hold in ["Ready", "Sight", "CrouchSight", "ProneSight"] {
+        for hold in &names[..16] {
             assert!(take(hold).is_hold() && take(hold).looping, "{hold}");
             assert_eq!(take(hold).frames, 121, "{hold}");
         }
-        // Only the prone hold is on the whole body.
-        for name in TAKES {
+        // Only the prone holds are on the whole body.
+        for name in &names {
             let full = take(name).layer == Layer::Full;
-            assert_eq!(full, name == "ProneSight", "{name}");
+            assert_eq!(full, name.starts_with("ProneSight"), "{name}");
         }
-        // The handling takes start and end in the low ready; the shot in
-        // the sights.
-        for name in ["MagOut", "MagIn", "Cycle", "SafeOff"] {
-            assert_eq!(take(name).over.as_deref(), Some("Ready"), "{name}");
-        }
-        assert_eq!(take("SightShot").over.as_deref(), Some("Sight"));
-        // Every sighted take has a view, and no other.
+        // A take is played over the hold it ends in: the low ready, but
+        // for the shot, the rifle coming to the eye and the rifle going
+        // down on patrol.
         for name in TAKES {
-            assert_eq!(take(name).view.is_some(), name.contains("Sight"), "{name}");
+            let over = match name {
+                "SightShot" | "AimIn" => "Sight",
+                "PatrolIn" => "Patrol",
+                _ => "Ready",
+            };
+            assert_eq!(take(name).over.as_deref(), Some(over), "{name}");
+            assert!(!take(name).looping, "{name}");
+        }
+        // Every sighted hold has a view, and the shot; no other.
+        for name in &names {
+            let sighted = name.contains("Sight") && !name.starts_with("Aim");
+            assert_eq!(take(name).view.is_some(), sighted, "{name}");
         }
         assert_eq!(motion.rifle, "WPN_AR_BRN180");
         assert_eq!(motion.states.len(), 2);
     }
 
-    /// The events are the pilot's (`grips.json`), to the ten-thousandth
-    /// of a second it states them to.
+    /// The events carry the names the game has for them (handoffs 11c,
+    /// W3 and W4), at the keys the set has them on, with the ones the
+    /// importer adds (`tools/player_motion/pilot_maps.py`).
     #[test]
-    fn events_are_the_pilots() {
+    fn events_carry_the_games_names() {
         let motion = RifleMotion::from_repository();
         let events = |name: &str| -> Vec<(String, f32)> {
             motion
                 .get(motion.find(name).unwrap())
                 .events
                 .iter()
-                .map(|event| (event.name.clone(), event.time))
+                .map(|event| (event.name.clone(), event.time * 30.0))
                 .collect()
         };
-        let wanted: [(&str, &[(&str, f32)]); 9] = [
-            ("Ready", &[]),
-            ("Sight", &[]),
+        // The name, and the key it is on.
+        let wanted: [(&str, &[(&str, f32)]); 21] = [
             (
                 "SightShot",
-                &[("fire", 0.0396), ("eject", 0.0825), ("reset", 0.2508)],
+                &[("fire", 4.0), ("eject", 5.0), ("reset", 9.0)],
             ),
-            ("CrouchSight", &[]),
-            ("ProneSight", &[]),
+            ("AimIn", &[]),
+            ("AimOut", &[]),
+            ("PatrolIn", &[]),
+            ("PatrolOut", &[]),
+            ("Raise", &[("grip", 17.0)]),
+            ("Lower", &[]),
+            ("FromBack", &[("grip", 30.0)]),
+            ("ToBack", &[]),
             (
                 "MagOut",
-                &[("release", 0.4123), ("detach", 0.5187), ("retain", 1.0773)],
+                &[("release", 16.0), ("detach", 18.0), ("retain", 39.0)],
             ),
-            (
-                "MagIn",
-                &[("receive", 0.2055), ("seat", 0.7672), ("grip", 1.2741)],
-            ),
+            ("MagIn", &[("receive", 5.0), ("seat", 30.0), ("grip", 47.0)]),
+            ("MagOutDrop", &[("release", 11.0), ("detach", 12.0)]),
             (
                 "Cycle",
                 &[
-                    ("handle", 0.3335),
-                    ("rear", 0.5635),
-                    ("bolt_forward", 0.69),
-                    ("grip", 1.081),
+                    ("handle", 17.0),
+                    ("pull", 18.0),
+                    ("rear", 27.0),
+                    ("eject", 27.0),
+                    ("bolt_forward", 29.0),
+                    ("return", 33.0),
+                    ("grip", 47.0),
                 ],
             ),
-            ("SafeOff", &[("fire_mode", 0.2208)]),
+            ("BoltRelease", &[("press", 19.0), ("grip", 37.0)]),
+            ("SafeOff", &[("fire_mode", 11.0)]),
+            ("SafeOff_SemiToAuto", &[("fire_mode", 13.0)]),
+            ("SafeOff_AutoToSemi", &[("fire_mode", 13.0)]),
+            ("SafeOff_SemiToSafe", &[("fire_mode", 11.0)]),
+            (
+                "MagCheck",
+                &[
+                    ("release", 16.0),
+                    ("detach", 18.0),
+                    ("look", 42.0),
+                    ("seat", 70.0),
+                    ("grip", 87.0),
+                ],
+            ),
+            (
+                "ChamberCheck",
+                &[
+                    ("handle", 17.0),
+                    ("pull", 18.0),
+                    ("rear", 23.0),
+                    ("eject", 23.0),
+                    ("look", 29.0),
+                    ("return", 37.0),
+                    ("bolt_forward", 40.0),
+                    ("grip", 58.0),
+                ],
+            ),
+            (
+                "StockAdjust",
+                &[("press", 23.0), ("press", 49.0), ("grip", 80.0)],
+            ),
         ];
         for (name, wanted) in wanted {
             let found = events(name);
             assert_eq!(found.len(), wanted.len(), "{name}");
-            for ((event, time), (wanted_event, wanted_time)) in found.iter().zip(wanted) {
+            for ((event, key), (wanted_event, wanted_key)) in found.iter().zip(wanted) {
                 assert_eq!(event, wanted_event, "{name}");
-                assert!((time - wanted_time).abs() < 5e-5, "{name} {event}: {time}");
+                assert!((key - wanted_key).abs() < 5e-3, "{name} {event}: {key}");
             }
+        }
+        for hold in HOLDS {
+            assert!(events(hold).is_empty(), "{hold}");
         }
         // The magazine goes to and comes from the pouch.
         let take = motion.get(motion.find("MagOut").unwrap());
         assert_eq!(take.events[2].socket.as_deref(), Some("Socket_MagPouch"));
-        assert_eq!(take.duration, 1.33);
-        assert_eq!(take.frames, 41);
+        assert_eq!(take.frames, 45);
+        let take = motion.get(motion.find("MagIn").unwrap());
+        assert_eq!(take.events[0].socket.as_deref(), Some("Socket_MagPouch"));
     }
 
     /// The last frame of a take is at its length, however short of a
@@ -452,7 +571,13 @@ mod tests {
     #[test]
     fn a_sighted_hold_looks_ahead() {
         let motion = RifleMotion::from_repository();
-        for name in ["Sight", "CrouchSight", "SightShot"] {
+        for name in [
+            "Sight",
+            "CrouchSight",
+            "SightShot",
+            "Sight_Bare",
+            "CrouchSight_Bare",
+        ] {
             let view = motion
                 .get(motion.find(name).unwrap())
                 .view
@@ -483,7 +608,7 @@ mod tests {
         let error = broken(|text| text.replacen("frames: 121,", "frames: 120,", 1));
         assert!(error.contains("Ready: 120 frames"), "{error}");
         // An event after the end.
-        let error = broken(|text| text.replacen("time: 0.0396", "time: 3.0", 1));
+        let error = broken(|text| text.replacen("time: 0.1333", "time: 3.0", 1));
         assert!(error.contains("SightShot: event fire"), "{error}");
         // A handling take over a hold that is not there.
         let error = broken(|text| text.replacen("over: Some(\"Sight\")", "over: Some(\"Hip\")", 1));

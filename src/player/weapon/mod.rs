@@ -76,10 +76,10 @@ use crate::{
     weapon::sway::{Sway, SwayTuning, Unsteady},
     weapon::{
         AimEnded, AimStarted, FireModeChanged, WeaponRaised, WeaponSlung,
-        aim::{AimBlend, AimTuning, AimView, SightLine, holds},
+        aim::{AimBlend, AimTuning, AimView, BARE_BLEND_S, SightLine, holds, with_bare},
         carry::{CarryTuning, ease},
         fire::{self, Ask, Triggers, WorkAction},
-        grip::{LeftReach, SelectorThumb, TriggerFinger},
+        grip::{GripShift, LeftReach, SelectorThumb, TriggerFinger},
         heat::Air,
         held::{Bearer, HeldRifle},
         muzzle::MuzzleBlock,
@@ -1172,11 +1172,11 @@ type Body<'a> = (
 pub(super) fn show(
     mut commands: Commands,
     (items, motion, library): (Res<Items>, Res<RifleMotion>, Res<CharacterLibrary>),
-    movement: Res<Movement>,
-    review: Option<Res<RifleReview>>,
+    (movement, time, review): (Res<Movement>, Res<Time>, Option<Res<RifleReview>>),
     player: Single<(&Holder, &AimBlend, &Stance, &Posture), With<Player>>,
     mut body: Query<Body, With<PlayerBody>>,
-    rifles: Query<&HeldRifle>,
+    rifles: Query<(&HeldRifle, Option<&GripShift>)>,
+    mut bare: Local<f32>,
 ) {
     let (holder, aim, stance, posture) = *player;
     let holder = *holder;
@@ -1197,7 +1197,22 @@ pub(super) fn show(
     let raised = items.raised(holder).is_some();
     let on_its_way = rifles
         .iter()
-        .any(|held| held.holder == entity && held.weapon.is_some() && held.up > 0.0);
+        .any(|(held, _)| held.holder == entity && held.weapon.is_some() && held.up > 0.0);
+    // A weapon with no foregrip is held as the `_Bare` holds have it;
+    // one fitted or taken off in the hands changes the hold over a
+    // moment, and a weapon on its way up comes up in its own.
+    if let Some((held, Some(shift))) = rifles
+        .iter()
+        .find(|(held, _)| held.holder == entity && held.up > 0.0)
+    {
+        let to = f32::from(u8::from(shift.bare));
+        let step = time.delta_secs() / BARE_BLEND_S;
+        *bare = if held.up < 1.0 {
+            to
+        } else {
+            *bare + (to - *bare).clamp(-step, step)
+        };
+    }
     let wants = raised || on_its_way;
     if wants != has_rifle {
         if wants {
@@ -1211,6 +1226,7 @@ pub(super) fn show(
         .into_iter()
         .filter_map(|(name, share)| Some((motion.find(name)?, share)))
         .collect();
+    let mix = with_bare(&motion, &mix, *bare);
     let hold = mix
         .iter()
         .max_by(|a, b| a.1.total_cmp(&b.1))

@@ -4,10 +4,10 @@
  * root directory of this project.
  */
 
-//! The rifle takes of a character (handoff 11c): nine takes made on the
-//! character's own body with its rifle (`tools/player_motion`), the ten
-//! finger poses they are made of, and where the hands are on the rifle
-//! in each.
+//! The rifle takes of a character (handoffs 11c and 12c): the takes
+//! made on the character's own body with its rifle
+//! (`tools/player_motion`), the finger poses of its holds, and where the
+//! hands are on the rifle in each.
 //!
 //! - [`data`]: what is known of each take (`player_motion.ron`).
 //! - [`poses`]: the finger poses (`hand_poses.ron`).

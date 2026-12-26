@@ -744,7 +744,10 @@ mod tests {
 
     /// The parts file has every take, and in each the rifle stays in the
     /// right hand: it does not move in the wrist's space by more than
-    /// the hand shifts on the grip.
+    /// the hand shifts on the grip. The takes that bring it from a slot
+    /// or put it there have it in the hand at the end they have it in
+    /// the hands at, and those of the selector let the hand turn on the
+    /// grip for the thumb to reach.
     #[test]
     fn the_rifle_stays_in_the_right_hand() {
         let motion = RifleMotion::from_repository();
@@ -753,7 +756,33 @@ mod tests {
             return;
         };
         assert_eq!(handling.rig().clips.len(), motion.takes.len());
+        let ready = handling.in_hand(&motion, &whole(motion.find("Ready").unwrap(), 0.0));
+        for (name, at_end) in [
+            ("Raise", true),
+            ("FromBack", true),
+            ("Lower", false),
+            ("ToBack", false),
+        ] {
+            let take = motion.find(name).unwrap();
+            let at = if at_end {
+                motion.get(take).duration
+            } else {
+                0.0
+            };
+            let held = handling.in_hand(&motion, &whole(take, at));
+            let off = held.translation.distance(ready.translation);
+            assert!(off < 0.005, "{name}: {off} m from the ready hold's");
+        }
         for (id, take) in motion.takes.iter().enumerate() {
+            if ["Raise", "FromBack", "Lower", "ToBack"].contains(&take.name.as_str()) {
+                continue;
+            }
+            // The selector is worked with the grip let go a little.
+            let (reach, turn) = if take.name.starts_with("SafeOff") {
+                (0.045, 35.0)
+            } else {
+                (0.03, 25.0)
+            };
             let start = handling.in_hand(&motion, &whole(TakeId(id), 0.0));
             // The grip is a hand's breadth from the wrist.
             let from_wrist = start.translation.length();
@@ -767,8 +796,8 @@ mod tests {
                 let now = handling.in_hand(&motion, &whole(TakeId(id), at));
                 let moved = now.translation.distance(start.translation);
                 let turned = now.rotation.angle_between(start.rotation).to_degrees();
-                assert!(moved < 0.03, "{} at {at}: {moved} m", take.name);
-                assert!(turned < 25.0, "{} at {at}: {turned} degrees", take.name);
+                assert!(moved < reach, "{} at {at}: {moved} m", take.name);
+                assert!(turned < turn, "{} at {at}: {turned} degrees", take.name);
             }
         }
         // In no take at all it is where the first take starts.
@@ -798,36 +827,50 @@ mod tests {
         let names = |name: &str| -> Vec<String> {
             moved(name, 0.0).into_iter().map(|(name, _)| name).collect()
         };
-        for hold in ["Ready", "Sight", "CrouchSight", "ProneSight"] {
-            assert!(names(hold).is_empty(), "{hold}");
+        for take in motion.takes.iter().filter(|take| take.is_hold()) {
+            assert!(names(&take.name).is_empty(), "{}", take.name);
         }
         assert_eq!(names("SightShot"), ["trigger_02"]);
         assert_eq!(names("MagOut"), ["PMAG_Travel", "mag.release_010"]);
         assert_eq!(names("MagIn"), ["PMAG_Travel"]);
+        assert_eq!(names("MagOutDrop"), ["PMAG_Travel", "mag.release_010"]);
+        assert_eq!(names("MagCheck"), ["PMAG_Travel", "mag.release_010"]);
         assert_eq!(names("Cycle"), ["BCG", "Charging_handle"]);
-        assert_eq!(names("SafeOff"), ["selector_011"]);
+        assert_eq!(names("ChamberCheck"), ["BCG", "Charging_handle"]);
+        assert_eq!(
+            names("BoltRelease"),
+            ["BCG", "Charging_handle", "bolt.release_013"]
+        );
+        // The selector's lever and the stock are the game's to set from
+        // the rifle's own states: no take moves them.
+        for take in ["SafeOff", "SafeOff_SemiToAuto", "StockAdjust", "Raise"] {
+            assert!(names(take).is_empty(), "{take}");
+        }
 
         // The bolt is drawn back the length of its travel and let go.
         let bolt = |time: f32| -> Vec3 {
             let parts = moved("Cycle", time);
             parts[0].1.translation.unwrap()
         };
-        let travel = bolt(0.5635).distance(bolt(0.0));
+        let travel = bolt(0.9).distance(bolt(0.0));
         assert!((0.06..0.085).contains(&travel), "{travel}");
-        assert!(bolt(1.15).distance(bolt(0.0)) < 1e-3);
+        assert!(bolt(1.6).distance(bolt(0.0)) < 1e-3);
         // Only its place is keyed: its turn is left to the rifle.
-        assert!(moved("Cycle", 0.5)[0].1.rotation.is_none());
+        assert!(moved("Cycle", 0.8)[0].1.rotation.is_none());
+        // Let go of a bolt held open, it starts at the back.
+        let held_open = moved("BoltRelease", 0.0)[0].1.translation.unwrap();
+        assert!((0.06..0.085).contains(&held_open.distance(bolt(0.0))));
 
         // The magazine goes to the pouch and is not seen there.
         let magazine = |name: &str, time: f32| moved(name, time)[0].1;
-        let gone = magazine("MagOut", 1.33);
+        let gone = magazine("MagOut", 1.4667);
         let gone_by = gone
             .translation
             .unwrap()
             .distance(magazine("MagOut", 0.0).translation.unwrap());
         assert!(gone_by > 0.2, "{gone_by}");
         // And comes back to where it was.
-        let back = magazine("MagIn", 1.37).translation.unwrap();
+        let back = magazine("MagIn", 1.6).translation.unwrap();
         assert!(back.distance(magazine("MagOut", 0.0).translation.unwrap()) < 2e-3);
     }
 

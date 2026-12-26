@@ -44,6 +44,7 @@ use super::{
     reach::ReachTuning,
 };
 use crate::{
+    character::animation::rifle::{Grips, RifleMotion, TakeId},
     core::tiered_textures::on_disk,
     inventory::{
         Definitions,
@@ -467,6 +468,26 @@ pub fn holds(aim: f32, crouch: f32, prone: f32) -> [(&'static str, f32); 4] {
         (CROUCH_SIGHT, up * aim * crouch),
         (PRONE_SIGHT, prone),
     ]
+}
+
+/// Seconds a hold takes to give way to its twin when a foregrip is
+/// fitted to the weapon in the hands or taken off it (handoff 12c).
+pub const BARE_BLEND_S: f32 = 0.2;
+
+/// The holds of a weapon that is `bare` of the way to having no
+/// foregrip: each hold shares its part of the layer with its `_Bare`
+/// twin, which has the body's own pose for a hand on the handguard.
+pub fn with_bare(motion: &RifleMotion, holds: &[(TakeId, f32)], bare: f32) -> Vec<(TakeId, f32)> {
+    let bare = bare.clamp(0.0, 1.0);
+    let mut out = Vec::with_capacity(holds.len() * 2);
+    for (hold, share) in holds {
+        match Grips::bare_of(motion, *hold) {
+            Some(twin) => out.extend([(*hold, share * (1.0 - bare)), (twin, share * bare)]),
+            None => out.push((*hold, *share)),
+        }
+    }
+    out.retain(|(_, share)| *share > 0.0);
+    out
 }
 
 /// As `held::check_systems`.

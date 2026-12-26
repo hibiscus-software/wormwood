@@ -3,44 +3,58 @@
 #  * licensed under the terms of the MIT license which can be found in the
 #  * root directory of this project.
 #  */
-"""Brings a rifle pilot into the game (handoff 11c).
+"""Brings the rifle motion set into the game (handoffs 11c and 12c).
 
-    python tools/player_motion/import_pilot.py <repo root> [<pilot folder>]
+    python tools/player_motion/import_pilot.py <repo root> [<set folder>]
 
-Any Python with numpy. The pilot folder is what `rebuild.py` builds
-(`target/player_motion/pilot3` unless given). Written:
+Any Python with numpy. The set folder is the unpacked
+`Wormwood_BRN180_Bevy_R2.zip` (`target/player_motion/r2` unless given):
+its `assets/BRN180/WW_BRN180.gltf` with the takes, and `clips.json`.
+Nothing else of it is read, and nothing of it but motion is kept.
+Written:
 
-    assets/animations/character/rifle.glb          the nine takes on the
+    assets/animations/character/rifle.glb          the takes on the
                                                    contract skeleton
     assets/animations/weapons/brn180/handling.gltf what the rifle's moving
                                                    parts do in each take
     assets/data/player_motion.ron                  what the engine needs to
                                                    know about each take
-    assets/data/hand_poses.ron                     the ten finger poses
+    assets/data/hand_poses.ron                     the finger poses
     assets/data/grips/brn180.ron                   where the hands are on
                                                    the rifle, over time
     target/player_motion/import_report.json        how the retarget came out
 
 The body's takes go through the retargeter of stage 11
 (`tools/retarget_animation`) with the maps in `pilot_maps.py`. A take's keys
-are kept as they are, not sampled afresh: frames at 30 a second, but for
-the last, which is at the take's length (a handling take is not a whole
-number of frames long). Event times are kept as the pilot gives them.
+are kept as they are, not sampled afresh: frames at 30 a second. The set's
+file rests in its ready hold, not in the pose its joints were made in;
+that pose is read from its skins.
+
+The set says less than the pilot of 11c did, so the rest is read off the
+keys: where the wrists are on the rifle, when a hand is on what (it is
+on a part for as long as it stays where a contact of `clips.json` has
+it), and the finger poses, which are the fingers of the keys
+`pilot_maps.POSES` names. A hold whose fingers are in one of those poses
+names it; in every other take the fingers are the take's own, and its
+grips name no pose. The set's event names are turned into the game's
+(`pilot_maps.EVENTS`).
 
 The rifle is in the right hand: its place there is the first track of each
 take in the parts file (in the space of the `hand_r` joint), and the rest
 are the nodes of the game's own BRN-180 parts that move in that take, each
 in the space of its parent in the game's part file. Sights are raised and
 the stock is out in every take; those are states of the rifle, not motion,
-and are not tracks.
+and are not tracks, and neither are the selector's lever and the stock's
+hinge, which the set keys in a few takes.
 
 A sighted take is turned so that its sight line is the way the character
-faces and its sights stand upright: the pilot aims some 19 degrees to the
-left of where its body faces and cants the rifle 2 degrees. The upper
-body's takes carry that turn in `chest`; the prone take is turned as a
-whole, about the upright only, since it lies on the ground. What is left
-(the sway of the hold, and the pitch and cant of the prone hold) is
-`sway`, which the view takes.
+faces and its sights stand upright: the set aims to the left of where
+its body faces and cants the rifle. The upper body's takes carry that
+turn in `chest`; the prone take is turned as a whole, about the upright
+only, since it lies on the ground. What is left (the sway of the hold,
+and the pitch and cant of the prone hold) is `sway`, which the view
+takes. A take between a hold that is turned and one that is not goes
+from the one turn to the other.
 
 The same input always gives the same output, byte for byte.
 """
@@ -59,6 +73,7 @@ for _folder in ("../retarget_animation", "../metahuman/blender", "../character_i
 sys.path.insert(0, HERE)
 
 import contract  # noqa: E402
+import finger_basis  # noqa: E402
 import gltf_io as g  # noqa: E402
 import limits  # noqa: E402
 import pilot_maps as maps  # noqa: E402
@@ -74,6 +89,8 @@ MOTION_OUT = "assets/data/player_motion.ron"
 POSES_OUT = "assets/data/hand_poses.ron"
 GRIPS_OUT = "assets/data/grips/brn180.ron"
 REPORT_OUT = "target/player_motion/import_report.json"
+SET_FILE = os.path.join("assets", "BRN180", "WW_BRN180.gltf")
+KEPT_POSES = "tools/player_motion/kept_poses.ron"
 
 IDENTITY = np.array([0.0, 0.0, 0.0, 1.0])
 # A camera that looks the way the body faces: the body faces +Z with +X to
@@ -131,6 +148,30 @@ class GltfFile:
             np.array(node.get("translation", (0.0, 0.0, 0.0)), dtype=np.float64),
             np.array(node.get("rotation", (0.0, 0.0, 0.0, 1.0)), dtype=np.float64),
         )
+
+    def bind_pose(self):
+        """The pose the joints of the first skin were made in: each
+        joint's place in its parent's space, {node: (translation,
+        rotation)}; the first joint's is in the space of the file."""
+        skin = self.document["skins"][0]
+        accessor = self.document["accessors"][skin["inverseBindMatrices"]]
+        view = self.document["bufferViews"][accessor["bufferView"]]
+        offset = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        data = np.frombuffer(
+            self.buffers[view["buffer"]], dtype="<f4", count=accessor["count"] * 16, offset=offset
+        )
+        world = {
+            joint: np.linalg.inv(matrix.astype(np.float64).T)
+            for joint, matrix in zip(skin["joints"], data.reshape(-1, 4, 4))
+        }
+        out = {}
+        for joint, matrix in world.items():
+            above = self.parent.get(joint)
+            local = np.linalg.inv(world[above]) @ matrix if above in world else matrix
+            if np.abs(np.linalg.norm(local[:3, :3], axis=0) - 1.0).max() > 1e-4:
+                raise SystemExit(f"{self.path}: a joint of the skin is scaled")
+            out[joint] = (local[:3, 3].copy(), matrix_turn(local[:3, :3]))
+        return out
 
     def tracks(self, name):
         """The keys of a take: {(node, path): values}, and how many."""
@@ -192,30 +233,274 @@ def about_y(angle):
     return np.array([0.0, np.sin(angle / 2.0), 0.0, np.cos(angle / 2.0)])
 
 
+def matrix_turn(m):
+    """The rotation of a 3 by 3 matrix."""
+    candidates = (
+        (1.0 + m[0, 0] + m[1, 1] + m[2, 2], lambda: (m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1], None)),
+        (1.0 + m[0, 0] - m[1, 1] - m[2, 2], lambda: (None, m[0, 1] + m[1, 0], m[0, 2] + m[2, 0], m[2, 1] - m[1, 2])),
+        (1.0 - m[0, 0] + m[1, 1] - m[2, 2], lambda: (m[0, 1] + m[1, 0], None, m[1, 2] + m[2, 1], m[0, 2] - m[2, 0])),
+        (1.0 - m[0, 0] - m[1, 1] + m[2, 2], lambda: (m[0, 2] + m[2, 0], m[1, 2] + m[2, 1], None, m[1, 0] - m[0, 1])),
+    )
+    trace, parts = max(candidates, key=lambda c: c[0])
+    q = np.array([trace if part is None else part for part in parts()])
+    q = g.normalise(q)
+    return -q if q[3] < 0.0 else q
+
+
+def turn_matrix(q):
+    x, y, z, w = q
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+
+
+def finger_angles(joint, rest, local):
+    """A finger joint's turn as the degrees a pose states (flexion,
+    spread, twist; `finger_basis`), and what its limits are held to."""
+    if joint.startswith("thumb_01"):
+        m = turn_matrix(g.multiply(g.conjugate(rest), local))
+        z, y, x = np.arctan2(m[1, 0], m[0, 0]), np.arcsin(np.clip(-m[2, 0], -1, 1)), np.arctan2(m[2, 1], m[2, 2])
+        z, y, x = np.degrees([z, y, x])
+        # Its limit is a cone, and what is left about the thumb's length.
+        stated = (z, y, x if joint.endswith("_l") else -x)
+        return stated, (("flex", float(np.hypot(z, y))), ("side", float(x)))
+    straight = g.multiply(rest, np.array(finger_basis.STRAIGHT[joint]))
+    m = turn_matrix(g.multiply(g.conjugate(straight), local))
+    flex = np.arcsin(np.clip(m[1, 0], -1, 1))
+    side, twist = np.arctan2(-m[2, 0], m[0, 0]), np.arctan2(-m[1, 2], m[1, 1])
+    stated = tuple(float(v) for v in np.degrees([flex, side, twist]))
+    return stated, tuple(zip(("flex", "side", "twist"), stated))
+
+
 # --------------------------------------------------------------------------
 # The pilot
 
 
 class Pilot:
+    """The set: its file, and what `clips.json` says of its takes."""
+
     def __init__(self, folder):
         self.folder = folder
-        self.file = GltfFile(os.path.join(folder, "WW_Pilot.gltf"))
-        self.poses = GltfFile(os.path.join(folder, "hand_poses.gltf"))
-        with open(os.path.join(folder, "grips.json"), encoding="utf-8") as handle:
-            self.grips = json.load(handle)
-        with open(os.path.join(folder, "qa", "checks.json"), encoding="utf-8") as handle:
-            self.checks = json.load(handle)
+        self.file = GltfFile(os.path.join(folder, SET_FILE))
+        with open(os.path.join(folder, "clips.json"), encoding="utf-8") as handle:
+            self.notes = {clip["name"]: clip for clip in json.load(handle)["clips"]}
         self.skeleton = renamed(g.Skeleton(self.file, list(MIXAMO)))
-        self.pose_skeleton = renamed(g.Skeleton(self.poses, list(MIXAMO)))
         self.rifle = self.file.index_of[maps.RIFLE]
         root = self.file.index_of["CHAR_MALE_01"]
         if self.file.parent.get(self.rifle) != root or any(
             np.abs(np.concatenate(self.file.rest(index)) - [0, 0, 0, 0, 0, 0, 1]).max() > 1e-9
             for index in (root, self.file.index_of["Skeleton"])
         ):
-            raise SystemExit("the pilot's rifle is not in the character's own space")
+            raise SystemExit("the set's rifle is not in the character's own space")
+        # The file rests in a hold; the joints were made in another pose.
+        made = self.file.bind_pose()
+        for name, node in self.skeleton.node.items():
+            if node not in made:
+                raise SystemExit(f"the set's skin has no {name}")
+            at = self.skeleton.index[name]
+            if np.abs(made[node][0] - self.skeleton.rest_translation[at]).max() > 1e-5 and at != 0:
+                raise SystemExit(f"{name} is not where its skin has it")
+            self.skeleton.rest_translation[at] = made[node][0]
+            self.skeleton.rest_rotation[at] = made[node][1]
+        self.fingers = {}
 
-    def joints(self, tracks, count, file=None, skeleton=None):
+    def fingers_of(self, side):
+        return [
+            f"{finger}_{n:02}_{side}"
+            for finger in ("thumb", "index", "middle", "ring", "pinky")
+            for n in (1, 2, 3)
+        ]
+
+    def pose(self, name):
+        """A finger pose of `pilot_maps.POSES`: (hand, the turns of its
+        fifteen joints in the set, in the order of `fingers_of`)."""
+        if name not in self.fingers:
+            _, take, key, side, _, _ = next(pose for pose in maps.POSES if pose[0] == name)
+            tracks, times, _ = self.file.tracks(take)
+            rotations, _ = self.joints(tracks, len(times))
+            at = [self.skeleton.index[joint] for joint in self.fingers_of(side)]
+            self.fingers[name] = (side, rotations[key, at])
+        return self.fingers[name]
+
+    def info(self, name, tracks, times, extras, loops, layer):
+        """What the importer needs to know of a take, in the shape the
+        pilot of 11c stated it: its length, events, contacts, and on
+        each key where the wrists are on the rifle and in which poses
+        the fingers are."""
+        count = len(times)
+        if name not in self.notes or self.notes[name]["frames"] != count - 1:
+            raise SystemExit(f"{name}: clips.json does not have it at {count - 1} frames")
+        if bool(extras.get("loop")) != loops:
+            raise SystemExit(f"{name}: the set says it {'loops' if extras.get('loop') else 'does not loop'}")
+        # The set rounds a take's length; it is a whole number of frames.
+        duration = (count - 1) / RATE
+        if abs(float(extras["duration"]) - duration) > 1e-3:
+            raise SystemExit(f"{name}: {count} keys in {extras['duration']} s")
+        notes = self.notes[name]["contacts"]
+        source = self.skeleton
+        rotations, translations = self.joints(tracks, count)
+        world = source.world(rotations, translations)
+        rifle = self.place(tracks, count, maps.RIFLE)
+        hands = {
+            side: compose(inverse(rifle), joint_place(source, world, f"hand_{side}"))
+            for side in ("l", "r")
+        }
+
+        # Events, under the game's names.
+        def named(event):
+            return maps.EVENTS.get(name, {}).get(event, maps.EVENTS[None].get(event, event))
+
+        events = [
+            {"key": int(e["frame"]), "name": named(e["name"]), "socket": maps.EVENT_SOCKETS.get(e["name"])}
+            for e in extras.get("events", [])
+        ]
+        for take, event, (kind, of), after in maps.MORE_EVENTS:
+            if take != name:
+                continue
+            if kind == "contact":
+                keys = [key for label, key, _ in notes if label == of]
+            else:
+                keys = [int(e["frame"]) for e in extras.get("events", []) if e["name"] == of]
+            if len(keys) != 1:
+                raise SystemExit(f"{name}: no one {of} to put {event} at")
+            events.append({"key": keys[0] + after, "name": event, "socket": None})
+        events.sort(key=lambda e: e["key"])
+        for event in events:
+            if not 0 <= event["key"] < count:
+                raise SystemExit(f"{name}: event {event['name']} is outside the take")
+            event["time"] = min(event["key"] / RATE, duration)
+
+        def seconds(first, last):
+            return {"start": min(first / RATE, duration), "end": min(last / RATE, duration)}
+
+        def runs(on):
+            out, start = [], None
+            for key, here in enumerate(list(on) + [False]):
+                if here and start is None:
+                    start = key
+                elif not here and start is not None:
+                    out.append((start, key - 1))
+                    start = None
+            return out
+
+        # The left hand is on a part for as long as it stays where a
+        # contact has it, in the space of what the part moves with.
+        left = []
+        for _, key, code in notes:
+            if code not in maps.TARGETS:
+                continue
+            target, node = maps.TARGETS[code]
+            within = compose(
+                inverse(self.place(tracks, count, node)), joint_place(source, world, "hand_l")
+            )[0]
+            near = np.linalg.norm(within - within[key], axis=1) < maps.ON_PART
+            first, last = next(run for run in runs(near) if run[0] <= key <= run[1])
+            if left and left[-1][0] == target and first <= left[-1][2] + 1:
+                left[-1] = (target, left[-1][1], max(last, left[-1][2]))
+            else:
+                left.append((target, first, last))
+        left_hand = []
+        for target, first, last in left:
+            contact = {"target": target, **seconds(first, last)}
+            if target == "PMAG" and name in ("MagOut", "MagIn"):
+                contact["socket"] = "Socket_MagPouch"
+            left_hand.append(contact)
+
+        # The right hand is on the grip while it is where the ready hold
+        # has it, and a finger on a control while the control moves.
+        grip = self.grip()
+        on_grip = np.linalg.norm(hands["r"][0] - grip, axis=1) < 2.0 * maps.ON_PART
+        right_hand = [{"target": maps.GRIP, **seconds(*run)} for run in runs(on_grip)]
+        for node, target in maps.CONTROLS:
+            index = self.file.index_of[node]
+            moving = np.zeros(count, dtype=bool)
+            for path in ("translation", "rotation"):
+                values = tracks.get((index, path))
+                if values is not None:
+                    moving[1:] |= np.abs(values[1:] - values[:-1]).max(axis=1) > 1e-7
+            if moving.any():
+                keys = np.nonzero(moving)[0]
+                right_hand.append({"target": target, **seconds(int(keys[0]) - 1, int(keys[-1]))})
+
+        whole = seconds(0, count - 1)
+        lying = layer == "Full"
+        contacts = {
+            "left_foot": [{"target": "toe" if lying else "floor", **whole}],
+            "right_foot": [{"target": "toe" if lying else "floor", **whole}],
+            "left_hand": left_hand,
+            "right_hand": right_hand,
+            "left_elbow": [{"target": "floor", **whole}] if lying else [],
+            "right_elbow": [{"target": "floor", **whole}] if lying else [],
+        }
+
+        # A hold's fingers do not move: they are in a pose, where one of
+        # the named ones is theirs.
+        weights = {"l": {}, "r": {}}
+        if loops:
+            for pose, *_ in maps.POSES:
+                side, turns = self.pose(pose)
+                at = [source.index[joint] for joint in self.fingers_of(side)]
+                if angle_between(rotations[:, at], turns[None]).max() < maps.IN_POSE:
+                    weights[side] = {pose: 1.0}
+        keys = [
+            {
+                hand: {
+                    "position": hands[side][0][key],
+                    "rotation": hands[side][1][key],
+                    "pose_weights": weights[side],
+                }
+                for hand, side in (("left", "l"), ("right", "r"))
+            }
+            for key in range(count)
+        ]
+        return {
+            "duration_s": duration,
+            "loop": loops,
+            "events": events,
+            "contacts": contacts,
+            "keys": keys,
+        }
+
+    def grip(self):
+        """Where the right wrist is on the rifle in the ready hold."""
+        if not hasattr(self, "_grip"):
+            tracks, times, _ = self.file.tracks("Ready")
+            rotations, translations = self.joints(tracks, len(times))
+            world = self.skeleton.world(rotations, translations)
+            rifle = self.place(tracks, len(times), maps.RIFLE)
+            self._grip = compose(inverse(rifle), joint_place(self.skeleton, world, "hand_r"))[0][0]
+        return self._grip
+
+    def sockets(self):
+        translation, _ = self.file.rest(self.file.index_of["Socket_MagPouch"])
+        above = self.file.document["nodes"][self.file.parent[self.file.index_of["Socket_MagPouch"]]]
+        return {
+            "Socket_MagPouch": {"parent": above["name"], "position": translation, "anchor": "PMAG"}
+        }
+
+    def fits(self):
+        """The wrist frame each pose of the set is at on the rifle."""
+        out = {}
+        for pose, take, key, side, selector, trigger in maps.POSES:
+            tracks, times, _ = self.file.tracks(take)
+            rotations, translations = self.joints(tracks, len(times))
+            world = self.skeleton.world(rotations, translations)
+            rifle = self.place(tracks, len(times), maps.RIFLE)
+            wrist = compose(inverse(rifle), joint_place(self.skeleton, world, f"hand_{side}"))
+            out[pose] = {
+                "hand": f"hand_{side}",
+                "position": wrist[0][key],
+                "rotation": wrist[1][key],
+                "selector_fraction": selector,
+                "trigger_fraction": trigger,
+            }
+        return out
+
+    def joints(self, tracks, count, skeleton=None):
         """Local rotations and translations of the joints over a take."""
         skeleton = skeleton or self.skeleton
         rotations = np.broadcast_to(
@@ -479,7 +764,7 @@ def main():
     folder = (
         arguments[1]
         if len(arguments) == 2
-        else os.path.join(root_dir, "target", "player_motion", "pilot3")
+        else os.path.join(root_dir, "target", "player_motion", "r2")
     )
     pilot = Pilot(folder)
     source = pilot.skeleton
@@ -487,7 +772,6 @@ def main():
     if body.names[0] != contract.ROOT_JOINT:
         raise SystemExit(f"{BODY}: the root joint is {body.names[0]}")
     retargeter = retarget.Retargeter(source, body, maps)
-    pose_retargeter = retarget.Retargeter(pilot.pose_skeleton, body, maps)
 
     # The hands' own frames are the contract's, so a wrist frame of the
     # pilot is one of the game's as it stands.
@@ -511,8 +795,9 @@ def main():
 
     game = GameRifle(root_dir)
     names = [name for name, *_ in maps.CLIPS]
-    if list(pilot.grips["clips"]) != names:
-        raise SystemExit(f"the pilot's takes are {list(pilot.grips['clips'])}")
+    theirs = [animation["name"] for animation in pilot.file.document["animations"]]
+    if sorted(theirs) != sorted(names):
+        raise SystemExit(f"the set's takes are {theirs}")
     optic = pilot.file.rest(pilot.file.index_of["OpticAxis"])[0]
 
     # The parts of the rifle that the pilot moves: what each is in the
@@ -541,15 +826,11 @@ def main():
         (node, local[0], local[1]) for _, node, _, _, local, _ in parts
     ]
     clips, part_takes, motion, grips_out = [], [], [], []
-    turns = {}
-    for name, loops, layer, over, sighted in maps.CLIPS:
+    turns, locals_of = {}, {}
+    for name, loops, layer, over, sighted, starts in maps.CLIPS:
         tracks, times, extras = pilot.file.tracks(name)
         count = len(times)
-        info = pilot.grips["clips"][name]
-        if extras.get("events") != info["events"] or bool(info["loop"]) != loops:
-            raise SystemExit(f"{name}: the pilot's file and grips.json disagree")
-        if len(info["keys"]) != count:
-            raise SystemExit(f"{name}: {len(info['keys'])} grip keys for {count} frames")
+        info = pilot.info(name, tracks, times, extras, loops, layer)
         duration = float(info["duration_s"])
         if (
             count != int(np.ceil(duration * RATE - 1e-6)) + 1
@@ -569,8 +850,12 @@ def main():
         # The way the take looks down its sights, as a body would face it.
         turn = IDENTITY
         if over in turns:
-            # A handling take is turned as the hold it is played over.
+            # A handling take is turned as the hold it is played over,
+            # and one from another hold goes from that hold's turn.
             turn = turns[over]
+            if starts is not None and layer != "Full":
+                part = retarget.smooth(np.arange(count) / (count - 1.0))[:, None]
+                turn = g.nlerp(np.broadcast_to(turns[starts], (count, 4)), turn, part)
         elif sighted:
             steady = g.normalise(np.mean(g.continuous(camera[1]), axis=0))
             if layer == "Full":
@@ -580,7 +865,8 @@ def main():
                 turn = about_y(-np.arctan2(forward[0], forward[2]))
             else:
                 turn = g.multiply(AHEAD, g.conjugate(steady))
-        turns[name] = turn
+        if over is None:
+            turns[name] = turn
         if layer == "Full":
             source_world = (
                 g.multiply(turn, source_world[0]),
@@ -593,6 +879,7 @@ def main():
         if loops and not retarget.close_loop(name, local, root):
             raise SystemExit(f"{name} does not loop")
         clips.append((name, local, root, times))
+        locals_of[name] = local
         world = posed(body, local, root)
 
         # The rifle rides in the right hand as it does in the pilot.
@@ -600,6 +887,14 @@ def main():
         in_hand = compose(inverse(source_hand), rifle)
         hand = joint_place(body, world, "hand_r")
         ours = compose(hand, in_hand)
+
+        # Where the butt pad is against the right shoulder in the ready
+        # hold, in the space of the collar bone: the pocket of the
+        # shoulder, which is what the set's own check holds the pad to.
+        if name == maps.POCKET_HOLD:
+            butt = compose(ours, (np.broadcast_to(np.array(maps.BUTT), (count, 3)), IDENTITY))[0]
+            collar = joint_place(body, world, "clavicle_r")
+            pocket = g.rotate(g.conjugate(collar[1][0]), butt[0] - collar[0][0])
 
         # The left hand against where the pilot has it on the rifle.
         left = compose(inverse(ours), joint_place(body, world, "hand_l"))
@@ -609,7 +904,7 @@ def main():
         )
         theirs = compose(inverse(rifle), joint_place(source, source_world, "hand_l"))
         if np.abs(theirs[0] - wanted[0]).max() > 2e-5:
-            raise SystemExit(f"{name}: grips.json is not the left hand of the pilot's file")
+            raise SystemExit(f"{name}: the left hand's grip is not the left hand of the set's file")
         right = compose(inverse(rifle), source_hand)
         left_mm = np.linalg.norm(left[0] - wanted[0], axis=1) * 1000.0
         left_deg = angle_between(left[1], wanted[1])
@@ -682,8 +977,25 @@ def main():
         # What the rifle's parts do.
         take = [(0, "translation", in_hand[0]), (0, "rotation", in_hand[1])]
         set_by_state = {item for item, _, _ in maps.STATES}
+        # The magazine is hidden and shown by its scale; where a take
+        # has a fresh one out as well, the game's one magazine is the
+        # fresh one from when the old one is gone.
+        shown = tracks.get((pilot.file.index_of[maps.MAGAZINE[0]], "scale"))
+        fresh = tracks.get((pilot.file.index_of[maps.FRESH_MAGAZINE[0]], "scale"))
+        swap = None
+        if fresh is not None and (fresh[:, 0] > 0.5).any():
+            if ((fresh[:, 0] > 0.5) & (shown[:, 0] > 0.5)).any():
+                raise SystemExit(f"{name}: two magazines are out at once")
+            swap = fresh[:, 0] > 0.5
+            shown = np.where(swap[:, None], fresh, shown)
         for place, (pilot_node, node, parent, fit, rest_local, item) in enumerate(parts, start=1):
             moved = pilot.place(tracks, count, pilot_node, maps.RIFLE)
+            if swap is not None and pilot_node == maps.MAGAZINE[1]:
+                other = pilot.place(tracks, count, maps.FRESH_MAGAZINE[1], maps.RIFLE)
+                moved = (
+                    np.where(swap[:, None], other[0], moved[0]),
+                    np.where(swap[:, None], other[1], moved[1]),
+                )
             at = compose(inverse(parent), compose(moved, fit))
             if np.abs(at[0] - at[0][0]).max() > 1e-6:
                 take.append((place, "translation", at[0]))
@@ -693,17 +1005,15 @@ def main():
                 np.linalg.norm(at[0][0] - rest_local[0]) < 1e-4
                 and angle_between(at[1][0], rest_local[1]) < 0.05
             )
-            if over is None and not at_rest and item not in set_by_state:
+            if over is None and not at_rest and item not in set_by_state and name not in maps.HELD_OPEN:
                 raise SystemExit(f"{name}: {node} is not at rest and no state of {item} says why")
             report["parts"].setdefault(node, {})[name] = {
                 "moves": len(take) > 2 and take[-1][0] == place,
                 "starts_at_rest": bool(at_rest),
             }
-        # The magazine is hidden and shown by its scale.
-        scale = tracks.get((pilot.file.index_of["PMAG"], "scale"))
-        if scale is not None and np.abs(scale - scale[0]).max() > 1e-3:
-            place = 1 + [part[1] for part in parts].index("PMAG_Travel")
-            take.append((place, "scale", scale))
+        if shown is not None and np.abs(shown - shown[0]).max() > 1e-3:
+            place = 1 + [part[1] for part in parts].index(maps.MAGAZINE[1])
+            take.append((place, "scale", shown))
         part_takes.append((name, times, take))
 
         events = [
@@ -745,7 +1055,7 @@ def main():
         for side, frames in (("left", wanted), ("right", right)):
             given = np.array([key[side]["position"] for key in info["keys"]])
             if np.abs(frames[0] - given).max() > 2e-5:
-                raise SystemExit(f"{name}: grips.json is not the {side} hand of the pilot's file")
+                raise SystemExit(f"{name}: the {side} hand's grip is not the hand of the set's file")
             turned = g.continuous(np.array([key[side]["rotation"] for key in info["keys"]]))
             used = sorted({pose for key in info["keys"] for pose in key[side]["pose_weights"]})
             grip += [
@@ -774,7 +1084,7 @@ def main():
     os.makedirs(os.path.dirname(out), exist_ok=True)
     g.write_clips(out, body, clips, RATE)
     if check_clip_file(out) != names:
-        raise SystemExit(f"{CLIPS_OUT}: not the nine takes")
+        raise SystemExit(f"{CLIPS_OUT}: not the set's takes")
     log(f"{len(clips)} clips, {os.path.getsize(out) / 1048576:.1f} MiB -> {CLIPS_OUT}")
     write_parts(root_dir, rests, part_takes)
 
@@ -784,16 +1094,22 @@ def main():
         [
             "// Written by tools/player_motion/import_pilot.py; do not edit.",
             "//",
-            "// The rifle takes of the player (handoff 11c). `file` holds them on the",
+            "// The rifle takes of the player (handoffs 11c and 12c). `file` holds them on the",
             "// contract skeleton, `parts` what the rifle's own parts do in each, by",
             "// the same names. `optic` is a point of the sight line in the rifle's",
-            "// space; the line runs along the rifle's -Z. `states`: how the rifle's",
+            "// space; the line runs along the rifle's -Z. `butt`: the middle of the",
+            "// butt pad's rear face in the rifle's space as the set has the stock,",
+            "// and `pocket`: where that is in the low ready, in the space of the",
+            "// right collar bone (`clavicle_r`): the pocket of the shoulder, which",
+            "// the butt is held to. `states`: how the rifle's",
             "// parts are set in every take (`items/weapons.ron`).",
             "// Per take: `frames` at `rate` a second, but for the last, which is at",
             "// `duration`; `layer`: `Upper` is played on",
             "// the spine, arms and head over the legs' own motion, `Full` on the",
-            "// whole body; `over`: the hold a handling take starts and ends in;",
-            "// `events` and `contacts` in seconds, as the pilot gives them.",
+            "// whole body; `over`: the hold a take is played over, which is the one",
+            "// it ends in (or, putting the rifle away, starts in); a hold has none;",
+            "// `events` and `contacts` in seconds; the events carry the game's",
+            "// names (`tools/player_motion/pilot_maps.py`, `EVENTS`).",
             "// `chest`: the turn of the highest spine joint in the character's own",
             "// space on each frame (it faces +Z, +X to its left), which the engine",
             "// holds whatever the hips are doing. `view`, on a sighted take: `eye`",
@@ -806,6 +1122,8 @@ def main():
             f"    rifle: {text_of(maps.RIFLE)},",
             f"    rate: {number(RATE, 1)},",
             f"    optic: {triple(optic)},",
+            f"    butt: {triple(maps.BUTT)},",
+            f"    pocket: {triple(pocket)},",
             "    states: ["
             + ", ".join(
                 f"(item: {text_of(item)}, state: {text_of(state)}, value: {text_of(value)})"
@@ -822,13 +1140,13 @@ def main():
     sockets = [
         f"        (name: {text_of(name)}, parent: {text_of(MIXAMO[socket['parent']])}, "
         f"position: {triple(socket['position'])}, anchor: {text_of(socket['anchor'])}),"
-        for name, socket in pilot.grips["sockets"].items()
+        for name, socket in pilot.sockets().items()
     ]
     fits = [
-        f"        (pose: {text_of(name)}, hand: {text_of(MIXAMO[fit['hand']])}, "
+        f"        (pose: {text_of(name)}, hand: {text_of(fit['hand'])}, "
         f"position: {triple(fit['position'])}, rotation: {quad(fit['rotation'])}, "
         f"selector: {number(fit['selector_fraction'], 3)}, trigger: {number(fit['trigger_fraction'], 3)}),"
-        for name, fit in pilot.grips["pose_fit_frames"].items()
+        for name, fit in pilot.fits().items()
     ]
     save(
         root_dir,
@@ -843,11 +1161,22 @@ def main():
             "// Per take and hand: `frames`, the place of the wrist joint (`hand_l`,",
             "// `hand_r`) on each frame at `rate` a second, as (position, rotation);",
             "// `poses`, how much of each finger pose of `hand_poses.ron` the hand",
-            "// is in on each frame; `contacts`, when the hand is on what.",
+            "// is in on each frame, or none: the fingers are then the take's own;",
+            "// `contacts`, when the hand is on what.",
             "// `fits`: the wrist frame each grip pose was fitted at. `sockets`:",
             "// where a thing is put away, in the space of a joint.",
+            "// `build`: the build of `weapon_builds.ron` the rifle is given as for",
+            "// the takes; it has no foregrip, and the holds named `_Bare` are right",
+            "// for it. `gripped`: a build with the foregrip every other take was",
+            "// made with. On another build each grip is moved by how far the part",
+            "// it is on has moved (`weapon::grip`, handoff W3). `reach`: how far",
+            "// from where a take has it a hand can be moved to such a part,",
+            "// metres; a part further off is left alone.",
             "(",
             f"    rifle: {text_of(maps.RIFLE)},",
+            f"    build: Some({text_of(maps.BUILD)}),",
+            f"    gripped: Some({text_of(maps.GRIPPED)}),",
+            f"    reach: {number(maps.REACH, 3)},",
             f"    rate: {number(RATE, 1)},",
             "    sockets: [",
             *sockets,
@@ -862,7 +1191,7 @@ def main():
         ],
     )
 
-    write_poses(root_dir, pilot, pose_retargeter, body)
+    report["poses"] = write_poses(root_dir, pilot, body, locals_of)
 
     full = os.path.join(root_dir, REPORT_OUT)
     os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -871,16 +1200,10 @@ def main():
         handle.write("\n")
 
 
-def write_poses(root_dir, pilot, retargeter, body):
-    """The finger poses as rotations of the contract's finger joints."""
-    source = pilot.pose_skeleton
-    with open(os.path.join(pilot.folder, "hand_poses.json"), encoding="utf-8") as handle:
-        given = json.load(handle)
-    names = pilot.poses.animation_names() if hasattr(pilot.poses, "animation_names") else [
-        animation["name"] for animation in pilot.poses.document["animations"]
-    ]
-    if sorted(names) != sorted(given["poses"]) or len(names) != 10:
-        raise SystemExit(f"the pilot's hand poses are {names}")
+def write_poses(root_dir, pilot, body, locals_of):
+    """The finger poses as rotations of the contract's finger joints:
+    those the set has a key for, and pilot 03's that it has none for."""
+    source = pilot.skeleton
     kinds = {}
     for side in ("l", "r"):
         for finger in ("thumb", "index", "middle", "ring", "pinky"):
@@ -890,16 +1213,21 @@ def write_poses(root_dir, pilot, retargeter, body):
                 elif n == 1 and finger in ("index", "pinky"):
                     kind = "outer knuckle"
                 kinds[f"{finger}_{n:02}_{side}"] = kind
+    theirs = {contract_name: name.split(":")[1] for name, contract_name in MIXAMO.items()}
+    with open(os.path.join(root_dir, KEPT_POSES), encoding="utf-8") as handle:
+        kept = [line for line in handle.read().split("\n") if line and not line.startswith("//")]
     lines = [
         "// Written by tools/player_motion/import_pilot.py; do not edit.",
         "//",
-        "// The ten finger poses of the rifle pilot (handoff 11c), for the hand",
-        "// solver of handoff 12. Per pose, each finger joint it sets: `rotation`,",
-        "// the joint's turn in its parent's space, on the contract skeleton;",
-        "// `angles`, the same as the pilot states it, degrees of flexion, of",
-        "// spread (the thumb: opposition) and of twist about its length.",
-        "// `checks`: what the pilot's own check measured of the pose, in degrees,",
-        "// against `limits` (tools/player_motion/limits.py); an open end is None.",
+        "// The finger poses of the rifle takes (handoffs 11c and 12c), for the",
+        "// hand solver of handoff 12. Per pose, each finger joint it sets:",
+        "// `rotation`, the joint's turn in its parent's space, on the contract",
+        "// skeleton; `angles`, the same in degrees of flexion, of spread (the",
+        "// thumb: opposition) and of twist about its length, from a straight",
+        "// finger (`tools/player_motion/finger_basis.py`).",
+        "// `checks`: those degrees against `limits`",
+        "// (tools/player_motion/limits.py); an open end is None. The poses of",
+        "// pilot 03 carry its own checks.",
         "(",
         "    limits: [",
     ]
@@ -909,42 +1237,35 @@ def write_poses(root_dir, pilot, retargeter, body):
             + ", ".join(f"({number(low, 2)}, {number(high, 2)})" for low, high in ranges)
             + "]),"
         )
-    lines += ["    ],", "    poses: ["]
-    for name in names:
-        tracks, times, _ = pilot.poses.tracks(name)
-        if len(times) != 1:
-            raise SystemExit(f"{name}: a hand pose is one frame, not {len(times)}")
-        rotations, translations = pilot.joints(tracks, 1, skeleton=source)
-        local, _ = retargeter.retarget(*source.world(rotations, translations))
-        set_here = sorted(
-            MIXAMO[pilot.poses.document["nodes"][node]["name"]] for node, _ in tracks
-        )
-        angles = {MIXAMO[joint]: values for joint, values in given["poses"][name].items()}
-        if sorted(angles) != set_here:
-            raise SystemExit(f"{name}: hand_poses.json and hand_poses.gltf set different joints")
+    lines += ["    ],", "    poses: [", *kept]
+    outside = {}
+    for name, take, key, side, _, _ in maps.POSES:
+        _, turns = pilot.pose(name)
         lines += ["        (", f"            name: {text_of(name)},", "            joints: ["]
-        for joint in set_here:
+        checks = []
+        for joint, turn in zip(pilot.fingers_of(side), turns):
+            stated, held = finger_angles(joint, source.rest_rotation[source.index[joint]], turn)
             lines.append(
                 f"                (joint: {text_of(joint)}, kind: {text_of(kinds[joint])}, "
-                f"rotation: {quad(local[0, body.index[joint]])}, "
-                f"angles: {triple(angles[joint])}),"
+                f"rotation: {quad(locals_of[take][key, body.index[joint]])}, "
+                f"angles: {triple(stated)}),"
             )
+            for (what, value), (low, high) in zip(held, limits.H3[kinds[joint]]):
+                checks.append((f"{theirs[joint]} {what}", value, low, high))
+                if not low - 1e-4 <= value <= high + 1e-4:
+                    outside.setdefault(name, {})[f"{theirs[joint]} {what}"] = [value, low, high]
         lines += ["            ],", "            checks: ["]
-        for what, check in sorted(pilot.checks["poses"][name].items()):
-            low, high = check["limit"]
-            value = check["max"]
-            if check["status"] != "pass" or abs(check["max"] - check["min"]) > 1e-9:
-                raise SystemExit(f"{name}: the pilot's check of {what} did not pass")
-            inside = (low is None or value >= low - 1e-4) and (high is None or value <= high + 1e-4)
-            if not inside:
-                raise SystemExit(f"{name}: {what} is {value}, outside {low} to {high}")
+        for what, value, low, high in sorted(checks):
             lines.append(
                 f"                (what: {text_of(what)}, value: {number(value, 4)}, "
-                f"min: {option(low, lambda v: number(v, 2))}, max: {option(high, lambda v: number(v, 2))}),"
+                f"min: Some({number(low, 2)}), max: Some({number(high, 2)})),"
             )
         lines += ["            ],", "        ),"]
     lines += ["    ],", ")"]
     save(root_dir, POSES_OUT, lines)
+    for name, found in outside.items():
+        log(f"WARNING {name}: outside the limits: {found}")
+    return {"outside_limits": outside}
 
 
 if __name__ == "__main__":

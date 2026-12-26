@@ -6,10 +6,11 @@
 
 //! Where the hands are on the rifle in each take:
 //! `assets/data/grips/brn180.ron`, written by
-//! `tools/player_motion/import_pilot.py` (handoff 11c). Nothing holds a
-//! hand to these yet: the takes place the hands themselves, and the hand
-//! solver of handoff 12 reads this to keep the left hand on the rifle
-//! while the legs do something else.
+//! `tools/player_motion/import_pilot.py` (handoffs 11c and 12c). The
+//! hand solver of handoff 12 reads this to keep the hands on the rifle
+//! while the legs and the back do something else. The takes were made
+//! on a rifle with a foregrip; the holds named `_Bare` are the same
+//! holds on one without ([`BARE`]).
 
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -26,6 +27,9 @@ use crate::{
 /// The data file, relative to the asset root.
 const GRIPS_FILE: &str = "data/grips/brn180.ron";
 
+/// What the name of a hold on a rifle with no foregrip ends in.
+pub const BARE: &str = "_Bare";
+
 /// How much of a finger pose a hand is in, frame by frame.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +44,8 @@ pub struct PoseWeights {
 pub struct HandGrip {
     /// The place of the wrist joint in the rifle's space, frame by frame.
     pub frames: Vec<(Vec3, Quat)>,
+    /// The finger poses the hand is in; none, and the fingers are the
+    /// take's own.
     pub poses: Vec<PoseWeights>,
     /// When the hand is on what.
     pub contacts: Vec<Window>,
@@ -96,6 +102,9 @@ struct GripsFile {
     /// made.
     #[serde(default)]
     build: Option<String>,
+    /// A build with the foregrip the takes were made with.
+    #[serde(default)]
+    gripped: Option<String>,
     /// How far from where a take has it a hand can be moved to a part,
     /// metres.
     #[serde(default)]
@@ -110,9 +119,13 @@ struct GripsFile {
 #[derive(Resource, Clone, Debug)]
 pub struct Grips {
     pub rifle: String,
-    /// The build of `weapon_builds.ron` the grips were made on; none,
-    /// and it is the first build of the rifle.
+    /// The build of `weapon_builds.ron` the rifle is given as for the
+    /// takes; none, and it is the first build of the rifle. It has no
+    /// foregrip: the holds named `_Bare` are right for it.
     pub build: Option<String>,
+    /// A build with the foregrip every other take was made with; none,
+    /// and no take is for a foregrip.
+    pub gripped: Option<String>,
     /// How far from where a take has it a hand can be moved to a part
     /// that is elsewhere on another build, metres.
     pub reach: f32,
@@ -191,8 +204,12 @@ impl Grips {
                         return Err(format!("{name}: the weights of {}", weights.name));
                     }
                 }
-                // On every frame the poses make up one whole hand.
+                // On every frame the poses make up one whole hand, where
+                // the hand has any.
                 for frame in 0..take.frames {
+                    if hand.poses.is_empty() {
+                        break;
+                    }
                     let whole: f32 = hand.poses.iter().map(|pose| pose.weights[frame]).sum();
                     if (whole - 1.0).abs() > 1e-2 {
                         return Err(format!(
@@ -216,6 +233,7 @@ impl Grips {
         Ok(Self {
             rifle: file.rifle,
             build: file.build,
+            gripped: file.gripped,
             reach: file.reach,
             rate: file.rate,
             sockets: file.sockets,
@@ -234,6 +252,43 @@ impl Grips {
             rotation: frames[at].1.slerp(frames[next].1, share),
             scale: Vec3::ONE,
         }
+    }
+
+    /// The hold a hold is on a rifle with no foregrip, and the other way
+    /// round; a take that is not such a hold has none.
+    pub fn bare_of(motion: &RifleMotion, take: TakeId) -> Option<TakeId> {
+        let name = &motion.get(take).name;
+        match name.strip_suffix(BARE) {
+            Some(with) => motion.find(with),
+            None => motion.find(&format!("{name}{BARE}")),
+        }
+    }
+
+    /// Whether the left hand, at a moment of a take, is on the part it
+    /// holds the rifle by (the foregrip or the handguard, as the low
+    /// ready has it) or on its way to or from it, and not on something
+    /// else: the contact that is open then, or the nearest in time.
+    pub fn on_support(&self, motion: &RifleMotion, take: TakeId, seconds: f32) -> bool {
+        let held_by = |hold: &str| {
+            let hold = motion.find(hold)?;
+            Some(self.takes[hold.0].left.contacts.first()?.target.as_str())
+        };
+        let support = [held_by("Ready"), held_by("Ready_Bare")];
+        let away = |window: &Window| {
+            if (window.start..=window.end).contains(&seconds) {
+                0.0
+            } else {
+                (window.start - seconds)
+                    .abs()
+                    .min((window.end - seconds).abs())
+            }
+        };
+        self.takes[take.0]
+            .left
+            .contacts
+            .iter()
+            .min_by(|a, b| away(a).total_cmp(&away(b)))
+            .is_none_or(|window| support.contains(&Some(window.target.as_str())))
     }
 
     /// How much of each finger pose a hand is in at a moment of a take.
@@ -278,58 +333,74 @@ mod tests {
 
     /// The file carries what the hand solver of handoff 12 needs: wrist
     /// frames in the rifle's space over time, contact windows for each
-    /// hand, and finger pose weights over time.
+    /// hand, and the finger poses of the holds.
     #[test]
     fn data_file_has_what_the_hand_solver_needs() {
         let motion = RifleMotion::from_repository();
         let grips = Grips::from_repository();
-        assert_eq!(grips.takes.len(), 9);
+        assert_eq!(grips.takes.len(), 37);
         let take = |name: &str| motion.find(name).unwrap();
 
         // In the low ready the right hand is on the pistol grip, behind
-        // and under the rifle's origin, and the left on the handguard
-        // ahead of it (the muzzle is along -Z).
+        // and under the rifle's origin, and the left on the foregrip
+        // ahead of it and under the handguard (the muzzle is along -Z);
+        // with no foregrip it is on the handguard, higher.
         let ready = take("Ready");
+        let bare = take("Ready_Bare");
+        assert_eq!(Grips::bare_of(&motion, ready), Some(bare));
+        assert_eq!(Grips::bare_of(&motion, bare), Some(ready));
+        assert_eq!(Grips::bare_of(&motion, take("MagOut")), None);
         let right = grips.wrist(&motion, ready, Side::Right, 0.0).translation;
         let left = grips.wrist(&motion, ready, Side::Left, 0.0).translation;
+        let on_guard = grips.wrist(&motion, bare, Side::Left, 0.0).translation;
         assert!(right.z > 0.0 && right.y < 0.02, "{right}");
-        assert!(left.z < -0.05, "{left}");
+        assert!(left.z < -0.05 && on_guard.z < -0.05, "{left} {on_guard}");
+        assert!(on_guard.y > left.y + 0.01, "{left} {on_guard}");
         assert!(
             (0.15..0.5).contains(&left.distance(right)),
             "{left} {right}"
         );
         assert_eq!(
             grips.poses(&motion, ready, Side::Left, 2.0),
+            [("HP_Foregrip", 1.0)]
+        );
+        assert_eq!(
+            grips.poses(&motion, bare, Side::Left, 2.0),
             [("HP_Handguard", 1.0)]
         );
         for hand in [&grips.takes[ready.0].left, &grips.takes[ready.0].right] {
             assert_eq!(hand.contacts.len(), 1);
             assert_eq!((hand.contacts[0].start, hand.contacts[0].end), (0.0, 4.0));
         }
+        assert_eq!(grips.build.as_deref(), Some("BRN-180 default"));
+        assert_eq!(grips.gripped.as_deref(), Some("BRN-180 full"));
 
-        // Taking the magazine out, the left hand leaves the handguard for
+        // Taking the magazine out, the left hand leaves the foregrip for
         // the magazine, and is on it from before the release to the
-        // pouch.
+        // pouch. Its fingers are the take's own.
         let mag_out = take("MagOut");
         let left = &grips.takes[mag_out.0].left;
-        assert_eq!(left.contacts.len(), 1);
-        assert_eq!(left.contacts[0].target, "PMAG");
-        assert_eq!(left.contacts[0].socket.as_deref(), Some("Socket_MagPouch"));
-        assert!((left.contacts[0].start - 0.39).abs() < 1e-4);
-        let held = grips.poses(&motion, mag_out, Side::Left, 0.8);
-        assert!(
-            held.iter()
-                .any(|(pose, weight)| *pose == "HP_MagGrip" && *weight > 0.9),
-            "{held:?}"
-        );
+        assert_eq!(left.contacts.len(), 2);
+        assert_eq!(left.contacts[0].end, 0.1);
+        assert_eq!(left.contacts[1].target, "PMAG");
+        assert_eq!(left.contacts[1].socket.as_deref(), Some("Socket_MagPouch"));
+        let release = motion.get(mag_out).events[0].time;
+        assert!(left.contacts[1].start < release && left.contacts[1].end > 1.3);
+        assert!(grips.poses(&motion, mag_out, Side::Left, 0.8).is_empty());
         let travelled = grips
             .wrist(&motion, mag_out, Side::Left, 1.0)
             .translation
             .distance(grips.wrist(&motion, mag_out, Side::Left, 0.0).translation);
         assert!(travelled > 0.2, "{travelled}");
 
-        // The right hand does not let go of the grip in any take.
+        // The right hand does not let go of the grip in any take but
+        // those that bring the rifle from a slot or put it there, and
+        // those in which the thumb goes to the selector.
+        let away = ["Raise", "Lower", "FromBack", "ToBack"];
         for (id, take) in motion.takes.iter().enumerate() {
+            if away.contains(&take.name.as_str()) || take.name.starts_with("SafeOff") {
+                continue;
+            }
             let start = grips
                 .wrist(&motion, TakeId(id), Side::Right, 0.0)
                 .translation;
@@ -345,7 +416,7 @@ mod tests {
         // The pouch is on the pelvis; every fitted pose is a grip.
         assert_eq!(grips.sockets.len(), 1);
         assert_eq!(grips.sockets[0].parent, "pelvis");
-        assert_eq!(grips.fits.len(), 7);
+        assert_eq!(grips.fits.len(), 9);
     }
 
     fn broken(change: impl Fn(&str) -> String) -> String {
