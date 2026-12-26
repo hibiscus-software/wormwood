@@ -18,6 +18,7 @@
 //! the far wood (`render::far`), made with the plan and shown exactly
 //! while the cell's plants are not all stood.
 
+mod foot;
 mod land;
 mod plan;
 
@@ -32,6 +33,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 
+pub use foot::foot;
 pub use plan::{Placed, VEGETATION_SEED};
 
 use super::{
@@ -198,6 +200,25 @@ fn start_plan(
         let land = land::Land::new(&heightmap, &ground, map.as_ref(), seed);
         let cells = plan::plan_cells(&land, &table, seed);
         let planned = start.elapsed();
+        // The plants on edges too steep to stand on (handoff 08f).
+        let (short, worst) = foot::report_short(&heightmap, &table, cells.iter().flatten());
+        if short > 0 {
+            let worst: Vec<String> = worst
+                .iter()
+                .map(|(plant, by)| {
+                    format!(
+                        "{} {} at {:.0}, {:.0} by {by:.2} m",
+                        plant.species, plant.age, plant.xz.x, plant.xz.y
+                    )
+                })
+                .collect();
+            info!(
+                "vegetation: {short} plants would stand more than {} m under the ground at \
+                 their middles and stop there; the worst: {}",
+                foot::DEEPEST,
+                worst.join("; ")
+            );
+        }
         ground.shade(
             cells
                 .iter()
@@ -351,6 +372,7 @@ fn keep_cells(
     stand: Res<Stand>,
     mut cells: ResMut<StandCells>,
     heightmap: Res<Heightmap>,
+    table: Res<SpeciesTable>,
     map: Option<Res<MapDef>>,
     quality: Res<GrassQuality>,
     mut spawner: PlantSpawner,
@@ -404,7 +426,7 @@ fn keep_cells(
         for plant in plants.iter().take(left) {
             let at = Transform::from_xyz(
                 plant.xz.x,
-                heightmap.height_at(plant.xz.x, plant.xz.y),
+                foot(&heightmap, &table, plant).height,
                 plant.xz.y,
             )
             .with_rotation(Quat::from_rotation_y(plant.yaw))
@@ -553,7 +575,7 @@ mod tests {
         for (i, plant) in tall.iter().enumerate() {
             let foot = Vec3::new(
                 plant.xz.x,
-                heightmap.height_at(plant.xz.x, plant.xz.y),
+                foot(heightmap, &table, plant).height,
                 plant.xz.y,
             );
             for corner in 0..4 {

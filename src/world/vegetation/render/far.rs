@@ -44,7 +44,7 @@ use crate::{
     world::{
         terrain::Heightmap,
         vegetation::{
-            placement::Placed,
+            placement::{Placed, foot},
             season::Foliage,
             species::{SpeciesTable, SurfaceSets},
             wind::PlantFrame,
@@ -152,11 +152,9 @@ pub fn cards(
             let stem = stem_of(table, plant.species, plant.age, plant.pick)?;
             let (layer, extent) = layers.get(&stem)?;
             Some(FarCard {
-                foot: Vec3::new(
-                    plant.xz.x,
-                    heights.height_at(plant.xz.x, plant.xz.y),
-                    plant.xz.y,
-                ),
+                // Where the plant itself stands, so the card does not
+                // step as it takes over.
+                foot: Vec3::new(plant.xz.x, foot(heights, table, plant).height, plant.xz.y),
                 layer,
                 half_width: extent.half_width * plant.scale,
                 bottom: extent.bottom * plant.scale,

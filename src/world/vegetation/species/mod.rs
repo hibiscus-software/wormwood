@@ -30,9 +30,27 @@ pub struct Species {
     pub bark: String,
     pub leaf: String,
     pub ages: Vec<Age>,
+    /// How many stems rise from its foot: a shrub's stand apart, round the
+    /// stool.
+    #[serde(default = "one_stem")]
+    pub stems: u32,
+    #[serde(default)]
+    pub trunk: Trunk,
     /// Its branch levels, the limbs first.
     #[serde(default)]
     pub levels: Vec<Level>,
+}
+
+fn one_stem() -> u32 {
+    1
+}
+
+/// What the game needs of a trunk.
+#[derive(Deserialize, Clone, Copy, Debug, Default)]
+pub struct Trunk {
+    /// Extra radius at the ground, as a share of the radius: the root
+    /// flare.
+    pub flare: f32,
 }
 
 /// What the game needs of a branch level.
@@ -68,6 +86,16 @@ impl Species {
     /// Radius of the trunk at the ground at an age, metres.
     pub fn trunk_radius(&self, age: &str) -> Option<f32> {
         self.ages.iter().find(|a| a.name == age).map(|a| a.radius)
+    }
+
+    /// Radius of the circle on the ground that holds the whole foot of the
+    /// model at an age, metres: the trunk with its root flare, and for a
+    /// plant of many stems the stool they stand round (`gen_trees`,
+    /// `growth.rs`: a stem starts 2.5 radii from the middle).
+    pub fn foot_radius(&self, age: &str) -> Option<f32> {
+        let stool = if self.stems > 1 { 2.5 } else { 0.0 };
+        self.trunk_radius(age)
+            .map(|radius| radius * (1.0 + self.trunk.flare + stool))
     }
 
     /// Radius of the crown at an age, metres: an estimate from the limbs'
