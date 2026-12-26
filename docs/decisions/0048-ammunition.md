@@ -229,3 +229,23 @@ None of the handoff's values was changed. Added, all estimates:
   the ground never.
 - The estimate's shares (0.8, 0.3) and the three rounds after which a
   count is forgotten are constants in `inventory::ammo`.
+
+## Step 4 is not done
+
+Handoff 12c's commits were not on `main` when steps 1, 2, 3, 5 and 6
+were finished (2026-12-25): no record of it and none of its takes
+(`MagCheck`, `ChamberCheck`, `BoltRelease`, `BoltBackHold`). As the
+handoff says, the work stopped there. What step 4 finds waiting:
+
+- `fire::WorkAction { weapon, ask }` with `Ask::{Press, Release,
+  Charge, PullBack, LetGo, BoltRelease}`: the trigger key writes the
+  first two; a take writes the others at its events (`PullBack` and
+  `LetGo` are the two halves of `Charge`).
+- A magazine comes out and goes in with `fitting::remove` and
+  `fitting::fit`; the action reads the well each time it is worked.
+- A check is `Items::set_known` on the magazine (with its count) and
+  on the weapon (the chamber), as the Weapon tab's button does.
+- `MagazineOut` and `MagazineIn` are still to be defined, and the
+  magazine catch's part state to be driven.
+- The weapon is fired wherever it is `Location::Raised`; step 4 should
+  also ask that it is fully up and that the hands are free.
