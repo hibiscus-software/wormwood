@@ -213,6 +213,7 @@ impl Plugin for PlayerPlugin {
                     weapon::play_way,
                     weapon::aim,
                     weapon::charge,
+                    weapon::reload::reload,
                     weapon::trigger,
                     weapon::work_parts,
                     weapon::select,

@@ -67,6 +67,12 @@ pub struct RifleDrive {
     /// A handling take to start, taken by the layer. It is played over
     /// its own hold, which the layer goes to.
     pub play: Option<TakeId>,
+    /// How the take in `play` is to be played; taken with it (handoff
+    /// W4b).
+    pub play_as: PlayAs,
+    /// Ends the handling take in progress: it gives way to the holds
+    /// over this many seconds. Taken by the layer.
+    pub stop: Option<f32>,
     /// How fast the takes run: 1 as made, 0 stopped.
     pub rate: f32,
     /// A handling take starts again when it ends.
@@ -83,9 +89,37 @@ impl Default for RifleDrive {
             mix: Vec::new(),
             take_view: 1.0,
             play: None,
+            play_as: PlayAs::default(),
+            stop: None,
             rate: 1.0,
             repeat: false,
             step: 0.0,
+        }
+    }
+}
+
+/// How a handling take is asked to be played (handoff W4b): faster or
+/// slower than it was made, from a moment of it other than its start,
+/// and coming in over the take before it and not at once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayAs {
+    /// How fast it runs: 1 as made. Its events come that much sooner.
+    pub rate: f32,
+    /// Seconds into the take at which it starts. Events before that are
+    /// not passed.
+    pub from: f32,
+    /// Seconds over which it takes the place of the take being played,
+    /// which stays where it was meanwhile; none, and it comes in at
+    /// once over its hold.
+    pub blend: f32,
+}
+
+impl Default for PlayAs {
+    fn default() -> Self {
+        Self {
+            rate: 1.0,
+            from: 0.0,
+            blend: 0.0,
         }
     }
 }
@@ -122,6 +156,24 @@ pub struct Playing {
     pub take: TakeId,
     /// Seconds into it.
     pub at: f32,
+    /// How fast it runs, where it started and how long it takes to come
+    /// in ([`PlayAs`]).
+    pub rate: f32,
+    pub from: f32,
+    pub blend: f32,
+}
+
+/// A handling take that has given way to another, or was stopped, and
+/// is on its way out where it stood.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Leaving {
+    take: TakeId,
+    at: f32,
+    /// The share of the pose it had, the seconds it has left and the
+    /// seconds it was given.
+    weight: f32,
+    left: f32,
+    over: f32,
 }
 
 /// The rifle layer of a character this frame.
@@ -132,6 +184,9 @@ pub struct RifleLayer {
     /// Seconds, for the holds.
     clock: f32,
     playing: Option<Playing>,
+    leaving: Option<Leaving>,
+    /// The share of the layer the take being played had last.
+    took: f32,
     /// Every take with a share of the pose.
     pub shares: Vec<Share>,
     /// The share of the upper body that is the takes'.
@@ -163,6 +218,19 @@ impl RifleLayer {
         self.clock
     }
 
+    /// A take that was being played goes out where it stands, over
+    /// `over` seconds.
+    fn leave(&mut self, playing: Playing, over: f32) {
+        let over = if over > 0.0 { over } else { TAKE_OUT_S };
+        self.leaving = Some(Leaving {
+            take: playing.take,
+            at: playing.at,
+            weight: self.took,
+            left: over,
+            over,
+        });
+    }
+
     /// Moves the layer on by `dt` seconds of the takes and `fade`
     /// seconds of the fades between them, and returns the events that
     /// were passed.
@@ -176,14 +244,37 @@ impl RifleLayer {
         self.holds.resize(motion.takes.len(), 0.0);
         let mut passed = Vec::new();
         let mut before = self.playing.map(|playing| playing.at);
+        if let Some(over) = drive.stop.take()
+            && let Some(playing) = self.playing.take()
+        {
+            self.leave(playing, over);
+            before = None;
+        }
         if let Some(take) = drive.play.take().filter(|take| take.0 < motion.takes.len()) {
+            let how = std::mem::take(&mut drive.play_as);
             if motion.get(take).is_hold() {
                 drive.hold = Some(take);
             } else {
                 drive.hold = Some(motion.hold_of(take));
-                self.playing = Some(Playing { take, at: 0.0 });
-                // An event at the very start is passed too.
-                before = Some(-1.0);
+                let from = how.from.clamp(0.0, motion.get(take).duration);
+                let blend = how.blend.max(0.0);
+                // The take before it stays where it was and goes out as
+                // this one comes in. One clip cannot be at two moments,
+                // so a take that follows itself starts at once.
+                if blend > 0.0
+                    && let Some(old) = self.playing.filter(|old| old.take != take)
+                {
+                    self.leave(old, blend);
+                }
+                self.playing = Some(Playing {
+                    take,
+                    at: from,
+                    rate: if how.rate > 0.0 { how.rate } else { 1.0 },
+                    from,
+                    blend,
+                });
+                // An event at the very moment it starts is passed too.
+                before = Some(if from > 0.0 { from - 1e-4 } else { -1.0 });
             }
         }
         let wanted = drive.hold.filter(|hold| motion.get(*hold).is_hold());
@@ -232,10 +323,13 @@ impl RifleLayer {
         let amount = total.min(1.0);
         self.clock = (self.clock + dt).max(0.0);
 
+        // The shares of what the layer has: the take being played, the
+        // one on its way out, and the holds under them.
         let mut over = 0.0;
+        self.shares.clear();
         if let Some(mut playing) = self.playing {
             let take = motion.get(playing.take);
-            playing.at = (playing.at + dt).max(0.0);
+            playing.at = (playing.at + dt * playing.rate).max(0.0);
             let from = before.unwrap_or(playing.at);
             passed.extend(
                 take.events
@@ -246,32 +340,50 @@ impl RifleLayer {
             );
             if playing.at >= take.duration {
                 self.playing = drive.repeat.then_some(Playing {
-                    take: playing.take,
                     at: 0.0,
+                    from: 0.0,
+                    blend: 0.0,
+                    ..playing
                 });
                 playing.at = take.duration;
             } else {
                 self.playing = Some(playing);
             }
-            // In over its first moments, out over its last.
-            over = (playing.at / TAKE_IN_S)
-                .min((take.duration - playing.at) / TAKE_OUT_S)
+            // In over its first moments, out over its last, by the
+            // clock and not by the take's own time.
+            let come_in = if playing.blend > 0.0 {
+                playing.blend
+            } else {
+                TAKE_IN_S
+            };
+            over = ((playing.at - playing.from) / playing.rate / come_in)
+                .min((take.duration - playing.at) / playing.rate / TAKE_OUT_S)
                 .clamp(0.0, 1.0);
             if drive.repeat {
                 over = 1.0;
             }
-            over *= amount;
-            self.shares.clear();
             self.shares.push(Share {
                 take: playing.take,
-                weight: over,
+                weight: over * amount,
                 time: playing.at,
             });
-        } else {
-            self.shares.clear();
+        }
+        self.took = over;
+        let mut gone = 0.0;
+        if let Some(mut leaving) = self.leaving.take() {
+            leaving.left -= fade;
+            if leaving.left > 0.0 {
+                gone = (leaving.weight * leaving.left / leaving.over).min(1.0 - over);
+                self.shares.push(Share {
+                    take: leaving.take,
+                    weight: gone * amount,
+                    time: leaving.at,
+                });
+                self.leaving = Some(leaving);
+            }
         }
         let under = if amount > 0.0 {
-            1.0 - over / amount
+            (1.0 - over - gone).max(0.0)
         } else {
             0.0
         };
@@ -774,5 +886,108 @@ mod tests {
             (leg + 40.0).abs() < 0.02 && (arm + 40.0).abs() < 0.02,
             "{leg} {arm}"
         );
+    }
+
+    /// Handoff W4b: a take is played at a rate, from a moment of it and
+    /// in over the take before it, and is stopped where it stands.
+    #[test]
+    fn a_take_is_played_as_it_is_asked() {
+        let motion = RifleMotion::from_repository();
+        let [ready, mag_out, mag_in, cycle] =
+            ["Ready", "MagOut", "MagIn", "Cycle"].map(|name| motion.find(name).unwrap());
+        let mut layer = RifleLayer::default();
+        let mut drive = RifleDrive {
+            hold: Some(ready),
+            ..default()
+        };
+        run(&mut layer, &motion, &mut drive, 1.0);
+
+        // At 1.4 times its events come that much sooner.
+        drive.play = Some(mag_out);
+        drive.play_as = PlayAs {
+            rate: 1.4,
+            ..default()
+        };
+        let told = run(&mut layer, &motion, &mut drive, 0.5);
+        assert_eq!(drive.play_as, PlayAs::default(), "taken with the take");
+        assert_eq!(told, ["release", "detach"]);
+        let at = layer.playing().unwrap().at;
+        assert!((at - 0.7).abs() < 1e-3, "{at}");
+
+        // The next comes in over a tenth of a second from 0.9 s of it:
+        // the one before stays where it was and goes out, and what is
+        // before 0.9 s is not told.
+        drive.play = Some(mag_in);
+        drive.play_as = PlayAs {
+            rate: 1.4,
+            from: 0.9,
+            blend: 0.1,
+        };
+        let mut told = Vec::new();
+        for _ in 0..3 {
+            for (take, event) in layer.advance(&motion, &mut drive, 1.0 / 60.0, 1.0 / 60.0) {
+                told.push(motion.get(take).events[event].name.clone());
+            }
+        }
+        let (out, into) = (weight(&layer, mag_out), weight(&layer, mag_in));
+        assert!(out > 0.2 && into > 0.2, "{out} {into}");
+        let all: f32 = layer.shares.iter().map(|share| share.weight).sum();
+        assert!((all - 1.0).abs() < 1e-3, "{all}");
+        let stays = layer.shares.iter().find(|share| share.take == mag_out);
+        assert!((stays.unwrap().time - at).abs() < 1e-6);
+        told.extend(run(&mut layer, &motion, &mut drive, 0.15));
+        assert_eq!(told, ["seat"]);
+        assert_eq!(weight(&layer, mag_out), 0.0);
+        assert!(weight(&layer, mag_in) > 0.95);
+
+        // Stopped, it gives way to the hold over the time asked and
+        // tells of nothing more.
+        drive.stop = Some(0.2);
+        let told = layer.advance(&motion, &mut drive, 1.0 / 60.0, 1.0 / 60.0);
+        assert!(told.is_empty() && drive.stop.is_none());
+        assert_eq!(layer.playing(), None);
+        assert!(weight(&layer, mag_in) > 0.8);
+        assert!(run(&mut layer, &motion, &mut drive, 0.1).is_empty());
+        let half = weight(&layer, mag_in);
+        assert!((0.2..0.6).contains(&half), "{half}");
+        assert!(run(&mut layer, &motion, &mut drive, 0.15).is_empty());
+        assert_eq!(weight(&layer, mag_in), 0.0);
+        assert!((weight(&layer, ready) - 1.0).abs() < 1e-3);
+
+        // A take lasts its length over its rate at any frame rate, and
+        // tells of every event once.
+        let length = motion.get(cycle).duration;
+        let events = motion.get(cycle).events.len();
+        for hz in [20.0_f32, 60.0, 144.0] {
+            drive.play = Some(cycle);
+            drive.play_as = PlayAs {
+                rate: 1.6,
+                ..default()
+            };
+            let (mut frames, mut told) = (0, 0);
+            loop {
+                told += layer.advance(&motion, &mut drive, 1.0 / hz, 1.0 / hz).len();
+                frames += 1;
+                if layer.playing().is_none() {
+                    break;
+                }
+            }
+            assert!((frames as f32 / hz - length / 1.6).abs() <= 1.0 / hz + 1e-4);
+            assert_eq!(told, events, "{hz}");
+        }
+
+        // A take that follows itself starts again at once: one clip is
+        // not at two moments.
+        drive.play = Some(cycle);
+        run(&mut layer, &motion, &mut drive, 0.5);
+        drive.play = Some(cycle);
+        drive.play_as = PlayAs {
+            blend: 0.1,
+            ..default()
+        };
+        layer.advance(&motion, &mut drive, 1.0 / 60.0, 1.0 / 60.0);
+        assert!((layer.playing().unwrap().at - 1.0 / 60.0).abs() < 1e-6);
+        let of_it = layer.shares.iter().filter(|share| share.take == cycle);
+        assert_eq!(of_it.count(), 1);
     }
 }

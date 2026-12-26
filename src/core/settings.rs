@@ -348,6 +348,15 @@ pub struct WeaponKeys {
     /// Pulls the charging handle of the weapon in the hands and lets it
     /// go.
     pub charge: KeyCode,
+    /// Changes the magazine of the weapon in the hands for the fullest
+    /// one carried and keeps the old one (handoff W4b).
+    pub reload: KeyCode,
+    /// The same, faster: the old magazine is let fall.
+    pub fast_reload: KeyCode,
+    /// Takes the magazine out far enough to see how full it is.
+    pub check_magazine: KeyCode,
+    /// Draws the bolt back far enough to see into the chamber.
+    pub check_chamber: KeyCode,
     /// Fold or unfold the stock, and draw it out or push it in.
     pub fold_stock: KeyCode,
     pub stock_length: KeyCode,
@@ -364,6 +373,13 @@ impl Default for WeaponKeys {
             aim: Bind::Mouse(MouseButton::Right),
             fire: Bind::Mouse(MouseButton::Left),
             charge: KeyCode::KeyT,
+            // R also turns what is dragged in the Gear screen, where no
+            // weapon is worked. I is the ignition in the driving seat
+            // only.
+            reload: KeyCode::KeyR,
+            fast_reload: KeyCode::KeyY,
+            check_magazine: KeyCode::KeyU,
+            check_chamber: KeyCode::KeyI,
             fold_stock: KeyCode::KeyJ,
             stock_length: KeyCode::KeyK,
         }

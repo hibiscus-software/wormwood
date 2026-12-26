@@ -65,13 +65,17 @@ pub enum BindAction {
     FoldStock,
     StockLength,
     Charge,
+    Reload,
+    FastReload,
+    CheckMagazine,
+    CheckChamber,
     /// A key or a mouse button.
     Aim,
     Fire,
 }
 
 impl BindAction {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 42] = [
         Self::Forward,
         Self::Back,
         Self::Left,
@@ -108,6 +112,10 @@ impl BindAction {
         Self::FoldStock,
         Self::StockLength,
         Self::Charge,
+        Self::Reload,
+        Self::FastReload,
+        Self::CheckMagazine,
+        Self::CheckChamber,
         Self::Aim,
         Self::Fire,
     ];
@@ -177,6 +185,10 @@ impl BindAction {
             Self::FoldStock => "Fold stock",
             Self::StockLength => "Stock length",
             Self::Charge => "Charging handle",
+            Self::Reload => "Reload",
+            Self::FastReload => "Fast reload",
+            Self::CheckMagazine => "Check magazine",
+            Self::CheckChamber => "Check chamber",
             Self::Aim => "Aim",
             Self::Fire => "Fire",
         }
@@ -222,6 +234,12 @@ impl BindAction {
             }
             Self::Fire => "The trigger. A key or a mouse button; Esc cancels.",
             Self::Charge => "Pulls the charging handle back and lets it go.",
+            Self::Reload => {
+                "Changes the magazine for the fullest one carried and keeps the old one."
+            }
+            Self::FastReload => "Changes the magazine faster: the old one is let fall.",
+            Self::CheckMagazine => "Takes the magazine out far enough to see how full it is.",
+            Self::CheckChamber => "Draws the bolt back far enough to see into the chamber.",
             _ => "Choose, then press the new key. Esc cancels.",
         }
     }
@@ -242,6 +260,10 @@ impl BindAction {
         match self {
             Self::Aim | Self::Fire => unreachable!("answered by `bound`"),
             Self::Charge => weapon.charge,
+            Self::Reload => weapon.reload,
+            Self::FastReload => weapon.fast_reload,
+            Self::CheckMagazine => weapon.check_magazine,
+            Self::CheckChamber => weapon.check_chamber,
             Self::Forward => keys.forward,
             Self::Back => keys.back,
             Self::Left => keys.left,
@@ -301,6 +323,10 @@ impl BindAction {
         match self {
             Self::Aim | Self::Fire => unreachable!("set by `set`"),
             Self::Charge => &mut weapon.charge,
+            Self::Reload => &mut weapon.reload,
+            Self::FastReload => &mut weapon.fast_reload,
+            Self::CheckMagazine => &mut weapon.check_magazine,
+            Self::CheckChamber => &mut weapon.check_chamber,
             Self::Forward => &mut keys.forward,
             Self::Back => &mut keys.back,
             Self::Left => &mut keys.left,
@@ -381,11 +407,17 @@ pub fn bind(
 /// True if `action` may be bound to `key`: not one the game keeps, except
 /// that the HUD check may have the key it shares with the free-fly chord,
 /// and the two weapon slots the Quick Use keys kept for them (`2` and
-/// `3`), which then are not Quick Use.
+/// `3`), which then are not Quick Use; and the reload may have the key
+/// that turns a dragged item, which acts only in the Gear screen, where
+/// no weapon is worked.
 fn free_for(fixed: &KeyBindings, action: BindAction, key: KeyCode) -> bool {
     let slot = matches!(action, BindAction::WeaponSling | BindAction::WeaponBack)
         && fixed.quick_use[1..3].contains(&key);
-    !fixed.is_fixed(key) || slot || (action == BindAction::CheckHud && key == fixed.toggle_free_fly)
+    let reload = action == BindAction::Reload && key == fixed.rotate_item;
+    !fixed.is_fixed(key)
+        || slot
+        || reload
+        || (action == BindAction::CheckHud && key == fixed.toggle_free_fly)
 }
 
 /// Takes the next key press for the waiting action. Runs before the pause
@@ -653,6 +685,10 @@ mod tests {
         assert!(free_for(&fixed, BindAction::WeaponBack, KeyCode::Digit2));
         assert!(!free_for(&fixed, BindAction::WeaponBack, KeyCode::Digit4));
         assert!(!free_for(&fixed, BindAction::FireMode, KeyCode::Digit2));
+        // R turns a dragged item in the Gear screen and reloads out of
+        // it; nothing else may have it.
+        assert!(free_for(&fixed, BindAction::Reload, KeyCode::KeyR));
+        assert!(!free_for(&fixed, BindAction::FastReload, KeyCode::KeyR));
     }
 
     /// The weapon keys are keys on foot: they swap with the walking keys

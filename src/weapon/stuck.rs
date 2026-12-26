@@ -68,6 +68,15 @@ pub fn held_bolt(
     Some((defs.find(&part.id)?, held))
 }
 
+/// Whether a hand has drawn a node of the bolt further back than a
+/// stoppage holds it: `taken` is where the hand's take has the node,
+/// `held` where the stoppage does, `rest` where it is with the bolt
+/// forward. The bolt then follows the hand, from where it stood.
+pub fn drawn_past(rest: Vec3, held: Vec3, taken: Vec3) -> bool {
+    let back = held - rest;
+    (taken - rest).dot(back) >= back.length_squared()
+}
+
 /// The case that stands in a rifle's port.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StuckCase(Case);
@@ -166,5 +175,17 @@ mod tests {
         let at = Vec3::new(0.02, 0.05, -0.1);
         assert!((foot - at).dot(out) < 0.0 && (mouth - at).dot(out) > 0.0);
         assert!(((mouth - at).dot(out) - OUT * 0.045).abs() < 1e-5);
+    }
+
+    /// The bolt is the stoppage's until a hand has it further back.
+    #[test]
+    fn a_hand_takes_the_bolt_from_where_it_stood() {
+        let (rest, travel) = (Vec3::new(0.0, 0.01, 0.1), Vec3::new(0.0, 0.0, 0.08));
+        let held = rest + travel * 0.45;
+        assert!(!drawn_past(rest, held, rest));
+        assert!(!drawn_past(rest, held, rest + travel * 0.3));
+        assert!(!drawn_past(rest, held, rest - travel * 0.5));
+        assert!(drawn_past(rest, held, held));
+        assert!(drawn_past(rest, held, rest + travel));
     }
 }

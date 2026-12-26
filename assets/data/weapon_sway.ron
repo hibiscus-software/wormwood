@@ -35,12 +35,10 @@
         aimed_deg: 0.4,
         catch_up_s: 0.15,
     ),
-    // The sprint: the rifle pulled in and across the body. A placement
-    // from the view, as the low ready is (`weapon_aim.ron`), used until
-    // handoff 12c has a `SprintHold` take; the rifle goes to it and
-    // comes back in `blend_s`.
+    // The sprint: the rifle across the body, muzzle up and to the left,
+    // as the `SprintHold` take has it in the hands (handoff W4b). The
+    // rifle goes to it and comes back in `blend_s`.
     sprint_offset: (
-        hold: (at: (0.10, -0.27, 0.12), pitch: -22.0, yaw: 32.0, roll: 12.0),
-        blend_s: 0.25,
+        blend_s: 0.2,
     ),
 )

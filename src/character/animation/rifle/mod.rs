@@ -31,7 +31,7 @@ use bevy::prelude::*;
 
 pub use data::{Layer, RifleMotion, Take, TakeEvent, TakeId};
 pub use grips::Grips;
-pub use layer::{RifleDrive, RifleEvent, RifleLayer, RifleSystems, WantsRifle};
+pub use layer::{PlayAs, RifleDrive, RifleEvent, RifleLayer, RifleSystems, WantsRifle};
 pub use poses::{HandPose, HandPoses};
 
 pub(super) fn build(app: &mut App) {

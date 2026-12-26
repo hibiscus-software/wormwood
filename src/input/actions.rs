@@ -213,6 +213,12 @@ pub struct WeaponActions {
     pub fire_pressed: bool,
     /// The charging handle's key was pressed this frame.
     pub charge: bool,
+    /// The reload keys and the two checks' keys, pressed this frame
+    /// (handoff W4b).
+    pub reload: bool,
+    pub fast_reload: bool,
+    pub check_magazine: bool,
+    pub check_chamber: bool,
     /// Pressed this frame.
     pub fire_mode: bool,
     pub fold_stock: bool,
@@ -538,6 +544,10 @@ pub(super) fn collect_actions(
         fire: fires && weapon.fire.pressed(&keys, &buttons),
         fire_pressed: fires && weapon.fire.just_pressed(&keys, &buttons),
         charge: tapped(weapon.charge),
+        reload: tapped(weapon.reload),
+        fast_reload: tapped(weapon.fast_reload),
+        check_magazine: tapped(weapon.check_magazine),
+        check_chamber: tapped(weapon.check_chamber),
         fire_mode: tapped(weapon.fire_mode),
         fold_stock: tapped(weapon.fold_stock),
         stock_length: tapped(weapon.stock_length),

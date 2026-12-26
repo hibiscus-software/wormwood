@@ -2397,3 +2397,109 @@ fn the_hold_costs_little() {
         assert!(each < 0.5, "{each} ms");
     }
 }
+
+/// Handoff W4b: how far the hands are from where the takes have them
+/// on the rifle at each event of the takes of the reloads and the
+/// checks, on both bodies, standing and crouched. A take played faster
+/// is at the same pose at its event, so these are the misses at any
+/// rate. Run with `--nocapture` for the figures.
+#[test]
+fn the_hands_at_the_events_of_the_handling_takes() {
+    use crate::{
+        character::{ik::hands::place_hand, skeleton::Joints},
+        inventory::{Items, fitting::assemble, instance::Location, model::Spec},
+        weapon::grip::{RIGHT_WEIGHT, in_contact},
+    };
+
+    let Some(stand) = Stand::new() else {
+        eprintln!("skipped: the bodies, clips or takes are not on disk (git lfs pull)");
+        return;
+    };
+    let defs = Definitions::from_repository();
+    let builds = Builds::from_repository(&defs);
+    let made_on =
+        spec_of_takes(&stand.motion, stand.grips.build.as_deref(), &defs, &builds).unwrap();
+    let mut items = Items::default();
+    let build = builds
+        .0
+        .iter()
+        .find(|build| build.name == "BRN-180 default")
+        .unwrap();
+    let root = assemble(&mut items, &defs, build, Location::World);
+    let spec = Spec::of(&items, &defs, root);
+    let shift = shift_on(&stand, &made_on, &spec, &defs, &builds);
+    let mut furthest = (0.0_f32, String::new());
+    for take_name in [
+        "MagOut",
+        "MagOutDrop",
+        "MagIn",
+        "Cycle",
+        "BoltRelease",
+        "MagCheck",
+        "ChamberCheck",
+    ] {
+        let take = stand.motion.find(take_name).unwrap();
+        let info = stand.motion.get(take);
+        for event in &info.events {
+            let seconds = event.time;
+            let mut line = format!("{take_name} {} ({seconds:.2} s):", event.name);
+            for (name, body) in &stand.bodies {
+                for (what, crouch) in [("standing", 0.0), ("crouched", 1.0)] {
+                    let (mut pose, in_hand, _) = stand.pose(
+                        body,
+                        Standing {
+                            legs: "idle",
+                            crouch,
+                            take,
+                            seconds,
+                            stride: 0.0,
+                            lean: 0.0,
+                            pitch: 0.0,
+                            sighted: false,
+                        },
+                    );
+                    let rifle = pose.placed(Bone::Hand(Side::Right)).unwrap() * in_hand;
+                    let grip = |side| {
+                        let on_rifle = stand.wrist(&shift, take, side, seconds);
+                        let (_, turn, at) =
+                            (rifle * on_rifle.compute_affine()).to_scale_rotation_translation();
+                        (at, turn)
+                    };
+                    let right = grip(Side::Right);
+                    place_hand(&mut pose, Side::Right, right, RIGHT_WEIGHT).unwrap();
+                    let right_off = pose
+                        .position(Bone::Hand(Side::Right))
+                        .unwrap()
+                        .distance(right.0);
+                    // Off the rifle the left hand is the take's own.
+                    let left_off = in_contact(&stand.grips, take, Side::Left, seconds).then(|| {
+                        let left = grip(Side::Left);
+                        place_hand(&mut pose, Side::Left, left, 1.0).unwrap();
+                        pose.position(Bone::Hand(Side::Left))
+                            .unwrap()
+                            .distance(left.0)
+                    });
+                    let left = left_off.map_or("off the rifle".to_owned(), |off| {
+                        format!("{:.1} mm", off * 1000.0)
+                    });
+                    line += &format!(
+                        "\n    {name} {what}: left {left}, right {:.1} mm",
+                        right_off * 1000.0
+                    );
+                    for (off, side) in [(left_off.unwrap_or(0.0), "left"), (right_off, "right")] {
+                        if off > furthest.0 {
+                            furthest = (
+                                off,
+                                format!("{take_name} {}, {name} {what}, {side}", event.name),
+                            );
+                        }
+                    }
+                }
+            }
+            println!("{line}");
+        }
+    }
+    println!("furthest: {:.1} mm ({})", furthest.0 * 1000.0, furthest.1);
+    // A hand that is asked onto the rifle gets there.
+    assert!(furthest.0 < 0.05, "{} m: {}", furthest.0, furthest.1);
+}

@@ -1,0 +1,29 @@
+// How fast the handling takes of the rifle are played (`src/weapon/reload.rs`,
+// handoff W4b). The takes are as the set has them (`player_motion.ron`);
+// a rate brings a take's events forward with it. Starting values for Cody
+// to judge in play.
+(
+    // By take name: 1.0 is as it was made, and a take that is not named
+    // here is played so.
+    rates: {
+        "MagOut": 1.4,
+        "MagIn": 1.4,
+        "MagOutDrop": 1.3,
+        "Cycle": 1.6,
+        "BoltRelease": 1.6,
+        "ChamberCheck": 1.25,
+        "MagCheck": 1.3,
+    },
+    // A fast reload's own rate for a take, where it differs.
+    fast: {
+        "MagIn": 1.5,
+    },
+    // One take of a job gives way to the next over this many seconds.
+    blend_s: 0.1,
+    // Clearing a double feed, the magazine is in the hand already: `MagIn`
+    // is come into this many seconds of the take before its `seat`.
+    before_seat_s: 0.25,
+    // A job that is cut short (a sprint, the weapon put away) gives way to
+    // the hold the body goes to over this many seconds.
+    cut_s: 0.2,
+)

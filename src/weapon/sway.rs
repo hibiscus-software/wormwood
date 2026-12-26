@@ -27,7 +27,7 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use super::{Corrections, aim::ReadyAt, recoil::kicked};
+use super::{Corrections, recoil::kicked};
 use crate::core::tiered_textures::on_disk;
 
 const SWAY_FILE: &str = "data/weapon_sway.ron";
@@ -88,9 +88,8 @@ pub struct LagTuning {
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SprintTuning {
-    /// Where the rifle is held, from the view.
-    pub hold: ReadyAt,
-    /// Seconds there and back.
+    /// Seconds to the sprint's hold and back. The hold is the
+    /// `SprintHold` take's (handoff W4b).
     pub blend_s: f32,
 }
 
@@ -492,7 +491,7 @@ mod tests {
     #[test]
     fn the_sprint_hold_blends() {
         let tuning = SwayTuning::from_repository();
-        assert_eq!(tuning.sprint_offset.blend_s, 0.25);
+        assert_eq!(tuning.sprint_offset.blend_s, 0.2);
         let mut sway = Sway::default();
         let sprinting = Body {
             speed: 5.0,
@@ -507,7 +506,7 @@ mod tests {
             assert!(now >= last && now - last < 0.04);
             last = now;
         }
-        assert!((took - 0.25_f32).abs() < 0.01, "{took}");
+        assert!((took - 0.2_f32).abs() < 0.01, "{took}");
         for _ in 0..80 {
             sway.step(&tuning, still(0.0), 1.0 / 240.0);
         }

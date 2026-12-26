@@ -30,6 +30,7 @@ pub mod muzzle;
 pub mod reach;
 mod readout;
 pub mod recoil;
+pub mod reload;
 pub mod shoulder;
 pub mod stuck;
 pub mod sway;
@@ -221,6 +222,7 @@ impl Plugin for WeaponPlugin {
         faults::build(app);
         stuck::build(app);
         fire::build(app);
+        reload::build(app);
         aim::build(app);
         held::build(app);
         recoil::build(app);

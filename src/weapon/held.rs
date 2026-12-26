@@ -44,7 +44,7 @@ use super::{
     reach::{Bring, ReachTuning, ToHand, bring, brought as brought_to_hand},
     recoil::{Kick, kicked},
     stuck,
-    sway::{SwayTuning, Unsteady, unsteadied},
+    sway::{Unsteady, unsteadied},
     wear::WearTuning,
 };
 use crate::{
@@ -505,7 +505,7 @@ pub fn to_hand(
 /// space: in the hands, in its slot or between the two.
 fn place(
     (motion, handling, tuning, defs, items): Placing,
-    (aim, sway, corrections): (Res<AimTuning>, Res<SwayTuning>, Res<Corrections>),
+    (aim, corrections): (Res<AimTuning>, Res<Corrections>),
     bodies: Query<PlacedOn>,
     mut rifles: Query<Placed>,
     parents: Query<&ChildOf>,
@@ -535,11 +535,10 @@ fn place(
                 } else {
                     ready
                 };
-                // At a sprint it is pulled in and across the body.
+                // At a sprint it is where the `SprintHold` take has it in
+                // the hands, across the body (handoff W4b).
                 let ready = match unsteady.filter(|unsteady| unsteady.sprint > 0.0) {
-                    Some(unsteady) => {
-                        brought(ready, sway.sprint_offset.hold.place(view), unsteady.sprint)
-                    }
+                    Some(unsteady) => brought(ready, taken, unsteady.sprint),
                     None => ready,
                 };
                 brought(taken, ready, view.low)

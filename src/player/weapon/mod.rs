@@ -52,6 +52,7 @@
 //! (`weapon::held`), and its rifle layer is in the holds the weapon in
 //! its hands asks for (`weapon::aim::holds`).
 
+pub mod reload;
 pub mod state;
 pub mod stoppage;
 
@@ -65,7 +66,7 @@ use super::{
 };
 use crate::{
     character::{
-        animation::rifle::{RifleDrive, RifleMotion, WantsRifle},
+        animation::rifle::{PlayAs, RifleDrive, RifleMotion, WantsRifle},
         debug::rifle::RifleReview,
         model::{Character, CharacterLibrary},
     },
@@ -84,7 +85,9 @@ use crate::{
     weapon::sway::{Sway, SwayTuning, Unsteady},
     weapon::{
         AimEnded, AimStarted, FireModeChanged, WeaponRaised, WeaponSlung,
-        aim::{AimBlend, AimTuning, AimView, BARE_BLEND_S, SightLine, holds, with_bare},
+        aim::{
+            AimBlend, AimTuning, AimView, BARE_BLEND_S, SightLine, at_a_sprint, holds, with_bare,
+        },
         carry::{CarryTuning, ease},
         fire::{self, Ask, Triggers, WorkAction},
         grip::{GripShift, LeftReach, SelectorThumb, TriggerFinger},
@@ -93,6 +96,7 @@ use crate::{
         muzzle::MuzzleBlock,
         reach::ToHand,
         recoil::{Hold, Kicked},
+        reload::{self as handling, HandlingTuning, ReloadHands},
         trigger::{Free, Pull, TriggerHand},
         wear::{Kept, WearTuning, Wearing},
     },
@@ -105,6 +109,7 @@ use crate::{
     PartHands,
     SelectorHands,
     ChargeHands,
+    ReloadHands,
     TriggerHand,
     Sway,
     state::WeaponState
@@ -429,6 +434,7 @@ type Worker<'a> = (
     &'a mut PartHands,
     &'a mut Ground,
     &'a AimBlend,
+    &'a ReloadHands,
 );
 
 /// Reads the part keys and works the part: the hand out, the part
@@ -442,7 +448,7 @@ pub(super) fn work_parts(
     rifles: Query<(&HeldRifle, &Assembly, &ToHand)>,
     mut said: MessageWriter<UseSaid>,
 ) {
-    let (holder, hands, work, ground, aim) = &mut *player;
+    let (holder, hands, work, ground, aim, reload) = &mut *player;
     let Some((body, reaching)) = body.iter().next() else {
         return;
     };
@@ -469,8 +475,9 @@ pub(super) fn work_parts(
     .find_map(|(pressed, key)| pressed.then_some(key));
     let ours =
         |held: &HeldRifle| held.holder == body && held.weapon.map(|(id, _)| id) == Some(weapon);
-    // One part at a time: a key pressed while the hand is out is lost.
-    if let (None, Some(key)) = (work.0, key) {
+    // One part at a time: a key pressed while the hand is out, or at
+    // the magazine, is lost.
+    if let (None, Some(key), None) = (work.0, key, &reload.0) {
         let found = part_for(&items, &defs, weapon, key).and_then(|(part, state, to, contact)| {
             let (_, assembly, _) = rifles.iter().find(|(held, ..)| ours(held))?;
             let index = assembly
@@ -651,6 +658,7 @@ type Selecting<'a> = (
     &'a WeaponHands,
     &'a mut SelectorHands,
     &'a mut Ground,
+    &'a ReloadHands,
 );
 
 /// Reads the fire mode key and turns the selector.
@@ -662,7 +670,7 @@ pub(super) fn select(
     mut body: Query<(Entity, &mut RifleDrive, Has<SelectorThumb>), With<PlayerBody>>,
     (mut changed, mut said): (MessageWriter<FireModeChanged>, MessageWriter<UseSaid>),
 ) {
-    let (holder, hands, work, ground) = &mut *player;
+    let (holder, hands, work, ground, reload) = &mut *player;
     let Some((body, mut drive, thumbing)) = body.iter_mut().next() else {
         return;
     };
@@ -674,7 +682,9 @@ pub(super) fn select(
     if work.0.is_some_and(|work| Some(work.weapon) != weapon) {
         work.0 = None;
     }
-    if let (Some(weapon), None, true) = (weapon, work.0, actions.weapon.fire_mode)
+    // Its take would take the place of a reload's.
+    let asked = actions.weapon.fire_mode && reload.0.is_none();
+    if let (Some(weapon), None, true) = (weapon, work.0, asked)
         && let Some((state, now, to)) = next_mode(&items, &defs, weapon)
         && to != now
     {
@@ -747,9 +757,9 @@ pub(super) fn select(
 /// The take of the charging handle, and its events at which the bolt
 /// is all the way back and at which it is let go
 /// (`player_motion.ron`).
-const CYCLE: &str = "Cycle";
-const REAR_EVENT: &str = "rear";
-const FORWARD_EVENT: &str = "bolt_forward";
+const CYCLE: &str = handling::CYCLE;
+const REAR_EVENT: &str = handling::REAR;
+const FORWARD_EVENT: &str = handling::FORWARD;
 
 /// The charging handle of the weapon in the hands being pulled.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -767,21 +777,23 @@ pub struct ChargeWork {
 }
 
 impl ChargeWork {
-    /// A pull of the handle of `weapon` by the take's own moments.
-    pub fn new(motion: &RifleMotion, weapon: ItemId) -> Option<Self> {
+    /// A pull of the handle of `weapon` by the take's own moments,
+    /// with the take played at `rate` (`weapon_handling.ron`).
+    pub fn new(motion: &RifleMotion, weapon: ItemId, rate: f32) -> Option<Self> {
         let take = motion.get(motion.find(CYCLE)?);
         let at = |name: &str, share: f32| {
             take.events
                 .iter()
                 .find(|event| event.name == name)
                 .map_or(take.duration * share, |event| event.time)
+                / rate
         };
         Some(Self {
             weapon,
             seconds: 0.0,
             back_at: at(REAR_EVENT, 0.49),
             forward_at: at(FORWARD_EVENT, 0.6),
-            ends_at: take.duration,
+            ends_at: take.duration / rate,
             pulled: false,
             let_go: false,
         })
@@ -815,6 +827,7 @@ type Charging<'a> = (
     &'a PartHands,
     &'a SelectorHands,
     &'a Locomotion,
+    &'a ReloadHands,
 );
 
 /// Reads the charging handle's key and plays the `Cycle` take, whose
@@ -822,12 +835,12 @@ type Charging<'a> = (
 pub(super) fn charge(
     (time, actions, motion, defs): (Res<Time>, Res<Actions>, Res<RifleMotion>, Res<Definitions>),
     (mut items, mut triggers): (ResMut<Items>, ResMut<Triggers>),
-    (wear, mut kept): (Res<WearTuning>, ResMut<Kept>),
+    (wear, mut kept, rates): (Res<WearTuning>, ResMut<Kept>, Res<HandlingTuning>),
     mut player: Single<Charging, With<Player>>,
     mut body: Query<&mut RifleDrive, With<PlayerBody>>,
     mut work: MessageWriter<WorkAction>,
 ) {
-    let (holder, hands, charge, parts, selector, locomotion) = &mut *player;
+    let (holder, hands, charge, parts, selector, locomotion, reload) = &mut *player;
     let weapon = items
         .raised(**holder)
         .map(|(id, _)| id)
@@ -858,14 +871,17 @@ pub(super) fn charge(
     let Some(weapon) = weapon else {
         return;
     };
-    let hands_free = parts.0.is_none() && selector.0.is_none() && !locomotion.sprinting;
+    let hands_free =
+        parts.0.is_none() && selector.0.is_none() && reload.0.is_none() && !locomotion.sprinting;
+    let rate = rates.rate(CYCLE, false);
     if actions.weapon.charge
         && charge.0.is_none()
         && hands_free
         && let Some(mut drive) = body.iter_mut().next()
-        && let Some(next) = ChargeWork::new(&motion, weapon)
+        && let Some(next) = ChargeWork::new(&motion, weapon, rate)
     {
         drive.play = motion.find(CYCLE);
+        drive.play_as = PlayAs { rate, ..default() };
         charge.0 = Some(next);
     }
     let Some(mut now) = charge.0 else {
@@ -885,6 +901,7 @@ type Firing<'a> = (
     &'a Locomotion,
     &'a PartHands,
     &'a ChargeHands,
+    &'a ReloadHands,
     &'a mut TriggerHand,
 );
 
@@ -903,7 +920,7 @@ pub(super) fn trigger(
     rifles: Query<&HeldRifle>,
     mut work: MessageWriter<WorkAction>,
 ) {
-    let (holder, hands, aim, locomotion, parts, charge, hand) = &mut *player;
+    let (holder, hands, aim, locomotion, parts, charge, reload, hand) = &mut *player;
     let Some((body, view, finger)) = body.iter().next() else {
         return;
     };
@@ -918,6 +935,7 @@ pub(super) fn trigger(
         screens_closed: !pointer.0,
         left_on: parts.0.is_none(),
         not_charging: charge.0.is_none(),
+        not_reloading: !reload.busy(),
         not_sprinting: !locomotion.sprinting,
     };
     let pull = Pull {
@@ -972,6 +990,7 @@ type Steadying<'a> = (
     &'a Posture,
     &'a PartHands,
     &'a ChargeHands,
+    &'a ReloadHands,
     &'a LocomotionState,
 );
 
@@ -998,7 +1017,7 @@ pub(super) fn recoil(
     mut player: Single<Steadying, With<Player>>,
     body: Query<Steadied, With<PlayerBody>>,
 ) {
-    let (eye, aim, stance, posture, parts, charge, moving) = &mut *player;
+    let (eye, aim, stance, posture, parts, charge, reload, moving) = &mut *player;
     let Some((body, kicked, hold)) = body.iter().next() else {
         return;
     };
@@ -1007,7 +1026,7 @@ pub(super) fn recoil(
         prone: posture.lying(),
         moving: moving.speed > MOVING,
         aim: aim.blend(),
-        left_on: parts.0.is_none() && charge.0.is_none(),
+        left_on: parts.0.is_none() && charge.0.is_none() && !reload.busy(),
     };
     if hold != Some(&now) {
         commands.entity(body).insert(now);
@@ -1120,6 +1139,7 @@ type Aimer<'a> = (
     &'a Posture,
     &'a PartHands,
     &'a ChargeHands,
+    &'a ReloadHands,
 );
 
 /// Reads the aim button and moves the aim on.
@@ -1132,7 +1152,7 @@ pub(super) fn aim(
     mut latched: Local<bool>,
     (mut started, mut ended): (MessageWriter<AimStarted>, MessageWriter<AimEnded>),
 ) {
-    let (holder, hands, blend, locomotion, state, posture, parts, charge) = &mut *player;
+    let (holder, hands, blend, locomotion, state, posture, parts, charge, reload) = &mut *player;
     let weapon = items.raised(**holder).map(|(id, _)| id);
     let up = weapon.is_some() && hands.settle <= 0.0;
     // The rifle has come, or is to come, to the left hand: not at the
@@ -1149,8 +1169,10 @@ pub(super) fn aim(
         && **posture != Posture::Airborne
         && !blocked
         && !at_hand
-        // The charging handle is worked from the ready (handoff W5).
-        && charge.0.is_none();
+        // The charging handle is worked from the ready (handoff W5),
+        // and so are the magazine and the checks (W4b).
+        && charge.0.is_none()
+        && !reload.busy();
     let on = aim_on(
         &mut latched,
         settings.controls.aim_toggle,
@@ -1209,6 +1231,7 @@ type Body<'a> = (
     Option<&'a Bearer>,
     &'a mut RifleDrive,
     Has<WantsRifle>,
+    Option<&'a Unsteady>,
 );
 
 /// Has the player's body bear the player's weapons and hold the one
@@ -1224,9 +1247,11 @@ pub(super) fn show(
 ) {
     let (holder, aim, stance, posture) = *player;
     let holder = *holder;
-    let Some((entity, character, bearer, mut drive, has_rifle)) = body.iter_mut().next() else {
+    let Some((entity, character, bearer, mut drive, has_rifle, unsteady)) = body.iter_mut().next()
+    else {
         return;
     };
+    let sprint = unsteady.map_or(0.0, |unsteady| unsteady.sprint);
     let fit = library.body_of(&character.id).unwrap_or_default();
     if bearer.is_none_or(|bearer| bearer.holder != holder || bearer.body != fit) {
         commands.entity(entity).insert(Bearer {
@@ -1266,7 +1291,9 @@ pub(super) fn show(
         }
     }
     // The holds the weapon is in, and the one with most of it.
-    let mix: Vec<_> = held_in(wants, aim.blend(), stance.height, posture.lying())
+    // At a sprint that is the sprint's own (handoff W4b).
+    let holds = held_in(wants, aim.blend(), stance.height, posture.lying());
+    let mix: Vec<_> = at_a_sprint(holds, sprint)
         .into_iter()
         .filter_map(|(name, share)| Some((motion.find(name)?, share)))
         .collect();
@@ -1597,7 +1624,7 @@ mod tests {
         let magazine = fire::magazine(&bench.items, &bench.defs, rifle).unwrap();
         let ball = bench.defs.find("AMMO_556X45_M855").unwrap();
         bench.items.fill_magazine(magazine, ball, 30);
-        let work = ChargeWork::new(&motion, rifle).unwrap();
+        let work = ChargeWork::new(&motion, rifle, 1.0).unwrap();
         assert_eq!(
             (work.back_at, work.forward_at, work.ends_at),
             (at(REAR_EVENT), at(FORWARD_EVENT), take.duration)
@@ -1607,7 +1634,7 @@ mod tests {
         let wear = WearTuning::from_repository();
         let mut kept = Kept::default();
         for hz in [20.0_f32, 60.0, 144.0] {
-            let mut work = ChargeWork::new(&motion, rifle).unwrap();
+            let mut work = ChargeWork::new(&motion, rifle, 1.0).unwrap();
             let mut asked = Vec::new();
             let mut frames = 0;
             loop {
@@ -1718,6 +1745,7 @@ mod tests {
             handle,
             aim,
             charge,
+            reload::reload,
             trigger,
             recoil,
             sway,

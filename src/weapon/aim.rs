@@ -470,6 +470,25 @@ pub fn holds(aim: f32, crouch: f32, prone: f32) -> [(&'static str, f32); 4] {
     ]
 }
 
+/// The hold of a sprint with the rifle in the hands (handoff W4b).
+pub const SPRINT_HOLD: &str = super::reload::SPRINT_HOLD;
+
+/// The holds of a weapon that is `sprint` of the way to the sprint's
+/// hold: the others give that share of the layer up to it.
+pub fn at_a_sprint(holds: Vec<(&'static str, f32)>, sprint: f32) -> Vec<(&'static str, f32)> {
+    let sprint = sprint.clamp(0.0, 1.0);
+    if sprint <= 0.0 || holds.is_empty() {
+        return holds;
+    }
+    let mut out: Vec<_> = holds
+        .into_iter()
+        .map(|(hold, share)| (hold, share * (1.0 - sprint)))
+        .filter(|(_, share)| *share > 0.0)
+        .collect();
+    out.push((SPRINT_HOLD, sprint));
+    out
+}
+
 /// Seconds a hold takes to give way to its twin when a foregrip is
 /// fitted to the weapon in the hands or taken off it (handoff 12c).
 pub const BARE_BLEND_S: f32 = 0.2;
@@ -555,5 +574,29 @@ mod tests {
         let half = aim.blend();
         aim.step(false, 0.25, tuning.back_s, dt);
         assert!(half - aim.blend() < 0.04 && aim.blend() < half);
+    }
+
+    /// Handoff W4b: at a sprint the holds give their share of the layer
+    /// to the sprint's own, which is a hold of the set with a twin for a
+    /// rifle with no foregrip.
+    #[test]
+    fn the_sprint_has_its_own_hold() {
+        let motion = RifleMotion::from_repository();
+        let sprint = motion.find(SPRINT_HOLD).unwrap();
+        assert!(motion.get(sprint).is_hold());
+        assert!(Grips::bare_of(&motion, sprint).is_some());
+        let ready = holds(0.0, 0.0, 0.0).to_vec();
+        assert_eq!(at_a_sprint(ready.clone(), 0.0), ready);
+        assert!(at_a_sprint(Vec::new(), 1.0).is_empty(), "no rifle, no hold");
+        for share in [0.25, 0.5, 1.0] {
+            let mixed = at_a_sprint(ready.clone(), share);
+            let all: f32 = mixed.iter().map(|(_, share)| share).sum();
+            assert!((all - 1.0).abs() < 1e-6);
+            assert_eq!(mixed.last(), Some(&(SPRINT_HOLD, share)));
+            assert_eq!(mixed.len(), if share < 1.0 { 2 } else { 1 });
+        }
+        // The blend there and back is the handoff's fifth of a second.
+        let sway = crate::weapon::sway::SwayTuning::from_repository();
+        assert_eq!(sway.sprint_offset.blend_s, 0.2);
     }
 }

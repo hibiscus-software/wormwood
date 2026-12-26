@@ -46,13 +46,21 @@ pub struct Free {
     pub left_on: bool,
     /// The charging handle is not being worked.
     pub not_charging: bool,
+    /// The left hand is not at the magazine, a check or a stoppage
+    /// (handoff W4b).
+    pub not_reloading: bool,
     /// The body is not sprinting.
     pub not_sprinting: bool,
 }
 
 impl Free {
     pub fn all(self) -> bool {
-        self.up && self.screens_closed && self.left_on && self.not_charging && self.not_sprinting
+        self.up
+            && self.screens_closed
+            && self.left_on
+            && self.not_charging
+            && self.not_reloading
+            && self.not_sprinting
     }
 }
 
@@ -205,6 +213,7 @@ mod tests {
         screens_closed: true,
         left_on: true,
         not_charging: true,
+        not_reloading: true,
         not_sprinting: true,
     };
 
@@ -238,6 +247,10 @@ mod tests {
             },
             Free {
                 not_charging: false,
+                ..FREE
+            },
+            Free {
+                not_reloading: false,
                 ..FREE
             },
             Free {

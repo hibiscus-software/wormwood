@@ -296,11 +296,15 @@ impl SettingsTab {
                         BindAction::Aim,
                         BindAction::Fire,
                         BindAction::FireMode,
+                        BindAction::Reload,
+                        BindAction::FastReload,
                     ]),
                 ),
                 ("Action, stock and view", {
                     let mut rows: Vec<Row> = keys(&[
                         BindAction::Charge,
+                        BindAction::CheckMagazine,
+                        BindAction::CheckChamber,
                         BindAction::FoldStock,
                         BindAction::StockLength,
                     ]);
