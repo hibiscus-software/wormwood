@@ -7,7 +7,10 @@
 //! Tests of the vehicles' effects (handoff V10): what each state and
 //! message asks of the pools, the wheels' table as numbers, the exhaust
 //! in the wind, the lamps from near and far, the glass under the
-//! wipers, and that nothing ever holds more than its count.
+//! wipers, and that nothing ever holds more than its count. The trucks'
+//! (handoff VT1b) are in `trucks`.
+
+mod trucks;
 
 use std::time::Duration;
 
@@ -61,11 +64,18 @@ fn block() -> &'static EffectsDef {
 
 struct Rig {
     app: App,
+    /// The vehicle the rig is about, and which it is.
     jeep: Entity,
+    id: &'static str,
 }
 
 impl Rig {
     fn new() -> Self {
+        Self::of("uaz469")
+    }
+
+    /// A rig about one vehicle of this definition.
+    fn of(id: &'static str) -> Self {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
@@ -75,8 +85,8 @@ impl Rig {
             .insert_resource(EyeAt(Some(BESIDE)))
             .insert_resource(StillAir(clear()));
         build_logic(&mut app, Tuning::from_repository());
-        let jeep = spawn(&mut app, Vec3::ZERO);
-        let mut rig = Self { app, jeep };
+        let jeep = spawn(&mut app, id, Vec3::ZERO);
+        let mut rig = Self { app, jeep, id };
         rig.settle();
         rig
     }
@@ -103,7 +113,7 @@ impl Rig {
     /// A new jeep in place of the old, standing with its engine off.
     fn fresh(&mut self) {
         self.app.world_mut().despawn(self.jeep);
-        self.jeep = spawn(&mut self.app, Vec3::ZERO);
+        self.jeep = spawn(&mut self.app, self.id, Vec3::ZERO);
         self.settle();
     }
 
@@ -145,10 +155,11 @@ impl Rig {
     }
 }
 
-/// A complete jeep at `at`, on dry tarmac, its engine off.
-fn spawn(app: &mut App, at: Vec3) -> Entity {
+/// A complete vehicle of definition `id` at `at`, on dry tarmac, its
+/// engine off.
+fn spawn(app: &mut App, id: &str, at: Vec3) -> Entity {
     let defs = app.world().resource::<Definitions>();
-    let id = defs.find("uaz469").expect("uaz469 is defined");
+    let id = defs.find(id).expect("it is defined");
     let def = defs.get(id);
     let mut gear = RunningGear::new(def);
     let rest = def.mass_kg * super::GRAVITY / gear.wheels.len() as f32;
@@ -157,7 +168,7 @@ fn spawn(app: &mut App, at: Vec3) -> Entity {
         wheel.load = rest;
         wheel.surface = Some(Surface::Tarmac);
         wheel.point = at;
-        wheel.centre = at + Vec3::Y * 0.39;
+        wheel.centre = at + Vec3::Y * def.wheels.radius;
     }
     let mut cab = Cab::default();
     cab.lamp_share = 1.0;
@@ -453,7 +464,11 @@ fn effects_stop_with_distance_and_thin_in_a_crowd() {
     rig.frames(0.1);
     assert_eq!(rig.app.world().resource::<Scene>().scale, 1.0);
     for index in 1..5 {
-        spawn(&mut rig.app, Vec3::new(index as f32 * 6.0, 0.0, 0.0));
+        spawn(
+            &mut rig.app,
+            "uaz469",
+            Vec3::new(index as f32 * 6.0, 0.0, 0.0),
+        );
     }
     rig.frames(0.1);
     let scene = *rig.app.world().resource::<Scene>();
@@ -1198,19 +1213,25 @@ fn the_wipers_clear_what_they_sweep() {
     assert!((heavy.mean() - 1.0).abs() < 1e-4);
 
     // A sweep out, in sixty steps as the arms move.
-    let arms = glass::arms(def, glass_def, pane);
+    let arms = glass::arms(def, glass_def, 0);
     assert_eq!(arms.len(), 2);
     let mut grid = heavy.clone();
     for step in 0..60 {
-        for (pivot, rest, (parked, far)) in &arms {
-            let at = |step: usize| rest + parked + (far - parked) * step as f32 / 60.0;
-            glass::wipe(glass_def, pane, &mut grid, *pivot, (at(step), at(step + 1)));
+        for arm in &arms {
+            let at = |step: usize| arm.lies(step as f32 / 60.0);
+            glass::wipe(
+                glass_def,
+                pane,
+                &mut grid,
+                arm.pivot,
+                (at(step), at(step + 1)),
+            );
         }
     }
     // Under each pivot, a blade's length down: clear. The two lower
     // corners and the middle of the lower edge: as wet as they were.
     let (w, h) = pane.half;
-    for (pivot, ..) in &arms {
+    for glass::Arm { pivot, .. } in &arms {
         for down in [0.1, 0.2, 0.3] {
             let place = Vec2::new(pivot.x, pivot.y - down);
             if place.y.abs() < h {
@@ -1242,7 +1263,7 @@ fn the_wipers_clear_what_they_sweep() {
     for _ in 0..300 {
         glass::rain_on(glass_def, pane, &mut grid, 20.0, FRAME);
     }
-    let under = Vec2::new(arms[0].0.x, arms[0].0.y - 0.2);
+    let under = Vec2::new(arms[0].pivot.x, arms[0].pivot.y - 0.2);
     assert!(grid.at(pane, under) > 0.2);
     // And dries when the rain stops.
     for _ in 0..(glass_def.dry_s / FRAME) as usize + 60 {
@@ -1292,7 +1313,7 @@ fn the_wipers_clear_what_they_sweep() {
         rig.app.update();
     }
     let after = wet(&rig);
-    assert!(after.at(pane, Vec2::new(arms[0].0.x, arms[0].0.y - 0.2)) < 0.25);
+    assert!(after.at(pane, under) < 0.25);
     assert!(after.at(pane, Vec2::new(-w, -h) * 0.97) > 0.95);
     let drops = rig.app.world().resource::<VehicleEffects>().glass.len();
     assert!(drops > 500, "{drops}");
@@ -1466,7 +1487,11 @@ fn the_pools_never_exceed_their_counts() {
     let (one_ms, one_most) = measure(&mut rig, 1200);
     let mut all = vec![rig.jeep];
     for index in 1..5 {
-        all.push(spawn(&mut rig.app, Vec3::new(index as f32 * 8.0, 0.0, 0.0)));
+        all.push(spawn(
+            &mut rig.app,
+            "uaz469",
+            Vec3::new(index as f32 * 8.0, 0.0, 0.0),
+        ));
     }
     rig.frames(0.1);
     busy(&mut rig, &all);

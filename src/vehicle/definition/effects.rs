@@ -12,7 +12,7 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use super::{VehicleDef, audio::Place};
+use super::{VehicleDef, audio::Place, present};
 use crate::effects::Rgb;
 
 type Xyz = (f32, f32, f32);
@@ -88,8 +88,10 @@ pub struct ExhaustDef {
     pub puff_opening: f32,
     pub puff_gap_s: f32,
     /// A backfire: the flash's size, colour, brightness and life, and
-    /// the light it throws (lumens, metres, seconds).
-    pub backfire: Backfire,
+    /// the light it throws (lumens, metres, seconds). A diesel has none
+    /// (handoff VT1b): it is left out.
+    #[serde(default, deserialize_with = "present")]
+    pub backfire: Option<Backfire>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -174,6 +176,12 @@ pub struct WheelsDef {
     /// Times what the ground's table says a wheel throws: a truck's
     /// wheel throws more.
     pub throw: f32,
+    /// The share of that a wheel lifts by rolling in the track of one
+    /// ahead of it on its own side (handoff VT1b): the first has taken
+    /// the loose of the rut. What a sliding tread throws is its own.
+    /// Left out, every wheel lifts the whole.
+    #[serde(default = "whole")]
+    pub follow: f32,
     /// How far behind the contact a rolling wheel lets go of what it
     /// lifts, as a share of its radius.
     pub behind: f32,
@@ -209,14 +217,33 @@ pub struct WheelsDef {
     pub skid_step_m: f32,
 }
 
+fn whole() -> f32 {
+    1.0
+}
+
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LampKind {
     /// A headlamp, by its side: 0 left, 1 right.
     Head(usize),
+    /// A tail lamp whose lens is the brake lamp as well: lit with the
+    /// lights, brighter under braking.
     Tail,
     /// An indicator, left or right.
     TurnLeft,
     TurnRight,
+    /// The kinds the trucks' lenses need (handoff VT1b). A lamp that is
+    /// lit with the lights and takes no part in braking: a tail lamp
+    /// with a brake lens of its own beside it, a roof or side marker.
+    /// It has the tail lamp's glow, in its own colour if it names one.
+    Marker,
+    /// A brake lamp with a lens of its own: lit only under braking.
+    Brake,
+    /// A reversing lamp.
+    Reverse,
+    /// A fog lamp and a spot lamp, lit as `Cab.fog` and `Cab.spot` say
+    /// (`controls.lamps.fog`, `.spot`). A fog lamp has a beam.
+    Fog,
+    Spot,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -226,6 +253,9 @@ pub struct LampDef {
     /// The middle of the lens and the way it faces.
     pub at: Place,
     pub facing: Xyz,
+    /// Its own colour, where it is not its kind's: an amber marker.
+    #[serde(default, deserialize_with = "present")]
+    pub colour: Option<Rgb>,
 }
 
 /// The glow of one kind of lamp, by its state.
@@ -247,6 +277,13 @@ pub struct GlowDef {
     pub tail: Glow,
     pub brake: Glow,
     pub turn: Glow,
+    /// The lamps a vehicle may be without: reversing, fog and spot.
+    #[serde(default, deserialize_with = "present")]
+    pub reverse: Option<Glow>,
+    #[serde(default, deserialize_with = "present")]
+    pub fog: Option<Glow>,
+    #[serde(default, deserialize_with = "present")]
+    pub spot: Option<Glow>,
     /// The share of its brightness it has by day.
     pub day: f32,
     /// From far off a glow is never smaller than this many thousandths
@@ -267,6 +304,10 @@ pub struct BeamDef {
     /// in degrees, degrees below the level.
     pub dipped: (f32, f32, f32),
     pub main: (f32, f32, f32),
+    /// The cone of a fog lamp, for a vehicle that has them: short, wide
+    /// and low.
+    #[serde(default, deserialize_with = "present")]
+    pub fog_lamp: Option<(f32, f32, f32)>,
     pub colour: Rgb,
     /// How bright it is at the lamp with the air as thick as it gets;
     /// main beam is `main_more` times that.
@@ -376,6 +417,11 @@ pub struct EffectsDef {
     pub beam: BeamDef,
     pub glass: GlassDef,
     pub wet: WetDef,
+    /// The cab as a box in the vehicle's frame, least and most corner:
+    /// nothing that drifts into it is drawn for an eye inside it. Left
+    /// out, it is the sound's (`audio.cabin`), where there is one.
+    #[serde(default, deserialize_with = "present")]
+    pub cabin: Option<(Xyz, Xyz)>,
 }
 
 impl Look {
@@ -399,6 +445,17 @@ impl EffectsDef {
     /// The point a lamp or a pipe is at, in the vehicle's frame.
     pub fn point(def: &VehicleDef, place: &Place) -> Vec3 {
         def.sound_place(place, default())
+    }
+
+    /// The cab's box, least and most corner: its own, or the sound's.
+    pub fn cab_box(&self, def: &VehicleDef) -> Option<(Vec3, Vec3)> {
+        self.cabin
+            .map(|(least, most)| (vec3(least), vec3(most)))
+            .or_else(|| {
+                def.audio
+                    .as_ref()
+                    .map(|audio| (Vec3::from(audio.cabin.min), Vec3::from(audio.cabin.max)))
+            })
     }
 }
 
@@ -465,6 +522,9 @@ impl VehicleDef {
                 "effects: wheels: skid_fade_s, skid_step_m above zero, landing_load above 1".into(),
             );
         }
+        if !(0.0..=1.0).contains(&wheels.follow) || wheels.throw < 0.0 {
+            return Err("effects: wheels: follow is 0 to 1, throw not negative".into());
+        }
         for lamp in &effects.lamps {
             placed(&lamp.at, "lamps")?;
             if vec3(lamp.facing).length_squared() < 1e-6 {
@@ -474,6 +534,18 @@ impl VehicleDef {
                 && side > 1
             {
                 return Err("effects: lamps: a headlamp is on side 0 or 1".into());
+            }
+            let glows = match lamp.kind {
+                LampKind::Reverse => effects.glow.reverse.is_some(),
+                LampKind::Fog => effects.glow.fog.is_some(),
+                LampKind::Spot => effects.glow.spot.is_some(),
+                _ => true,
+            };
+            if !glows {
+                return Err(format!(
+                    "effects: lamps: {:?} has no glow in `glow`",
+                    lamp.kind
+                ));
             }
         }
         let glow = &effects.glow;
@@ -489,6 +561,17 @@ impl VehicleDef {
         let glass = &effects.glass;
         if glass.fill_s <= 0.0 || glass.dry_s <= 0.0 || glass.full_rate <= 0.0 {
             return Err("effects: glass: fill_s, dry_s and full_rate are above zero".into());
+        }
+        if let Some(chassis) = &self.chassis
+            && glass.panes.iter().any(|pane| pane.wiped)
+            && glass.blades_deg.len() != chassis.controls.wipers.arms.len()
+        {
+            return Err("effects: glass: blades_deg has an angle for each wiper arm".into());
+        }
+        if let Some((least, most)) = effects.cabin
+            && !vec3(most).cmpgt(vec3(least)).all()
+        {
+            return Err("effects: cabin: from its least corner to its most".into());
         }
         for pane in &glass.panes {
             if pane.half.0 <= 0.0 || pane.half.1 <= 0.0 {

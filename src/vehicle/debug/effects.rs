@@ -52,12 +52,17 @@ pub fn strengths(block: &EffectsDef) -> Vec<(&'static str, String)> {
         ("exhaust.puff.alpha", format!("{:.2}", exhaust.puff.alpha)),
         (
             "exhaust.backfire.brightness",
-            format!("{:.1}", exhaust.backfire.brightness),
+            exhaust
+                .backfire
+                .map_or("none".into(), |fire| format!("{:.1}", fire.brightness)),
         ),
         (
             "exhaust.backfire.lumens",
-            format!("{:.0}", exhaust.backfire.lumens),
+            exhaust
+                .backfire
+                .map_or("none".into(), |fire| format!("{:.0}", fire.lumens)),
         ),
+        ("exhaust.fuel.alpha", format!("{:.2}", exhaust.fuel.alpha)),
         ("steam.look.alpha", format!("{:.2}", block.steam.look.alpha)),
         ("steam.rate", format!("{:.0} /s", block.steam.rate)),
         (
@@ -65,6 +70,7 @@ pub fn strengths(block: &EffectsDef) -> Vec<(&'static str, String)> {
             format!("{:.2}", block.leaks.stain_alpha),
         ),
         ("wheels.throw", format!("{:.2}", block.wheels.throw)),
+        ("wheels.follow", format!("{:.2}", block.wheels.follow)),
         (
             "wheels.skid_alpha",
             format!("{:.2}", block.wheels.skid_alpha),
@@ -165,6 +171,10 @@ pub(super) fn page(ui: &Ui, page: &mut Page, def: Option<&VehicleDef>) {
             (60.0, 10.0),
             "%.1f mm/h",
         );
+        // Nothing switches these yet: their glow and beams only.
+        ui.checkbox("Fog lamps", &mut forced.fog);
+        ui.same_line();
+        ui.checkbox("Spot lamps", &mut forced.spot);
         if ui.button("Let go of everything") {
             forced = Forced::default();
         }

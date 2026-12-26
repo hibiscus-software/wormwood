@@ -76,6 +76,10 @@ pub struct Wheel {
     pub tread: Vec3,
     /// Its load over its load at rest.
     pub load: f32,
+    /// The share of what the ground's table says a rolling wheel lifts
+    /// that this one does: less in the track of a wheel ahead of it
+    /// (`WheelsDef::follow`).
+    pub lifts: f32,
     pub surface: Option<Surface>,
     pub wetness: f32,
     /// Its slip over the slip its tyre grips most at.
@@ -100,6 +104,7 @@ impl Default for Wheel {
             speed: 0.0,
             tread: Vec3::ZERO,
             load: 1.0,
+            lifts: 1.0,
             surface: Some(Surface::Tarmac),
             wetness: 0.0,
             slip: 0.0,
@@ -124,7 +129,7 @@ impl Wheel {
 /// The rate of one entry of a ground's table for a wheel: quads a
 /// second, and the share of them the sliding tread throws.
 pub fn rate(throw: &Throw, wheel: &Wheel, throws: f32) -> (f32, f32) {
-    let rolling = throw.rolling * (wheel.speed.abs() - throw.from_kmh / 3.6).max(0.0);
+    let rolling = throw.rolling * (wheel.speed.abs() - throw.from_kmh / 3.6).max(0.0) * wheel.lifts;
     let sliding = throw.sliding * (wheel.tread.length() - throw.slide_from_ms).max(0.0);
     let load = wheel.load.clamp(0.0, 1.5).sqrt();
     let all = ((rolling + sliding) * throws * load).min(throw.most);
@@ -505,6 +510,20 @@ pub fn wheels_of(
     let rest = def.mass_kg * GRAVITY / count as f32;
     let (up, nose, right) = (*placed.up(), *placed.forward(), *placed.right());
     let middle = def.centre_of_mass();
+    let follow = def
+        .effects
+        .as_ref()
+        .map_or(1.0, |block| block.wheels.follow);
+    let centres = &def.rig.wheel_centres;
+    // A wheel follows one that is ahead of it within a tyre's width of
+    // its own track.
+    let follows = |index: usize| {
+        centres.get(index).is_some_and(|own| {
+            centres.iter().any(|other| {
+                other.z < own.z - def.wheels.radius && (other.x - own.x).abs() < def.wheels.width
+            })
+        })
+    };
     gear.wheels
         .iter()
         .enumerate()
@@ -539,6 +558,7 @@ pub fn wheels_of(
                 tread: forward * (gear.speed - wheel.spin * def.wheels.radius)
                     + across * gear.speed * wheel.slip_angle.sin(),
                 load: wheel.load / rest.max(1.0),
+                lifts: if follows(index) { follow } else { 1.0 },
                 surface,
                 wetness: forced.map_or(wheel.wetness, |(_, wetness)| wetness),
                 slip,

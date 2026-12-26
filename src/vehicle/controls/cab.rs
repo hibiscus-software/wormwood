@@ -24,7 +24,11 @@ use crate::vehicle::{
     EngineState, Panels, PartsState, RunningGear, Vehicle, VehicleControls, VehiclePose,
     dash::DashTest,
     definition::powertrain::Gear,
-    definition::{Definitions, controls::Lamps, powertrain::Lean},
+    definition::{
+        Definitions,
+        controls::{Lamps, LitBy},
+        powertrain::Lean,
+    },
     dynamics::Turn,
 };
 
@@ -89,6 +93,12 @@ pub struct Cab {
     /// lit, 2 braking.
     pub head: u8,
     pub tail: u8,
+    /// The reversing lamps, the fog lamps and the spot lamps are lit
+    /// (handoff VT1b): what lights the last two is the data's
+    /// (`controls.lamps.fog`, `.spot`).
+    pub reverse: bool,
+    pub fog: bool,
+    pub spot: bool,
     /// The last refusal.
     pub refused: Option<Refused>,
     /// The refusal is a hint that is said while it holds.
@@ -125,6 +135,23 @@ impl Cab {
                 until: now + 2.0,
             });
         }
+    }
+}
+
+impl Cab {
+    /// Whether what lights a lamp is on now, by the lamps' states as
+    /// they stand. Nothing is lit without the battery.
+    pub fn lit_by(&self, by: LitBy) -> bool {
+        self.lamp_share > 0.0
+            && match by {
+                LitBy::Lights => self.head > 0,
+                LitBy::Bright => self.head > 1,
+                LitBy::Brake => self.tail == 2,
+                LitBy::Reverse => self.reverse,
+                LitBy::Fog => self.fog,
+                LitBy::Spot => self.spot,
+                LitBy::Nothing => false,
+            }
     }
 }
 
@@ -199,6 +226,11 @@ pub(super) fn run(
         } else {
             u8::from(controls.lights)
         };
+        cab.reverse = alive && state.ignition && state.gear == Gear::Reverse;
+        // After the others: they may be lit by any of them.
+        (cab.fog, cab.spot) = (false, false);
+        cab.fog = cab.lit_by(data.lamps.fog);
+        cab.spot = cab.lit_by(data.lamps.spot);
 
         // The indicators: cancelled by the wheel, flashing with the key
         // on; the hazard switch flashes both without it.

@@ -446,6 +446,11 @@ pub struct Forced {
     pub ground: Option<(Surface, f32)>,
     /// Rain on the glass, mm/h.
     pub rain: Option<f32>,
+    /// The glow of the fog lamps and of the spot lamps, and the fog
+    /// lamps' beams, whatever their switches say: nothing switches them
+    /// yet (handoff VT1b). Their lenses stay as the cab has them.
+    pub fog: bool,
+    pub spot: bool,
 }
 
 /// The air the effects are in.
@@ -911,16 +916,15 @@ fn keep_out_of_the_cab(
         if !state.nearest {
             continue;
         }
-        let Some(cabin) = defs
-            .get(vehicle.def)
-            .audio
+        let def = defs.get(vehicle.def);
+        let Some((least, most)) = def
+            .effects
             .as_ref()
-            .map(|audio| &audio.cabin)
+            .and_then(|effects| effects.cab_box(def))
         else {
             continue;
         };
         let own = placed.affine().inverse();
-        let (least, most) = (Vec3::from(cabin.min), Vec3::from(cabin.max));
         let inside = |point: Vec3| point.cmpge(least).all() && point.cmple(most).all();
         if !inside(own.transform_point3(scene.eye)) {
             continue;

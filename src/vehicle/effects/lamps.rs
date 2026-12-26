@@ -20,7 +20,8 @@
 use bevy::prelude::*;
 
 use super::{
-    Air, Cone, EffectsState, Flare, Kind, Scene, Seen, Sky, Switches, VehicleEffects, block, smooth,
+    Air, Cone, EffectsState, Flare, Forced, Kind, Scene, Seen, Sky, Switches, VehicleEffects,
+    block, smooth,
 };
 use crate::{
     effects::rgb,
@@ -43,6 +44,10 @@ pub struct Lit {
     pub share: f32,
     /// Each headlamp is whole: left, right.
     pub whole: [bool; 2],
+    /// The reversing lamps, the fog lamps and the spot lamps are lit.
+    pub reverse: bool,
+    pub fog: bool,
+    pub spot: bool,
 }
 
 impl Default for Lit {
@@ -53,7 +58,23 @@ impl Default for Lit {
             turn: (false, false),
             share: 1.0,
             whole: [true; 2],
+            reverse: false,
+            fog: false,
+            spot: false,
         }
+    }
+}
+
+impl Lit {
+    /// Nothing is lit.
+    pub fn dark(&self) -> bool {
+        self.head == 0
+            && self.tail == 0
+            && !self.turn.0
+            && !self.turn.1
+            && !self.reverse
+            && !self.fog
+            && !self.spot
     }
 }
 
@@ -73,6 +94,23 @@ pub fn glow_of<'a>(def: &'a GlowDef, kind: LampKind, lit: &Lit) -> Option<&'a Gl
         },
         LampKind::TurnLeft => lit.turn.0.then_some(&def.turn),
         LampKind::TurnRight => lit.turn.1.then_some(&def.turn),
+        // With the lights, whatever the brake does.
+        LampKind::Marker => (lit.head > 0).then_some(&def.tail),
+        LampKind::Brake => (lit.tail == 2).then_some(&def.brake),
+        LampKind::Reverse => def.reverse.as_ref().filter(|_| lit.reverse),
+        LampKind::Fog => def.fog.as_ref().filter(|_| lit.fog),
+        LampKind::Spot => def.spot.as_ref().filter(|_| lit.spot),
+    }
+}
+
+/// Which cone of the data a lamp throws now, if it throws one, and
+/// whether it is the main beam's: a headlamp's, a fog lamp's.
+pub fn beam_of(def: &BeamDef, kind: LampKind, lit: &Lit) -> Option<((f32, f32, f32), bool)> {
+    match kind {
+        LampKind::Head(_) if lit.head >= 2 => Some((def.main, true)),
+        LampKind::Head(_) => Some((def.dipped, false)),
+        LampKind::Fog => def.fog_lamp.map(|cone| (cone, false)),
+        _ => None,
     }
 }
 
@@ -119,13 +157,29 @@ pub fn thickness(def: &BeamDef, air: &Air, dust: f32) -> f32 {
 
 /// The cone of a headlamp at `at` that faces `facing` (`up` is the
 /// vehicle's), dipped or on main beam, in air of that `thickness`.
+#[cfg(test)]
 pub fn cone(
     def: &BeamDef,
     main: bool,
+    air: (f32, f32, f32),
+    lamp: (Vec3, Vec3, Vec3),
+) -> Option<Cone> {
+    cone_of(
+        def,
+        (if main { def.main } else { def.dipped }, main),
+        air,
+        lamp,
+    )
+}
+
+/// The cone of a lamp whose beam is `long` metres, `half` degrees wide
+/// each way and `dip` degrees below the level.
+pub fn cone_of(
+    def: &BeamDef,
+    ((long, half, dip), main): ((f32, f32, f32), bool),
     (thickness, share, night): (f32, f32, f32),
     (at, facing, up): (Vec3, Vec3, Vec3),
 ) -> Option<Cone> {
-    let (long, half, dip) = if main { def.main } else { def.dipped };
     let lit = def.day + (1.0 - def.day) * night.clamp(0.0, 1.0);
     let bright = def.brightness
         * thickness
@@ -143,7 +197,7 @@ pub fn cone(
 
 pub(super) fn run(
     defs: Res<Definitions>,
-    (scene, switches): (Res<Scene>, Res<Switches>),
+    (scene, switches, forced): (Res<Scene>, Res<Switches>, Res<Forced>),
     sky: Sky,
     mut effects: ResMut<VehicleEffects>,
     vehicles: Query<(Seen, &EffectsState)>,
@@ -162,8 +216,11 @@ pub(super) fn run(
             turn: cab.turn_lit,
             share: cab.lamp_share,
             whole: parts.map_or([true; 2], |parts| parts.lamps),
+            reverse: cab.reverse,
+            fog: cab.fog || forced.fog,
+            spot: cab.spot || forced.spot,
         };
-        if lit.head == 0 && lit.tail == 0 && !lit.turn.0 && !lit.turn.1 {
+        if lit.dark() {
             continue;
         }
         let affine = placed.affine();
@@ -177,6 +234,9 @@ pub(super) fn run(
             let facing = affine
                 .transform_vector3(xyz(lamp.facing))
                 .normalize_or(Vec3::NEG_Z);
+            // In its own colour, if it has one.
+            let own = lamp.colour.map(|colour| Glow { colour, ..*glow });
+            let glow = own.as_ref().unwrap_or(glow);
             if switches.on(Kind::LensGlow)
                 && effects.flares.len() < limits.lamps
                 && let Some(flare) =
@@ -186,18 +246,13 @@ pub(super) fn run(
                 effects.asked.strength[Kind::LensGlow.index()] = 1.0;
                 effects.flares.push(flare);
             }
-            if !beams
-                || !matches!(lamp.kind, LampKind::Head(_))
-                || effects.cones.len() >= limits.beams
-            {
+            if !beams || effects.cones.len() >= limits.beams {
                 continue;
             }
-            let main = lit.head >= 2;
-            let long = if main {
-                block.beam.main.0
-            } else {
-                block.beam.dipped.0
+            let Some((shape, main)) = beam_of(&block.beam, lamp.kind, &lit) else {
+                continue;
             };
+            let long = shape.0;
             // What hangs in the air where the beam goes.
             let middle = at + facing * long * 0.5;
             let near = effects
@@ -214,9 +269,9 @@ pub(super) fn run(
             let thick = thickness(&block.beam, &air, near as f32);
             let slot = &mut effects.asked.strength[Kind::Beam.index()];
             *slot = slot.max(thick);
-            if let Some(cone) = cone(
+            if let Some(cone) = cone_of(
                 &block.beam,
-                main,
+                (shape, main),
                 (thick, lit.share, air.night),
                 (at, facing, *placed.up()),
             ) {

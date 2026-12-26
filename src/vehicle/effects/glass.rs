@@ -228,11 +228,44 @@ pub fn quads(
     }
 }
 
-/// Where each wiper arm turns on its pane, and the way its blade lies
-/// with the arm at 0 degrees: by the arms of the definition's wipers.
-pub fn arms(def: &VehicleDef, glass: &GlassDef, pane: &Pane) -> Vec<(Vec2, f32, (f32, f32))> {
-    let Some(chassis) = &def.chassis else {
+/// A wiper arm on the pane it sweeps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arm {
+    /// Which of the definition's arms it is.
+    pub index: usize,
+    /// Where it turns, on the pane: metres right and up of its middle.
+    pub pivot: Vec2,
+    /// The way its blade lies with the arm at 0 degrees.
+    pub rest: f32,
+    /// The arm's angle parked and at the far end of its sweep.
+    pub sweep: (f32, f32),
+}
+
+impl Arm {
+    /// The way the blade lies with the arm this far across its sweep,
+    /// 0 to 1: degrees round from the pane's right toward its up.
+    pub fn lies(&self, across: f32) -> f32 {
+        self.rest + self.sweep.0 + (self.sweep.1 - self.sweep.0) * across
+    }
+}
+
+/// The wiper arms that sweep pane `number`, by the arms of the
+/// definition's wipers. Of several swept panes (a windshield in two
+/// pieces) an arm sweeps the one its spindle is at.
+pub fn arms(def: &VehicleDef, glass: &GlassDef, number: usize) -> Vec<Arm> {
+    let (Some(chassis), Some(pane)) = (&def.chassis, glass.panes.get(number)) else {
         return Vec::new();
+    };
+    // How far a point is from a pane: beyond its edges and off its
+    // plane.
+    let away = |pane: &Pane, at: Vec3| {
+        let off = at - pane.at();
+        let beyond = Vec2::new(
+            off.dot(pane.right()).abs() - pane.half.0,
+            off.dot(pane.up()).abs() - pane.half.1,
+        )
+        .max(Vec2::ZERO);
+        beyond.length() + off.dot(pane.out()).abs()
     };
     chassis
         .controls
@@ -240,14 +273,23 @@ pub fn arms(def: &VehicleDef, glass: &GlassDef, pane: &Pane) -> Vec<(Vec2, f32, 
         .arms
         .iter()
         .zip(&glass.blades_deg)
-        .filter_map(|((name, parked, far), rest)| {
+        .enumerate()
+        .filter_map(|(index, ((name, parked, far), rest))| {
             let node = def.model.index(name)?;
-            let off = def.model.to_root(node, |_, rest| *rest).translation - pane.at();
-            Some((
-                Vec2::new(off.dot(pane.right()), off.dot(pane.up())),
-                *rest,
-                (*parked, *far),
-            ))
+            let at = def.model.to_root(node, |_, rest| *rest).translation;
+            let (nearest, _) = glass
+                .panes
+                .iter()
+                .enumerate()
+                .filter(|(_, pane)| pane.wiped)
+                .min_by(|a, b| away(a.1, at).total_cmp(&away(b.1, at)))?;
+            let off = at - pane.at();
+            (nearest == number).then(|| Arm {
+                index,
+                pivot: Vec2::new(off.dot(pane.right()), off.dot(pane.up())),
+                rest: *rest,
+                sweep: (*parked, *far),
+            })
         })
         .collect()
 }
@@ -275,10 +317,10 @@ pub(super) fn run(
         let rate = forced
             .rain
             .unwrap_or_else(|| sky.air(placed.translation().y).rain);
-        let coverage = &mut state.glass;
-        coverage.panes.resize(glass.panes.len(), Grid::default());
+        let Coverage { panes, arms: last } = &mut state.glass;
+        panes.resize(glass.panes.len(), Grid::default());
         let mut wettest = 0.0_f32;
-        for (number, (pane, grid)) in glass.panes.iter().zip(&mut coverage.panes).enumerate() {
+        for (number, (pane, grid)) in glass.panes.iter().zip(panes).enumerate() {
             let shut = pane
                 .panel
                 .as_ref()
@@ -292,15 +334,18 @@ pub(super) fn run(
             if pane.wiped
                 && let Some(cab) = cab
             {
-                let arms = arms(def, glass, pane);
-                coverage.arms.resize(arms.len(), f32::NAN);
-                for ((pivot, rest, (parked, far)), last) in arms.into_iter().zip(&mut coverage.arms)
-                {
-                    let now = rest + parked + (far - parked) * cab.wiper_sweep;
+                // Each arm's last angle is kept by the arm, whichever
+                // pane it is on.
+                for arm in arms(def, glass, number) {
+                    if last.len() <= arm.index {
+                        last.resize(arm.index + 1, f32::NAN);
+                    }
+                    let last = &mut last[arm.index];
+                    let now = arm.lies(cab.wiper_sweep);
                     let was = if last.is_nan() { now } else { *last };
                     *last = now;
                     if was != now {
-                        wipe(glass, pane, grid, pivot, (was, now));
+                        wipe(glass, pane, grid, arm.pivot, (was, now));
                     }
                 }
             }

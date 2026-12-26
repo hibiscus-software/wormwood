@@ -288,10 +288,19 @@ pub struct Lamps {
     /// lamps lit.
     #[serde(default)]
     pub more: Vec<LampGroup>,
+    /// What lights the fog lamps and the spot lamps of a vehicle that
+    /// has them (handoff VT1b): `Cab.fog` and `Cab.spot` are these, and
+    /// a lens in `more` that is `by: Fog` or `by: Spot` follows them, as
+    /// their glow and the fog lamps' beams do. Nothing, until a switch
+    /// is given them.
+    #[serde(default)]
+    pub fog: LitBy,
+    #[serde(default)]
+    pub spot: LitBy,
 }
 
 /// What lights a lamp.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LitBy {
     /// The lights' switch, at either of its lit states.
     Lights,
@@ -302,7 +311,12 @@ pub enum LitBy {
     /// Reverse gear, with the key on.
     Reverse,
     /// Nothing yet.
+    #[default]
     Nothing,
+    /// As the fog lamps are, and as the spot lamps are (`Lamps::fog`,
+    /// `Lamps::spot`): for their lenses.
+    Fog,
+    Spot,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -547,6 +561,12 @@ impl Controls {
         }
         if self.wipers.per_minute <= 0.0 {
             return Err("the wipers need a rate".into());
+        }
+        if [self.lamps.fog, self.lamps.spot]
+            .iter()
+            .any(|by| matches!(by, LitBy::Fog | LitBy::Spot))
+        {
+            return Err("the fog and spot lamps are lit by a switch, not by themselves".into());
         }
         let states = [3, 3, 2, 2, 2, 2, 2, 2];
         for (switch, states) in self.switches.all().into_iter().zip(states) {

@@ -155,7 +155,8 @@ pub fn opened(def: &ExhaustDef, was: f32, now: f32, dt: f32) -> bool {
 /// A backfire: a flash at the pipe's end and a puff. Gives the light it
 /// wants: where, lumens, metres and colour.
 pub fn backfire(def: &ExhaustDef, pipe: &Pipe, out: &mut Emit) -> Option<(Vec3, f32, f32, Vec3)> {
-    let of = &def.backfire;
+    // An engine without one: a diesel.
+    let of = def.backfire.as_ref()?;
     if !out.on.on(Kind::Backfire) {
         return None;
     }

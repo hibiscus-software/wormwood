@@ -43,11 +43,10 @@ use crate::{
     render::{MainCamera, light_layers},
     sky::LampLight,
     vehicle::{
-        EngineState, PartsState, Vehicle, VehiclePose,
+        PartsState, Vehicle, VehiclePose,
         definition::{
             Definitions,
-            controls::{Beam, Lens, LitBy},
-            powertrain::Gear,
+            controls::{Beam, Lens},
         },
         lod::{LevelRig, LevelSystems, VehicleLevel},
     },
@@ -650,12 +649,12 @@ fn find_lenses(
 
 fn light_lenses(
     defs: Res<Definitions>,
-    vehicles: Query<(&Cab, &Vehicle, &EngineState)>,
+    vehicles: Query<(&Cab, &Vehicle)>,
     levels: Query<(&ChildOf, &Lenses)>,
     mut meshes: Query<&mut MeshMaterial3d<StandardMaterial>>,
 ) {
     for (parent, lenses) in &levels {
-        let Ok((cab, vehicle, engine)) = vehicles.get(parent.parent()) else {
+        let Ok((cab, vehicle)) = vehicles.get(parent.parent()) else {
             continue;
         };
         let more = defs
@@ -663,7 +662,6 @@ fn light_lenses(
             .chassis
             .as_ref()
             .map_or(&[][..], |chassis| &chassis.controls.lamps.more[..]);
-        let alive = cab.lamp_share > 0.0;
         let states = [
             usize::from(cab.head),
             usize::from(cab.tail),
@@ -679,14 +677,8 @@ fn light_lenses(
             let state = match states.get(glass.lamp) {
                 Some(&state) => state,
                 None => usize::from(
-                    alive
-                        && match more.get(glass.lamp - MORE).map(|group| group.by) {
-                            Some(LitBy::Lights) => cab.head > 0,
-                            Some(LitBy::Bright) => cab.head > 1,
-                            Some(LitBy::Brake) => cab.tail == 2,
-                            Some(LitBy::Reverse) => engine.ignition && engine.gear == Gear::Reverse,
-                            Some(LitBy::Nothing) | None => false,
-                        },
+                    more.get(glass.lamp - MORE)
+                        .is_some_and(|group| cab.lit_by(group.by)),
                 ),
             };
             let wanted = match state {

@@ -3,7 +3,7 @@
 // code names it. Lengths in metres, angles in degrees, in the model's
 // frame: +Y up, -Z forward, -X the driver's side, origin on the ground
 // midway between the front axle and the bogie's pivot. See
-// `docs/decisions/0050-trucks.md` for where each number came from and
+// `docs/decisions/0055-trucks.md` for where each number came from and
 // which are not confirmed.
 (
     id: "ural4320",
@@ -58,7 +58,7 @@
     level_distances: [30.0, 90.0, 220.0],
     shadows: [Always, Always, Far, Never],
     // Kerb weight. 53% of it is on the front wheels and the centre of
-    // mass is 1.15 m up (neither is from a measured source: 0050).
+    // mass is 1.15 m up (neither is from a measured source: 0055).
     mass_kg: 8000.0,
     centre_of_mass: (0.0, 1.15, -0.13),
     inertia_box: (2.5, 2.87, 7.37),
@@ -122,7 +122,7 @@
         (node: "pedal_brake", axis: X, range: (-20.0, 20.0)),
         (node: "pedal_throttle", axis: X, range: (-20.0, 20.0)),
         // The dashboard's controls have no confirmed function in the
-        // archive: these are given one here (0050 lists them all).
+        // archive: these are given one here (0055 lists them all).
         (node: "ctrl_key", axis: Z, range: (-120.0, 120.0)),
         (node: "ctrl_left_pull", axis: Z, range: (-5.0, 30.0), slides: true),
         (node: "ctrl_right_toggle", axis: X, range: (-25.0, 25.0)),
@@ -131,8 +131,19 @@
         (node: "ctrl_pull_outer", axis: Z, range: (-5.0, 40.0), slides: true),
         (node: "ctrl_dash_lever_l", axis: X, range: (-25.0, 25.0)),
         (node: "ctrl_turn", axis: Z, range: (-25.0, 25.0)),
-        (node: "wiper_l", axis: Z, range: (-180.0, 180.0)),
-        (node: "wiper_r", axis: Z, range: (-180.0, 180.0)),
+        // The model's spindles lean 41 degrees off the glass they
+        // stand on, so an arm turned about its node's own Z would lift
+        // its blade a hand's breadth off the pane. They turn about the
+        // pane's inward normal instead, as measured from the windshield
+        // mesh (handoff VT1b).
+        (
+            node: "wiper_l", axis: Z, range: (-180.0, 180.0),
+            pivot: (at: (0.0, 0.0, 0.0), axis: (0.1185, -0.6408, 0.7585)),
+        ),
+        (
+            node: "wiper_r", axis: Z, range: (-180.0, 180.0),
+            pivot: (at: (0.0, 0.0, 0.0), axis: (-0.1185, -0.6408, 0.7585)),
+        ),
     ],
     nodes: [
         "body", "cab", "platform", "engine", "fan_engine",
@@ -142,7 +153,7 @@
         "fuel_cap_l", "fuelneck_l", "fuel_cap_l_open",
         "bench_legs_l", "bench_legs_r",
         // The bogie's rods and the shafts: they are not aimed yet and
-        // stand as the model has them (0050).
+        // stand as the model has them (0055).
         "rod_ml", "rod_rl", "rod_mr", "rod_rr", "rod_mid_upper",
         "rod_rear_upper", "propshaft_front", "propshaft_mid",
         "propshaft_rear", "propshaft_gearbox",
@@ -1069,6 +1080,277 @@
             fov_scale: 1.0,
         ),
     )),
+    // What it leaves in the air and on the ground (handoffs V10 and
+    // VT1b, `src/vehicle/effects`; see
+    // `docs/decisions/0056-vehicle-effects.md`). The jeep's block is the
+    // pattern and says what each field is. Points are in the vehicle's
+    // frame (x right, y up, z back) and were measured on the model's
+    // meshes; every strength is a first value, set by reasoning: Cody to
+    // judge in play.
+    effects: Some((
+        reach_m: 250.0,
+        crowd: 2.0,
+        exhaust: (
+            // The tailpipe comes out of the silencer under the right
+            // rail and ends behind the cab, ahead of the bogie, pointing
+            // straight out to the right (the middle of its open end).
+            pipe: At(1.089, 0.861, 0.436),
+            way: (1.0, 0.0, 0.0),
+            // A governed diesel: full at 2,275 rpm.
+            speed_ms: (2.0, 10.0),
+            full_rpm: 2275.0,
+            rate: (14.0, 40.0),
+            haze: (
+                colour: (0.66, 0.66, 0.68), alpha: 0.04,
+                size_m: (0.12, 0.9), life_s: (0.9, 1.6), speed_ms: (0.0, 0.5),
+                spread_deg: 12.0, rise_ms: 0.25, drag: 2.5, gravity: 0.0, wind: 1.0,
+            ),
+            vapour: (
+                colour: (0.93, 0.94, 0.95), alpha: 0.24,
+                size_m: (0.14, 1.7), life_s: (1.8, 3.0), speed_ms: (0.0, 0.6),
+                spread_deg: 14.0, rise_ms: 0.4, drag: 2.2, gravity: 0.0, wind: 1.0,
+            ),
+            cold_c: (50.0, 15.0),
+            cold_air_c: (5.0, 5.0),
+            // A worn diesel smokes grey, not blue.
+            smoke: (
+                colour: (0.45, 0.45, 0.46), alpha: 0.34,
+                size_m: (0.14, 1.9), life_s: (2.2, 3.8), speed_ms: (0.0, 0.6),
+                spread_deg: 14.0, rise_ms: 0.3, drag: 2.0, gravity: 0.0, wind: 1.0,
+            ),
+            smoke_idle: 0.4,
+            // Diesel: black from half load, thickest at full load.
+            fuel: (colour: (0.03, 0.03, 0.03), alpha: 0.30, from_load: 0.5),
+            // And a black puff at a start and when the pedal is put down.
+            puff: (
+                colour: (0.06, 0.06, 0.06), alpha: 0.40,
+                size_m: (0.20, 2.2), life_s: (1.8, 3.0), speed_ms: (0.0, 1.2),
+                spread_deg: 20.0, rise_ms: 0.3, drag: 2.2, gravity: 0.0, wind: 1.0,
+            ),
+            puff_quads: 10,
+            puff_opening: 3.0,
+            puff_gap_s: 1.5,
+            // No `backfire`: a diesel has none.
+        ),
+        steam: (
+            // The grille, the hood's two sides and its back edge under
+            // the windshield.
+            vents: [
+                (-0.30, 1.45, -3.22), (0.30, 1.45, -3.22),
+                (-0.84, 1.80, -2.55), (0.84, 1.80, -2.55),
+                (0.0, 2.04, -1.93),
+            ],
+            // With the hood up most of it rises from the engine.
+            open: (0.0, 1.80, -2.45),
+            open_more: 1.8,
+            hood: "hood",
+            rate: 30.0,
+            look: (
+                colour: (0.94, 0.95, 0.96), alpha: 0.28,
+                size_m: (0.25, 2.4), life_s: (1.5, 3.2), speed_ms: (0.5, 1.6),
+                spread_deg: 25.0, rise_ms: 0.6, drag: 2.0, gravity: 0.0, wind: 1.0,
+            ),
+            burst_quads: 14,
+        ),
+        leaks: (
+            // Under the radiator, under the sump, and under the one
+            // tank, on the left behind the cab.
+            coolant: (at: (0.0, 0.85, -3.00), rate: 2.0, colour: (0.10, 0.14, 0.11)),
+            oil: (at: (0.0, 1.00, -2.40), rate: 0.5, colour: (0.02, 0.02, 0.02)),
+            fuel: [
+                (at: (-0.78, 0.70, -0.05), rate: 1.5, colour: (0.09, 0.08, 0.05)),
+            ],
+            drop_m: 0.018,
+            parked_ms: 0.3,
+            stain_m: (0.06, 0.45),
+            stain_grow_m: 0.004,
+            stain_alpha: 0.75,
+            stains: 4,
+            stain_apart_m: 0.3,
+        ),
+        // A can poured into a filler (the fillers are `fittings.fluids`).
+        pour: (
+            above_m: 0.22,
+            rate: 40.0,
+            width_m: 0.012,
+            fuel_colour: (0.75, 0.62, 0.30),
+            water_colour: (0.80, 0.85, 0.90),
+            oil_colour: (0.20, 0.13, 0.05),
+            alpha: 0.7,
+        ),
+        wheels: (
+            // A 14.00-20 tyre is 1.9 times the jeep's width.
+            throw: 1.8,
+            // The middle and rear wheels roll in the front wheel's rut:
+            // each lifts half of what the first does, so that a rut
+            // gives 1.8 times the jeep's dust and not 2.7 times.
+            follow: 0.5,
+            behind: 0.6,
+            landing_load: 2.2,
+            landing_quads: 12,
+            flat_sparks: 0.6,
+            drum_sparks: 2.5,
+            burst_quads: 12,
+            impact_quads: 0.3,
+            impact_most: 20,
+            sparks_kmh: 25.0,
+            lamp_shards: 8,
+            // The hull's middle and half its width, height and length:
+            // bumper to tailgate, frame to the cab's roof.
+            body_at: (0.0, 1.55, 0.38),
+            body_half: (1.30, 1.00, 3.72),
+            skid_slip: 1.3,
+            skid_slide_ms: 1.0,
+            skid_alpha: 0.55,
+            skid_fade_s: 60.0,
+            skid_step_m: 0.3,
+        ),
+        // Every lens. This model has brake lamps on the platform apart
+        // from its tail lamps, and no indicator lens at the rear. The
+        // three roof lamps and the two on the wings are amber markers.
+        // The fog and spot lamps are lit as `controls.lamps.fog` and
+        // `.spot` say: by nothing yet.
+        lamps: [
+            (kind: Head(0), at: Node("light_head_l"), facing: (0.0, 0.0, -1.0)),
+            (kind: Head(1), at: Node("light_head_r"), facing: (0.0, 0.0, -1.0)),
+            (kind: Marker, at: Node("light_tail_l"), facing: (0.0, 0.0, 1.0)),
+            (kind: Marker, at: Node("light_tail_r"), facing: (0.0, 0.0, 1.0)),
+            (kind: Brake, at: Node("light_brake_l"), facing: (0.0, 0.0, 1.0)),
+            (kind: Brake, at: Node("light_brake_r"), facing: (0.0, 0.0, 1.0)),
+            (kind: Reverse, at: Node("light_reverse_l"), facing: (0.0, 0.0, 1.0)),
+            (kind: Reverse, at: Node("light_reverse_r"), facing: (0.0, 0.0, 1.0)),
+            (kind: TurnLeft, at: Node("light_indicator_l"), facing: (0.0, 0.0, -1.0)),
+            (kind: TurnRight, at: Node("light_indicator_r"), facing: (0.0, 0.0, -1.0)),
+            (kind: Marker, at: At(-0.254, 2.633, -1.443), facing: (0.0, 0.2, -1.0), colour: (1.0, 0.53, 0.13)),
+            (kind: Marker, at: At(0.001, 2.640, -1.443), facing: (0.0, 0.2, -1.0), colour: (1.0, 0.53, 0.13)),
+            (kind: Marker, at: At(0.251, 2.633, -1.443), facing: (0.0, 0.2, -1.0), colour: (1.0, 0.53, 0.13)),
+            (kind: Marker, at: Node("light_side_l"), facing: (-0.5, 0.2, -1.0), colour: (1.0, 0.53, 0.13)),
+            (kind: Marker, at: Node("light_side_r"), facing: (0.5, 0.2, -1.0), colour: (1.0, 0.53, 0.13)),
+            (kind: Fog, at: Node("light_fog_l"), facing: (0.0, 0.0, -1.0)),
+            (kind: Fog, at: Node("light_fog_r"), facing: (0.0, 0.0, -1.0)),
+            (kind: Spot, at: Node("light_spot_l"), facing: (0.0, 0.0, -1.0)),
+            (kind: Spot, at: Node("light_spot_r"), facing: (0.0, 0.0, -1.0)),
+        ],
+        glow: (
+            dipped: (colour: (1.0, 0.80, 0.55), brightness: 4.0, size_m: 0.55),
+            main: (colour: (1.0, 0.82, 0.60), brightness: 10.0, size_m: 1.0),
+            tail: (colour: (1.0, 0.05, 0.02), brightness: 1.2, size_m: 0.25),
+            brake: (colour: (1.0, 0.06, 0.02), brightness: 3.0, size_m: 0.4),
+            turn: (colour: (1.0, 0.45, 0.05), brightness: 2.5, size_m: 0.3),
+            reverse: (colour: (0.92, 0.95, 1.0), brightness: 2.0, size_m: 0.3),
+            fog: (colour: (1.0, 0.83, 0.62), brightness: 3.0, size_m: 0.45),
+            spot: (colour: (1.0, 0.83, 0.62), brightness: 8.0, size_m: 0.8),
+            day: 0.2,
+            least_mrad: 4.0,
+            far_m: 3000.0,
+            full_deg: 50.0,
+            none_deg: 88.0,
+        ),
+        beam: (
+            dipped: (28.0, 14.0, 2.5),
+            main: (60.0, 8.0, 0.6),
+            // A fog lamp's: short, wide and low.
+            fog_lamp: (14.0, 24.0, 5.0),
+            colour: (1.0, 0.82, 0.60),
+            brightness: 0.35,
+            main_more: 1.6,
+            day: 0.2,
+            fog: (0.0006, 0.012),
+            fog_share: 1.0,
+            rain: (0.5, 20.0),
+            rain_share: 0.6,
+            dust: (3.0, 40.0),
+            dust_share: 0.7,
+            far_m: 150.0,
+        ),
+        glass: (
+            // The windshield is two flat panes that meet in the middle,
+            // each with a wiper, and a curved corner pane at each end
+            // (taken as flat); the door glass is a drop pane and a
+            // quarter light.
+            panes: [
+                (
+                    at: (-0.380, 2.279, -1.641), right: (0.992, 0.0, -0.123), up: (0.034, 0.961, 0.275),
+                    out: (-0.119, 0.277, -0.954), half: (0.367, 0.229),
+                    panel: None, wiped: true, catches: 1.0,
+                ),
+                (
+                    at: (0.380, 2.279, -1.641), right: (0.992, 0.0, 0.123), up: (-0.034, 0.961, 0.275),
+                    out: (0.119, 0.277, -0.954), half: (0.367, 0.229),
+                    panel: None, wiped: true, catches: 1.0,
+                ),
+                (
+                    at: (-0.793, 2.267, -1.546), right: (0.704, 0.0, -0.711), up: (0.165, 0.973, 0.164),
+                    out: (-0.691, 0.233, -0.684), half: (0.112, 0.215),
+                    panel: None, wiped: false, catches: 0.8,
+                ),
+                (
+                    at: (0.793, 2.267, -1.546), right: (0.704, 0.0, 0.711), up: (-0.165, 0.973, 0.164),
+                    out: (0.691, 0.233, -0.684), half: (0.112, 0.215),
+                    panel: None, wiped: false, catches: 0.8,
+                ),
+                (
+                    at: (-0.905, 2.235, -1.020), right: (-0.068, 0.005, 0.998), up: (0.068, 0.998, 0.0),
+                    out: (-0.995, 0.068, -0.069), half: (0.212, 0.217),
+                    panel: Some("door_fl"), wiped: false, catches: 0.35,
+                ),
+                (
+                    at: (0.906, 2.235, -1.020), right: (-0.069, -0.005, -0.998), up: (-0.068, 0.998, 0.0),
+                    out: (0.995, 0.068, -0.069), half: (0.212, 0.217),
+                    panel: Some("door_fr"), wiped: false, catches: 0.35,
+                ),
+                (
+                    at: (-0.881, 2.234, -1.325), right: (-0.120, 0.009, 0.993), up: (0.071, 0.997, 0.0),
+                    out: (-0.990, 0.071, -0.120), half: (0.079, 0.182),
+                    panel: Some("door_fl"), wiped: false, catches: 0.35,
+                ),
+                (
+                    at: (0.881, 2.234, -1.325), right: (-0.123, -0.009, -0.992), up: (-0.069, 0.998, 0.0),
+                    out: (0.990, 0.069, -0.123), half: (0.079, 0.182),
+                    panel: Some("door_fr"), wiped: false, catches: 0.35,
+                ),
+            ],
+            // The spindles are under each pane's lower edge, 104 mm
+            // outboard of its middle. A blade is 0.131 to 0.437 m out
+            // along its arm and parks pointing inboard, 10 degrees above
+            // the level (10.4 for the left arm, 169.6 for the right).
+            blade_m: (0.131, 0.437),
+            blades_deg: [10.4, 169.6],
+            // As the jeep's: seconds to fill in rain of `full_rate` mm/h
+            // and to dry; drops on a full square metre, their size,
+            // colour and how much shows; the film over a wet part; how
+            // they are drawn out with speed.
+            fill_s: 25.0,
+            full_rate: 10.0,
+            dry_s: 240.0,
+            drops_m2: 1800.0,
+            drop_m: (0.004, 0.014),
+            colour: (0.75, 0.80, 0.85),
+            alpha: 0.5,
+            film_alpha: 0.10,
+            streak: 0.08,
+            streak_from_ms: 8.0,
+            streak_most: 2.0,
+            near_m: 12.0,
+            lift_m: 0.004,
+        ),
+        wet: (
+            // Paint, the bed's boards, the cover, tyres and the frame.
+            // The cab's inside, the engine, the glass and the lenses are
+            // not named and stay dry.
+            materials: [
+                ("Cab", 0.05), ("Platform", 0.25), ("Canvas", 0.30), ("Wheel", 0.12),
+                ("Chassis", 0.08),
+            ],
+            // The cab and the hood, the bed and its cover. A truck
+            // spawned without its cover does not draw the canvas, and
+            // what is not drawn is not cover: rain falls onto the deck.
+            cover: ["Cab", "Platform", "Canvas"],
+        ),
+        // The cab, inside: nothing that drifts into it is drawn for an
+        // eye in it.
+        cabin: ((-0.95, 1.25, -1.95), (0.95, 2.62, -0.55)),
+    )),
     chassis: Some((
         suspension: (
             // The model's limits at every wheel.
@@ -1357,7 +1639,7 @@
             oil_lamp_below: 0.5,
             // Reverse and first on the left, second and third in the
             // middle, fourth and fifth on the right (not confirmed
-            // against the plate: 0050).
+            // against the plate: 0055).
             gear: (
                 part: "lever_gear",
                 neutral: (fore: 0.0, across: 0.0),
@@ -1501,8 +1783,9 @@
                 adapt_lux: (8.0, 20.0),
                 adapt_distance: 15.0,
                 // Every other lamp material of the model and what lights
-                // it. The fog lamps, the spot lamps and the cab lamp
-                // have no switch yet.
+                // it. The fog lamps and the spot lamps are lit by what
+                // `fog` and `spot` below name; the cab lamp has no
+                // switch yet.
                 more: [
                     (lens: [(node: "cab", material: "LampHigh")], glow: (3000.0, 2150.0, 1250.0), by: Bright),
                     (lens: [(node: "platform", material: "LampBrake")], glow: (7.0, 0.07, 0.02), by: Brake),
@@ -1510,10 +1793,18 @@
                     (lens: [(node: "cab", material: "LampSide")], glow: (2.0, 1.06, 0.26), by: Lights),
                     (lens: [(node: "cab", material: "LampRoof")], glow: (2.0, 1.06, 0.26), by: Lights),
                     (lens: [(node: "cab", material: "LampPanel")], glow: (0.27, 0.36, 0.21), by: Lights),
-                    (lens: [(node: "cab", material: "LampFog")], glow: (0.0, 0.0, 0.0), by: Nothing),
-                    (lens: [(node: "cab", material: "LampSpot")], glow: (0.0, 0.0, 0.0), by: Nothing),
+                    (lens: [(node: "cab", material: "LampFog")], glow: (400.0, 290.0, 170.0), by: Fog),
+                    (lens: [(node: "cab", material: "LampSpot")], glow: (3000.0, 2150.0, 1250.0), by: Spot),
                     (lens: [(node: "cab", material: "LampCab")], glow: (0.0, 0.0, 0.0), by: Nothing),
                 ],
+                // What lights the fog lamps and the spot lamps: their
+                // lenses, their glow from far off and the fog lamps'
+                // beams in thick air all follow these two (handoff
+                // VT1b). VT1 found no switch for either on this
+                // dashboard, so they stay dark: `Lights` would light
+                // them with the headlamps, `Bright` with the main beam.
+                fog: Nothing,
+                spot: Nothing,
             ),
             indicators: (
                 hz: 1.5,
@@ -1523,9 +1814,14 @@
                 stalk_angle: 10.0,
             ),
             wipers: (
-                // The archive gives the arms no sweep: they stay parked
-                // until one has been read off the glass in game (0050).
-                arms: [("wiper_l", 0.0, 0.0), ("wiper_r", 0.0, 0.0)],
+                // The archive gives the arms no sweep. This one is from
+                // the model (handoff VT1b): each blade parks pointing
+                // inboard along the lower edge of its pane and its tip
+                // is 0.437 m from the spindle, so it can swing up and
+                // outboard through 117 degrees before it leaves the pane
+                // (0.734 by 0.458 m). 100 degrees keeps it 5 cm inside.
+                // The two arms are mirrored, as their parked blades are.
+                arms: [("wiper_l", 0.0, 100.0), ("wiper_r", 0.0, -100.0)],
                 per_minute: 45.0,
                 blocked_by: None,
                 refusal: "",
