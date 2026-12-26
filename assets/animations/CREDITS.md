@@ -45,29 +45,33 @@ down. Speeds measured from the planted feet.
 
 ## `character/rifle.glb`
 
-**Source:** the rifle pilot, round 3: nine takes made in this project on
-the character's own body with `tools/player_motion/rebuild.py` (Blender
-4.4.3, stage 11d, decision 0032), from Cody's `CHAR_MALE_01` character and
-BRN-180 models. Not from a library and not motion capture. Licence: the
-project's own. The pilot's build folder stays local under
-`target/player_motion/pilot3/`.
+**Source:** the BRN-180 motion set, round 2 (`Wormwood_BRN180_Bevy_R2.zip`,
+handoff 12c, decision 0058): 37 takes that Cody's modelling agent made in
+Blender on the pilot's rig, from Cody's `CHAR_MALE_01` character and
+BRN-180 models, and that Cody reviewed on 2026-12-26. Not from a library
+and not motion capture. Licence: the project's own. The set's archive,
+its `.blend` and its build scripts stay local; only motion is taken from
+it. It replaces the nine takes of pilot round 3.
 
 **What was changed, for every clip** (`tools/player_motion/import_pilot.py`):
-retargeted with the stage 11 retargeter from the pilot's 52 joints to the
+retargeted with the stage 11 retargeter from the set's 52 joints to the
 101 of the character rig, by the joint map of `pilot_maps.py`: rotations
 for every joint, translation for the pelvis only. A joint of the spine or
-neck that the pilot lacks turns with the joint below it. Keys kept as
-they are (30 a second), not sampled afresh.
+neck that the set lacks turns with the joint below it. Keys kept as
+they are (30 a second), not sampled afresh. Events keep the game's names
+(`pilot_maps.EVENTS`), with `look` and `eject` added where the set has
+them as contacts.
 
-| Clip | Pilot take | Further changes |
-| --- | --- | --- |
-| `Ready`, `Sight`, `CrouchSight` | the same | Loops closed |
-| `ProneSight` | the same | Loop closed; the whole body turned 13.6 degrees about the upright so that the sight line is the way the body faces |
-| `SightShot`, `MagOut`, `MagIn`, `Cycle`, `SafeOff` | the same | |
+| Clip | Further changes |
+| --- | --- |
+| `Ready`, `Sight`, `CrouchSight`, `ProneSight`, `Patrol`, `SprintHold`, `FoldedHold`, `BoltBackHold`, and each again as `_Bare` (no foregrip) | Loops closed; `ProneSight` and `ProneSight_Bare` are turned as a whole about the upright so that the sight line is the way the body faces |
+| `SightShot`, `AimIn`, `AimOut`, `PatrolIn`, `PatrolOut`, `Raise`, `Lower`, `FromBack`, `ToBack` | |
+| `MagOut`, `MagIn`, `MagOutDrop`, `Cycle`, `BoltRelease`, `MagCheck`, `ChamberCheck`, `StockAdjust` | |
+| `SafeOff`, `SafeOff_SemiToAuto`, `SafeOff_AutoToSemi`, `SafeOff_SemiToSafe` | |
 
 ## `weapons/brn180/handling.gltf`
 
-The same nine takes, as what the rifle and its parts do in each: where
+The same 37 takes, as what the rifle and its parts do in each: where
 the rifle is in the right hand, and the nodes of the game's own BRN-180
 parts that move (magazine, magazine release, bolt group and charging
 handle, trigger, selector). Source and licence as `character/rifle.glb`.
