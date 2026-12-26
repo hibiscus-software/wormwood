@@ -10,6 +10,7 @@
 //! ground on a map from data (`tiles`).
 
 mod apron;
+pub mod far;
 pub mod ground;
 mod heightmap;
 pub mod lod;
@@ -28,7 +29,7 @@ use crate::{
     core::Settings,
     physics::GameLayer,
     world::{
-        map::{self, MapChoice, MapDef, SpawnPoint},
+        map::{self, FarLand, MapChoice, MapDef, SpawnPoint},
         water::Water,
     },
 };
@@ -72,6 +73,7 @@ impl Plugin for TerrainPlugin {
         ground::build(app);
         ribbons::build(app);
         tiles::build(app);
+        far::build(app);
         app.add_systems(Startup, spawn_terrain).add_systems(
             Update,
             lod::pick_levels.run_if(resource_exists::<Heightmap>),
@@ -121,6 +123,7 @@ fn spawn_terrain(
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<ground::GroundMaterial>>,
+    mut far_materials: ResMut<Assets<far::FarMaterial>>,
 ) {
     let _span = crate::core::profile::span("world::terrain::spawn_terrain");
     let (choice, heightmap, def) = load_map(MapChoice::chosen(settings.map));
@@ -197,8 +200,32 @@ fn spawn_terrain(
         .id();
     // A map from data ends at its edge; the generated one is left as it
     // always was.
-    if def.is_some() {
-        apron::spawn(&mut commands, terrain, &heightmap, material, &mut meshes);
+    // Beyond the apron the far land's rasters are drawn, where the map
+    // has them.
+    if let Some(def) = &def {
+        let far = FarLand::load(choice.name(), def.offset).unwrap_or_else(|err| {
+            error!("far land of {} not loaded ({err})", choice.name());
+            None
+        });
+        apron::spawn(
+            &mut commands,
+            terrain,
+            &heightmap,
+            far.as_ref(),
+            material,
+            &mut meshes,
+        );
+        if let Some(far) = &far {
+            far::spawn(
+                &mut commands,
+                &heightmap,
+                far,
+                def.spawn.xz,
+                &mut meshes,
+                &mut images,
+                &mut far_materials,
+            );
+        }
     }
 
     // A map from data has its collision in tiles round whatever needs it

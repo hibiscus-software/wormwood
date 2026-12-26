@@ -1,0 +1,22 @@
+{
+ "placeholder": true,
+ "note": "PLACEHOLDER, not the map: noise from tools/map/gen_far_placeholder.py, shaped to meet slice01 at its edge. Handoff M6 replaces it.",
+ "seed": 16400385,
+ "origin_xz": [
+  -32000.0,
+  -32000.0
+ ],
+ "side": 2001,
+ "cell_m": 32.0,
+ "height": {
+  "file": "far_height.png",
+  "format": "16-bit grey PNG",
+  "min_m": -8.0,
+  "max_m": 27.0,
+  "decode": "y = min_m + value / 65535 * (max_m - min_m)"
+ },
+ "colour": {
+  "file": "far_colour.png",
+  "format": "8-bit sRGB PNG"
+ }
+}

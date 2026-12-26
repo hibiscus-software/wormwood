@@ -595,7 +595,7 @@ impl GroundMap {
 
 /// A square of RGBA8 texels as a linear texture with a box-filtered mip
 /// chain, sampled bilinearly and clamped at the edges.
-pub(super) fn map_image(texels: &[[u8; 4]], side: usize) -> Image {
+pub(in crate::world::terrain) fn map_image(texels: &[[u8; 4]], side: usize) -> Image {
     let mut data: Vec<u8> = texels.iter().flatten().copied().collect();
     let mut level = texels.to_vec();
     let mut level_side = side;

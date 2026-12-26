@@ -14,6 +14,7 @@
 //!
 //! The choice is `Settings::map`, overridden by `WORMWOOD_MAP`.
 
+pub mod far;
 mod offset;
 mod raster;
 mod roads;
@@ -26,6 +27,7 @@ use std::{
 use bevy::{asset::io::file::FileAssetReader, prelude::*};
 use serde::{Deserialize, Serialize};
 
+pub use far::FarLand;
 pub use offset::world_offset;
 pub use raster::{ForestDepth, LandClass, LandUse};
 #[cfg(test)]

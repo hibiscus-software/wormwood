@@ -19,6 +19,7 @@ mod textures;
 use bevy::prelude::*;
 
 pub use drifts::Drifts;
+pub(super) use map::map_image;
 #[cfg(test)]
 pub(crate) use map::tests;
 pub use map::{GroundCell, GroundMap};
