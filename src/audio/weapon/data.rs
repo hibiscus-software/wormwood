@@ -165,7 +165,8 @@ pub enum Cue {
     LetGo,
     BoltLockedBack,
     BoltReleased,
-    /// Handoff W4b: nothing sends these yet.
+    /// The magazine in the hands of a reload, a check or a clearing
+    /// (`weapon::reload`, handoff W4b).
     MagazineOut,
     MagazineIn,
     MagazineDropped,
@@ -188,18 +189,6 @@ pub enum Cue {
     Stoppage,
     /// A hot barrel cooling.
     HotMetal,
-}
-
-impl Cue {
-    /// The messages handoff W4b is to send, by name, and the cue each
-    /// one plays: wired here, silent until something sends them.
-    pub const WAITING: [(&'static str, Cue); 5] = [
-        ("MagazineOut", Cue::MagazineOut),
-        ("MagazineIn", Cue::MagazineIn),
-        ("MagazineDropped", Cue::MagazineDropped),
-        ("PouchStowed", Cue::PouchStowed),
-        ("PouchDrawn", Cue::PouchDrawn),
-    ];
 }
 
 /// A `WeaponPartMoved` that has a sound.

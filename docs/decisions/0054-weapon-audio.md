@@ -101,11 +101,14 @@ ear and a meter with the real files.
   nothing, but a trigger press on FailureToExtract or NoLockBack clicks
   6 dB down. `WeaponUnfit` clicks 6 dB down, once a press.
 - A cook-off is a `ShotFired` and is heard as one.
-- Nothing sends `MagazineOut`, `MagazineIn`, `MagazineDropped`,
-  `PouchStowed`, `PouchDrawn` (handoff W4b). Their cues are in the data
-  and named in `Cue::WAITING`; the game logs the list at startup. Until
-  then a magazine going on or off the rifle is seen in the items and
-  plays B33 and B32, as any part plays its fit and remove.
+- `MagazineOut`, `MagazineIn`, `MagazineDropped`, `PouchStowed`,
+  `PouchDrawn` come from `weapon::reload` (handoff W4b, record 0048)
+  and play B32, B33, B34, B35 and B35 at the weapon
+  (`handling::magazines`). A magazine they told of is not heard again
+  as a part; one fitted or removed in the Gear screen still plays B33
+  and B32 as any part plays its fit and remove. A magazine check lifts
+  the magazine and seats it again without it leaving the weapon: it
+  sends `MagazineOut` and `MagazineIn` for the two sounds.
 - There are no messages for a part fitted or removed, or a carton
   opened: those are read off the items when they change. A whole weapon
   put together at once (more than three parts in a frame) is one sound.

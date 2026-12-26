@@ -35,6 +35,7 @@ use crate::{
         action::Malfunction,
         faults::{WeaponStopped, WeaponUnfit},
         fire::{Ask as Asked, BoltLockedBack, BoltReleased, DryFire, WorkAction},
+        reload::{MagazineDropped, MagazineIn, MagazineOut, PouchDrawn, PouchStowed},
     },
 };
 
@@ -188,6 +189,19 @@ pub fn changes(seen: &mut Seen, items: &Items) -> Vec<Change> {
         Change::Fitted(id) | Change::Removed(id) | Change::Opened(id) => *id,
     });
     changes
+}
+
+/// The changes that no message told of: a magazine that the hands of
+/// a reload took off or seated has its own sound (`magazines`), and is
+/// not heard again as a part.
+pub fn untold(changes: Vec<Change>, told: &[ItemId]) -> Vec<Change> {
+    changes
+        .into_iter()
+        .filter(|change| match change {
+            Change::Fitted(id) | Change::Removed(id) => !told.contains(id),
+            Change::Opened(_) => true,
+        })
+        .collect()
 }
 
 /// Every message a weapon's handling is heard by.
@@ -447,14 +461,59 @@ pub(super) fn rounds(
     }
 }
 
+/// The magazine in the hands of a reload, a check or a clearing
+/// (handoff W4b), at the weapon: out of the well and into it, let
+/// fall, and the pouch it goes to and comes from.
+pub(super) fn magazines(
+    mut hands: Hands,
+    (mut out, mut seated, mut dropped): (
+        MessageReader<MagazineOut>,
+        MessageReader<MagazineIn>,
+        MessageReader<MagazineDropped>,
+    ),
+    (mut stowed, mut drawn): (MessageReader<PouchStowed>, MessageReader<PouchDrawn>),
+) {
+    let none = (0.0, 0.0);
+    for told in out.read() {
+        hands.cue(told.weapon, Cue::MagazineOut, none);
+    }
+    for told in seated.read() {
+        hands.cue(told.weapon, Cue::MagazineIn, none);
+    }
+    for told in dropped.read() {
+        hands.cue(told.weapon, Cue::MagazineDropped, none);
+    }
+    // The pouch is heard where the weapon in the hands is.
+    let pouches = stowed
+        .read()
+        .map(|told| (told.holder, Cue::PouchStowed))
+        .chain(drawn.read().map(|told| (told.holder, Cue::PouchDrawn)))
+        .collect::<Vec<_>>();
+    for (holder, cue) in pouches {
+        if let Some((weapon, _)) = hands.items.raised(holder) {
+            hands.cue(weapon, cue, none);
+        }
+    }
+}
+
 /// Parts going on and coming off, and cartons opened: read off the
 /// items, and without a place.
-pub(super) fn parts(mut hands: Hands, mut seen: Local<Seen>, mut begun: Local<bool>) {
+pub(super) fn parts(
+    mut hands: Hands,
+    (mut out, mut seated): (MessageReader<MagazineOut>, MessageReader<MagazineIn>),
+    mut seen: Local<Seen>,
+    mut begun: Local<bool>,
+) {
+    let told: Vec<ItemId> = out
+        .read()
+        .map(|told| told.magazine)
+        .chain(seated.read().map(|told| told.magazine))
+        .collect();
     if !hands.items.is_changed() && *begun {
         return;
     }
     *begun = true;
-    let changed = changes(&mut seen, &hands.items);
+    let changed = untold(changes(&mut seen, &hands.items), &told);
     let whole = changed
         .iter()
         .filter(|change| !matches!(change, Change::Opened(_)))

@@ -39,6 +39,7 @@ use crate::{
         },
         faults::{WeaponStopped, WeaponUnfit},
         fire::{BoltLockedBack, BoltReleased, CaseEjected, DryFire, ShotFired, WorkAction},
+        reload::{MagazineDropped, MagazineIn, MagazineOut, PouchDrawn, PouchStowed},
     },
 };
 
@@ -47,7 +48,7 @@ use super::{
     book::{Ask, Book, Group, Order, Play},
     bullets::{pass, strike_gain},
     data::{Cue, WeaponSounds},
-    handling::{moved_cue, round_in, stopped_sound},
+    handling::{Change, moved_cue, round_in, stopped_sound, untold},
     heat::Ticking,
     shot::{self, Heard, Part, Run, bands, inverse, late, layers},
 };
@@ -588,9 +589,28 @@ fn each_stoppage_has_its_sound() {
     ] {
         assert!(cues.contains_key(&cue), "{cue:?}");
     }
-    for (_, cue) in Cue::WAITING {
-        assert!(cues.contains_key(&cue), "{cue:?} waits with a sound");
+    // The magazine in the hands (handoff W4b): B32 to B35.
+    for (cue, sound) in [
+        (Cue::MagazineOut, "B32"),
+        (Cue::MagazineIn, "B33"),
+        (Cue::MagazineDropped, "B34"),
+        (Cue::PouchStowed, "B35"),
+        (Cue::PouchDrawn, "B35"),
+    ] {
+        assert_eq!(cues.get(&cue).map(|used| used.sound.as_str()), Some(sound));
     }
+    // A magazine the hands told of is not heard again as a part.
+    let (out, other) = (ItemId(7), ItemId(9));
+    let seen = [
+        Change::Removed(out),
+        Change::Fitted(other),
+        Change::Opened(out),
+    ];
+    assert_eq!(
+        untold(seen.to_vec(), &[out]),
+        [Change::Fitted(other), Change::Opened(out)]
+    );
+    assert_eq!(untold(seen.to_vec(), &[]), seen);
     let sounds = rifle(&tuning);
     assert_eq!(
         moved_cue(sounds, "Stock hinge", "Folded"),
@@ -647,7 +667,12 @@ fn app() -> (App, ItemId) {
         .add_message::<BulletImpact>()
         .add_message::<CaseEjected>()
         .add_message::<RoundLoaded>()
-        .add_message::<RoundUnloaded>();
+        .add_message::<RoundUnloaded>()
+        .add_message::<MagazineOut>()
+        .add_message::<MagazineIn>()
+        .add_message::<MagazineDropped>()
+        .add_message::<PouchStowed>()
+        .add_message::<PouchDrawn>();
     super::build_asks(&mut app);
     app.world_mut().spawn((
         WorldItem(weapon),
@@ -710,6 +735,58 @@ fn a_stoppage_is_heard_once() {
         }
         assert!(heard_since(&mut app).is_empty(), "{kind:?}");
     }
+}
+
+/// Handoff W4b: a magazine the hands of a reload take off the rifle is
+/// heard once, at the weapon, by its own sound, and not again as a part
+/// that was removed; let fall, that is heard too. One taken off with
+/// nothing told of it (the Gear screen) is still heard as a part.
+#[test]
+fn a_reload_s_magazine_is_heard_once() {
+    use crate::inventory::fitting;
+    let (mut app, weapon) = app();
+    let magazine = {
+        let world = app.world();
+        let (items, defs) = (world.resource::<Items>(), world.resource::<Definitions>());
+        crate::weapon::fire::magazine(items, defs, weapon).unwrap()
+    };
+    let holder = Holder(0);
+    let slot = match app.world().resource::<Items>().get(magazine).unwrap().loc {
+        Location::Fitted { slot, .. } => slot,
+        other => panic!("{other:?}"),
+    };
+    fitting::remove(&mut app.world_mut().resource_mut::<Items>(), magazine).unwrap();
+    app.world_mut().write_message(MagazineOut {
+        holder,
+        weapon,
+        magazine,
+    });
+    app.world_mut().write_message(MagazineDropped {
+        holder,
+        weapon,
+        magazine,
+    });
+    app.update();
+    app.update();
+    assert_eq!(heard_since(&mut app), ["B32", "B34"]);
+    // In again by the hands: once.
+    app.world_mut()
+        .resource_scope(|world, mut items: Mut<Items>| {
+            let defs = world.resource::<Definitions>();
+            fitting::fit(&mut items, defs, weapon, slot, magazine).unwrap();
+        });
+    app.world_mut().write_message(MagazineIn {
+        holder,
+        weapon,
+        magazine,
+    });
+    app.update();
+    app.update();
+    assert_eq!(heard_since(&mut app), ["B33"]);
+    // Off with nothing told: the part's own sound.
+    fitting::remove(&mut app.world_mut().resource_mut::<Items>(), magazine).unwrap();
+    app.update();
+    assert_eq!(heard_since(&mut app), ["B32"]);
 }
 
 /// A round that cooks off is a `ShotFired` like any other (`fire::run`

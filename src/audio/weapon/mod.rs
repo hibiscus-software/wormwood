@@ -136,6 +136,7 @@ pub(super) fn build_asks(app: &mut App) {
                 bullets::cases,
                 handling::said,
                 handling::rounds,
+                handling::magazines,
                 handling::parts,
                 heat::tick,
             )

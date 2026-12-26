@@ -30,7 +30,6 @@ use crate::{
 use super::{
     WeaponAudio,
     book::{Ask, Book, Group},
-    data::Cue,
     shot::{self, Heard, sounds_of},
     voices::Samples,
 };
@@ -84,8 +83,6 @@ fn widgets(
             samples.missing.join(", ")
         ));
     }
-    let waiting: Vec<&str> = Cue::WAITING.iter().map(|(message, _)| *message).collect();
-    ui.text_disabled(format!("Waiting for messages: {}", waiting.join(", ")));
 
     ui.separator();
     ui.text("Last played");

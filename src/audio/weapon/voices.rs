@@ -105,14 +105,6 @@ fn preload(
             samples.missing.join(", ")
         );
     }
-    let waiting: Vec<&str> = super::data::Cue::WAITING
-        .iter()
-        .map(|(message, _)| *message)
-        .collect();
-    info!(
-        "audio: weapon sounds wait for messages nothing sends yet ({})",
-        waiting.join(", ")
-    );
 }
 
 fn spatial(reference: f32) -> SpatialBasicNode {
