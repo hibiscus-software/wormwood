@@ -59,8 +59,10 @@ pub struct QualityBudget {
     /// reduced mesh's range and a cell. See
     /// `world::vegetation::placement`.
     pub stand_range: f32,
-    /// Whether the impostors of far plants cast shadows. In a wood they are
-    /// the larger part of the cost of the sun's shadows.
+    /// Whether the far level of a vehicle casts shadows
+    /// (`vehicle::lod`). It was the plants' cards' switch as well; those
+    /// cast on every tier since handoff 08f, into the far cascades only
+    /// (`render::shadow_reach`).
     pub tree_far_shadows: bool,
     /// Terrain: the distances (metres) at which a chunk goes from every
     /// height sample to every 2nd, 4th and 8th. They follow the grass

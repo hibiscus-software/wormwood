@@ -548,3 +548,51 @@ On the slice (97,588 plants): 372 go down more than 0.1 m, the deepest
 `Land::allows` to refuse. Were there any, the plan's log would list them
 ("would stand more than 0.6 m under the ground"). The oak nearest HUD
 x 1527, y 0571 has a ring of 0.57 m and goes down 0.13 m.
+
+### Shadows from the cards
+
+Below Ultra a plant's card cast nothing (`tree_far_shadows`, 0017
+"Budgets"), so a tree's shadow appeared as its reduced mesh took over,
+30 to 50 m off, well inside the shadows' 60 to 150 m. The cards of stood
+plants now cast on every tier. `tree_far_shadows` is no longer read for
+plants; it stays because `vehicle::lod` reads it for a vehicle's far
+level.
+
+What made card shadows cost 9 ms was the near cascades: a cascade's box
+reaches towards the light without end, so a card 50 m off towards the sun
+was drawn into cascade 0, whose map covers some 20 m of ground, and
+filled it. Its shadow cannot fall there. A card has a `FarCaster` with its
+height, and `render/shadow_reach.rs` takes it out of each cascade whose
+far bound is nearer than the card's shadow can be read: the eye's distance
+to the plant's foot, less the height over the tangent of the light's
+elevation (40 m at most), against the cascade's far bound. Bevy has
+already listed each cascade's casters by then, so only the cards that
+reached a list are asked, each frame, and the moon's cascades are treated
+as the sun's.
+
+One thing differs from the handoff. A cascade's bound is a depth along
+the view (`get_cascade_index` in `bevy_pbr` compares view z), and the
+ground at the corner of the picture at that depth is further from the eye:
+1.86 times at 16:9 with the default 75 degree field of view. The bound is
+multiplied by that (`slant`, from the camera's own projection), or
+shadows near the picture's edges would go missing. On High the cascades
+end at 8, 21, 57 and 150 m of depth, so at 15, 39, 105 and 279 m from the
+eye. With the sun 30 degrees up (13:00) the card of a 20 m tree, whose
+shadow falls 35 m, is in cascade 0 only within 50 m of the eye, in
+cascade 1 within 74 m, in cascade 2 within 140 m, and in none beyond
+313 m. A card begins at 36 to 49 m on High, so cascades 0 and 1 keep a
+ring of the tallest trees whose shadows really can reach them, and the
+rest are in cascades 2 and 3 alone.
+
+The 40 m cap has a price under a low sun: a tree's shadow is then longer
+than 40 m, and its far end is not drawn in the near cascades until the
+tree's mesh casts it. Without the cap every card stays in every cascade
+all morning.
+
+Cards beyond the shadows leave every cascade by the same rule, and the far
+wood casts nothing, as before.
+
+Not done here, for want of a measurement: the cost on the route's `forest`
+leg against the 1.0 ms budget (if over: cards of plants under 5 m stop
+casting, then a shorter cap), the Ultra run, and a look at the shadow
+where the reduced mesh hands over to the card.

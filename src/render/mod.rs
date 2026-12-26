@@ -19,7 +19,7 @@ use bevy::prelude::*;
 
 pub use layers::{OWN_HEAD_LAYER, SHADOW_ONLY_LAYER, light_layers};
 pub use progress::RenderProgress;
-pub use shadow_reach::ShadowReach;
+pub use shadow_reach::{FarCaster, ShadowReach};
 
 /// Marks the camera that renders the game view. Render configuration (HDR,
 /// tonemapping, anti-aliasing, bloom, grading, vignette, grain) is attached

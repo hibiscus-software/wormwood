@@ -19,6 +19,11 @@
 //! lights see casts in its place (docs/decisions/0018-performance.md,
 //! "08c").
 //!
+//! The card casts too, on every tier ("08f"): were it not to, a tree's
+//! shadow would appear from nothing as its mesh took over, some 50 m off.
+//! It is drawn only into the cascades its shadow can be read in
+//! (`render::FarCaster`).
+//!
 //! A plant's file is asked for once, whole, and its meshes go to the
 //! render world only. Asking for its four primitives by label read the
 //! file four times (Bevy starts a load of the file for every label not
@@ -45,7 +50,7 @@ use super::{
 };
 use crate::{
     core::{GrassQuality, TextureQuality, loading::required, tiered_textures::on_disk},
-    render::SHADOW_ONLY_LAYER,
+    render::{FarCaster, SHADOW_ONLY_LAYER},
     weather::precipitation::occlusion::RainCover,
     world::vegetation::{
         season::Foliage,
@@ -472,8 +477,15 @@ impl PlantSpawner<'_> {
                         TransmittedShadowReceiver,
                         range(mesh_end, IMPOSTOR_END, false, true),
                     ));
-                    if !budget.tree_far_shadows || shadows_off() {
+                    // The card casts on every tier, so that a tree's shadow
+                    // is there before its mesh is, and only into the
+                    // cascades its shadow can be read in (handoff 08f).
+                    if shadows_off() {
                         far.insert(NotShadowCaster);
+                    } else {
+                        far.insert(FarCaster {
+                            height: extent.top * scale,
+                        });
                     }
                 }
             })
