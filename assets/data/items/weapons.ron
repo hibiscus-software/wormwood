@@ -307,6 +307,9 @@
         weight_kg: 0.14,
         models: (inventory: "models/weapons/brn180/MAG_MAGPUL_PMAG_30_AR_M4_GEN_M3_BLK.gltf#Scene0"),
         detail: Some(("Holds", "30 rounds")),
+        // What it takes (handoff W4): rounds by their load, last in first
+        // out.
+        magazine: Some((calibre: "556x45", capacity: 30)),
         part: Some((
             fits: "stanag_well",
             anchor: (position: (-0.013, 0.061, 0)),

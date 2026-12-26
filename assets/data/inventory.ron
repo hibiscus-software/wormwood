@@ -19,4 +19,9 @@
     // No side of an item's collider is thinner than this, so that a flat
     // thing does not fall through the ground.
     thinnest_collider: 0.02,
+    // Seconds a round takes to go into a magazine by hand, to go in off
+    // a stripper clip (a carton of thirty), and to come out (handoff W4).
+    load_seconds: 0.45,
+    clip_load_seconds: 0.2,
+    unload_seconds: 0.3,
 )

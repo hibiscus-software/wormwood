@@ -280,6 +280,9 @@ pub enum Outcome {
     /// A worn pack with things in it was let go of over the Ground: the
     /// move waits to be confirmed.
     ConfirmDrop(ItemId, Plan),
+    /// Rounds were let go of over a magazine: it is to be loaded from
+    /// them, which takes time (the magazine, then the stack or carton).
+    Load(ItemId, ItemId),
 }
 
 /// Works the pointer for a frame, on what was drawn last.
@@ -413,6 +416,8 @@ pub fn act(
             if input.rotate {
                 rotate(group);
             }
+            // With Ctrl held a stack is split where it is let go of.
+            group.split = input.ctrl;
             // Held at the top or bottom edge of a scrolling grid, the
             // grid scrolls under the group.
             let held = over(geometry, pointer).and_then(|over| {
@@ -526,6 +531,10 @@ pub fn act(
                 };
                 if let (Some(id), Ok(plan)) = (loaded, &plan) {
                     return Outcome::ConfirmDrop(id, plan.clone());
+                }
+                if let Ok(Plan::Load { magazine, source }) = plan {
+                    hand.selected.clear();
+                    return Outcome::Load(magazine, source);
                 }
                 if let Ok(plan) = plan {
                     let to_mount = matches!(&plan, Plan::Moves { label, .. }
@@ -695,8 +704,8 @@ pub fn paint(p: &mut Painter, hand: &Hand, view: &View, geometry: &Geometry, thu
                     }
                     p.unclip();
                     let reason = match &plan {
-                        Ok(Plan::Moves { label, .. }) => label,
                         Ok(Plan::Bind { .. }) => "Assign shortcut",
+                        Ok(plan) => plan.label(),
                         Err(reject) => reject.text(),
                     };
                     let below = if bottom > 920.0 {

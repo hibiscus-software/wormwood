@@ -13,11 +13,13 @@ use std::collections::{BTreeMap, HashMap};
 use bevy::prelude::*;
 use serde::Deserialize;
 
+pub mod ammo;
 pub mod bounds;
 pub mod load;
 pub mod rig;
 pub mod weapon;
 
+pub use ammo::{AmmoDef, CartonDef, MagazineDef};
 pub use bounds::Bounds;
 pub use rig::Rig;
 pub use weapon::{
@@ -56,6 +58,10 @@ pub enum Category {
     /// A part of a weapon.
     WeaponPart,
     Magazine,
+    /// A cartridge: it stacks (handoff W4).
+    Ammo,
+    /// A carton of cartridges.
+    AmmoBox,
 }
 
 impl Category {
@@ -78,6 +84,8 @@ impl Category {
             Self::Weapon => "Weapon",
             Self::WeaponPart => "Weapon part",
             Self::Magazine => "Magazine",
+            Self::Ammo => "Ammunition",
+            Self::AmmoBox => "Ammunition carton",
         }
     }
 
@@ -94,6 +102,8 @@ impl Category {
                 | Self::Weapon
                 | Self::WeaponPart
                 | Self::Magazine
+                | Self::Ammo
+                | Self::AmmoBox
         )
     }
 }
@@ -344,6 +354,19 @@ pub struct ItemDef {
     /// The places parts fit on it.
     #[serde(default)]
     pub slots: Vec<SlotDef>,
+    /// Its picture is drawn from its left side, as a weapon's is: the
+    /// model's -Z (a bullet's nose) points to the left of its cell.
+    #[serde(default)]
+    pub side_on: bool,
+    /// It is a cartridge.
+    #[serde(default)]
+    pub ammo: Option<AmmoDef>,
+    /// It is a carton of cartridges.
+    #[serde(default)]
+    pub carton: Option<CartonDef>,
+    /// It is a magazine: it holds rounds as well as fitting a weapon.
+    #[serde(default)]
+    pub magazine: Option<MagazineDef>,
 }
 
 impl ItemDef {
@@ -436,6 +459,42 @@ impl ItemDef {
             .map_or(&self.models, |finish| &finish.models)
     }
 
+    /// The scenes an instance shows as it is now, and the nodes of them
+    /// that are hidden: more than one round is the heap, a small stack a
+    /// heap with rounds gone; an opened carton is the open one, less what
+    /// has been taken from it.
+    pub fn look(&self, item: &super::instance::Instance) -> (&Models, Vec<String>) {
+        match (&self.ammo, &self.carton) {
+            (Some(ammo), _) if item.count > 1 => {
+                (&ammo.pile, ammo::hidden(&ammo.pile_hides, item.count))
+            }
+            (_, Some(carton)) if item.opened => {
+                (&carton.open, ammo::hidden(&carton.hides, item.count))
+            }
+            _ => (self.models(item.finish, item.pose), Vec::new()),
+        }
+    }
+
+    /// The same as [`ItemDef::look`] for a picture, which is made a step
+    /// at a time and not for every round: the scene, what is hidden, and
+    /// the count it stands for where that matters.
+    pub fn pictured(
+        &self,
+        item: &super::instance::Instance,
+    ) -> (&Models, Vec<String>, Option<u16>) {
+        let stepped = |models, hides: &[ammo::Hides]| {
+            let count = ammo::pictured(hides, item.count);
+            let hidden = ammo::hidden(hides, count);
+            let step = (!hidden.is_empty()).then_some(count);
+            (models, hidden, step)
+        };
+        match (&self.ammo, &self.carton) {
+            (Some(ammo), _) if item.count > 1 => stepped(&ammo.pile, &ammo.pile_hides),
+            (_, Some(carton)) if item.opened => stepped(&carton.open, &carton.hides),
+            _ => (self.models(item.finish, item.pose), Vec::new(), None),
+        }
+    }
+
     /// The cells it takes in a pose, before any turn.
     pub fn size_in(&self, pose: u8) -> (u8, u8) {
         usize::from(pose)
@@ -514,6 +573,8 @@ impl Definitions {
             std::iter::once(&def.models)
                 .chain(def.finishes.iter().map(|finish| &finish.models))
                 .chain(def.poses.iter().map(|pose| &pose.models))
+                .chain(def.ammo.iter().map(|ammo| &ammo.pile))
+                .chain(def.carton.iter().map(|carton| &carton.open))
                 .flat_map(|models| {
                     [Some(models.inventory.as_str()), models.world.as_deref()]
                         .into_iter()

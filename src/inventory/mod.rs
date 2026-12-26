@@ -9,6 +9,7 @@
 //! carries things (the player now, others later) uses it the same way.
 
 pub mod actions;
+pub mod ammo;
 mod debug;
 pub mod defs;
 pub mod fitting;

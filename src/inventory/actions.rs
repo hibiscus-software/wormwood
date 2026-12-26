@@ -9,6 +9,7 @@
 //! decides what an item offers.
 
 use super::{
+    ammo,
     defs::{DefId, Definitions},
     instance::{Holder, Instance, ItemId, Items, Location, WeaponSlot, turned},
     placement::{Dest, Move, Reject, apply, bindable, slot_of, swap_out},
@@ -39,6 +40,19 @@ pub enum ActionId {
     /// Open the Modding window on it (handoff W2): a weapon, or a loose
     /// part with slots of its own. Nothing of the inventory changes.
     Modding,
+    /// Take half of a stack of rounds off as a stack of its own
+    /// (handoff W4).
+    Split,
+    /// Open a carton of rounds.
+    OpenCarton,
+    /// Take the rounds out of a carton, as many as there is room for.
+    TakeRounds,
+    /// Load a magazine with the load of this place among those within
+    /// reach (`ammo::sources`). It takes time: whoever asked starts the
+    /// job.
+    Load(u8),
+    /// Empty a magazine, a round at a time.
+    Unload,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -132,6 +146,47 @@ pub fn actions(view: &View, id: ItemId) -> Vec<Action> {
             blocked: (!fits).then_some(Reject::NoSpace.text()),
             ..Action::new(ActionId::Pose, label)
         });
+    }
+    if def.ammo.is_some() && item.count > 1 {
+        let mut grids: Vec<Grid> = view
+            .place_of(id)
+            .map(|(grid, ..)| grid)
+            .into_iter()
+            .collect();
+        grids.extend(view.pockets());
+        grids.extend(view.zones(worn));
+        grids.push(Grid::Ground);
+        list.push(Action {
+            blocked: view
+                .room(id, &grids, None)
+                .is_none()
+                .then_some(Reject::NoSpace.text()),
+            ..Action::new(ActionId::Split, "Split")
+        });
+    }
+    if def.carton.is_some() {
+        if !item.opened {
+            list.push(Action::new(ActionId::OpenCarton, "Open"));
+        }
+        list.push(Action {
+            blocked: (item.count == 0).then_some(Reject::NoRounds.text()),
+            ..Action::new(ActionId::TakeRounds, "Take rounds")
+        });
+    }
+    if let Some(holds) = &def.magazine {
+        let full = item.rounds.len() >= usize::from(holds.capacity);
+        for (at, (_, load)) in ammo::sources(view, id).into_iter().enumerate() {
+            list.push(Action {
+                blocked: full.then_some(Reject::MagazineFull.text()),
+                ..Action::new(
+                    ActionId::Load(at as u8),
+                    &format!("Load {}", view.defs.get(load).label),
+                )
+            });
+        }
+        if !item.rounds.is_empty() {
+            list.push(Action::new(ActionId::Unload, "Unload"));
+        }
     }
     if !def.is_pack() {
         if !carried && def.stows() {
@@ -307,6 +362,8 @@ pub fn commit(
             ActionId::Shortcut => Reject::NoSlot,
             ActionId::Carry => Reject::HandsFull,
             ActionId::Equip => Reject::Occupied,
+            ActionId::TakeRounds => Reject::NoRounds,
+            ActionId::Load(_) => Reject::MagazineFull,
             _ => Reject::NoSpace,
         });
     }
@@ -373,6 +430,15 @@ pub fn commit(
             items.placed.push((id, holder));
             Ok(())
         }
+        ActionId::Split => {
+            let half = items.get(id).map_or(0, |item| item.count / 2);
+            ammo::split(items, defs, ground, holder, id, half, None).map(|_| ())
+        }
+        ActionId::OpenCarton => {
+            ammo::open(items, defs, id);
+            Ok(())
+        }
+        ActionId::TakeRounds => ammo::take_rounds(items, defs, ground, holder, id).map(|_| ()),
         _ => Err(Reject::NotAMove),
     }
 }

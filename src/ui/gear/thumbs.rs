@@ -32,7 +32,7 @@ use crate::{
         defs::Bounds,
         instance::{Instance, ItemId, Location},
         model::{PartModel, Spec, assembly},
-        scene::item_scene,
+        scene::{Hidden, item_scene},
     },
     render::studio,
 };
@@ -86,14 +86,20 @@ pub struct Thumb {
 
 /// What a picture is of.
 enum Subject {
-    /// A scene, by its path.
-    Scene(String),
+    /// A scene, by its path, with the nodes of it that are hidden, and
+    /// whether it is seen from its side as a weapon is.
+    Scene(String, Vec<String>, bool),
     /// A thing put together from parts.
     Parts(Spec),
 }
 
 /// What the key of a picture of parts begins with: no scene path does.
 const PARTS: &str = "parts:";
+
+/// The key of a scene's picture with so many rounds left in it.
+fn stepped_key(scene: &str, count: u16) -> String {
+    format!("{scene}@{count}")
+}
 
 fn parts_key(spec: &Spec, defs: &Definitions) -> String {
     format!("{PARTS}{}", spec.key(defs))
@@ -144,7 +150,11 @@ impl Thumbs {
     pub fn of_item(&self, items: &Items, defs: &Definitions, item: &Instance) -> Option<&Thumb> {
         let def = defs.get(item.def);
         if !def.assembles() {
-            return self.of(&def.models(item.finish, item.pose).inventory);
+            // A heap or an open carton with something gone from it has a
+            // picture for each step; the whole one stands in until then.
+            let (models, _, step) = def.pictured(item);
+            let stepped = step.and_then(|count| self.of(&stepped_key(&models.inventory, count)));
+            return stepped.or_else(|| self.of(&models.inventory));
         }
         let key = parts_key(&Spec::of(items, defs, item.id), defs);
         self.of(&key).or_else(|| self.of(self.last.get(&item.id)?))
@@ -226,6 +236,26 @@ fn queue_parts(
         }
         wanted.insert(key);
     }
+    // A heap with rounds gone, an open carton part emptied: a picture
+    // for each step there is one of, made when it is first seen.
+    let mut steps: Vec<(String, Subject, (u8, u8))> = Vec::new();
+    for item in items.iter() {
+        let def = defs.get(item.def);
+        let (models, hidden, Some(count)) = def.pictured(item) else {
+            continue;
+        };
+        let key = stepped_key(&models.inventory, count);
+        let known = thumbs.made.contains_key(&key)
+            || thumbs.queue.iter().any(|(other, ..)| *other == key)
+            || steps.iter().any(|(other, ..)| *other == key);
+        if !known {
+            let subject = Subject::Scene(models.inventory.clone(), hidden, false);
+            steps.push((key, subject, items.size(&defs, item.id)));
+        }
+    }
+    for step in steps {
+        thumbs.queue.push_front(step);
+    }
     for (key, spec, cells) in &thumbs.extra {
         if !thumbs.made.contains_key(key) && !wanted.contains(key) {
             ask.push((key.clone(), spec.clone(), *cells));
@@ -264,7 +294,7 @@ fn queue_parts(
     thumbs.last.extend(ready);
     thumbs
         .queue
-        .retain(|(key, subject, _)| matches!(subject, Subject::Scene(_)) || wanted.contains(key));
+        .retain(|(key, subject, _)| matches!(subject, Subject::Scene(..)) || wanted.contains(key));
     // Asked for because something shows them now: before the pictures
     // of everything else there is.
     for (key, spec, cells) in ask.into_iter().rev() {
@@ -283,12 +313,19 @@ fn queue_parts(
 fn queue_all(defs: Res<Definitions>, mut thumbs: ResMut<Thumbs>) {
     // What is put together from parts is drawn as it is, when there is
     // one of it (`queue_parts`).
-    let mut scenes: Vec<(&str, (u8, u8))> = defs
+    let mut scenes: Vec<(&str, (u8, u8), bool)> = defs
         .iter()
         .filter(|(_, def)| !def.assembles())
         .flat_map(|(_, def)| {
             let finishes = def.finishes.len().max(1) as u8;
             let poses = def.poses.len() as u8;
+            // A round's heap and a carton's open state besides.
+            let more = def
+                .ammo
+                .iter()
+                .map(|ammo| &ammo.pile)
+                .chain(def.carton.iter().map(|carton| &carton.open))
+                .map(|models| (models.inventory.as_str(), def.size, false));
             (0..finishes)
                 .flat_map(move |finish| (0..=poses).map(move |pose| (finish, pose)))
                 .filter(|(finish, _)| def.finishes.get(*finish as usize).is_none_or(|f| f.present))
@@ -296,16 +333,18 @@ fn queue_all(defs: Res<Definitions>, mut thumbs: ResMut<Thumbs>) {
                     (
                         def.models(finish, pose).inventory.as_str(),
                         def.size_in(pose),
+                        def.side_on,
                     )
                 })
+                .chain(more)
         })
         .collect();
     scenes.sort_unstable();
     scenes.dedup();
-    for (scene, cells) in scenes {
+    for (scene, cells, side_on) in scenes {
         if !thumbs.made.contains_key(scene) && !thumbs.queue.iter().any(|queued| queued.0 == scene)
         {
-            let subject = Subject::Scene(scene.to_owned());
+            let subject = Subject::Scene(scene.to_owned(), Vec::new(), side_on);
             thumbs.queue.push_back((scene.to_owned(), subject, cells));
         }
     }
@@ -315,6 +354,11 @@ fn queue_all(defs: Res<Definitions>, mut thumbs: ResMut<Thumbs>) {
 /// from its left side, so its muzzle (the model's -Z) points to the left
 /// of its cells, its stock to the right and its grip down. It is turned,
 /// never mirrored: what is engraved on it reads the right way round.
+/// The same turn for one scene that asks for it (a single round).
+fn side_on_turn() -> Quat {
+    side_on()
+}
+
 pub fn side_on() -> Quat {
     Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)
 }
@@ -404,9 +448,16 @@ fn make(
             break;
         };
         let (bounds, turn) = match &what {
-            Subject::Scene(path) => {
+            Subject::Scene(path, _, side_on) => {
                 let bounds = defs.bounds(path);
-                (bounds, bounds.map(|bounds| pose(&bounds, cells)))
+                let turn = |bounds: Bounds| {
+                    if *side_on {
+                        side_on_turn()
+                    } else {
+                        pose(&bounds, cells)
+                    }
+                };
+                (bounds, bounds.map(turn))
             }
             Subject::Parts(spec) => (spec.bounds(&defs), Some(side_on())),
         };
@@ -427,7 +478,10 @@ fn make(
         let image = images.add(studio::picture(pixels));
         let parts = matches!(what, Subject::Parts(_));
         let (subject, scenes) = match what {
-            Subject::Scene(path) => (commands.spawn(item_scene(&path, at)).id(), 1),
+            Subject::Scene(path, hidden, _) => (
+                commands.spawn((item_scene(&path, at), Hidden(hidden))).id(),
+                1,
+            ),
             Subject::Parts(spec) => {
                 let scenes = spec.parts.len();
                 (commands.spawn(assembly(spec, None, at)).id(), scenes)

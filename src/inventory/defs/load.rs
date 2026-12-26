@@ -259,6 +259,45 @@ fn check(defs: &[ItemDef]) {
         }
         check_parts(def);
     }
+    check_ammo(defs);
+}
+
+/// What a round, a carton and a magazine must have right.
+fn check_ammo(defs: &[ItemDef]) {
+    for def in defs {
+        let id = &def.id;
+        if let Some(ammo) = &def.ammo {
+            assert!(
+                ammo.stack > 0 && def.size == (1, 1) && !ammo.pile.inventory.is_empty(),
+                "{ITEMS_FOLDER}: {id} is a round: one cell, a stack and a heap"
+            );
+            assert!(
+                ammo.mass_g > 0.0 && ammo.velocity_ms > 0.0 && ammo.bc_g7 > 0.0,
+                "{ITEMS_FOLDER}: {id} needs a mass, a speed and a ballistic coefficient"
+            );
+            assert!(
+                ammo.tracer.is_none_or(|tracer| tracer.to_m > tracer.from_m),
+                "{ITEMS_FOLDER}: {id} burns out before it lights"
+            );
+        }
+        if let Some(carton) = &def.carton {
+            let round = defs.iter().find(|other| other.id == carton.round);
+            assert!(
+                round.is_some_and(|round| round.ammo.is_some()) && carton.holds > 0,
+                "{ITEMS_FOLDER}: {id} holds no round that is defined"
+            );
+            assert!(
+                def.ammo.is_none() && def.usage.is_none() && def.poses.is_empty(),
+                "{ITEMS_FOLDER}: {id} is a carton and nothing else"
+            );
+        }
+        if let Some(magazine) = &def.magazine {
+            assert!(
+                magazine.capacity > 0 && !magazine.calibre.is_empty(),
+                "{ITEMS_FOLDER}: {id} holds no rounds of no calibre"
+            );
+        }
+    }
 }
 
 /// What a weapon or a part must have right for the rules to hold.
@@ -372,6 +411,10 @@ impl Definitions {
     pub fn from_repository_with(more: &str) -> Self {
         let mut defs = Vec::new();
         for (name, text) in [
+            (
+                "ammo.ron",
+                include_str!("../../../assets/data/items/ammo.ron"),
+            ),
             (
                 "backpacks.ron",
                 include_str!("../../../assets/data/items/backpacks.ron"),

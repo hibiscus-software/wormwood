@@ -36,6 +36,7 @@ use crate::{
     inventory::{
         Definitions, Items,
         actions::{ActionId, commit},
+        ammo::{self, Work},
         instance::{Holder, ItemId},
         placement::apply_plan,
         storage::{Ground, View, quick},
@@ -43,6 +44,7 @@ use crate::{
     player::{
         Player,
         interact::OpenGear,
+        rounds::{HandleRounds, Handling},
         vitals::{
             VitalsRules,
             load::Burden,
@@ -84,6 +86,9 @@ pub struct Gear {
     moving: Option<(ItemId, Vec2)>,
     /// The item the menu or the inspector asked to have used.
     use_asked: Option<ItemId>,
+    /// Rounds to be loaded or unloaded, or the job to be stopped, that
+    /// the player's systems have not been asked for yet.
+    rounds_asked: Option<Option<Work>>,
     /// The Modding window, when it is open: one at a time, in front of
     /// the contents windows. While it is open the screen under it is
     /// not worked; an inspector opened from it is in front of it.
@@ -295,6 +300,8 @@ fn toggle(
     if open != gear.open {
         gear.open = open;
         if !open {
+            // Closing the screen stops rounds going into a magazine.
+            gear.rounds_asked = Some(None);
             canvas.clear();
             gear.hand.reset();
             gear.menu = None;
@@ -480,6 +487,7 @@ impl Gear {
 /// for, and a Quick Use key's item. In play the key uses its item; with
 /// the screen open it inspects it. What the player's systems say of a use
 /// is told here while the screen is open (the HUD tells it in play).
+#[allow(clippy::too_many_arguments)]
 fn using(
     time: Res<Time<Real>>,
     actions: Res<Actions>,
@@ -487,15 +495,40 @@ fn using(
     holder: Single<&Holder, With<Player>>,
     mut gear: ResMut<Gear>,
     mut ask: MessageWriter<UseItem>,
+    mut handle: MessageWriter<HandleRounds>,
     mut said: MessageReader<UseSaid>,
+    handling: Single<&Handling, With<Player>>,
 ) {
     let linked = actions
         .quick_use
         .and_then(|slot| items.quick(**holder, slot));
-    if gear.use_asked.is_none() && linked.is_none() && said.is_empty() {
+    if gear.use_asked.is_none()
+        && gear.rounds_asked.is_none()
+        && linked.is_none()
+        && said.is_empty()
+        && handling.0.is_none()
+    {
         return;
     }
     let gear = &mut *gear;
+    // Rounds on their way into a magazine or out of it: how far along.
+    if let (Some(job), true) = (handling.0, gear.open) {
+        let what = match job.work {
+            Work::Load { .. } => "Loading",
+            Work::Unload { .. } => "Unloading",
+        };
+        let percent = (job.progress() * 100.0).round();
+        gear.hand.tell(
+            format!(
+                "{what}   /   {} of {}   /   {percent} %",
+                job.moved, job.total
+            ),
+            time.elapsed_secs(),
+        );
+    }
+    if let Some(work) = gear.rounds_asked.take() {
+        handle.write(HandleRounds(work));
+    }
     if let Some(id) = gear.use_asked.take() {
         ask.write(UseItem(id));
     }
@@ -546,6 +579,21 @@ fn perform(gear: &mut Gear, reach: &mut hand::Reach, id: ItemId, action: ActionI
             gear.use_asked = Some(id);
             return;
         }
+        // Loading takes time: the player's systems do it, a round at a
+        // time, and say how far it got.
+        ActionId::Load(at) => {
+            if let Some((source, _)) = ammo::sources(&view, id).get(usize::from(at)) {
+                gear.rounds_asked = Some(Some(Work::Load {
+                    magazine: id,
+                    source: *source,
+                }));
+            }
+            return;
+        }
+        ActionId::Unload => {
+            gear.rounds_asked = Some(Some(Work::Unload { magazine: id }));
+            return;
+        }
         ActionId::Drop if def.is_pack() && view.items.inside(id).next().is_some() => {
             gear.confirm = Some(menu::Confirm { id, plan: None });
             return;
@@ -575,7 +623,7 @@ fn drop_or_do(
     );
     if let Err(reject) = done {
         let why = match action {
-            ActionId::Carry => reject.text(),
+            ActionId::Carry | ActionId::TakeRounds | ActionId::Split => reject.text(),
             _ => "No free space",
         };
         gear.hand.tell(why, now);
@@ -614,7 +662,16 @@ fn drop_or_do(
             Some(slot) => format!("Assigned to {}", quick::key_label(slot)),
             None => "Shortcut removed".to_owned(),
         },
-        ActionId::Pose | ActionId::Inspect | ActionId::Open | ActionId::Use | ActionId::Modding => {
+        ActionId::Split => "Split".to_owned(),
+        ActionId::OpenCarton => "Opened".to_owned(),
+        ActionId::TakeRounds => "Rounds taken".to_owned(),
+        ActionId::Pose
+        | ActionId::Inspect
+        | ActionId::Open
+        | ActionId::Use
+        | ActionId::Modding
+        | ActionId::Load(_)
+        | ActionId::Unload => {
             return;
         }
     };
@@ -837,6 +894,9 @@ fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
                 id,
                 plan: Some(plan),
             });
+        }
+        hand::Outcome::Load(magazine, source) => {
+            gear.rounds_asked = Some(Some(Work::Load { magazine, source }));
         }
         hand::Outcome::Nothing => {}
     }

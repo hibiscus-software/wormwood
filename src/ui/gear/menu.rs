@@ -67,6 +67,10 @@ pub fn icon_of(action: ActionId) -> &'static str {
         ActionId::Drop | ActionId::PutDown => "drop",
         ActionId::Carry => "take",
         ActionId::Modding => "pose",
+        ActionId::Split | ActionId::TakeRounds => "take",
+        ActionId::OpenCarton => "open",
+        ActionId::Load(_) => "pack",
+        ActionId::Unload => "drop",
     }
 }
 
