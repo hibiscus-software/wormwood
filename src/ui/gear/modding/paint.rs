@@ -11,6 +11,8 @@
 
 use bevy::prelude::*;
 
+use crate::weapon::recoil::{self, RecoilTuning};
+
 use super::{
     super::{
         canvas::{Painter, hex},
@@ -91,8 +93,8 @@ impl Modding {
         &self,
         p: &mut Painter,
         view: &View,
-        thumbs: &Thumbs,
-        icons: &Icons,
+        (thumbs, icons): (&Thumbs, &Icons),
+        recoil: &RecoilTuning,
         picture: Option<Handle<Image>>,
         pointer: Option<Vec2>,
     ) {
@@ -147,7 +149,7 @@ impl Modding {
             );
         }
 
-        self.paint_readouts(p, view, free);
+        self.paint_readouts(p, view, recoil, free);
         self.paint_view(p, view, thumbs, picture, free);
 
         // The footer.
@@ -179,7 +181,13 @@ impl Modding {
 
     /// The left column: what it is, whether it is whole, its figures, the
     /// tree of what is fitted and the buttons for what moves.
-    fn paint_readouts(&self, p: &mut Painter, view: &View, pointer: Option<Vec2>) {
+    fn paint_readouts(
+        &self,
+        p: &mut Painter,
+        view: &View,
+        recoil: &RecoilTuning,
+        pointer: Option<Vec2>,
+    ) {
         let Some(item) = view.items.get(self.root) else {
             return;
         };
@@ -240,6 +248,13 @@ impl Modding {
             read.velocity_ms
                 .map_or(dash.clone(), |speed| format!("{speed:.0}"))
         };
+        let kick_now = recoil::readout(recoil, view.items, view.defs, self.root);
+        let kick_then = recoil::readout(recoil, shown, view.defs, self.root);
+        let kick = |read: &Option<(f32, f32)>| {
+            read.map_or(dash.clone(), |(rise, turn)| {
+                format!("{rise:.1} / {turn:.1}")
+            })
+        };
         let figures: [(&str, String, String, &str, f32); 6] = [
             (
                 "Weight",
@@ -255,9 +270,21 @@ impl Modding {
                 "cells",
                 cells(&then) - cells(&now),
             ),
-            // Nothing works these two out yet (handoff W2, step 4).
+            // Nothing works this one out yet (handoff W2, step 4).
             ("Ergonomics", dash.clone(), dash.clone(), "", 0.0),
-            ("Recoil", dash.clone(), dash.clone(), "", 0.0),
+            // The rise and the turn of a shot, aimed and standing, with
+            // the reference load (handoff W5): less is better.
+            (
+                "Recoil",
+                kick(&kick_now),
+                kick(&kick_then),
+                if kick_now.or(kick_then).is_some() {
+                    "deg"
+                } else {
+                    ""
+                },
+                kick_then.map_or(0.0, |(rise, _)| rise) - kick_now.map_or(0.0, |(rise, _)| rise),
+            ),
             // A tighter group is better; so is a faster bullet.
             (
                 "Accuracy",

@@ -19,10 +19,12 @@ use imgui::TreeNodeFlags;
 use super::{
     Corrections,
     aim::SightLine,
+    effects::{Counts, Effects, impact::Marks},
     grip::{RifleGrip, SIGHTED_MISS},
     held::HeldRifle,
     muzzle::{Bore, MuzzleBlock},
     reach::ToHand,
+    recoil::Recoils,
 };
 use crate::{
     character::{ik::hands::HandsReached, procedural::Posed},
@@ -195,16 +197,93 @@ fn draw(
         ui.checkbox("rifle to the hand", &mut next.reach);
         ui.same_line();
         ui.checkbox("low ready", &mut next.ready);
+        ui.checkbox("recoil", &mut next.recoil);
+        ui.same_line();
+        ui.checkbox("view kick", &mut next.view_kick);
+        ui.same_line();
+        ui.checkbox("sway", &mut next.sway);
+        ui.same_line();
+        ui.checkbox("bob", &mut next.bob);
+        ui.same_line();
+        ui.checkbox("lag", &mut next.lag);
+        ui.checkbox("flash", &mut next.flash);
+        ui.same_line();
+        ui.checkbox("smoke", &mut next.smoke);
+        ui.same_line();
+        ui.checkbox("impacts", &mut next.impacts);
     });
     if *corrections != next {
         *corrections = next;
     }
 }
 
+/// The Weapon tab's readout of the recoil and the effects (handoff
+/// W5): what the last shot of the weapon in the hands came to, how far
+/// its burst has climbed, and how much of each effect there is.
+fn draw_shots(
+    mut context: NonSendMut<ImguiContext>,
+    open: Res<OpenPanel>,
+    player: Single<&Holder, With<Player>>,
+    body: Query<(Entity, &Bearer)>,
+    rifles: Query<&HeldRifle>,
+    (recoils, counts): (Res<Recoils>, Res<Counts>),
+    (mut effects, mut marks): (ResMut<Effects>, ResMut<Marks>),
+) {
+    let holder = *player;
+    let mut clear = false;
+    panel::tab(&mut context, &open, OpenPanel::Weapon, |ui| {
+        if !ui.collapsing_header("Recoil and effects", TreeNodeFlags::DEFAULT_OPEN) {
+            return;
+        }
+        let recoil = body
+            .iter()
+            .find(|(_, bearer)| bearer.holder == *holder)
+            .and_then(|(body, _)| {
+                rifles
+                    .iter()
+                    .find(|held| held.holder == body && held.up >= 1.0)
+            })
+            .and_then(|held| held.weapon)
+            .and_then(|(weapon, _)| recoils.get(weapon));
+        match recoil {
+            Some(recoil) => {
+                let last = recoil.last();
+                ui.text(format!(
+                    "last shot: {:.2} N s   kick {:.2} m/s   rise {:.2} deg   turn {:+.2} deg",
+                    last.impulse, last.kick_ms, last.rise, last.turn
+                ));
+                ui.text(format!(
+                    "burst: the look has climbed {:.2} deg, {:+.2} deg to the right",
+                    recoil.climbed.x, recoil.climbed.y
+                ));
+            }
+            None => ui.text_disabled("no shot from the weapon in the hands yet"),
+        }
+        ui.text(format!(
+            "quads: {} glow of {}, {} dust of {}   lights {}   marks {} of {}",
+            counts.glow,
+            effects.glow.most(),
+            counts.dust,
+            effects.dust.most(),
+            counts.lights,
+            counts.marks,
+            marks.most(),
+        ));
+        clear = ui.button("Clear effects and marks");
+    });
+    if clear {
+        effects.glow.clear();
+        effects.dust.clear();
+        marks.clear();
+    }
+}
+
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         Update,
-        draw.in_set(PanelSystems::Tabs)
+        (draw, draw_shots)
+            .chain()
+            .in_set(PanelSystems::Tabs)
             .after(super::debug::TabDrawn),
     );
 }

@@ -907,7 +907,11 @@ fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
 fn paint(
     mut gear: ResMut<Gear>,
     mut canvas: ResMut<Canvas>,
-    (items, defs): (Res<Items>, Res<Definitions>),
+    (items, defs, recoil): (
+        Res<Items>,
+        Res<Definitions>,
+        Res<crate::weapon::recoil::RecoilTuning>,
+    ),
     (figures, status, bindings): (Res<Figures>, Res<HudStatus>, Res<KeyBindings>),
     (thumbs, assets, input): (Res<Thumbs>, Res<GearAssets>, Res<GearInput>),
     (viewer, stage): (Res<inspect::Viewer>, Res<modding::view::Stage>),
@@ -986,7 +990,14 @@ fn paint(
             .pointer
             .filter(|at| gear.confirm.is_none() && inspect::at(&gear.inspectors, *at).is_none());
         let picture = stage.picture(modding.root);
-        modding.paint(&mut window, &view, &thumbs, &assets.icons, picture, pointer);
+        modding.paint(
+            &mut window,
+            &view,
+            (&thumbs, &assets.icons),
+            &recoil,
+            picture,
+            pointer,
+        );
     }
     let mut over = canvas.paint(Layer::Inspector);
     // Back to front; only the front one under the pointer answers it.
