@@ -64,6 +64,9 @@ pub enum Facing {
     Along(Vec3),
     /// Lying along the way it flies, its middle on its place: a spark.
     Flying,
+    /// Standing upright on its place, the bottom of its cell there,
+    /// turned about the upright to whoever looks: water thrown up.
+    Standing,
 }
 
 /// Which frames of its sheet a quad shows: `first`, and over its life

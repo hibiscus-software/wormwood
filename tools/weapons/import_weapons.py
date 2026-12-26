@@ -32,6 +32,12 @@ asset and state (three detail levels in each) and one `Textures` folder all
 of them share: its scenes go flat into `assets/models/weapons/ammo_556/`, so
 that they share one folder of maps as the rifle's parts do.
 
+The effect sheets (`WPN_FX_V1_01_Runtime.zip`, handoff W6b) are images
+only: the archive is unpacked under `assets/source/weapons/effects/` and
+nothing else is done with it here. `cargo test effects::grid` then checks
+the sheets against the grid the engine draws from, before they are
+compressed.
+
 Then run `cargo run -p compress_textures --release -- --job "weapon_*"`.
 """
 import fnmatch
@@ -66,6 +72,9 @@ WEAPONS = {
         "left_out": [],
     },
 }
+
+# The sheets of frames the weapon effects are drawn from: no scenes.
+EFFECTS = "WPN_FX_V1_01_Runtime.zip"
 
 
 def unpack(archive: Path, weapon: str) -> Path:
@@ -152,6 +161,12 @@ def main() -> None:
         for stem in sorted(stems):
             copies = sorted((SOURCE / weapon).glob(f"*/**/{stem}.png"))
             print(f"  {stem}: {copies[-1].relative_to(ROOT) if copies else 'NO SOURCE'}")
+    if (folder / EFFECTS).is_file():
+        unpacked = unpack(folder / EFFECTS, "effects")
+        sheets = sorted(sheet.name for sheet in unpacked.glob("*.png"))
+        print(f"effects: {', '.join(sheets)} under {unpacked.relative_to(ROOT)}")
+    else:
+        print(f"effects: {EFFECTS} not there, skipped")
 
 
 if __name__ == "__main__":

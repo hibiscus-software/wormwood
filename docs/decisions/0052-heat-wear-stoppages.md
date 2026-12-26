@@ -126,4 +126,6 @@ Twenty rifles, test profile:
 - W7 hangs its sounds on `WeaponStopped`, `StoppageCleared`,
   `WeaponUnfit` and the existing `DryFire`.
 - `WPN_FX_GLOW`, `WPN_FX_DUST` and `WPN_FX_MARK` had not arrived, so
-  the stand-in sheets stay.
+  the stand-in sheets stayed. They are loaded since handoff W6b (record
+  0051, "The real sheets"), and the hot wisp's alpha is four times
+  what it was for them.

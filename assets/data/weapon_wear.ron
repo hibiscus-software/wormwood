@@ -50,7 +50,9 @@
         // At its thickest the smoke off a body is this many wisps a
         // second, each as below (as `weapon_effects.ron` has a wisp).
         wisps_per_s: 7.0,
-        wisp: (alpha: 0.06, life_s: (1.6, 2.6), size_m: (0.03, 0.26), speed_ms: (0.05, 0.25)),
+        // Four times the alpha the stand-in sheet had (handoff W6b):
+        // the real wisps are thin strands.
+        wisp: (alpha: 0.24, life_s: (1.6, 2.6), size_m: (0.03, 0.26), speed_ms: (0.05, 0.25)),
         // A shot's own smoke from a barrel at its smokiest: times as
         // thick, and times as long in the air.
         muzzle_thick: 1.8,

@@ -112,8 +112,9 @@ surfaces with a depth bias.
 
 ## Flipbooks to make
 
-The sheets are generated at startup (`effects::sheet`), 8 by 8 cells of
-128 texels. To be replaced by real ones:
+The sheets were generated at startup (`effects::sheet`), 8 by 8 cells of
+128 texels, and the real ones have taken their places (below). This was
+the list:
 
 1. Muzzle flash, open muzzle: 8 single frames.
 2. Port jet: 8 single frames, root at the left of the cell.
@@ -126,6 +127,82 @@ The sheets are generated at startup (`effects::sheet`), 8 by 8 cells of
 9. Glass fragment: 8.
 10. Water spray and drops (now the dust puff and the earth, tinted).
 11. Bullet holes: 4 each for earth, wood, masonry, steel, glass.
+
+## The real sheets (handoff W6b)
+
+Cody's sheets (`WPN_FX_V1_01_Runtime.zip`) are loaded:
+`WPN_FX_GLOW`, `WPN_FX_DUST`, `WPN_FX_MARK` and the marks' relief
+`WPN_FX_MARK_NORMAL`, each 2048 by 2048 in 8 by 8 cells of 256, in the
+cell order of `effects::sheet`. Nothing here was watched in play.
+
+- **Import.** `tools/weapons/import_weapons.py` unpacks the archive
+  under `assets/source/weapons/effects/` (local). Four jobs
+  (`weapon_fx_*`) in `compress.ron` write tiered KTX2 with full mip
+  chains to `assets/textures/weapons/effects/`, committed through LFS:
+  BC7 sRGB for the three sheets, BC5 for the relief; 512 wide on Low,
+  1024 on Medium, 2048 on High and Ultra. Every tier is a power of
+  two, so no mip level mixes two cells before a cell is one texel.
+- **Clear texels.** The dust sheet and the marks have straight alpha
+  with black under every clear texel. Averaged as they are, that black
+  darkens every soft edge. `compress_textures` has a new `spread` for
+  such a source: the colour is averaged by its alpha and each clear
+  texel takes the colour of what shows nearest to it.
+- **The grid check** (`effects::grid`) is made on the images, before
+  they are compressed, because the game cannot read the texels of a
+  compressed sheet: square, eight whole cells a side, something in
+  every cell `sheet::cells` names, nothing in any other, nothing
+  within 2 texels of a cell's side (for the glow sheet, "something" is
+  brighter than 8 of 255). It names the cell that fails. The tests run
+  it on the delivered images where they are on the machine and on the
+  stand-ins. All four delivered images pass.
+- **Loading** (`effects::file`). Each sheet is its file's at the
+  texture tier, or, if the file is missing, is not KTX2, is not
+  square, is not eight whole cells or is not compressed as it should
+  be, the stand-in, with one warning. The side of a cell is read from
+  the file's header (`file::Loaded`), 64, 128 or 256 by the tier.
+  Nothing in the tree had assumed 128 but the stand-ins themselves:
+  `cell_uv` has no inset and there is no mip bias, and none was added,
+  since every cell has a clear border.
+- **Water** has a group of its own, `dust::SPRAY` (cells 56 to 63):
+  one sheet of spray standing where the bullet went in
+  (`Facing::Standing`), in place of the puff and the tinted clods. The
+  stand-in has a spray too, on the weapons' own sheet only: the
+  vehicles lay cells of theirs over that part of the shared grid.
+- **Colour.** On a sheet from a file a cell that has its own colour
+  (all of the glow sheet; splinters, glass and spray on the dust
+  sheet) takes a quad's tint as brightness only (`draw::tint_of`), so
+  the flash is not made orange twice and wood is not tinted tan
+  twice. The grey cells take the tint as before.
+- **Gains** (`sheets` in `weapon_effects.ron`, on a file's sheet only):
+  glow 0.9, dust 1.75, marks 1. The figures they come from are printed
+  by `effects::grid`'s tests.
+- **The data is now set for the real sheets**: a jet is as wide as it
+  is long (its cell is square and the flame in it slender), a spark is
+  a 10 cm square at brightness 22 (a hair of a trace along its whole
+  cell), the smoke's alpha is four times what it was (strands that
+  cover a hundredth of their cell), a hole is 11 to 13 cm across (the
+  sheet is drawn for 120 mm, the opening a twentieth of it), the
+  chips' tints are a quarter brighter. The stand-ins only keep the
+  game running without the files: with this data they are rougher
+  than they were.
+- **The marks' relief** is the marks' material's normal map, and the
+  marks' mesh has tangents for it. No other machinery.
+- **Heat** (`effects/heat.rs`). The smoke off a hot handguard and
+  suppressor, and the thicker smoke of a hot barrel's shot, are wisps
+  of `dust::SMOKE` (cells 0 to 15: one of the four wisps, its four
+  frames over its life), as the muzzle's are. The glow is the parts'
+  own material and uses no sheet.
+
+Left as it was, for Cody to judge:
+
+- The delivered flashes (cells 0 to 7) are seen from the side, root at
+  the left. The engine draws that group as a ball facing the eye,
+  turned at random. From behind the rifle that is a ball of fire with
+  its root to one side; from the side it should lie along the bore.
+- The delivered thrown earth (24 to 31) is a whole spray in each cell.
+  The engine throws six small spinning quads of it.
+- Puffs and wisps have an up in their cells and are turned at random;
+  wood's grain runs up its cell and a hole is turned at random.
 
 ## For W6 and W7
 

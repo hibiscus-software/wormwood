@@ -5,11 +5,11 @@
  */
 
 //! The sheets of frames the weapon effects are drawn from (handoff W5).
-//! These are stand-ins, made here when the game starts: soft-edged and
-//! irregular, no two cells alike, so that nothing is a plain shape.
-//! Real flipbooks are to take their places (the list is in record
-//! 0051); a sheet is a grid of [`GRID`] by [`GRID`] cells, and the
-//! tables below say which cells are what.
+//! A sheet is a grid of [`GRID`] by [`GRID`] cells, and the tables below
+//! say which cells are what. The sheets that are drawn come from files
+//! ([`super::file`], handoff W6b); what is made here is the stand-in for
+//! a sheet whose file is not there: soft-edged and irregular, no two
+//! cells alike, so that nothing is a plain shape.
 //!
 //! Three sheets: [`Sheet::Glow`] is drawn added to what is behind it
 //! (flash, jets, sparks), [`Sheet::Dust`] over it and lit (smoke, dust,
@@ -23,8 +23,10 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
-/// Cells along a side of a sheet, and texels along a side of a cell.
+/// Cells along a side of a sheet.
 pub const GRID: u32 = 8;
+/// Texels along a side of a cell of a stand-in. A sheet from a file has
+/// cells of its own size (`file::Loaded`).
 pub const CELL: u32 = 128;
 
 /// A run of cells of one kind: any of them will do for a start.
@@ -79,6 +81,12 @@ pub mod dust {
     /// A fragment of glass.
     pub const SHARD: Cells = Cells {
         first: 48,
+        count: 8,
+    };
+    /// What a bullet throws up out of water: the whole of it, standing
+    /// on the bottom of its cell.
+    pub const SPRAY: Cells = Cells {
+        first: 56,
         count: 8,
     };
 }
@@ -170,13 +178,65 @@ fn outline(p: Vec2, lobes: f32, seed: u32) -> f32 {
     cloud(way * lobes + Vec2::splat(7.3), seed)
 }
 
+fn within(cells: Cells, cell: u8) -> bool {
+    (cells.first..cells.first + cells.count).contains(&cell)
+}
+
+/// Whether a cell of a sheet from a file has its colour in it (a flash
+/// its orange, wood its tan, glass its green, water its white), so that
+/// a tint is to change how bright it is and no more. The other cells are
+/// grey and take the colour of their tint.
+pub fn own_colour(sheet: Sheet, cell: u8) -> bool {
+    match sheet {
+        Sheet::Glow | Sheet::Mark => true,
+        Sheet::Dust => [dust::SPLINTER, dust::SHARD, dust::SPRAY]
+            .into_iter()
+            .any(|cells| within(cells, cell)),
+    }
+}
+
+/// Nothing reaches the side of its cell: how much is left at `p`.
+fn side(p: Vec2) -> f32 {
+    step(0.96, 0.8, p.x.abs().max(p.y.abs()))
+}
+
+/// The stand-in for water thrown up: a ragged fan of drops from the
+/// middle of the cell's bottom.
+fn spray(cell: u8, p: Vec2) -> [f32; 4] {
+    let seed = u32::from(cell) * 977 + 13;
+    let from = p - Vec2::new(0.0, -0.85);
+    let up = from.y / 1.6;
+    if !(0.0..=1.0).contains(&up) {
+        return [0.0; 4];
+    }
+    let lean = 0.5 * (hash(1, 3, seed) - 0.5);
+    let half = 0.08 + 0.6 * up * (0.5 + noise(Vec2::new(up * 4.0, 1.5), seed));
+    let across = (from.x - lean * from.y).abs() / half;
+    let body = step(1.0, 0.25, across) * (1.0 - up).powf(0.6);
+    let drops = step(0.42, 0.56, cloud(p * 8.0 + Vec2::splat(3.0), seed));
+    let mist = cloud(p * 3.0 + Vec2::splat(11.0), seed + 7);
+    let shown = (body * (0.45 * mist + 0.75 * drops)).min(1.0);
+    [1.0, 1.0, 1.0, shown * side(p)]
+}
+
+/// What a stand-in sheet has at a place in a cell: [`texel`], and the
+/// spray, which is on the weapons' own sheet only (the vehicles lay
+/// cells of theirs over that part of the grid).
+pub fn stand_in(sheet: Sheet, cell: u8, p: Vec2) -> [f32; 4] {
+    if sheet == Sheet::Dust && within(dust::SPRAY, cell) {
+        spray(cell, p)
+    } else {
+        texel(sheet, cell, p)
+    }
+}
+
 /// The colour and how much of it shows at a place in a cell, `p` from
 /// -1 to 1 either way. Nothing where the sheet has no such cell.
 pub fn texel(sheet: Sheet, cell: u8, p: Vec2) -> [f32; 4] {
     let seed = u32::from(cell) * 977 + 13;
     let r = p.length();
     let white = |a: f32| [1.0, 1.0, 1.0, a];
-    let within = |cells: Cells| (cells.first..cells.first + cells.count).contains(&cell);
+    let within = |cells: Cells| within(cells, cell);
     let shade = |rgb: [f32; 3], by: f32, a: f32| [rgb[0] * by, rgb[1] * by, rgb[2] * by, a];
     let made = match sheet {
         Sheet::Glow if within(glow::BALL) => {
@@ -328,9 +388,7 @@ pub fn texel(sheet: Sheet, cell: u8, p: Vec2) -> [f32; 4] {
         }
         _ => return [0.0; 4],
     };
-    // Nothing reaches the side of its cell.
-    let side = step(0.96, 0.8, p.x.abs().max(p.y.abs()));
-    [made[0], made[1], made[2], made[3] * side]
+    [made[0], made[1], made[2], made[3] * side(p)]
 }
 
 /// The cells a sheet has anything in.
@@ -345,6 +403,7 @@ pub fn cells(sheet: Sheet) -> Vec<Cells> {
             dust::SPLINTER,
             dust::CHIP,
             dust::SHARD,
+            dust::SPRAY,
         ],
         Sheet::Mark => vec![
             mark::SOIL,
@@ -366,9 +425,9 @@ fn srgb8(linear: f32) -> u8 {
     (s * 255.0 + 0.5) as u8
 }
 
-/// A sheet as a texture.
+/// The stand-in for a sheet, as a texture.
 pub fn image(sheet: Sheet) -> Image {
-    image_from(|cell, p| texel(sheet, cell, p))
+    image_from(|cell, p| stand_in(sheet, cell, p))
 }
 
 /// A sheet as a texture, of whatever `texel` has in each cell (`p`
@@ -428,7 +487,7 @@ mod tests {
             for y in 0..N {
                 for x in 0..N {
                     let p = (Vec2::new(x as f32, y as f32) + 0.5) / N as f32 * 2.0 - Vec2::ONE;
-                    all.push(texel(sheet, cell, p)[3]);
+                    all.push(stand_in(sheet, cell, p)[3]);
                 }
             }
             all
@@ -471,6 +530,10 @@ mod tests {
         }
         // And a cell that is not on its sheet is empty.
         assert_eq!(texel(Sheet::Glow, 40, Vec2::ZERO), [0.0; 4]);
+        // The spray is the weapons' own: the shared cells have none.
+        assert_eq!(texel(Sheet::Dust, 60, Vec2::new(0.0, -0.4)), [0.0; 4]);
+        assert!(own_colour(Sheet::Dust, 60) && own_colour(Sheet::Dust, 33));
+        assert!(!own_colour(Sheet::Dust, 3) && !own_colour(Sheet::Dust, 41));
     }
 
     #[test]

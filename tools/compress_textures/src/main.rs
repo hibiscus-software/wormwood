@@ -306,7 +306,6 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
         write_png(path, job, &base, 1024)?;
         println!("  plain copy {}", path.display());
     }
-    let chain = timed("mip chain", || filter::mip_chain(base));
     let alpha_chain = job
         .alpha
         .map(|alpha| {
@@ -314,6 +313,13 @@ fn run_job(job: &Job, force: bool, preview: Option<&Path>) -> Result<(), String>
                 .map(|base| timed("alpha chain", || alpha.chain(base)))
         })
         .transpose()?;
+    let chain = match (&job.alpha, &alpha_chain) {
+        // Clear texels with no colour of their own: see `alpha`.
+        (Some(alpha), Some(levels)) if alpha.spread => timed("mip chain, colour by alpha", || {
+            alpha::spread_chain(base, levels)
+        }),
+        _ => timed("mip chain", || filter::mip_chain(base)),
+    };
     let mut encoded: Vec<Option<Vec<u8>>> = vec![None; chain.len()];
 
     for (tier, &(w, h)) in pending.iter().zip(&sizes) {

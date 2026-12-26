@@ -555,7 +555,8 @@ mod tests {
             &mut dice,
             &mut pool,
         );
-        assert!(pool.live()[0].alpha <= 0.25);
+        // Strands that cover a hundredth of their quad (handoff W6b).
+        assert!(pool.live()[0].alpha <= 0.8);
         wisp(smoke, &smoke.muzzle, from, 0.0, &mut dice, &mut pool);
         assert_eq!(pool.live().len(), 1);
     }

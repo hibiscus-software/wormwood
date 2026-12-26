@@ -19,7 +19,7 @@ use avian3d::prelude::{ColliderOf, RigidBody};
 use bevy::prelude::*;
 
 use super::{
-    BitKind, Bits, Effects, EffectsTuning, ImpactTuning, Puff, Surface,
+    BitKind, Bits, Effects, EffectsTuning, ImpactTuning, Puff, Splash, Surface,
     pool::{Dice, Facing, Frames, Particle, Pool},
     rgb,
     sheet::{Cells, dust, glow, mark},
@@ -275,17 +275,24 @@ pub fn mark_of(surface: Material, of: &Surface, hit: &Hit, dice: &mut Dice) -> O
     })
 }
 
-/// The splash of a bullet into water: spray, and drops thrown up.
-fn splash(tuning: &ImpactTuning, at: Vec3, much: f32, dice: &mut Dice, pool: &mut Pool) {
-    let hit = Hit {
-        point: at,
-        normal: Vec3::Y,
-        way: Vec3::NEG_Y,
-        energy: 0.0,
-        ricochet: false,
-    };
-    puff(&tuning.water.spray, &hit, much, dice, pool);
-    bits(&tuning.water.drops, &hit, much, dice, pool);
+/// The splash of a bullet into water: one sheet of spray and drops,
+/// standing where it went in.
+pub fn splash(of: &Splash, at: Vec3, much: f32, dice: &mut Dice, pool: &mut Pool) {
+    pool.add(Particle {
+        at,
+        life: of.life_s * dice.about(0.2),
+        size: (of.size_m.0 * much, of.size_m.1 * much * dice.about(0.2)),
+        facing: Facing::Standing,
+        colour: rgb(of.colour) * dice.about(0.05),
+        alpha: of.alpha,
+        fade_in: 0.04,
+        fade: 1.2,
+        frames: Frames {
+            first: dust::SPRAY.first + dice.pick(dust::SPRAY.count),
+            frames: 1,
+        },
+        ..default()
+    });
 }
 
 /// Makes what the strikes of this frame throw, and keeps their holes.
@@ -319,7 +326,7 @@ pub(super) fn strikes(
         if let Some(at) = wet {
             let much = strength(&tuning.impacts, hit.energy);
             splash(
-                &tuning.impacts,
+                &tuning.impacts.water,
                 at,
                 much,
                 &mut effects.dice,
@@ -460,7 +467,7 @@ mod tests {
                 ..hit()
             };
             let mark = mark_of(Material::Soil, soil, &hit, &mut dice).unwrap();
-            assert!((0.05..=0.08).contains(&mark.size));
+            assert!((0.11..=0.13).contains(&mark.size));
             assert!((mark::SOIL.first..mark::SOIL.first + mark::SOIL.count).contains(&mark.cell));
             marks.add(mark);
         }
@@ -490,5 +497,23 @@ mod tests {
         assert_eq!(went_in(Vec3::new(0.0, 0.2, 0.0), way, 0.0), None);
         let up = went_in(bed, Vec3::Y, 0.0).unwrap();
         assert_eq!(up, Vec3::new(0.0, 0.0, -10.0));
+
+        // There it throws one sheet of spray, standing on the water,
+        // that does not move and is gone within a second; a weak strike
+        // throws a smaller one.
+        let tuning = EffectsTuning::from_repository();
+        let mut pool = Pool::new(8);
+        splash(&tuning.impacts.water, at, 1.0, &mut Dice::new(3), &mut pool);
+        splash(&tuning.impacts.water, at, 0.4, &mut Dice::new(3), &mut pool);
+        assert_eq!(pool.live().len(), 2);
+        assert_eq!(of_cells(&pool, dust::SPRAY), 2);
+        let (full, weak) = (pool.live()[0], pool.live()[1]);
+        assert_eq!((full.at, full.facing), (at, Facing::Standing));
+        assert_eq!(full.velocity, Vec3::ZERO);
+        assert!(weak.size.1 < full.size.1 * 0.5);
+        for _ in 0..60 {
+            pool.step(1.0 / 60.0, Vec3::X);
+        }
+        assert!(pool.live().is_empty());
     }
 }

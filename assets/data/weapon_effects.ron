@@ -7,6 +7,17 @@
     // added (flash, jets, sparks), quads on the lit sheet (smoke, dust,
     // bits), flash lights, bullet holes.
     limits: (glow: 256, dust: 512, lights: 4, marks: 128),
+    // The sheets from files (handoff W6b): how many times as bright each
+    // is drawn as it is. Everything below was set against the stand-in
+    // sheets, which are white where the real ones are grey, and whose
+    // flash is a soft ball where the real one is fire. A stand-in (a
+    // sheet whose file is missing) is drawn as it is.
+    // Glow: the real flash adds 1.61 times the stand-in's light and a
+    // real jet, drawn square as it was made, 0.71 times; at 0.9 a bare
+    // muzzle's flash is 1.29 times what it was and the three-port
+    // device's 0.74 times. Dust: the real smoke and dust are a grey of
+    // 0.57 where the stand-in was white. Marks: as they came.
+    sheets: (glow: 0.9, dust: 1.75, mark: 1.0),
     flash: (
         // Seconds it is there: a frame or two.
         life_s: 0.02,
@@ -18,8 +29,9 @@
         // to shot, as a share.
         vary: 0.35,
         // A bare muzzle: a ball `ball_m` across and a jet `forward_m`
-        // long ahead of it.
-        bare: (ball_m: 0.20, forward_m: 0.14, jets: [], jet_wide: 0.5),
+        // long ahead of it. A jet's cell is square and the flame in it
+        // is already slender, so a jet is as wide as it is long.
+        bare: (ball_m: 0.20, forward_m: 0.14, jets: [], jet_wide: 1.0),
         // By the muzzle device fitted (item id): the ball at the muzzle,
         // the jet ahead, and a jet for each port: degrees round the
         // bore from straight up (to the right is positive) and metres
@@ -29,7 +41,7 @@
                 ball_m: 0.06,
                 forward_m: 0.08,
                 jets: [(-90.0, 0.15), (0.0, 0.13), (90.0, 0.15)],
-                jet_wide: 0.45,
+                jet_wide: 1.0,
             ),
         },
         // With a suppressor there is none, but for the first round
@@ -56,9 +68,12 @@
         // the end, how fast it leaves along the bore, how soon it has
         // the speed of the air (1/s), how fast it rises, and the share
         // of the wind it takes.
-        muzzle: (alpha: 0.10, life_s: (2.0, 3.0), size_m: (0.05, 0.45), speed_ms: (0.8, 2.5)),
+        // The real wisps are strands that cover a hundredth of their
+        // cell, an eleventh of what the stand-in's did, and thin out
+        // over their four frames: four times the stand-in's alpha.
+        muzzle: (alpha: 0.40, life_s: (2.0, 3.0), size_m: (0.05, 0.45), speed_ms: (0.8, 2.5)),
         // From the ejection port, the same, smaller.
-        port: (alpha: 0.05, life_s: (1.5, 2.5), size_m: (0.03, 0.25), speed_ms: (0.3, 0.8)),
+        port: (alpha: 0.20, life_s: (1.5, 2.5), size_m: (0.03, 0.25), speed_ms: (0.3, 0.8)),
         drag: 3.0,
         rise_ms: 0.15,
         wind: 1.0,
@@ -79,68 +94,78 @@
         least: 0.4,
         // Sparks: how many off steel and off a ricochet, their colour
         // and brightness (as the flash's), life, speed and length.
+        // A real spark is a hair of a trace along the whole of a square
+        // cell: the cell is drawn square, 10 cm, so that the trace is a
+        // millimetre thick, and bright enough to add the light the
+        // stand-in's stub did.
         sparks: (
             steel: 6,
             ricochet: 3,
             colour: (1.0, 0.62, 0.25),
-            brightness: 5.0,
+            brightness: 22.0,
             life_s: (0.12, 0.35),
             speed_ms: (4.0, 14.0),
-            size_m: 0.012,
-            long: 8.0,
+            size_m: 0.10,
+            long: 1.0,
             spread_deg: 55.0,
         ),
         // By the surface: the puff (colour, how much shows, metres wide
         // at first and at the end, seconds, speed off the surface), the
         // bits it throws (how many, metres across, speed, seconds) and
         // the hole it keeps (metres across, least and most). Flesh has
-        // nothing.
+        // nothing. A hole is a whole cell of the marks' sheet, which is
+        // drawn for 120 mm: the opening is a twentieth of it, and what
+        // is broken out round it stays in the middle half.
+        // On the real dust sheet the splinters and the glass have their
+        // own colour, and their colour here is only how bright they
+        // are; the chips are a darker grey than the rest (161 of 255
+        // against 200), which their colour here allows for.
         surfaces: {
             Soil: (
                 puff: Some((colour: (0.34, 0.29, 0.22), alpha: 0.40, size_m: (0.08, 0.45), life_s: 1.3, speed_ms: 1.2)),
                 bits: Some((kind: Clod, count: 6, colour: (0.20, 0.16, 0.12), size_m: (0.03, 0.07), speed_ms: (1.5, 4.5), life_s: 0.9)),
                 sparks: false,
-                mark: Some((0.05, 0.08)),
+                mark: Some((0.11, 0.13)),
             ),
             SoftWood: (
                 puff: Some((colour: (0.62, 0.52, 0.38), alpha: 0.22, size_m: (0.04, 0.20), life_s: 0.8, speed_ms: 0.8)),
                 bits: Some((kind: Splinter, count: 5, colour: (0.70, 0.56, 0.36), size_m: (0.02, 0.06), speed_ms: (1.5, 5.0), life_s: 0.9)),
                 sparks: false,
-                mark: Some((0.025, 0.04)),
+                mark: Some((0.11, 0.13)),
             ),
             ThickWood: (
                 puff: Some((colour: (0.55, 0.46, 0.34), alpha: 0.22, size_m: (0.04, 0.20), life_s: 0.8, speed_ms: 0.8)),
                 bits: Some((kind: Splinter, count: 4, colour: (0.62, 0.50, 0.33), size_m: (0.02, 0.05), speed_ms: (1.5, 4.0), life_s: 0.9)),
                 sparks: false,
-                mark: Some((0.025, 0.04)),
+                mark: Some((0.11, 0.13)),
             ),
             Brick: (
                 puff: Some((colour: (0.52, 0.36, 0.30), alpha: 0.45, size_m: (0.08, 0.55), life_s: 1.6, speed_ms: 1.5)),
-                bits: Some((kind: Chip, count: 5, colour: (0.50, 0.30, 0.24), size_m: (0.012, 0.035), speed_ms: (2.0, 6.0), life_s: 0.9)),
+                bits: Some((kind: Chip, count: 5, colour: (0.63, 0.38, 0.30), size_m: (0.012, 0.035), speed_ms: (2.0, 6.0), life_s: 0.9)),
                 sparks: false,
-                mark: Some((0.04, 0.07)),
+                mark: Some((0.11, 0.13)),
             ),
             Concrete: (
                 puff: Some((colour: (0.58, 0.57, 0.54), alpha: 0.45, size_m: (0.08, 0.55), life_s: 1.6, speed_ms: 1.5)),
-                bits: Some((kind: Chip, count: 5, colour: (0.55, 0.54, 0.51), size_m: (0.012, 0.035), speed_ms: (2.0, 6.0), life_s: 0.9)),
+                bits: Some((kind: Chip, count: 5, colour: (0.69, 0.68, 0.64), size_m: (0.012, 0.035), speed_ms: (2.0, 6.0), life_s: 0.9)),
                 sparks: false,
-                mark: Some((0.04, 0.07)),
+                mark: Some((0.11, 0.13)),
             ),
-            SteelSheet: (puff: None, bits: None, sparks: true, mark: Some((0.02, 0.028))),
-            ThickSteel: (puff: None, bits: None, sparks: true, mark: Some((0.02, 0.028))),
+            SteelSheet: (puff: None, bits: None, sparks: true, mark: Some((0.11, 0.13))),
+            ThickSteel: (puff: None, bits: None, sparks: true, mark: Some((0.11, 0.13))),
             Glass: (
                 puff: None,
                 bits: Some((kind: Shard, count: 8, colour: (0.90, 0.95, 1.0), size_m: (0.01, 0.035), speed_ms: (1.5, 6.0), life_s: 0.8)),
                 sparks: false,
-                mark: Some((0.07, 0.11)),
+                mark: Some((0.11, 0.13)),
             ),
         },
-        // A bullet that goes into water: the spray and the drops, where
-        // it went in; the bed throws nothing and keeps no hole.
-        water: (
-            spray: (colour: (0.85, 0.88, 0.90), alpha: 0.5, size_m: (0.08, 0.5), life_s: 0.7, speed_ms: 2.5),
-            drops: (kind: Clod, count: 7, colour: (0.80, 0.84, 0.86), size_m: (0.02, 0.05), speed_ms: (2.0, 5.0), life_s: 0.8),
-        ),
+        // A bullet that goes into water: one sheet of spray and drops,
+        // standing where it went in (how bright, how much shows, metres
+        // across and high at first and at the end, seconds); the bed
+        // throws nothing and keeps no hole. The sheet's water is white
+        // and the dust sheet's gain is on it too: 0.58 is nearly white.
+        water: (colour: (0.58, 0.58, 0.59), alpha: 0.8, size_m: (0.15, 0.7), life_s: 0.7),
         // A hole is laid this far off its surface, metres.
         mark_lift_m: 0.003,
     ),

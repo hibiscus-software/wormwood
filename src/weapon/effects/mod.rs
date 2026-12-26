@@ -11,7 +11,9 @@
 //! It is one small pooled particle system: textured quads with a life,
 //! a velocity and frames on a sheet ([`pool`]), never more than the
 //! pool holds, drawn as one mesh a sheet ([`draw`]). The sheets are
-//! stand-ins made at startup ([`sheet`]). [`muzzle`] makes the flash,
+//! Cody's own, from files ([`file`], checked against the grid by
+//! [`grid`]); without a file its stand-in is made at startup
+//! ([`sheet`]). [`muzzle`] makes the flash,
 //! the light and the smoke of a `ShotFired`; [`impact`] the dust, the
 //! bits, the sparks and the hole of a `BulletImpact`; [`heat`] the smoke
 //! and the glow of a weapon that is hot (handoff W6). Every size and
@@ -19,6 +21,9 @@
 //! `weapon_wear.ron` for what heat looks like).
 
 pub mod draw;
+pub mod file;
+#[cfg(test)]
+pub mod grid;
 pub mod heat;
 pub mod impact;
 pub mod muzzle;
@@ -182,12 +187,27 @@ pub struct Surface {
     pub mark: Option<(f32, f32)>,
 }
 
-/// What water throws where a bullet goes in.
+/// What water throws where a bullet goes in: one sheet of spray,
+/// standing on the water.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Splash {
-    pub spray: Puff,
-    pub drops: Bits,
+    pub colour: Rgb,
+    pub alpha: f32,
+    /// Metres across and high, at first and at the end.
+    pub size_m: (f32, f32),
+    pub life_s: f32,
+}
+
+/// How many times as bright a sheet from a file is drawn as it is, to
+/// make up for what the stand-in was that every other value here was
+/// set against. A stand-in is drawn as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gains {
+    pub glow: f32,
+    pub dust: f32,
+    pub mark: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -206,6 +226,7 @@ pub struct ImpactTuning {
 #[serde(deny_unknown_fields)]
 pub struct EffectsTuning {
     pub limits: Limits,
+    pub sheets: Gains,
     pub flash: FlashTuning,
     pub light: LightTuning,
     pub smoke: SmokeTuning,
@@ -225,6 +246,11 @@ impl EffectsTuning {
         assert!(
             tuning.flash.life_s > 0.0 && tuning.light.life_s > 0.0 && tuning.smoke.gap_s > 0.0,
             "{EFFECTS_FILE}: every time is above zero"
+        );
+        let gains = tuning.sheets;
+        assert!(
+            gains.glow > 0.0 && gains.dust > 0.0 && gains.mark > 0.0,
+            "{EFFECTS_FILE}: every gain is above zero"
         );
         // A mesh of quads is indexed by sixteen bits.
         assert!(
