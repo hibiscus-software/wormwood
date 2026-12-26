@@ -22,10 +22,9 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use super::{
-    action::{Bolt, Malfunction},
+    action::Malfunction,
     effects::{Rgb, Wisp, pool::Dice},
     faults::{self, FaultTuning},
-    fire::{self, Triggers},
     heat::{Air, Device, Heat, HeatTuning, Masses},
 };
 use crate::{
@@ -304,6 +303,9 @@ pub struct Worn {
     pub looked: bool,
     /// Shots fired since it was first worked.
     pub shots: u32,
+    /// Its bolt is on the catch, as its action was last left: the air
+    /// is in the barrel, and it cools the faster.
+    pub open: bool,
     /// Its last stoppages, the newest last: the kind, and the shot it
     /// came at.
     pub recent: VecDeque<(Malfunction, u32)>,
@@ -322,6 +324,7 @@ impl Worn {
             force: None,
             looked: false,
             shots: 0,
+            open: false,
             recent: VecDeque::new(),
         }
     }
@@ -565,15 +568,25 @@ fn cool(
     time: Res<Time>,
     tuning: Res<WearTuning>,
     weather: Option<Res<WeatherState>>,
-    (items, defs, triggers): (Res<Items>, Res<Definitions>, Res<Triggers>),
+    items: Res<Items>,
     mut kept: ResMut<Kept>,
 ) {
     if kept.weapons.is_empty() {
         return;
     }
-    let dt = time.delta_secs();
     let air = air(weather.as_deref());
-    let kept = kept.bypass_change_detection();
+    cool_all(
+        kept.bypass_change_detection(),
+        &tuning,
+        &air,
+        &items,
+        time.delta_secs(),
+    );
+}
+
+/// A step of cooling for every weapon that is kept.
+pub fn cool_all(kept: &mut Kept, tuning: &WearTuning, air: &Air, items: &Items, dt: f32) {
+    let air = *air;
     for (weapon, worn) in kept.weapons.iter_mut() {
         // What is as cold as the air stays with the air.
         if worn.heat.cold(air.temperature, COLD) {
@@ -582,8 +595,6 @@ fn cool(
             worn.heat.fit(device, air.temperature);
             continue;
         }
-        let open = fire::read(&items, &defs, &triggers, *weapon)
-            .is_some_and(|action| action.bolt == Bolt::Locked);
         // A weapon put away in a pack is out of the wind and the rain.
         let exposed = items
             .get(items.root(*weapon))
@@ -593,7 +604,7 @@ fn cool(
         } else {
             Air::still(air.temperature)
         };
-        worn.heat.cool(&tuning.heat, &around, open, dt);
+        worn.heat.cool(&tuning.heat, &around, worn.open, dt);
     }
 }
 

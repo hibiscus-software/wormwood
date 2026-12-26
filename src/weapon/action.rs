@@ -87,10 +87,6 @@ pub enum Malfunction {
 }
 
 impl Malfunction {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the Weapon tab's readout is the next commit")
-    )]
     pub const ALL: [Self; 6] = [
         Self::Misfire,
         Self::FailureToExtract,
@@ -207,6 +203,11 @@ impl Action {
         if let Some(kind) = self.stopped.take() {
             out.push(Did::Cleared(kind));
         }
+    }
+
+    /// Whether a held trigger fires a shot within the next `seconds`.
+    pub fn due(&self, seconds: f32, rate_rpm: f32) -> bool {
+        self.trigger && self.repeats() && self.ready() && self.since + seconds >= interval(rate_rpm)
     }
 
     /// The bolt comes back: what is in the chamber is drawn out and

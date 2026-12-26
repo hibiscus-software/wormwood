@@ -204,7 +204,17 @@ pub fn read(
     triggers: &Triggers,
     weapon: ItemId,
 ) -> Option<Action> {
-    let parts = parts(items, defs, weapon)?;
+    read_from(items, defs, triggers, weapon, &parts(items, defs, weapon)?)
+}
+
+/// The same, of a weapon whose parts are known.
+fn read_from(
+    items: &Items,
+    defs: &Definitions,
+    triggers: &Triggers,
+    weapon: ItemId,
+    parts: &Parts,
+) -> Option<Action> {
     let held = triggers.0.get(&weapon).copied();
     let rest = Action::default();
     let bolt = if value(items, parts.bolt_catch) == 1 {
@@ -316,6 +326,16 @@ fn after<'a>(
     }
 }
 
+/// Keeps what the cooling needs of an action as it was left: whether
+/// the bolt is on the catch.
+fn left(worn: &mut Wearing, weapon: ItemId, action: &Action) {
+    let open = action.bolt == Bolt::Locked;
+    // Nothing is kept of a weapon only because it was handled.
+    if let Some(kept) = worn.kept.get_mut(weapon) {
+        kept.open = open;
+    }
+}
+
 /// The part for which a weapon will not fire (`wear::unfit`).
 pub fn unfit(
     items: &Items,
@@ -328,10 +348,6 @@ pub fn unfit(
 
 /// The chances of each stoppage on a weapon's next shot, as it stands
 /// (`faults::FaultTuning::odds`).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the Weapon tab's readout is the next commit")
-)]
 pub fn odds(
     items: &Items,
     defs: &Definitions,
@@ -434,10 +450,10 @@ pub fn work(
     weapon: ItemId,
     ask: Ask,
 ) -> Vec<Did> {
-    let (Some(parts), Some(mut action)) = (
-        parts(items, defs, weapon),
-        read(items, defs, triggers, weapon),
-    ) else {
+    let Some(parts) = parts(items, defs, weapon) else {
+        return Vec::new();
+    };
+    let Some(mut action) = read_from(items, defs, triggers, weapon, &parts) else {
         return Vec::new();
     };
     let fitted = Fitted::of(items, defs, worn.tuning, weapon);
@@ -457,6 +473,7 @@ pub fn work(
     .map(|(_, did)| did)
     .collect();
     write(items, triggers, weapon, &parts, &action);
+    left(worn, weapon, &action);
     if !matches!(ask, Ask::Press | Ask::Release) {
         seen(items, weapon, &did);
     }
@@ -475,20 +492,23 @@ pub fn tick(
     weapon: ItemId,
     seconds: f32,
 ) -> Vec<(f32, Did)> {
-    let (Some(parts), Some(mut action)) = (
-        parts(items, defs, weapon),
-        read(items, defs, triggers, weapon),
-    ) else {
+    let Some(parts) = parts(items, defs, weapon) else {
         return Vec::new();
     };
-    let fitted = Fitted::of(items, defs, worn.tuning, weapon);
-    // Worn out, it does not fire; only its clock runs.
-    if wear::unfit(items, worn.tuning, &fitted).is_some() {
+    let Some(mut action) = read_from(items, defs, triggers, weapon, &parts) else {
+        return Vec::new();
+    };
+    // With no shot due, and worn out, only its clock runs.
+    let fitted = action
+        .due(seconds, parts.def.rate_rpm)
+        .then(|| Fitted::of(items, defs, worn.tuning, weapon))
+        .filter(|fitted| wear::unfit(items, worn.tuning, fitted).is_none());
+    let Some(fitted) = fitted else {
         if let Some(held) = triggers.0.get_mut(&weapon) {
             held.since = (held.since + seconds).min(action::IDLE);
         }
         return Vec::new();
-    }
+    };
     let did = act(
         items,
         defs,
@@ -504,6 +524,7 @@ pub fn tick(
         }
     } else {
         write(items, triggers, weapon, &parts, &action);
+        left(worn, weapon, &action);
         let did: Vec<Did> = did.iter().map(|(_, did)| *did).collect();
         items.forget(weapon, shots(&did));
         after(items, defs, worn, weapon, did.iter());
@@ -523,22 +544,23 @@ pub fn cook(
     weapon: ItemId,
     seconds: f32,
 ) -> Vec<Did> {
-    let (Some(parts), Some(mut action)) = (
-        parts(items, defs, weapon),
-        read(items, defs, triggers, weapon),
-    ) else {
+    // The draw first: it is nearly always no, and costs nothing.
+    let air = worn.air.temperature;
+    let state = worn.kept.of(weapon, air);
+    let chance = worn.tuning.heat.cook_chance(state.heat.barrel, seconds);
+    if chance <= 0.0 || state.dice.roll() >= chance {
+        return Vec::new();
+    }
+    let Some(parts) = parts(items, defs, weapon) else {
+        return Vec::new();
+    };
+    let Some(mut action) = read_from(items, defs, triggers, weapon, &parts) else {
         return Vec::new();
     };
     if action.stopped.is_some()
         || action.bolt != Bolt::Forward
         || !matches!(action.chamber, Chamber::Live(_))
     {
-        return Vec::new();
-    }
-    let air = worn.air.temperature;
-    let state = worn.kept.of(weapon, air);
-    let chance = worn.tuning.heat.cook_chance(state.heat.barrel, seconds);
-    if chance <= 0.0 || state.dice.roll() >= chance {
         return Vec::new();
     }
     let fitted = Fitted::of(items, defs, worn.tuning, weapon);
@@ -554,6 +576,7 @@ pub fn cook(
     .map(|(_, did)| did)
     .collect();
     write(items, triggers, weapon, &parts, &action);
+    left(worn, weapon, &action);
     items.forget(weapon, shots(&did));
     after(items, defs, worn, weapon, did.iter());
     did
@@ -1370,6 +1393,144 @@ mod tests {
         assert_eq!(
             bench.ask(Ask::Charge),
             [Did::Stuck(Malfunction::DoubleFeed)]
+        );
+    }
+
+    /// What the heat, the wear and the stoppages cost: twenty rifles
+    /// firing on Auto, by the shot, and twenty hot rifles that are not
+    /// fired, by the fixed step. Printed for the record
+    /// (`cargo test heat_and_faults_cost -- --ignored --nocapture`).
+    /// A timing, so it is run alone and not with the rest.
+    #[test]
+    #[ignore = "a timing: run it alone"]
+    fn heat_and_faults_cost_little() {
+        use std::time::Instant;
+        const RIFLES: usize = 20;
+        const STEP: f32 = 1.0 / 64.0;
+        let mut bench = Bench::new();
+        bench.kept = Kept::default();
+        let builds = Builds::from_repository(&bench.defs);
+        let mut rifles = vec![(bench.rifle, bench.magazine)];
+        for _ in 1..RIFLES {
+            let rifle = assemble(&mut bench.items, &bench.defs, &builds.0[0], Location::World);
+            let magazine = magazine(&bench.items, &bench.defs, rifle).unwrap();
+            rifles.push((rifle, magazine));
+        }
+        let air = Air::still(AIR);
+        let ball = bench.ball;
+        // The whole of a shot, through the action, with all of it on.
+        let mut shots = 0;
+        let mut stopped = 0;
+        let mut spent = std::time::Duration::ZERO;
+        const SECONDS: usize = 20;
+        for (rifle, magazine) in &rifles {
+            bench.rifle = *rifle;
+            bench.selector(2);
+            bench.items.fill_magazine(*magazine, ball, 30);
+            bench.ask(Ask::Charge);
+            bench.ask(Ask::Press);
+        }
+        for _ in 0..64 * SECONDS {
+            for (rifle, magazine) in &rifles {
+                let mut worn = Wearing {
+                    tuning: &bench.wear,
+                    kept: &mut bench.kept,
+                    air,
+                };
+                let started = Instant::now();
+                let did = tick(
+                    &mut bench.items,
+                    &bench.defs,
+                    &mut bench.triggers,
+                    &mut worn,
+                    *rifle,
+                    STEP,
+                );
+                spent += started.elapsed();
+                shots += did
+                    .iter()
+                    .filter(|(_, did)| matches!(did, Did::Fired { .. }))
+                    .count();
+                // Kept firing and kept cool: topped up, cleared, cooled.
+                bench.items.fill_magazine(*magazine, ball, 30);
+                let state = bench.kept.of(*rifle, AIR);
+                state.heat = crate::weapon::heat::Heat::at(200.0);
+                bench.rifle = *rifle;
+                if bench.triggers.stopped(*rifle).is_some() {
+                    stopped += 1;
+                    bench.triggers.0.get_mut(rifle).unwrap().stopped = None;
+                    bench.ask(Ask::Release);
+                    bench.ask(Ask::Charge);
+                    bench.ask(Ask::Press);
+                } else if !matches!(bench.chamber(), Chamber::Live(_)) {
+                    bench.ask(Ask::Release);
+                    bench.ask(Ask::Charge);
+                    bench.ask(Ask::Press);
+                }
+            }
+        }
+        assert!(shots > 3000, "{shots}");
+        println!(
+            "{shots} shots from {RIFLES} rifles on Auto ({stopped} stoppages): {:.1} us a fixed \
+             step for all of them, the whole of it (action, feed, heat, wear, fouling, the draws)",
+            spent.as_secs_f64() * 1e6 / (64 * SECONDS) as f64
+        );
+        // Its parts alone.
+        const TIMES: u32 = 20_000;
+        let started = Instant::now();
+        for at in 0..TIMES {
+            let (rifle, _) = rifles[at as usize % RIFLES];
+            let mut worn = Wearing {
+                tuning: &bench.wear,
+                kept: &mut bench.kept,
+                air,
+            };
+            wear::fired(&mut bench.items, &bench.defs, &mut worn, rifle, ball);
+            if at % 64 == 0 {
+                bench.kept.of(rifle, AIR).heat = crate::weapon::heat::Heat::at(200.0);
+            }
+        }
+        let fired = started.elapsed().as_secs_f64() * 1e6 / f64::from(TIMES);
+        let started = Instant::now();
+        let mut sum = 0.0;
+        for at in 0..TIMES {
+            let (rifle, _) = rifles[at as usize % RIFLES];
+            sum += odds(&bench.items, &bench.defs, &bench.wear, &bench.kept, rifle).extract;
+        }
+        let drawn = started.elapsed().as_secs_f64() * 1e6 / f64::from(TIMES);
+        assert!(sum > 0.0);
+        println!(
+            "of which the heat, the wear and the fouling of a shot {fired:.2} us, and the \
+             chances of its stoppages {drawn:.2} us"
+        );
+        // The fixed step: twenty hot rifles cooling, and the cook-off's
+        // draw for each.
+        for (rifle, _) in &rifles {
+            bench.kept.of(*rifle, AIR).heat = crate::weapon::heat::Heat::at(400.0);
+        }
+        const STEPS: u32 = 6400;
+        let started = Instant::now();
+        for _ in 0..STEPS {
+            wear::cool_all(&mut bench.kept, &bench.wear, &air, &bench.items, STEP);
+        }
+        let cooled = started.elapsed().as_secs_f64() * 1e6 / f64::from(STEPS);
+        for (rifle, _) in &rifles {
+            bench.rifle = *rifle;
+            bench.ask(Ask::Release);
+            bench.kept.of(*rifle, AIR).heat = crate::weapon::heat::Heat::at(360.0);
+        }
+        let started = Instant::now();
+        let mut cooked = 0;
+        for _ in 0..STEPS {
+            for rifle in bench.kept.hot(bench.wear.heat.cook_per_s.0.0) {
+                bench.rifle = rifle;
+                cooked += Bench::fired(&bench.cook(STEP));
+            }
+        }
+        let cooking = started.elapsed().as_secs_f64() * 1e6 / f64::from(STEPS);
+        println!(
+            "a fixed step with {RIFLES} hot rifles: {cooled:.2} us to cool them, {cooking:.2} us \
+             for the cook-off's draw ({cooked} cooked off)"
         );
     }
 

@@ -191,10 +191,6 @@ pub struct Odds {
 
 impl Odds {
     /// The chance of a kind at its step; a misfire's is the load's.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the Weapon tab's readout is the next commit")
-    )]
     pub fn of(&self, kind: Malfunction, dud: f32) -> f32 {
         match kind {
             Malfunction::Misfire => dud,
