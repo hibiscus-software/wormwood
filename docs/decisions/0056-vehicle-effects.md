@@ -1,4 +1,4 @@
-# 0056 — Vehicle effects (handoff V10)
+# 0056 — Vehicle effects (handoffs V10 and VT1b)
 
 What a vehicle leaves in the air and on the ground: exhaust, steam and
 drips, what its wheels throw, the glow and the beams of its lamps, rain
@@ -240,31 +240,200 @@ and need besides:
 12. Lens halo: one, with a faint cross of rays; beam side: a soft
     gradient with noise in it.
 
-## What the trucks need in their `effects` blocks
+## The trucks (handoff VT1b)
 
-The block is the jeep's with their own points and sizes; nothing in
-code is the jeep's.
+`gaz66.ron` and `ural4320.ron` have an `effects` block each, the jeep's
+with their own points and sizes. Every point was measured on the
+full-detail model's meshes (the pipe's open end, each lens, each pane,
+each wiper's spindle and blade); every strength is the jeep's scaled
+by reasoning. **None of it was seen in the game.** The wrecks have no
+block.
 
-- **Exhaust.** `pipe` and `way` for a stack behind the cab pointing up
-  (the Ural) or a pipe under the frame (GAZ-66). There is one pipe in a
-  block; a truck with two needs `pipe` made a list, a small change in
-  `exhaust::pipe_of`. A diesel sets `fuel` (black, alpha about 0.3,
-  from a load of 0.5) and larger `rate`, sizes and `puff_quads`.
-- **Wheels.** Six wheels need nothing: the effects go over the
-  definition's wheels. `throw` above 1 for bigger tyres. `body_at` and
-  `body_half` for the zones of a blow. Twin rear wheels on one hub are
-  one wheel here.
-- **Lamps.** A `lamps` entry a lens: headlamps (`Head(0)`, `Head(1)`),
-  as many tail, brake and indicator lenses as it has, marker lamps as
-  `Tail`. A third kind of lamp (blackout lamps, a searchlight) needs a
-  new `LampKind` and its state from `Cab`.
-- **Glass.** `panes` for a flat two-piece windshield (two panes, each
-  `wiped`), `blades_deg` for arms pivoted at the bottom, door glass.
-- **Steam and leaks.** `vents` at the grille of a cab-over truck are
-  under the cab; `open` is the tilted cab for the GAZ-66, so `hood`
-  names that panel.
-- **Wet.** Their material names, and which are cover (the cab, the
-  tilt).
+### What the code gained
+
+Nothing names a vehicle; each of these is a field of the data.
+
+- **`exhaust.backfire` may be left out.** A diesel has no flash at its
+  pipe: the `Backfire` message then makes nothing.
+- **`wheels.follow`** (1 if left out, so the jeep is as it was). A wheel
+  with another wheel ahead of it within a tyre's width of its own track
+  lifts this share of what the ground's table says a rolling wheel
+  lifts. What a sliding or spinning tread throws is not reduced.
+- **Lamp kinds `Marker`, `Brake`, `Reverse`, `Fog`, `Spot`**, and a
+  lamp's own `colour`. The handoff asked for the markers as `Tail`
+  lamps in their own colour. A `Tail` lamp swells to the brake's glow
+  with the pedal, lights on or off, which is right for the jeep's one
+  red lens a side and wrong for a roof marker, and both trucks have
+  brake lenses apart from their tail lenses. So: a `Marker` is lit
+  with the lights at the tail lamp's strength and does nothing with
+  the brake (the trucks' red tail lenses are markers too); a `Brake`
+  lamp is lit by the pedal alone; `Reverse` with the gear. `glow` has
+  `reverse`, `fog` and `spot` (left out by a vehicle without them:
+  loading refuses a lamp whose glow is missing).
+- **`Cab.reverse`, `Cab.fog`, `Cab.spot`**, and `Cab::lit_by`. The
+  lenses (`controls::lamps`), the glows and the beams now ask one
+  place what is lit. `controls.lamps.fog` and `.spot` name what
+  lights the fog and the spot lamps (`Lights`, `Bright`, ...,
+  `Nothing` if left out), and a lens group may be lit `by: Fog` or
+  `by: Spot`.
+- **`beam.fog_lamp`**: a fog lamp's cone, if the vehicle has fog lamps.
+  Spot lamps and searchlights have a glow and no cone.
+- **`effects.cabin`**: the box nothing is drawn in for an eye inside
+  it. The jeep's is its `audio.cabin`; the trucks have no `audio`
+  block yet, so they have this.
+- **Wipers on a windshield in two panes.** `glass::arms` gave every
+  wiped pane every arm and kept the arms' last angles in one list for
+  all panes, so with two wiped panes the second pane's arms never
+  moved and the first pane was wiped by both. An arm now sweeps the
+  wiped pane its spindle is nearest, and its last angle is kept by the
+  arm. The jeep's one pane is as it was. Loading checks that
+  `blades_deg` has an angle for each arm.
+- The Effects page: "Hold a state" has "Fog lamps" and "Spot lamps"
+  (their glows and the fog lamps' beams; the lenses stay as the cab
+  has them), and the named strengths list `exhaust.fuel.alpha` and
+  `wheels.follow`.
+
+### The fog and spot lamps have no switch
+
+The handoff says their state should follow "whichever switch VT1
+mapped them to". VT1 mapped them to none: `LampFog`, `LampSpot` and the
+GAZ-66's `LampSearch` were `by: Nothing`, and every dashboard control
+of the Ural is a guess (0055). So the whole chain is in place and ends
+in one line of data a truck: `controls.lamps.fog: Nothing` and
+`spot: Nothing`. Set `fog: Lights` and the Ural's fog lamps' lenses,
+glows and beams come on with the headlamps; `spot: Bright` would put
+the spot lamps on with the main beam. Until Cody says which, they are
+dark in play and can be looked at with the two "Hold a state" boxes.
+
+### Values
+
+Points are in the vehicle's frame (x right, y up, z back), metres.
+
+| | GAZ-66 | Ural-4320 | Jeep |
+| --- | --- | --- | --- |
+| Pipe's end | (-0.920, 0.862, 1.069), blowing left: ahead of the left rear wheel | (1.089, 0.861, 0.436), blowing right: behind the cab | rear, left |
+| `full_rpm` | 3,300 | 2,275 | 4,000 |
+| `speed_ms` | 1.5 to 9 | 2 to 10 | 1.5 to 8 |
+| `rate` /s | 12 to 34 | 14 to 40 | 10 to 28 |
+| Smoke, worn | blue-grey 0.32, to 1.6 m | grey (0.45, 0.45, 0.46) 0.34, to 1.9 m | blue-grey 0.32, to 1.3 m |
+| `fuel` | none (alpha 0) | black, alpha 0.30 from load 0.5 | none |
+| Puff | grey 0.30, 8 quads | black (0.06) 0.40, 10 quads | 6 quads |
+| Backfire | flash 0.30 m, 50,000 lm | none | 0.25 m, 40,000 lm |
+| Steam `rate`, burst | 26 /s, 12 | 30 /s, 14 | 22 /s, 10 |
+| Steam vents | grille (±0.25, 1.30, -2.54); out from under the cab at its sides (±1.00, 0.95, -1.75) and behind it (0, 1.05, -0.95) | grille (±0.30, 1.45, -3.22); the hood's sides (±0.84, 1.80, -2.55); its back edge (0, 2.04, -1.93) | grille, hood edges |
+| Steam, open | panel `cab` (tilted), from (0, 1.45, -1.64) | panel `hood`, from (0, 1.80, -2.45) | `hood` |
+| Drips | coolant (0, 0.75, -2.26); oil (0, 0.66, -1.50); fuel (±0.80, 0.55, 0.08), a tank a side | coolant (0, 0.85, -3.00); oil (0, 1.00, -2.40); fuel (-0.78, 0.70, -0.05), one tank | |
+| `wheels.throw` | 1.5 | 1.8 | 1.0 |
+| `wheels.follow` | 1 | 0.5 | 1 |
+| `body_at`, `body_half` | (0, 1.35, 0.13), (1.17, 0.95, 2.88) | (0, 1.55, 0.38), (1.30, 1.00, 3.72) | |
+| Lenses | 15 | 19 | 8 |
+| `cabin` | (-1.10, 0.95, -2.45) to (1.10, 2.35, -1.00) | (-0.95, 1.25, -1.95) to (0.95, 2.62, -0.55) | its `audio.cabin` |
+
+`throw` is by tyre width (12.00-18 and 14.00-20 against the jeep's
+8.40-15); everything else of the wheels is the jeep's with more quads
+for a landing, a burst and a blow.
+
+**One rut.** Measured by `a_rut_gives_less_than_three_jeeps_dust`, at
+50 km/h on dry gravel: the jeep's two wheels of one side ask for 24
+quads of dust a second, the GAZ-66's two for 36 (1.5 times), the Ural's
+three for 44 (1.83 times; with `follow: 1` it would be 2.7 times). The
+front wheel lifts the whole and each of the two behind it half.
+
+**Lamps.** GAZ-66: 2 headlamps; at each rear corner four lenses side
+by side (indicator, brake, tail, reversing, outermost first); an
+indicator repeater on each side of the cab; an amber marker over each
+headlamp; the searchlight on the left of the cab (`Spot`). Ural: 2
+headlamps; tail and reversing lenses at the frame's end and brake
+lenses on the platform's rear corners; a front indicator beside each
+headlamp; three amber roof markers and one on each wing; 2 fog lamps on
+the bumper; 2 spot lamps on the cab's roof corners. **The Ural's model
+has no indicator lens at the rear**, so nothing blinks behind it. The
+markers' amber is (1.0, 0.53, 0.13), the hue of the model's own lens
+emission. New glows: `reverse` white 2.0 / 0.3 m, `fog` 3.0 / 0.45 m,
+`spot` 8.0 / 0.8 m (brightness times the picture's white, size). The
+fog lamp's cone is 14 m long, 24° each way, 5° down (dipped: 28 m,
+14°, 2.5°). Lens materials given a colour to light with: `LampFog`
+(400, 290, 170) and `LampSpot`, `LampSearch` (3000, 2150, 1250); they
+had none while nothing lit them.
+
+**Glass.** Each windshield is two flat panes, each `wiped`.
+
+| | GAZ-66 | Ural-4320 |
+| --- | --- | --- |
+| Windshield pane | 0.836 by 0.478 m, 14° back from upright | 0.734 by 0.458 m, 16° back, each turned 7° outward |
+| More panes | door drop glass; the fixed quarter lights (they tilt with the cab) | curved corner panes (taken as flat, not wiped); door drop glass and quarter lights |
+| Spindles | above each pane's upper edge, 81 mm inboard of its middle | below each pane's lower edge, 104 mm outboard of its middle |
+| Blade | 0.145 to 0.510 m along the arm | 0.131 to 0.437 m |
+| Parked (`blades_deg`) | hanging down and inboard: -55.8, -124.2 | along the lower edge pointing inboard: 10.4, 169.6 |
+| Sweep | 72° outboard (VT1's, from the archive) | **100° up and outboard (new)** |
+| Pane swept | 50 % | 60 % |
+
+**The Ural's sweep, and what was used.** The archive gives none and
+VT1 left the wipers parked. From the model: the spindle's place, the
+blade's far end (0.437 m from the spindle) and the pane's edges. A
+blade turning up and outboard from where it is parked stays on its
+pane for 117.5°; 100° keeps its tip 5 cm inside the glass. The two
+arms are mirrored, as their parked blades are. The model's spindles lean 41° off the
+glass they stand on, so `wiper_l` and `wiper_r` now have a `pivot`
+whose axis is the pane's inward normal in the spindle's own frame,
+(±0.1185, -0.6408, 0.7585): turned about the node's own Z the blade
+would lift a hand's breadth off the glass. `controls.wipers.arms` is
+`("wiper_l", 0, 100)`, `("wiper_r", 0, -100)`. A test holds the blade's
+heel and tip to the pane at every degree and the spindle's axis to the
+glass's normal, for both trucks.
+
+**The GAZ-66's needles** stay at rest: its archive gives no sweeps and
+the dial faces were not read.
+
+**Wet and cover.** Materials that get wet: `Cab` 0.05, `Platform` 0.25,
+`Canvas` 0.30, `Wheel` 0.12, and the frame (`Chassis` 0.08 on the
+Ural; `Powertrain` 0.08 and the repainted finishes' `Powertrain_Paint`
+0.05 on the GAZ-66). Cover: `Cab`, `Platform`, `Canvas`. A truck
+spawned without its `cover` option has the canvas's nodes hidden, and
+the rain's depth view does not draw what is hidden, so the canvas
+needs no rule of its own. Checked in
+`rain_stays_out_of_the_cabs_and_from_under_the_cover` by casting
+straight down, as that view does, through the cover materials'
+triangles of the full-detail model: 162 of 162 points through each cab
+are under cover from the windshield's upper edge back; the bed is dry
+under the canvas at five points of its deck and open to the rain at
+the same five without it; under the deck is dry either way.
+
+### Known
+
+- **The strip under the windshield.** Glass writes no depth, so it is
+  no cover: rain falls through each windshield onto the dashboard, the
+  front 0.42 m of the GAZ-66's cab and 0.37 m of the Ural's. The jeep
+  has the same strip. Making glass cover means a depth-only draw of
+  it into the rain's view.
+- The lamps on the GAZ-66's cab are where they are with the cab down;
+  with the cab tilted their glows stay there.
+- The Ural's corner panes are curved and are drawn on as flat panes.
+- One pipe a truck, as modelled.
+
+### Cost
+
+Release build, by `the_pools_hold_with_a_jeep_and_both_trucks`: the
+jeep's busy scene (dry gravel at 80 km/h, night, rain and fog, every
+lamp lit with the fog and spot lamps held on, a worn cold engine at
+0.9 load, steam, a leak, a backfire message every half second) for
+20 s. The figure is the middle frame of 1,200, with the empty app's
+own frame taken off, so other work on the machine does not move it;
+CPU only, as above.
+
+| Case | CPU a frame | Pooled quads alive, most | Other quads, most |
+| --- | --- | --- | --- |
+| The jeep alone | 0.037 ms | 784 | 3,362 |
+| The GAZ-66 alone | 0.038 ms | 880 | 3,363 |
+| The Ural alone | 0.046 ms | 1,303 | 3,364 |
+| A jeep and both trucks | 0.082 ms | 1,538 of 1,728 | 3,370 of 6,108 |
+
+Nothing held more than its count at any frame. With the three
+together the lit pool (dust, smoke, steam) is at its limit of 1,536:
+they are more than `crowd` (2), so each makes two thirds of its own,
+and the oldest quads give way to new ones. That scene is everything
+at once; whether the thinning shows is on the list. The three have 42
+lenses between them against 96 glows.
 
 ## Left out, and known
 
@@ -323,8 +492,8 @@ The dust, spray and clods' own alphas and sizes are in
 F4, Vehicle tab, Effects page: how many vehicles are within reach and
 how much each makes; "Hold a state" (cold engine, smoke, steam, each
 leak, a ground and its wetness under every wheel, water among them,
-rain on the glass), which holds every vehicle's effects in that state
-whatever it is doing; each effect with a switch, its strength now, its
+rain on the glass, the fog and the spot lamps), which holds every
+vehicle's effects in that state whatever it is doing; each effect with a switch, its strength now, its
 live quads and how many were asked for; and the named strengths.
 
 ## To check in game
@@ -387,3 +556,65 @@ All with F4, Vehicle, Effects open where a state is to be held.
     darker still; the cab's inside unchanged.
 25. **Five jeeps** driving on gravel: frame time, and whether the dust
     thins too visibly.
+
+### The trucks (handoff VT1b)
+
+The same list on each truck; these are what is theirs. Spawn them from
+the Vehicle tab with and without "Bed cover".
+
+26. **Where the exhaust comes out.** GAZ-66: on the left, ahead of the
+    rear wheel, blowing sideways. Ural: on the right, just behind the
+    cab, blowing sideways. Does the smoke start at the pipe's end, not
+    beside it or inside the frame?
+27. **The Ural under load**: drive it hard uphill or put the foot
+    down. Black smoke from half throttle up, a black puff at each
+    stab of the pedal and at the start; next to none at a steady idle.
+    Too black, too much, too long in the air? Hold "Smoke": grey, not
+    blue. No flash at the pipe, ever.
+28. **The GAZ-66's exhaust**: as the jeep's, a size larger; a backfire
+    still flashes.
+29. **Steam.** Ural: from the grille and along the hood's edges; lift
+    the hood: more, from the engine. GAZ-66: from the grille between
+    the headlamps and out from under the cab at its sides and behind
+    it; tilt the cab: more, from the engine. Does any come up through
+    the cab's floor into the seats?
+30. **Drips**: under each radiator and sump; under the Ural's one tank
+    (left, behind the cab) and each of the GAZ-66's two. Do the drops
+    start under the truck, not beside it or in mid-air?
+31. **Dust behind the Ural** on a dry dirt road against the jeep at
+    the same speed: more, but not a wall. If it is still too much,
+    `wheels.follow` (0.5) and `wheels.throw` (1.8) are the two lines.
+32. **Every lens, at night, from outside.** Lights on: headlamps, red
+    tail lamps, the amber markers (Ural: three on the roof, one on
+    each wing; GAZ-66: one over each headlamp). Brake: the brake
+    lenses beside the tail lamps flare and the markers do not.
+    Reverse: two white lamps. Indicators: front and rear on the
+    GAZ-66 and the repeaters on its cab; **front only on the Ural**
+    (its model has no rear indicator lens). Is each glow on its lens,
+    and is the amber right?
+33. **Fog and spot lamps.** They have no switch. Hold "Fog lamps" and
+    "Spot lamps" on the Effects page: a glow on each of the Ural's two
+    fog lamps (bumper) and two spot lamps (roof corners) and on the
+    GAZ-66's searchlight; in fog a low wide cone from each fog lamp.
+    Say what should switch them and it is one line of data a truck.
+34. **Wipers, from the seat, in rain.** Ural: each blade swings up and
+    outward from the lower edge through 100 degrees and back. Does it
+    stay on the glass and flat against it, or does it lift off, dig in
+    or cross the centre post or the corner pane? Should the two run
+    in parallel instead of mirrored? GAZ-66: the blades hang from
+    above and swing outward. On both: the cleared sector is where the
+    blade went, on each of the two panes.
+35. **Drops on the door glass and the quarter lights**; none on a
+    door's glass while the door is open, none on the GAZ-66's
+    windshield while its cab is tilted.
+36. **Rain stays out.** Sit in each cab in heavy rain: no streaks or
+    splashes on the seats or the floor. Expect some over the dashboard
+    under the windshield (known, as on the jeep): how visible is it?
+    Stand in the bed under the cover: dry. Spawn the truck without the
+    cover: rain falls onto the deck.
+37. **Wet trucks**: paint darker and glossier, boards and canvas
+    darker still, the cab's inside unchanged.
+38. **From the driver's seat** at speed on a dusty road: none of the
+    truck's own dust, smoke or steam drawn inside the cab.
+39. **A jeep and both trucks** driving together on gravel: frame time,
+    and whether each one's dust thins too visibly.

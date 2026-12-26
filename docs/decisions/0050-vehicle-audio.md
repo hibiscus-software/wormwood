@@ -263,6 +263,26 @@ No sound in the set; what plays now in brackets.
 - Spare carrier swinging and latching; the windshield folding down.
 - An idle recorded nearer 700 rpm.
 
+## For the next audio pass
+
+Reported by Cody in play during VT1 and left for the mix (handoff
+VT1b); nothing was changed for either.
+
+- **The jeep heard from inside its cab is too quiet.** What sets it:
+  `audio.cabin.outside_heard_inside` in
+  `assets/data/vehicles/uaz469.ron` (`gain_db: -4.0`,
+  `cutoff_hz: 2200.0`), which the engine, tyres, body, work and horn
+  go through for a listener in a shut cab; under it the engine's
+  layers `V05` to `V08` and the overrun `V09` in
+  `assets/data/audio_levels.ron` (-8, -5, -3, -1 and -7 dB) with
+  `engine.load_gain_db` on top. The cab's own sounds are
+  `audio.cabin.close_gain_db` (+4 dB) over `V36` to `V41`.
+- **The starter is too quiet.** `V01` (strong) and `V02` (weak), both
+  -4 dB, the solenoid's click `V03` (-14 dB) and the catch `V04`
+  (-6 dB) in `assets/data/audio_levels.ron`. From inside the cab they
+  also lose the 4 dB of `outside_heard_inside`, so the two may be one
+  fault.
+
 ## For the trucks
 
 The jeep's set is not pitched down for them. Each needs its own V01 to

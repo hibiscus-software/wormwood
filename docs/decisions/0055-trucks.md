@@ -21,14 +21,34 @@ Each is one line of data in the truck's file.
 
 ## Not met, or not as the handoff has it
 
-1. **The 0.3 m log.** The model lets each axle move 0.08 m either way
-   (`Rig.json`, checked there against 35 mm of tyre clearance at the
-   bogie), so the two rear axles can stand at most 0.16 m apart. A 0.3 m
-   log needs 0.30 m. The Ural crosses a 0.10 m log with all six wheels
-   loaded and the beams at 4.8 of their 8.0 degrees. On 0.15 m the rear
-   axle hangs for a moment; on 0.30 m the truck gets across with one axle
-   of the bogie in the air while the other is on top. More travel would
-   put the tyres into the platform. Cody's choice.
+1. **The log.** VT1's target was a 0.3 m log with every wheel loaded.
+   The model lets each axle move 0.08 m either way (`Rig.json`, checked
+   there against 35 mm of tyre clearance at the bogie), so the two rear
+   axles can stand at most 0.16 m apart, and 0.3 m needs 0.30 m. VT1b
+   replaced the target, without more travel: 0.15 m with all six
+   wheels loaded, and 0.3 m without stopping or grounding.
+   - **0.3 m: met.** Across at a crawl in low first, never slower than
+     0.33 m/s, nothing but tyres touching the log (the log has
+     `CollidingEntities`; a 0.9 m log is reported as grounded and not
+     crossed, so the check does fire). One axle of the bogie is in the
+     air while the other is on top, 2.2 s in all.
+   - **0.15 m: not met, by about a centimetre.** With the middle axle
+     on top of the log the frame's tail is lifted 1.4 times as far as
+     that axle (the front axle is the hinge, 3.5 m ahead; the rear axle
+     is 1.4 m further back), so the rear wheels have to hang 0.175 m
+     below the middle ones. They have the 0.16 m of travel and 7 to 9
+     mm of the middle axle's bump stop. They are off the ground for
+     0.37 s; the front four wheels are loaded all the way and the beams
+     tilt 6.9 of their 8.0 degrees.
+   - **The thickest log crossed with all six wheels loaded is 0.12 m**
+     (beams at 5.8 degrees); at 0.13 m the rear axle begins to hang.
+     `the_bogie_follows_a_log` holds 0.12 m to every wheel loaded and
+     0.3 m to not stopping and not grounding, and prints all three.
+   - What would meet 0.15 m, for Cody to choose: 2 cm more droop
+     (`suspension.travel_down` 0.10, which is every axle's as the data
+     stands: the beams would tilt about 7 of their 8 degrees, and no
+     tyre comes nearer the platform, since it is upward travel that the
+     35 mm limits; not tried); or a target of 0.12 m.
 2. **The trucks' source models have no stated licence.** The archives say
    the trucks were built on "GAZ-66 Soviet Truck.zip" and "Soviet Truck
    Ural 4320.zip", which Cody supplied, and name no author, link or
@@ -51,8 +71,10 @@ Each is one line of data in the truck's file.
    elbow (the two links go between their end angles), window winders,
    vents and visors. They stay as drawn.
 5. **Unknown dashboards.** The GAZ-66 archive gives no needle sweeps, so
-   its needles stay at rest. The Ural's wiper sweep is not given, so its
-   wipers stay parked. See "Controls and gauges".
+   its needles stay at rest. The Ural's wiper sweep is not given: VT1
+   left its wipers parked, and VT1b gave them a sweep of 100 degrees
+   read off the model's spindles, blades and panes (0056, "The Ural's
+   sweep"). See "Controls and gauges".
 
 ## The models, as found
 
@@ -222,7 +244,7 @@ distribution, spring rates (1.6 / 2.0 Hz and 1.5 / 1.9 Hz), torque curve
 shapes, friction and inertia; the Ural's gear pattern on the lever, its
 transfer lever's function and every dashboard `ctrl_*`; lever, pedal and
 knob directions on both; the GAZ-66's needle sweeps and the Ural's wiper
-sweep. The `wear` blocks are the jeep's with the trucks' engine speeds,
+sweep (measured on the model in VT1b, not taken from a document). The `wear` blocks are the jeep's with the trucks' engine speeds,
 tank reserves and seeds.
 
 ## Controls and gauges
@@ -250,7 +272,9 @@ Lamp materials: `LampHead` / `LampLow` the headlamps, `LampHigh` with the
 bright beam, `LampTail`, `LampBrake` with the brake, `LampReverse` in
 reverse, `LampIndicator`, `LampSide`, `LampRoof`, `LampDash`,
 `LampPanel` with the lights; `LampSearch`, `LampSpot`, `LampFog`,
-`LampCab` have no switch and stay dark.
+`LampCab` have no switch and stay dark. Since VT1b the first three are
+lit by what `controls.lamps.fog` and `.spot` name, which is `Nothing`
+until Cody says what switches them (0056).
 
 Needles: the Ural's speed, tacho, temperature, oil, ammeter and fuel
 move over the model's sweeps; `needle_tyre` is fixed at a healthy
@@ -333,7 +357,8 @@ every axle and gear. The Checks page runs on the nearest vehicle.
   and its starter are too quiet to hear; that is V9's mix
   (`audio_levels.ron`), not touched here.
 - **V10 (smoke, dust):** exhaust positions are not in the models as
-  sockets; six wheels raise dust on the Ural.
+  sockets; six wheels raise dust on the Ural. Done in VT1b: both have
+  an `effects` block (0056, "The trucks").
 - **V11 (placing):** `Omitted` and `Fitout` are components on the spawned
   vehicle; the wrecks are static and have their panels.
 - **V7b (hands):** the GAZ-66's steering wheel turns about Y, the Ural's
