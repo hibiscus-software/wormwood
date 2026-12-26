@@ -1,0 +1,76 @@
+// How a weapon heats, wears, fouls and stops (`src/weapon/heat.rs`,
+// `wear.rs`, `faults.rs`; handoff W6). Keyed by item id where a value
+// is a part's or a load's. Starting values for Cody to judge in play.
+(
+    heat: (
+        // Joules that warm a kilogram of steel by a degree.
+        specific_heat: 490.0,
+        // What a shot leaves in the barrel, joules, unless its load
+        // says otherwise below: about 5 degrees on the 0.75 kg barrel.
+        shot_heat_j: 1900.0,
+        // What it leaves in a suppressor, and in a muzzle device with no
+        // suppressor over it.
+        suppressor_heat_j: 900.0,
+        device_heat_j: 150.0,
+        // Seconds in which the barrel's difference from still air
+        // halves, and the suppressor's or muzzle device's.
+        barrel_half_s: 420.0,
+        device_half_s: 300.0,
+        // The handguard comes to this share of the barrel's difference
+        // from the air, this many seconds behind it.
+        handguard_share: 0.45,
+        handguard_lag_s: 120.0,
+        // How much faster it all cools: for each metre a second of
+        // wind, for each millimetre an hour of rain (to `rain_most` in
+        // all), and times `bolt_open` with the bolt locked back.
+        wind_per_ms: 0.12,
+        rain_per_mm_h: 0.10,
+        rain_most: 1.0,
+        bolt_open: 1.25,
+        // Degrees C from which smoke rises off the handguard (by the
+        // barrel's temperature) and off the suppressor (by its own),
+        // and at which it is thickest.
+        smoke_c: (200.0, 450.0),
+        // The group: times 1.0 at 200 degrees, to 1.6 at 450.
+        group: ((200.0, 1.0), (450.0, 1.6)),
+        // The wear of a shot: doubled from 300, four times at 500.
+        wear: ((300.0, 2.0), (500.0, 4.0)),
+        // A chambered round left in a closed bolt may fire by itself:
+        // the chance of it in a second at 350 degrees, and at 500.
+        cook_off: true,
+        cook_per_s: ((350.0, 0.02), (500.0, 0.30)),
+        // The suppressor and the barrel begin to glow dull red, and
+        // glow fully.
+        glow_c: (550.0, 700.0),
+        // The barrel is ruined: its condition falls to nothing.
+        ruin_c: 700.0,
+    ),
+    // What heat looks like (`src/weapon/effects/heat.rs`).
+    hot: (
+        // At its thickest the smoke off a body is this many wisps a
+        // second, each as below (as `weapon_effects.ron` has a wisp).
+        wisps_per_s: 7.0,
+        wisp: (alpha: 0.06, life_s: (1.6, 2.6), size_m: (0.03, 0.26), speed_ms: (0.05, 0.25)),
+        // A shot's own smoke from a barrel at its smokiest: times as
+        // thick, and times as long in the air.
+        muzzle_thick: 1.8,
+        muzzle_life: 1.5,
+        // The glow: its linear colour, and how bright at its fullest.
+        glow: (1.0, 0.10, 0.015),
+        glow_most: 9.0,
+    ),
+    // The parts that take heat and wear, by what they are.
+    parts: {
+        "MOD_BARREL_BRN180_556_13P9IN": (role: Barrel),
+        "MOD_UPPER_BRN180_GEN3": (role: Upper),
+        "MOD_HGUARD_BRN180_MED": (role: Handguard),
+        "MOD_MUZZLE_PWS_FRC_TRIAD": (role: Muzzle),
+        "MOD_SUPP_OCL_POLONIUM": (role: Suppressor),
+        "MAG_MAGPUL_PMAG_30_AR_M4_GEN_M3_BLK": (role: Magazine),
+    },
+    // By the load: the heat a shot of it leaves in the barrel, where it
+    // is not `shot_heat_j`.
+    loads: {
+        "AMMO_556X45_M193": (heat_j: Some(1750.0)),
+    },
+)

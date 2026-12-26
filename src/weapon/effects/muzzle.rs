@@ -25,6 +25,7 @@ use bevy::prelude::*;
 
 use super::{
     Device, Effects, EffectsTuning, Fired, FlashTuning, SmokeTuning, Wisp,
+    heat::hotter,
     pool::{Dice, Facing, Frames, Particle, Pool},
     rgb,
     sheet::{dust, glow},
@@ -36,6 +37,7 @@ use crate::{
         Corrections,
         fire::{CaseEjected, ShotFired},
         held::HeldRifle,
+        wear::{Kept, WearTuning},
     },
 };
 
@@ -280,7 +282,7 @@ fn shown(rifles: &Rifles, weapon: ItemId) -> Option<(Entity, GlobalTransform)> {
 pub(super) fn shots(
     time: Res<Time>,
     (tuning, corrections): (Res<EffectsTuning>, Res<Corrections>),
-    (items, defs): (Res<Items>, Res<Definitions>),
+    (items, defs, wear, kept): (Res<Items>, Res<Definitions>, Res<WearTuning>, Res<Kept>),
     mut effects: ResMut<Effects>,
     (mut fired, mut ejected): (MessageReader<ShotFired>, MessageReader<CaseEjected>),
     rifles: Rifles,
@@ -346,7 +348,14 @@ pub(super) fn shots(
             }
         }
         if corrections.smoke {
+            // A hot barrel burns off what is on it: thicker smoke, and
+            // longer in the air (handoff W6).
+            let smokes = kept
+                .get(shot.weapon)
+                .map_or(0.0, |worn| wear.heat.smoke(worn.heat.barrel));
+            let (hot, of) = hotter(&wear.hot, &tuning.smoke.muzzle, smokes);
             let thick = built_up(&tuning.smoke, run)
+                * hot
                 * if shot.suppressed {
                     tuning.smoke.suppressed.muzzle
                 } else {
@@ -354,7 +363,7 @@ pub(super) fn shots(
                 };
             wisp(
                 &tuning.smoke,
-                &tuning.smoke.muzzle,
+                &of,
                 (shot.muzzle, way),
                 thick,
                 &mut effects.dice,

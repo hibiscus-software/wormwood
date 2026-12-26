@@ -865,6 +865,7 @@ pub fn check_systems(world: &mut World) {
     super::grip::check_systems(world);
     super::muzzle::check_systems(world);
     super::aim::check_systems(world);
+    super::wear::check_systems(world);
     super::recoil::check_systems(world);
     super::effects::check_systems(world);
 }

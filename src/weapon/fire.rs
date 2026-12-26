@@ -29,14 +29,16 @@ use super::{
     },
     held::HeldRifle,
     muzzle::Bore,
+    wear::{self, Kept, WearSystems, WearTuning, Wearing},
 };
 use crate::inventory::{
     Definitions, Items, ammo,
     defs::{ActionDef, DefId, FireMode},
     fitting::{self, figures, group_moa},
-    instance::{Holder, ItemId, Known, Location},
+    instance::{Chamber, Holder, ItemId, Known, Location},
     model::{Assembly, PlayCycle, PlayStroke, contacts},
 };
+use crate::weather::WeatherState;
 
 /// The contact point the cases leave by (`items/weapons.ron`).
 const PORT: &str = "ejection_port";
@@ -271,12 +273,29 @@ fn shots(did: &[Did]) -> u16 {
         .count() as u16
 }
 
+/// What the shots among what an action did leave behind them in the
+/// weapon: their heat (`wear::fired`).
+fn after<'a>(
+    items: &mut Items,
+    defs: &Definitions,
+    worn: &mut Wearing,
+    weapon: ItemId,
+    did: impl Iterator<Item = &'a Did>,
+) {
+    for did in did {
+        if let Did::Fired { load } = did {
+            wear::fired(items, defs, worn, weapon, *load);
+        }
+    }
+}
+
 /// Does one thing to a weapon's action and says what came of it.
 /// Nothing for what has no action.
 pub fn work(
     items: &mut Items,
     defs: &Definitions,
     triggers: &mut Triggers,
+    worn: &mut Wearing,
     weapon: ItemId,
     ask: Ask,
 ) -> Vec<Did> {
@@ -308,6 +327,7 @@ pub fn work(
         seen(items, weapon, &did);
     }
     items.forget(weapon, shots(&did));
+    after(items, defs, worn, weapon, did.iter());
     did
 }
 
@@ -317,6 +337,7 @@ pub fn tick(
     items: &mut Items,
     defs: &Definitions,
     triggers: &mut Triggers,
+    worn: &mut Wearing,
     weapon: ItemId,
     seconds: f32,
 ) -> Vec<(f32, Did)> {
@@ -343,7 +364,46 @@ pub fn tick(
         write(items, triggers, weapon, &parts, &action);
         let did: Vec<Did> = did.iter().map(|(_, did)| *did).collect();
         items.forget(weapon, shots(&did));
+        after(items, defs, worn, weapon, did.iter());
     }
+    did
+}
+
+/// Lets a round chambered in a hot barrel fire by itself, by the chance
+/// of it in `seconds` (handoff W6). It fires through the action, so the
+/// next round is chambered behind it, in a barrel that is hotter still.
+pub fn cook(
+    items: &mut Items,
+    defs: &Definitions,
+    triggers: &mut Triggers,
+    worn: &mut Wearing,
+    weapon: ItemId,
+    seconds: f32,
+) -> Vec<Did> {
+    let (Some(parts), Some(mut action)) = (
+        parts(items, defs, weapon),
+        read(items, defs, triggers, weapon),
+    ) else {
+        return Vec::new();
+    };
+    if action.bolt != Bolt::Forward || !matches!(action.chamber, Chamber::Live(_)) {
+        return Vec::new();
+    }
+    let air = worn.air.temperature;
+    let state = worn.kept.of(weapon, air);
+    let chance = worn.tuning.heat.cook_chance(state.heat.barrel, seconds);
+    if chance <= 0.0 || state.dice.roll() >= chance {
+        return Vec::new();
+    }
+    let mut act = |feed: action::Feed| action.cook_off(feed, &mut action::none);
+    let did = match parts.magazine {
+        Some(magazine) => items.feed(magazine, |rounds| act(Some(rounds))),
+        None => None,
+    }
+    .unwrap_or_else(|| act(None));
+    write(items, triggers, weapon, &parts, &action);
+    items.forget(weapon, shots(&did));
+    after(items, defs, worn, weapon, did.iter());
     did
 }
 
@@ -410,6 +470,7 @@ fn run(
     rifles: Query<Shown>,
     shooters: Query<(Entity, &Holder, Option<&LinearVelocity>)>,
     (mut bullets, mut cases): (ResMut<Bullets>, ResMut<Cases>),
+    (wear, mut kept, weather): (Res<WearTuning>, ResMut<Kept>, Option<Res<WeatherState>>),
     mut told: Told,
 ) {
     let dt = time.delta_secs();
@@ -424,9 +485,20 @@ fn run(
     for held in triggers.0.values_mut().filter(|held| !held.trigger) {
         held.since = (held.since + dt).min(10.0);
     }
-    if asked.is_empty() && held.is_empty() {
+    // The weapons hot enough for a chambered round to fire by itself.
+    let hot = if wear.heat.cook_off {
+        kept.hot(wear.heat.cook_per_s.0.0)
+    } else {
+        Vec::new()
+    };
+    if asked.is_empty() && held.is_empty() && hot.is_empty() {
         return;
     }
+    let mut worn = Wearing {
+        tuning: &wear,
+        kept: kept.bypass_change_detection(),
+        air: wear::air(weather.as_deref()),
+    };
     // Nothing is marked as changed unless something happens.
     let store = items.bypass_change_detection();
     let mut changed = false;
@@ -464,23 +536,35 @@ fn run(
                 });
             }
         }
-        let did = work(store, &defs, &mut triggers, weapon, ask);
+        let did = work(store, &defs, &mut triggers, &mut worn, weapon, ask);
         changed = true;
         done.extend(did.into_iter().map(|did| (weapon, holder, 0.0, did)));
     }
     for weapon in held {
         let Some(holder) = raised(store, weapon) else {
             // Put away with the trigger held: it is let go.
-            work(store, &defs, &mut triggers, weapon, Ask::Release);
+            work(store, &defs, &mut triggers, &mut worn, weapon, Ask::Release);
             changed = true;
             continue;
         };
-        let did = tick(store, &defs, &mut triggers, weapon, dt);
+        let did = tick(store, &defs, &mut triggers, &mut worn, weapon, dt);
         changed |= !did.is_empty();
         done.extend(
             did.into_iter()
                 .map(|(into, did)| (weapon, holder, into, did)),
         );
+    }
+    for weapon in hot {
+        let did = cook(store, &defs, &mut triggers, &mut worn, weapon, dt);
+        if did.is_empty() {
+            continue;
+        }
+        changed = true;
+        // In a slot or a pack the round is gone and the barrel hotter,
+        // and that is all: nothing there shows a shot.
+        if let Some(holder) = raised(store, weapon) {
+            done.extend(did.into_iter().map(|did| (weapon, holder, dt, did)));
+        }
     }
     for (weapon, holder, into, did) in done {
         let shown = rifles
@@ -493,13 +577,17 @@ fn run(
                 let Some(ammo) = defs.get(load).ammo.as_ref() else {
                     continue;
                 };
-                let speed = ammo.velocity_ms * figures.velocity_factor;
+                // What the weapon's heat makes of the shot.
+                let shoots = wear::shoots(&wear, worn.kept, weapon);
+                let speed = ammo.velocity_ms * figures.velocity_factor * shoots.speed;
                 let Some((_, placed, _, Some(bore), line)) = shown else {
                     continue;
                 };
                 let own = departure(&rules, bore, line, figures.zero_m, ammo.bc_g7, speed);
-                let sigma =
-                    flight::sigma(group_moa(&figures, ammo.accuracy_moa), rules.group_share);
+                let sigma = flight::sigma(
+                    group_moa(&figures, ammo.accuracy_moa) * shoots.group,
+                    rules.group_share,
+                );
                 let (u, v) = bullets.rolls();
                 let own = flight::scattered(own, sigma, u, v);
                 let way = placed
@@ -602,6 +690,7 @@ fn run(
     }
     if changed {
         triggers.keep(store);
+        worn.kept.keep(store);
         items.set_changed();
     }
 }
@@ -615,22 +704,30 @@ pub(super) fn build(app: &mut App) {
         .add_message::<BoltLockedBack>()
         .add_message::<BoltReleased>()
         .init_resource::<Triggers>()
-        .add_systems(FixedUpdate, run.before(BulletsFly));
+        .add_systems(FixedUpdate, run.after(WearSystems).before(BulletsFly));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::{
-        defs::DefId,
-        fitting::{Builds, assemble},
-        instance::{Chamber, Location},
+    use crate::{
+        inventory::{
+            defs::DefId,
+            fitting::{Builds, assemble},
+            instance::{Chamber, Location},
+        },
+        weapon::{heat::Air, wear::Fitted},
     };
+
+    /// The air the bench is in, degrees C.
+    const AIR: f32 = 9.0;
 
     struct Bench {
         items: Items,
         defs: Definitions,
         triggers: Triggers,
+        wear: WearTuning,
+        kept: Kept,
         rifle: ItemId,
         magazine: ItemId,
         ball: DefId,
@@ -658,6 +755,8 @@ mod tests {
                 items,
                 defs,
                 triggers: Triggers::default(),
+                wear: WearTuning::from_repository(),
+                kept: Kept::default(),
                 rifle,
                 magazine,
                 ball,
@@ -666,26 +765,60 @@ mod tests {
         }
 
         fn ask(&mut self, ask: Ask) -> Vec<Did> {
+            let mut worn = Wearing {
+                tuning: &self.wear,
+                kept: &mut self.kept,
+                air: Air::still(AIR),
+            };
             work(
                 &mut self.items,
                 &self.defs,
                 &mut self.triggers,
+                &mut worn,
                 self.rifle,
                 ask,
             )
         }
 
         fn tick(&mut self, seconds: f32) -> Vec<Did> {
+            let mut worn = Wearing {
+                tuning: &self.wear,
+                kept: &mut self.kept,
+                air: Air::still(AIR),
+            };
             tick(
                 &mut self.items,
                 &self.defs,
                 &mut self.triggers,
+                &mut worn,
                 self.rifle,
                 seconds,
             )
             .into_iter()
             .map(|(_, did)| did)
             .collect()
+        }
+
+        fn cook(&mut self, seconds: f32) -> Vec<Did> {
+            let mut worn = Wearing {
+                tuning: &self.wear,
+                kept: &mut self.kept,
+                air: Air::still(AIR),
+            };
+            cook(
+                &mut self.items,
+                &self.defs,
+                &mut self.triggers,
+                &mut worn,
+                self.rifle,
+                seconds,
+            )
+        }
+
+        fn barrel(&self) -> f32 {
+            self.kept
+                .get(self.rifle)
+                .map_or(AIR, |worn| worn.heat.barrel)
         }
 
         fn selector(&mut self, value: u8) {
@@ -860,6 +993,91 @@ mod tests {
         assert_eq!(bench.left(), 29);
     }
 
+    /// A magazine on Auto heats the barrel by about five degrees a
+    /// shot, the same at any step; nothing but a shot heats it.
+    #[test]
+    fn firing_heats_the_barrel() {
+        let mut after = Vec::new();
+        for hertz in [30.0_f32, 64.0, 144.0] {
+            let mut bench = Bench::new();
+            bench.selector(2);
+            bench.ask(Ask::Charge);
+            assert_eq!(bench.barrel(), AIR, "charging heats nothing");
+            let mut fired = Bench::fired(&bench.ask(Ask::Press));
+            for _ in 0..(hertz as usize * 4) {
+                fired += Bench::fired(&bench.tick(1.0 / hertz));
+            }
+            assert_eq!(fired, 30);
+            after.push(bench.barrel());
+        }
+        // Thirty shots of M855 and M856, 5.17 degrees each.
+        assert!((after[1] - AIR - 30.0 * 5.17).abs() < 0.5, "{after:?}");
+        assert!(after.iter().all(|heat| (heat - after[1]).abs() < 1e-3));
+    }
+
+    /// A round left chambered in a very hot barrel fires by itself in
+    /// time, the action cycles and the barrel is hotter for it; with
+    /// cook-off turned off in the data it never does; and the same
+    /// weapon does the same again.
+    #[test]
+    fn a_hot_barrel_cooks_a_round_off() {
+        let run = |cook_off: bool| {
+            let mut bench = Bench::new();
+            bench.wear.heat.cook_off = cook_off;
+            bench.ask(Ask::Charge);
+            bench.kept.of(bench.rifle, AIR).heat.barrel = 480.0;
+            let mut went = Vec::new();
+            for step in 0..(64 * 600) {
+                let did = bench.cook(1.0 / 64.0);
+                if Bench::fired(&did) > 0 {
+                    assert!(matches!(
+                        did.last(),
+                        Some(Did::Chambered { .. } | Did::LockedBack)
+                    ));
+                    went.push(step);
+                }
+            }
+            (went, bench.left(), bench.barrel())
+        };
+        let (went, left, barrel) = run(true);
+        // On Safe, nobody near the trigger: it ran away to the last
+        // round all the same, each shot making the next likelier.
+        assert_eq!((went.len(), left), (30, 0), "{went:?}");
+        assert!(barrel > 480.0 + 29.0 * 5.0, "{barrel}");
+        assert_eq!(run(true).0, went, "the same weapon, the same again");
+        let (went, left, barrel) = run(false);
+        assert!(went.is_empty() && left == 29 && barrel == 480.0);
+        // Under the threshold nothing is even drawn.
+        let mut bench = Bench::new();
+        bench.ask(Ask::Charge);
+        bench.kept.of(bench.rifle, AIR).heat.barrel = 349.0;
+        let dice = bench.kept.get(bench.rifle).unwrap().dice;
+        for _ in 0..640 {
+            assert!(bench.cook(1.0 / 64.0).is_empty());
+        }
+        assert_eq!(bench.kept.get(bench.rifle).unwrap().dice, dice);
+    }
+
+    /// The shot that takes the barrel to 700 degrees ruins it.
+    #[test]
+    fn a_barrel_at_700_degrees_is_ruined() {
+        let mut bench = Bench::new();
+        bench.selector(1);
+        bench.ask(Ask::Charge);
+        let barrel = Fitted::of(&bench.items, &bench.defs, &bench.wear, bench.rifle)
+            .barrel
+            .unwrap();
+        let condition = |bench: &Bench| bench.items.get(barrel).unwrap().condition;
+        bench.kept.of(bench.rifle, AIR).heat.barrel = 690.5;
+        assert_eq!(Bench::fired(&bench.ask(Ask::Press)), 1);
+        assert_eq!(condition(&bench), 100.0, "{}", bench.barrel());
+        bench.ask(Ask::Release);
+        bench.tick(0.5);
+        assert_eq!(Bench::fired(&bench.ask(Ask::Press)), 1);
+        assert!(bench.barrel() >= 700.0);
+        assert_eq!(condition(&bench), 0.0);
+    }
+
     /// The whole of it in an app: a rifle up in somebody's hands is
     /// charged and fired, and the bullet is in the air from its muzzle
     /// along its bore, a case is thrown, and each thing is told; a
@@ -903,6 +1121,8 @@ mod tests {
         .insert_resource(crate::character::health::HealthRules::from_repository())
         .insert_resource(bench.defs)
         .insert_resource(bench.items)
+        .insert_resource(bench.wear)
+        .init_resource::<Kept>()
         .add_message::<PlayCycle>()
         .add_message::<PlayStroke>()
         .add_message::<WeaponPartMoved>();

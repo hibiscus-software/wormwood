@@ -79,11 +79,13 @@ use crate::{
         carry::{CarryTuning, ease},
         fire::{self, Ask, Triggers, WorkAction},
         grip::{LeftReach, SelectorThumb, TriggerFinger},
+        heat::Air,
         held::{Bearer, HeldRifle},
         muzzle::MuzzleBlock,
         reach::ToHand,
         recoil::{Hold, Kicked},
         trigger::{Free, Pull, TriggerHand},
+        wear::{Kept, WearTuning, Wearing},
     },
 };
 
@@ -775,6 +777,7 @@ type Charging<'a> = (
 pub(super) fn charge(
     (time, actions, motion, defs): (Res<Time>, Res<Actions>, Res<RifleMotion>, Res<Definitions>),
     (mut items, mut triggers): (ResMut<Items>, ResMut<Triggers>),
+    (wear, mut kept): (Res<WearTuning>, ResMut<Kept>),
     mut player: Single<Charging, With<Player>>,
     mut body: Query<&mut RifleDrive, With<PlayerBody>>,
     mut work: MessageWriter<WorkAction>,
@@ -790,10 +793,16 @@ pub(super) fn charge(
         && Some(now.weapon) != weapon
     {
         if now.pulled && !now.let_go {
+            let mut worn = Wearing {
+                tuning: &wear,
+                kept: &mut kept,
+                air: Air::default(),
+            };
             fire::work(
                 items.bypass_change_detection(),
                 &defs,
                 &mut triggers,
+                &mut worn,
                 now.weapon,
                 Ask::LetGo,
             );
@@ -1452,6 +1461,8 @@ mod tests {
         );
         assert!(work.back_at < work.forward_at && work.forward_at < work.ends_at);
         let mut triggers = Triggers::default();
+        let wear = WearTuning::from_repository();
+        let mut kept = Kept::default();
         for hz in [20.0_f32, 60.0, 144.0] {
             let mut work = ChargeWork::new(&motion, rifle).unwrap();
             let mut asked = Vec::new();
@@ -1471,7 +1482,19 @@ mod tests {
             assert!(asked[1].1 - work.forward_at < 1.0 / hz + 1e-4);
             let before = bench.items.get(magazine).unwrap().rounds.len();
             for ask in asks {
-                fire::work(&mut bench.items, &bench.defs, &mut triggers, rifle, ask);
+                let mut worn = Wearing {
+                    tuning: &wear,
+                    kept: &mut kept,
+                    air: Air::default(),
+                };
+                fire::work(
+                    &mut bench.items,
+                    &bench.defs,
+                    &mut triggers,
+                    &mut worn,
+                    rifle,
+                    ask,
+                );
             }
             assert_eq!(bench.items.get(rifle).unwrap().chamber, Chamber::Live(ball));
             assert_eq!(bench.items.get(magazine).unwrap().rounds.len(), before - 1);

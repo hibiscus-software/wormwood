@@ -13,10 +13,13 @@
 //! pool holds, drawn as one mesh a sheet ([`draw`]). The sheets are
 //! stand-ins made at startup ([`sheet`]). [`muzzle`] makes the flash,
 //! the light and the smoke of a `ShotFired`; [`impact`] the dust, the
-//! bits, the sparks and the hole of a `BulletImpact`. Every size and
-//! brightness is data (`assets/data/weapon_effects.ron`).
+//! bits, the sparks and the hole of a `BulletImpact`; [`heat`] the smoke
+//! and the glow of a weapon that is hot (handoff W6). Every size and
+//! brightness is data (`assets/data/weapon_effects.ron`, and
+//! `weapon_wear.ron` for what heat looks like).
 
 pub mod draw;
+pub mod heat;
 pub mod impact;
 pub mod muzzle;
 pub mod pool;
@@ -332,7 +335,14 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Startup, (check_data, draw::setup, muzzle::setup))
         .add_systems(
             Update,
-            (step, muzzle::dim, muzzle::shots, impact::strikes)
+            (
+                step,
+                muzzle::dim,
+                muzzle::shots,
+                impact::strikes,
+                heat::smoke,
+                heat::glow,
+            )
                 .chain()
                 .in_set(EffectSystems),
         )
@@ -350,6 +360,8 @@ pub fn check_systems(world: &mut World) {
     IntoSystem::into_system(muzzle::dim).initialize(world);
     IntoSystem::into_system(muzzle::shots).initialize(world);
     IntoSystem::into_system(impact::strikes).initialize(world);
+    IntoSystem::into_system(heat::smoke).initialize(world);
+    IntoSystem::into_system(heat::glow).initialize(world);
     IntoSystem::into_system(draw::draw).initialize(world);
     IntoSystem::into_system(draw::setup).initialize(world);
     IntoSystem::into_system(muzzle::setup).initialize(world);

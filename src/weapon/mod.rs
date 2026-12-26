@@ -20,6 +20,7 @@ mod debug;
 pub mod effects;
 pub mod fire;
 pub mod grip;
+pub mod heat;
 pub mod held;
 #[cfg(test)]
 mod measure;
@@ -30,6 +31,7 @@ mod readout;
 pub mod recoil;
 pub mod sway;
 pub mod trigger;
+pub mod wear;
 
 use bevy::prelude::*;
 
@@ -209,6 +211,7 @@ impl Plugin for WeaponPlugin {
             );
         modding::build(app);
         ballistics::build(app);
+        wear::build(app);
         fire::build(app);
         aim::build(app);
         held::build(app);

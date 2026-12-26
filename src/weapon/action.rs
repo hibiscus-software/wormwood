@@ -225,13 +225,31 @@ impl Action {
             out.push(Did::Faulted(Step::Fire, fault));
             return false;
         }
+        self.go_off(load, feed, faults, out);
+        true
+    }
+
+    /// The round in the chamber goes off and the action cycles.
+    fn go_off(&mut self, load: DefId, feed: &mut Feed, faults: Faults, out: &mut Vec<Did>) {
         self.chamber = Chamber::Spent(load);
         self.since = 0.0;
         out.push(Did::Fired { load });
         if self.open(faults, out) {
             self.shut(feed, faults, out);
         }
-        true
+    }
+
+    /// The round in the chamber of a closed bolt fires by itself, from
+    /// the heat of the barrel (handoff W6): no hammer falls, and the
+    /// action cycles as for any shot.
+    pub fn cook_off(&mut self, mut feed: Feed, faults: Faults) -> Vec<Did> {
+        let mut out = Vec::new();
+        if self.bolt == Bolt::Forward
+            && let Chamber::Live(load) = self.chamber
+        {
+            self.go_off(load, &mut feed, faults, &mut out);
+        }
+        out
     }
 
     /// The trigger is pressed. One shot if the action is ready and the
@@ -613,6 +631,26 @@ mod tests {
         let mut empty: Vec<DefId> = Vec::new();
         let did = Action::default().charge(Some(&mut empty), &mut none);
         assert_eq!(did, [Did::LockedBack]);
+    }
+
+    /// A round that cooks off fires with no press, on Safe too, and the
+    /// action cycles; nothing cooks off in an open bolt or an empty
+    /// chamber.
+    #[test]
+    fn a_cook_off_cycles_the_action() {
+        let mut action = loaded(FireMode::Safe);
+        let mut magazine = vec![BALL, TRACER];
+        let did = action.cook_off(Some(&mut magazine), &mut none);
+        assert_eq!(shots(&did), [BALL]);
+        assert_eq!(
+            (action.chamber, action.bolt, action.hammer, action.since),
+            (Chamber::Live(TRACER), Bolt::Forward, Hammer::Cocked, 0.0)
+        );
+        assert_eq!(magazine, [BALL]);
+        action.bolt = Bolt::Back;
+        assert!(action.cook_off(Some(&mut magazine), &mut none).is_empty());
+        let mut empty = Action::default();
+        assert!(empty.cook_off(Some(&mut magazine), &mut none).is_empty());
     }
 
     /// Every step can be refused, and the action then stops there: the
