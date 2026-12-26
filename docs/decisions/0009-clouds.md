@@ -168,7 +168,9 @@ Per sample, in physical units (cd/m², pre-exposed like every other pass):
   off-screen or where the march limit moved by more than 10% (sky versus
   geometry, disocclusion). Only pixels with cloud in them take the drift;
   the sky behind does not move. The weather offset wraps by its tile, so the
-  drift is taken the short way round.
+  drift is taken the short way round. Later (2026-12-26): the box and the
+  history take only pixels whose march limit is the pixel's own, which
+  removed a pale line at the horizon; see `0057-horizon-line.md`.
 - Each frame traces a different point of its pixel (R2 sequence), which the
   accumulation turns into antialiased cloud edges. The two resolved targets
   ping-pong by frame parity under fixed `TextureCache` labels (as Bevy's
