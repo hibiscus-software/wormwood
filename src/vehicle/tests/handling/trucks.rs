@@ -8,7 +8,7 @@
 //! here: the jeep's rig, course and checks, run on the trucks. Each test
 //! prints what it measured
 //! (`cargo test vehicle::tests::handling::trucks -- --nocapture`); the
-//! numbers in `docs/decisions/0050-trucks.md` are these.
+//! numbers in `docs/decisions/0055-trucks.md` are these.
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -372,23 +372,45 @@ fn they_keep_their_wheels_under_them() {
     }
 }
 
+/// What a truck did over a log.
+struct Crossing {
+    /// The least load each wheel carried while any of them was on it,
+    /// newtons.
+    least: Vec<f32>,
+    /// The most either balance beam tilted, degrees.
+    tilted: f32,
+    /// The slowest it went while any wheel was on it, m/s.
+    slowest: f32,
+    /// Seconds any wheel was off the ground while one was on it.
+    hung_s: f32,
+    /// Something of it other than a tyre touched the log.
+    grounded: bool,
+    /// It got across.
+    across: bool,
+}
+
 /// Over a log `thick` metres through lying across its way, at a crawl
-/// in low first: the least load each wheel carried while any of them
-/// was on it, newtons, the most either balance beam tilted, degrees,
-/// and whether it got across.
-fn over_a_log(thick: f32) -> (Vec<f32>, f32, bool) {
+/// in low first.
+fn over_a_log(thick: f32) -> Crossing {
     const LOG_Z: f32 = -12.0;
     MANUAL.set(true);
     let mut rig = Rig::new(TARMAC, true, false);
     MANUAL.set(false);
-    rig.app.world_mut().spawn((
-        RigidBody::Static,
-        Collider::cylinder(0.5 * thick, 8.0),
-        GameLayer::terrain(),
-        SurfaceTag(Surface::Tarmac),
-        Transform::from_xyz(0.0, 0.5 * thick, LOG_Z)
-            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
-    ));
+    // The wheels find the ground by casting, so whatever of the truck
+    // is in contact with the log is its hull: an axle, the frame.
+    let log = rig
+        .app
+        .world_mut()
+        .spawn((
+            RigidBody::Static,
+            Collider::cylinder(0.5 * thick, 8.0),
+            GameLayer::terrain(),
+            SurfaceTag(Surface::Tarmac),
+            CollidingEntities::default(),
+            Transform::from_xyz(0.0, 0.5 * thick, LOG_Z)
+                .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+        ))
+        .id();
     {
         let mut controls = controls(&mut rig);
         controls.gear = Gear::First;
@@ -398,17 +420,35 @@ fn over_a_log(thick: f32) -> (Vec<f32>, f32, bool) {
     let bogie = rig.chassis.bogie.clone();
     let axles = rig.chassis.axles.clone();
     let wheels = gear(&rig).wheels.len();
-    let (mut least, mut tilted) = (vec![f32::INFINITY; wheels], 0.0f32);
+    let mut crossing = Crossing {
+        least: vec![f32::INFINITY; wheels],
+        tilted: 0.0,
+        slowest: f32::INFINITY,
+        hung_s: 0.0,
+        grounded: false,
+        across: false,
+    };
     for _ in 0..(120.0 / DT) as usize {
         let slow = rig.last().speed < 0.8;
         rig.keys(slow, false, 0.0);
+        let speed = rig.last().speed;
+        let touched = rig
+            .app
+            .world()
+            .get::<CollidingEntities>(log)
+            .is_some_and(|touching| !touching.is_empty());
+        crossing.grounded |= touched;
         let gear = gear(&rig);
         let near = gear
             .wheels
             .iter()
             .any(|wheel| (wheel.centre.z - LOG_Z).abs() < 1.0);
         if near {
-            for (least, wheel) in least.iter_mut().zip(&gear.wheels) {
+            crossing.slowest = crossing.slowest.min(speed);
+            if gear.wheels.iter().any(|wheel| !wheel.grounded) {
+                crossing.hung_s += DT;
+            }
+            for (least, wheel) in crossing.least.iter_mut().zip(&gear.wheels) {
                 *least = least.min(if wheel.grounded { wheel.load } else { 0.0 });
             }
             if let Some(bogie) = &bogie {
@@ -416,23 +456,34 @@ fn over_a_log(thick: f32) -> (Vec<f32>, f32, bool) {
                 for (front, rear) in [(ahead.left, behind.left), (ahead.right, behind.right)] {
                     let apart = gear.wheels[front].travel - gear.wheels[rear].travel;
                     let tilt = (0.5 * apart / bogie.arm).clamp(-1.0, 1.0).asin();
-                    tilted = tilted.max(tilt.abs().to_degrees());
+                    crossing.tilted = crossing.tilted.max(tilt.abs().to_degrees());
                 }
             }
         }
         if place(&rig).translation.z < LOG_Z - 9.0 {
-            return (least, tilted, true);
+            crossing.across = true;
+            break;
         }
     }
-    (least, tilted, false)
+    crossing
 }
 
 /// The three-axle truck's axles move 0.08 m either way in the model, so
-/// its two rear axles can stand at most 0.16 m apart: a log 0.10 m
-/// through is crossed with every wheel loaded and the balance beams
-/// inside what the model allows them. The handoff's 0.3 m log is more
-/// than the model's travel: it is crossed, with one axle of the bogie
-/// hanging while the other is on top.
+/// its two rear axles can stand at most 0.16 m apart. The target
+/// (handoff VT1b, in place of VT1's 0.3 m with every wheel loaded): a
+/// log 0.15 m through crossed with all six wheels loaded, and one 0.3 m
+/// through crossed without stopping or grounding.
+///
+/// The second half is met. **The first is not, and is not asserted:**
+/// with the middle axle on top of the log the frame's tail is lifted
+/// 1.4 times what that axle is (the front axle is the hinge), so the
+/// rear wheels need 0.175 m below the middle ones and have 0.16 m and
+/// the bump stop's squeeze. They hang, a centimetre off the ground,
+/// for a fraction of a second. The thickest log crossed with every
+/// wheel loaded is 0.12 m, which is held here; on 0.15 m the truck is
+/// held to its front four wheels loaded, the beams inside their range
+/// and a wheel in the air for less than a second. More droop would
+/// meet it and is Cody's to give (0055).
 #[test]
 fn the_bogie_follows_a_log() {
     let id = "ural4320";
@@ -445,24 +496,58 @@ fn the_bogie_follows_a_log() {
         .find(|part| part.node == bogie.beams.0)
         .unwrap();
     let mut rows = Vec::new();
-    for thick in [0.10, 0.15, 0.30] {
-        let (least, tilted, across) = of(id, || over_a_log(thick));
+    for thick in [0.12, 0.15, 0.30] {
+        let crossing = of(id, || over_a_log(thick));
         println!(
-            "{id} over a {thick} m log: least loads {:?} N, beams tilt {tilted:.1} of {:.1} \
-             degrees, {}",
-            least.iter().map(|load| load.round()).collect::<Vec<_>>(),
+            "{id} over a {thick} m log: least loads {:?} N, beams tilt {:.1} of {:.1} degrees, \
+             slowest {:.2} m/s, a wheel in the air for {:.2} s, {}, {}",
+            crossing
+                .least
+                .iter()
+                .map(|load| load.round())
+                .collect::<Vec<_>>(),
+            crossing.tilted,
             beam.range.1,
-            if across { "across" } else { "NOT across" }
+            crossing.slowest,
+            crossing.hung_s,
+            if crossing.grounded {
+                "GROUNDED"
+            } else {
+                "nothing but tyres on it"
+            },
+            if crossing.across {
+                "across"
+            } else {
+                "NOT across"
+            }
         );
-        assert!(across, "{thick} m");
-        rows.push((least, tilted));
+        assert!(crossing.across, "{thick} m");
+        rows.push(crossing);
     }
-    let (least, tilted) = &rows[0];
-    assert!(least.iter().all(|&load| load > 0.0), "{least:?}");
-    assert!(*tilted <= beam.range.1 + 0.01, "{tilted}");
-    assert!(*tilted > 2.0, "the beams follow the ground: {tilted}");
-    // On the thicker one the front axle at least never leaves the ground.
-    assert!(rows[2].0[..2].iter().all(|&load| load > 0.0));
+    // 0.12 m: every wheel loaded all the way, the beams following the
+    // ground inside their range.
+    let thin = &rows[0];
+    assert!(
+        thin.least.iter().all(|&load| load > 0.0),
+        "{:?}",
+        thin.least
+    );
+    assert_eq!(thin.hung_s, 0.0);
+    assert!(thin.tilted <= beam.range.1 + 0.01, "{}", thin.tilted);
+    assert!(thin.tilted > 2.0, "the beams follow the ground");
+    // 0.15 m, the target: not met by the rear axle (above).
+    let target = &rows[1];
+    assert!(target.least[..4].iter().all(|&load| load > 0.0));
+    assert!(target.tilted <= beam.range.1 + 0.01, "{}", target.tilted);
+    assert!(target.hung_s < 1.0, "{} s", target.hung_s);
+    assert!(target.slowest > 0.1, "it stopped: {} m/s", target.slowest);
+    // 0.30 m: across without stopping and without grounding, and the
+    // front axle never leaves the ground.
+    let thick = &rows[2];
+    assert!(thick.slowest > 0.1, "it stopped: {} m/s", thick.slowest);
+    assert!(!thick.grounded, "it grounded");
+    assert!(thick.least[..2].iter().all(|&load| load > 0.0));
+    assert!(rows.iter().all(|crossing| !crossing.grounded));
 }
 
 /// Braked to a stop by the keys, held there and driven off again, the
