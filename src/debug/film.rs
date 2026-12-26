@@ -444,9 +444,7 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                 Vec2::new(number(words.next(), line), number(words.next(), line)),
                 words.next().map_or(0.0, |brake| number(Some(brake), line)),
                 words.next().map_or(Gear::First, |name| {
-                    Gear::ALL
-                        .into_iter()
-                        .find(|gear| gear.name().eq_ignore_ascii_case(name))
+                    Gear::named(name)
                         .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: no such gear in {line:?}"))
                 }),
             ),
@@ -498,21 +496,13 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
             Some("shift") => Command::Shift(
                 words
                     .next()
-                    .and_then(|name| {
-                        Gear::ALL
-                            .into_iter()
-                            .find(|gear| gear.name().eq_ignore_ascii_case(name))
-                    })
+                    .and_then(Gear::named)
                     .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: no such gear in {line:?}")),
             ),
             Some("drag") => Command::Drag(
                 words
                     .next()
-                    .and_then(|name| {
-                        Gear::ALL
-                            .into_iter()
-                            .find(|gear| gear.name().eq_ignore_ascii_case(name))
-                    })
+                    .and_then(Gear::named)
                     .unwrap_or_else(|| panic!("{SCRIPT_ENV_VAR}: no such gear in {line:?}")),
             ),
             Some("automatic") => Command::Automatic(number(words.next(), line) != 0.0),

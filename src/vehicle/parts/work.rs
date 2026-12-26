@@ -329,13 +329,14 @@ pub fn repair_offers(
 fn reservoir(def: &VehicleDef, into: Reservoir) -> (Fluid, &'static str, f32) {
     let fluids = def.fittings.as_ref().map(|fittings| &fittings.fluids);
     match into {
-        Reservoir::Fuel(_) => (
-            Fluid::Petrol,
-            "Tank",
-            def.chassis
-                .as_ref()
-                .map_or(0.0, |chassis| chassis.powertrain.fuel.tank_l),
-        ),
+        Reservoir::Fuel(tank) => {
+            let train = def.chassis.as_ref().map(|chassis| &chassis.powertrain);
+            (
+                train.map_or(Fluid::Petrol, |train| train.fuel_kind.fluid()),
+                "Tank",
+                train.map_or(0.0, |train| train.tank(tank)),
+            )
+        }
         Reservoir::Coolant => (
             Fluid::Water,
             "Radiator",

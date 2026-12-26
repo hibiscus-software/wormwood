@@ -1191,10 +1191,7 @@
                 release_rpm: 500.0,
             ),
             gearbox: (
-                first: 4.12,
-                second: 2.64,
-                third: 1.58,
-                fourth: 1.0,
+                forward: [4.12, 2.64, 1.58, 1.0],
                 reverse: 5.22,
                 // Without the clutch a gear goes in only with the engine
                 // within this of the speed the gear wants, rpm.
@@ -1297,10 +1294,12 @@
             gear: (
                 part: "lever_gear",
                 neutral: (fore: 0.0, across: 0.0),
-                first: (fore: -7.0, across: 0.0),
-                second: (fore: 7.0, across: 0.0),
-                third: (fore: -7.0, across: -5.0),
-                fourth: (fore: 7.0, across: -5.0),
+                forward: [
+                    (fore: -7.0, across: 0.0),
+                    (fore: 7.0, across: 0.0),
+                    (fore: -7.0, across: -5.0),
+                    (fore: 7.0, across: -5.0),
+                ],
                 reverse: (fore: -7.0, across: 5.0),
             ),
             // The front axle's lever: free, engaged.

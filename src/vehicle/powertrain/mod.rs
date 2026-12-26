@@ -4,9 +4,10 @@
  * root directory of this project.
  */
 
-//! The engine and what it turns (handoff V3): a petrol engine, a clutch, a
-//! four-speed gearbox with reverse, a two-range transfer case with a front
-//! axle that can be engaged, and the handbrake on its output.
+//! The engine and what it turns (handoff V3): an engine, a clutch, a
+//! gearbox with reverse, a two-range transfer case and the handbrake on
+//! its output. The front axle is engaged by a lever, or driven all the
+//! time through a centre differential the same lever locks (handoff VT1).
 //!
 //! - `engine`: the engine as functions of numbers.
 //! - `line`: the crank, the couplings and the wheels stepped as one.
@@ -32,11 +33,14 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use self::{
     engine::Firing,
     helper::{Helper, Seen},
-    line::{Crank, Line, Ran},
+    line::{Beside, Crank, Line, Ran},
 };
 use super::{
     VehicleControls,
-    definition::{chassis::Chassis, powertrain::Gear},
+    definition::{
+        chassis::{Chassis, Driven},
+        powertrain::Gear,
+    },
     parts::PartsState,
 };
 
@@ -134,8 +138,8 @@ pub struct Torques {
     /// Out of the transfer case, to both propeller shafts together.
     pub transfer: f32,
     /// At each axle's crown wheel, after the final drive and the losses:
-    /// front, rear.
-    pub axles: [f32; 2],
+    /// one for each of the chassis's axles, front first.
+    pub axles: Vec<f32>,
     /// At each wheel.
     pub wheels: Vec<f32>,
 }
@@ -213,6 +217,7 @@ impl Drivetrain {
             slip_rpm: 0.0,
             torques: Torques {
                 wheels: vec![0.0; wheels],
+                axles: vec![0.0; chassis.axles.len()],
                 ..Default::default()
             },
             fuel_lph: 0.0,
@@ -323,15 +328,19 @@ impl Drivetrain {
 
         // The transfer case. Low range needs the front axle engaged and
         // the vehicle near enough standing; the front axle cannot be let
-        // go while low range is in.
+        // go while low range is in. Where the front axle is always driven
+        // through a centre differential the lever is its lock, and the
+        // range does not wait on it.
+        let front_drive = chassis.axles[0].driven;
+        let centre = matches!(front_drive, Driven::Centre(_));
         let was = (self.low_range, self.four_wheel_drive);
-        if controls.front_drive || !self.low_range {
+        if controls.front_drive || !self.low_range || centre {
             self.four_wheel_drive = controls.front_drive;
         }
         let mut refused = None;
         if controls.low_range != self.low_range {
             let slow = speed.abs() < transfer.low_below;
-            if slow && (self.four_wheel_drive || !controls.low_range) {
+            if slow && (self.four_wheel_drive || !controls.low_range || centre) {
                 self.low_range = controls.low_range;
             } else {
                 refused = Some(self.gear);
@@ -417,7 +426,9 @@ impl Drivetrain {
         }
         self.lifted = lifted;
 
-        let (front, rear) = (&chassis.axles[0], &chassis.axles[1]);
+        let front = &chassis.axles[0];
+        let mut shaft = chassis.shaft();
+        let rear = shaft.next().unwrap_or([front.left, front.right]);
         let line = Line {
             ratio: self.ratio(chassis, self.gear),
             clutch: train.clutch.capacity * self.clutch,
@@ -427,9 +438,14 @@ impl Drivetrain {
                 0.0
             },
             loss: 1.0 - transfer.efficiency,
-            tied: self.four_wheel_drive,
-            rear: [rear.left, rear.right],
+            tied: self.four_wheel_drive && front_drive != Driven::Never,
+            rear,
             front: [front.left, front.right],
+            beside: Beside::of(shaft).unwrap_or_default(),
+            centre: match front_drive {
+                Driven::Centre(share) => share,
+                _ => 0.0,
+            },
             engine_inertia: motor.inertia,
         };
         let firing = Firing {
@@ -480,12 +496,19 @@ impl Drivetrain {
         }
         self.clutch_locked = ran.clutch_locked;
         self.throttle = ran.throttle;
-        let (front, rear) = (line.front, line.rear);
-        let crown = 0.5 * (ran.wheels[rear[0]].spin + ran.wheels[rear[1]].spin);
+        // The shaft the clutch turns: the driven axles' crown wheels,
+        // and through a centre differential the front one by its share.
+        let crown = |axle: [usize; 2]| 0.5 * (ran.wheels[axle[0]].spin + ran.wheels[axle[1]].spin);
+        let behind = line.shaft().map(crown).sum::<f32>() / line.shaft().count() as f32;
+        let shaft = if line.centre > 0.0 {
+            line.centre * crown(line.front) + (1.0 - line.centre) * behind
+        } else {
+            behind
+        };
         self.slip_rpm = if line.ratio == 0.0 {
             0.0
         } else {
-            rpm - engine::rpm(line.ratio * crown)
+            rpm - engine::rpm(line.ratio * shaft)
         };
         let range = if self.low_range {
             train.transfer.low
@@ -493,12 +516,17 @@ impl Drivetrain {
             train.transfer.high
         };
         let gearbox = ran.clutch * train.gearbox.ratio(self.gear);
-        let at = |axle: [usize; 2]| ran.wheels[axle[0]].driven + ran.wheels[axle[1]].driven;
         self.torques.engine = ran.engine;
         self.torques.clutch = ran.clutch;
         self.torques.gearbox = gearbox;
         self.torques.transfer = gearbox * range;
-        self.torques.axles = [at(front), at(rear)];
+        self.torques.axles.clear();
+        self.torques.axles.extend(
+            chassis
+                .axles
+                .iter()
+                .map(|axle| ran.wheels[axle.left].driven + ran.wheels[axle.right].driven),
+        );
         self.torques.wheels.clear();
         self.torques
             .wheels

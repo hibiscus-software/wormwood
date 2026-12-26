@@ -442,8 +442,8 @@ fn draw(
     let Some((entity, id)) = tuned_of.filter(|_| !tuned.is_empty()) else {
         return;
     };
-    let list = tunables();
     if let Some(chassis) = defs.get_mut(id).chassis.as_mut() {
+        let list = tunables(chassis);
         for (at, value) in tuned {
             *(list[at].field)(chassis) = value;
         }
@@ -855,13 +855,12 @@ pub(super) fn fluids(ui: &Ui, def: &VehicleDef, parts: &mut Mut<Parts>) -> bool 
     let Some(fittings) = &def.fittings else {
         return false;
     };
-    let tank = def
-        .chassis
-        .as_ref()
-        .map_or(0.0, |chassis| chassis.powertrain.fuel.tank_l);
+    let tanks = def.chassis.as_ref().map_or([0.0; 2], |chassis| {
+        [chassis.powertrain.tank(0), chassis.powertrain.tank(1)]
+    });
     let full = [
-        tank,
-        tank,
+        tanks[0],
+        tanks[1],
         fittings.fluids.coolant_l,
         fittings.fluids.oil_l,
         100.0,
@@ -1013,7 +1012,7 @@ fn tune_page(ui: &Ui, panel: &mut Panel, def: &VehicleDef) -> Vec<(usize, f32)> 
     }
     ui.same_line();
     ui.text(&panel.saved);
-    let list = tunables();
+    let list = tunables(chassis);
     for group in groups(&list) {
         if !ui.collapsing_header(group, TreeNodeFlags::empty()) {
             continue;
@@ -1114,7 +1113,8 @@ mod tests {
 
     #[test]
     fn every_step_of_the_chassis_fits_what_it_is_written_with() {
-        for tunable in tunables() {
+        let chassis = crate::vehicle::tests::jeep_def().chassis.as_ref().unwrap();
+        for tunable in tunables(chassis) {
             let places = decimals(tunable.step) as i32;
             let scaled = tunable.step * 10f32.powi(places);
             assert!(

@@ -43,10 +43,11 @@ use crate::{
     render::{MainCamera, light_layers},
     sky::LampLight,
     vehicle::{
-        PartsState, Vehicle, VehiclePose,
+        EngineState, PartsState, Vehicle, VehiclePose,
         definition::{
             Definitions,
-            controls::{Beam, Lens},
+            controls::{Beam, Lens, LitBy},
+            powertrain::Gear,
         },
         lod::{LevelRig, LevelSystems, VehicleLevel},
     },
@@ -421,6 +422,10 @@ struct Glass {
     lit: Vec<Handle<StandardMaterial>>,
 }
 
+/// The first of the lamps the data lists itself (`Lamps::more`), as a
+/// lens's `lamp`.
+const MORE: usize = 6;
+
 /// A level whose maps are bound and whose lenses have not been looked for.
 type NewLevel = (With<VehicleLevel>, With<BoundTextures>, Without<Lenses>);
 
@@ -544,8 +549,8 @@ fn find_lenses(
             commands.entity(holder).insert(Lenses::default());
             continue;
         };
-        let turn = std::slice::from_ref(&lamps.turn_lens);
-        let hazard = std::slice::from_ref(&lamps.hazard_lens);
+        let turn = lamps.turn_lens.as_slice();
+        let hazard = lamps.hazard_lens.as_slice();
         let wanted: [(&[Lens], &[(f32, f32, f32)]); 5] = [
             (&lamps.head_lens, &lamps.head_glow),
             (&lamps.tail_lens, &lamps.tail_glow),
@@ -553,8 +558,13 @@ fn find_lenses(
             (hazard, std::slice::from_ref(&lamps.hazard_glow)),
             (&lamps.signal_lens, std::slice::from_ref(&lamps.signal_glow)),
         ];
+        // The lamps after those, in the data's order.
+        let more = lamps
+            .more
+            .iter()
+            .map(|group| (&group.lens[..], std::slice::from_ref(&group.glow)));
         let mut lenses = Vec::new();
-        for (lamp, (list, glows)) in wanted.into_iter().enumerate() {
+        for (lamp, (list, glows)) in wanted.into_iter().chain(more).enumerate() {
             for lens in list {
                 let Ok(found) = lens_mesh(lens, rig, &children, &named, &places) else {
                     continue 'levels;
@@ -565,7 +575,7 @@ fn find_lenses(
                     };
                     // A material with a map of where it glows comes lit
                     // from the file: dark is a copy that does not glow.
-                    let dark = if lens.mapped {
+                    let dark = if lens.mapped || lamp > 4 {
                         materials.add(StandardMaterial {
                             emissive: LinearRgba::BLACK,
                             ..source.clone()
@@ -625,7 +635,9 @@ fn find_lenses(
                     }
                     lenses.push(Glass {
                         mesh,
-                        lamp,
+                        // The listed lamps come after the two sides of
+                        // the indicators.
+                        lamp: if lamp > 4 { lamp + 1 } else { lamp },
                         dark,
                         lit,
                     });
@@ -637,14 +649,21 @@ fn find_lenses(
 }
 
 fn light_lenses(
-    vehicles: Query<&Cab>,
+    defs: Res<Definitions>,
+    vehicles: Query<(&Cab, &Vehicle, &EngineState)>,
     levels: Query<(&ChildOf, &Lenses)>,
     mut meshes: Query<&mut MeshMaterial3d<StandardMaterial>>,
 ) {
     for (parent, lenses) in &levels {
-        let Ok(cab) = vehicles.get(parent.parent()) else {
+        let Ok((cab, vehicle, engine)) = vehicles.get(parent.parent()) else {
             continue;
         };
+        let more = defs
+            .get(vehicle.def)
+            .chassis
+            .as_ref()
+            .map_or(&[][..], |chassis| &chassis.controls.lamps.more[..]);
+        let alive = cab.lamp_share > 0.0;
         let states = [
             usize::from(cab.head),
             usize::from(cab.tail),
@@ -657,7 +676,19 @@ fn light_lenses(
             let Ok(mut material) = meshes.get_mut(glass.mesh) else {
                 continue;
             };
-            let wanted = match states[glass.lamp] {
+            let state = match states.get(glass.lamp) {
+                Some(&state) => state,
+                None => usize::from(
+                    alive
+                        && match more.get(glass.lamp - MORE).map(|group| group.by) {
+                            Some(LitBy::Lights) => cab.head > 0,
+                            Some(LitBy::Brake) => cab.tail == 2,
+                            Some(LitBy::Reverse) => engine.ignition && engine.gear == Gear::Reverse,
+                            Some(LitBy::Nothing) | None => false,
+                        },
+                ),
+            };
+            let wanted = match state {
                 0 => &glass.dark,
                 state => &glass.lit[(state - 1).min(glass.lit.len() - 1)],
             };

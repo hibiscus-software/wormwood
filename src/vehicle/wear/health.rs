@@ -16,6 +16,7 @@ use super::{
         definition::{
             VehicleDef,
             parts::Role,
+            powertrain::FuelKind,
             wear::{Choke, Heat, WearDef, Words, fallen},
         },
         parts::charge_share,
@@ -189,18 +190,18 @@ pub fn radiator_leak(wear: &WearDef, condition: f32) -> f32 {
 /// The condition of what is in the slot of this role, 0 to 1; new where
 /// the vehicle has no such slot, nothing where the slot is empty.
 pub fn slot_share(def: &VehicleDef, parts: &Parts, role: Role) -> Option<f32> {
-    match def
-        .fittings
-        .as_ref()
-        .and_then(|fittings| fittings.role(role))
-    {
-        Some(slot) => parts
+    let Some(fittings) = &def.fittings else {
+        return Some(1.0);
+    };
+    // Where several slots have the role the worst of them counts, and
+    // one of them empty is the part missing.
+    fittings.roles(role).try_fold(1.0_f32, |worst, slot| {
+        parts
             .slots
             .get(slot)
             .and_then(Option::as_ref)
-            .map(|fit| share(fit.condition)),
-        None => Some(1.0),
-    }
+            .map(|fit| worst.min(share(fit.condition)))
+    })
 }
 
 /// The engine's health.
@@ -211,13 +212,24 @@ pub fn engine(def: &VehicleDef, parts: &Parts, seen: &Seen) -> Health {
     };
     let state = &parts.wear;
     let plugs = slot_share(def, parts, Role::Plugs).unwrap_or(0.0);
-    let (lean, rich) = mixture(
-        &wear.heat,
-        &wear.choke,
-        seen.engine_c,
-        state.run_for,
-        seen.choke,
-    );
+    let train = def.chassis.as_ref().map(|chassis| &chassis.powertrain);
+    // A diesel has no choke to be wrong.
+    let (lean, rich) = if train.is_some_and(|train| train.fuel_kind == FuelKind::Diesel) {
+        (0.0, 0.0)
+    } else {
+        mixture(
+            &wear.heat,
+            &wear.choke,
+            seen.engine_c,
+            state.run_for,
+            seen.choke,
+        )
+    };
+    // And is slow to fire in the cold.
+    let cold_start = train
+        .and_then(|train| train.cold_start)
+        .filter(|cold| seen.engine_c < cold.below_c)
+        .map_or(1.0, |cold| cold.times);
     let weak = plugs < wear.plugs.weak_below;
     let power = worn_power(wear, state.engine)
         * heat_power(&wear.heat, fittings.fluids.overheat_c, seen.engine_c)
@@ -242,7 +254,8 @@ pub fn engine(def: &VehicleDef, parts: &Parts, seen: &Seen) -> Health {
         miss_idle: wear.plugs.misfire_idle,
         start: (1.0 + wear.choke.lean_start * lean)
             * (1.0 + wear.engine.start_worn * (1.0 - state.engine))
-            * (1.0 + wear.plugs.start_slow * fallen(plugs, wear.plugs.misfire_from, 0.0)),
+            * (1.0 + wear.plugs.start_slow * fallen(plugs, wear.plugs.misfire_from, 0.0))
+            * cold_start,
         start_chance: if weak { wear.plugs.start_chance } else { 1.0 },
         idle_shift: wear.choke.rich_idle_rpm * rich + state.wander,
         shake: if weak { 1.0 } else { 0.0 },

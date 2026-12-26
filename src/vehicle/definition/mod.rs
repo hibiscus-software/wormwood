@@ -28,6 +28,17 @@ use super::dash::DashRig;
 pub use model::{Model, Shape};
 
 /// Index of a definition in [`Definitions`].
+/// Reads a field that a data file may leave out, written plainly where
+/// it is there (`lamp: (..)`, not `lamp: Some((..))`): with
+/// `#[serde(default, deserialize_with = "present")]`.
+pub(crate) fn present<'de, D, T>(from: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(from).map(Some)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DefId(pub usize);
 

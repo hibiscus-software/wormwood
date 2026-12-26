@@ -396,12 +396,22 @@ pub fn tick(
             .and_then(|slot| parts.slots[slot].as_mut())
     {
         let lost = plug_rate(wear, condition, health.rich) * hours * scale;
+        let was = fit.condition;
         spend(
             &mut run.owed_plugs,
             &mut fit.condition,
             100.0 * lost,
             PART_GRAIN,
         );
+        // The other banks' sets wear as the first does.
+        let spent = was - fit.condition;
+        if spent != 0.0 {
+            for slot in fittings.roles(Role::Plugs).skip(1) {
+                if let Some(fit) = parts.slots[slot].as_mut() {
+                    fit.condition = (fit.condition - spent).max(0.0);
+                }
+            }
+        }
     }
 
     // The battery: each deep discharge costs it.
@@ -409,11 +419,10 @@ pub fn tick(
     if parts.charge < battery.deep_below {
         if !parts.wear.deep {
             parts.wear.deep = true;
-            if let Some(fit) = fittings
-                .role(Role::Battery)
-                .and_then(|slot| parts.slots[slot].as_mut())
-            {
-                fit.condition = (fit.condition - 100.0 * battery.deep_cost * scale).max(0.0);
+            for slot in fittings.roles(Role::Battery) {
+                if let Some(fit) = parts.slots[slot].as_mut() {
+                    fit.condition = (fit.condition - 100.0 * battery.deep_cost * scale).max(0.0);
+                }
             }
         }
     } else if parts.wear.deep && parts.charge > battery.deep_below + 0.1 {

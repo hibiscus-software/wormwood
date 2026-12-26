@@ -170,6 +170,88 @@ pub fn axle_loads(
     )
 }
 
+/// The loads of the four wheels of a bogie (handoff VT1), newtons: for the
+/// left side and the right, the wheel ahead and the wheel behind.
+///
+/// On each side a beam pivoted on the frame carries one wheel at each
+/// end. The spring is at the pivot, so what it feels is the mean of its
+/// two wheels' travel, and the beam gives each wheel half of what the
+/// spring makes: the two share the side's load equally however far one
+/// stands above the other. Across the vehicle the two pivots are the
+/// ends of one rigid axle (`axle_loads`, with `axle` the first of the
+/// pair). A wheel hanging at the end of its droop is held there by its
+/// stop, which takes its half; and each wheel meets its own bump stop
+/// at the top of its own travel.
+///
+/// `travel` is the axle ahead's and the axle behind's; `masses` the mass
+/// resting on each wheel and `grounded` whether it is on the ground, by
+/// side then end.
+#[allow(clippy::too_many_arguments)]
+pub fn beam_loads(
+    axle: &Axle,
+    suspension: &Suspension,
+    springs: (Spring, Spring),
+    travel: (AxleTravel, AxleTravel),
+    masses: [[f32; 2]; 2],
+    grounded: [[bool; 2]; 2],
+    track: f32,
+    side_force: f32,
+    dt: f32,
+) -> [[f32; 2]; 2] {
+    let (ahead, behind) = travel;
+    let mean = |a: f32, b: f32| 0.5 * (a + b);
+    let pivots = AxleTravel {
+        left: mean(ahead.left, behind.left),
+        right: mean(ahead.right, behind.right),
+        left_speed: mean(ahead.left_speed, behind.left_speed),
+        right_speed: mean(ahead.right_speed, behind.right_speed),
+        left_closing: mean(ahead.left_closing, behind.left_closing),
+        right_closing: mean(ahead.right_closing, behind.right_closing),
+    };
+    // The stops are each wheel's own, below.
+    let unstopped = Suspension {
+        bump_stop_rate: 0.0,
+        ..suspension.clone()
+    };
+    let (left, right) = axle_loads(axle, &unstopped, springs, pivots, track, side_force, dt);
+    let stop = |mass: f32, travel: f32, closing: f32| {
+        let own = Spring::of(mass, axle.frequency_hz, springs.0.preload / springs.0.mass);
+        let stop = own.bump_stop(suspension, travel + axle.bump_cut, closing, dt);
+        if closing < 0.0 {
+            stop * suspension.bump_stop_return
+        } else {
+            stop
+        }
+    };
+    let side = |on: f32, at: usize, travel: [(f32, f32); 2]| {
+        [0, 1].map(|end| {
+            if grounded[at][end] {
+                0.5 * on + stop(masses[at][end], travel[end].0, travel[end].1)
+            } else {
+                0.0
+            }
+        })
+    };
+    [
+        side(
+            left,
+            0,
+            [
+                (ahead.left, ahead.left_closing),
+                (behind.left, behind.left_closing),
+            ],
+        ),
+        side(
+            right,
+            1,
+            [
+                (ahead.right, ahead.right_closing),
+                (behind.right, behind.right_closing),
+            ],
+        ),
+    ]
+}
+
 /// The stop a rigid axle meets when one wheel stands `roll_limit` above
 /// the other: newtons moved from the lower wheel to the higher, growing
 /// as a bump stop's does, so that past the limit the body rolls with the

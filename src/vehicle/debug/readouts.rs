@@ -19,7 +19,7 @@ use crate::player::interact::Interact;
 use super::super::{
     Cab, Drivetrain, EngineState, RunningGear, VehicleControls, VehicleDef,
     controls::hands,
-    definition::chassis::Chassis,
+    definition::chassis::{Chassis, axle_group},
     dynamics::{StepCost, steering},
     powertrain::engine,
 };
@@ -188,10 +188,15 @@ pub(super) fn powertrain(
         .iter()
         .map(|torque| format!("{torque:.0}"))
         .collect();
+    let axles: Vec<String> = torques
+        .axles
+        .iter()
+        .enumerate()
+        .map(|(at, torque)| format!("{} {torque:.0}", axle_group(torques.axles.len(), at)))
+        .collect();
     ui.text(format!(
-        "  front axle {:.0}  rear axle {:.0}  at the wheels {}",
-        torques.axles[0],
-        torques.axles[1],
+        "  {}  at the wheels {}",
+        axles.join("  "),
         wheels.join("  "),
     ));
     ui.text(format!(
@@ -219,8 +224,8 @@ pub(super) fn driving(
     (drivetrain, auto): (&Drivetrain, bool),
 ) {
     let centres = &def.rig.wheel_centres;
-    let (front, rear) = (&chassis.axles[0], &chassis.axles[1]);
-    let wheelbase = (centres[rear.left].z - centres[front.left].z).abs();
+    let front = &chassis.axles[0];
+    let wheelbase = chassis.wheelbase(centres);
     let track = (centres[front.right].x - centres[front.left].x).abs();
     let (front_grip, ..) = crate::vehicle::controls::standing(chassis, gear, front);
     let limit = hands::steer_limit(

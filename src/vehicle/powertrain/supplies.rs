@@ -159,7 +159,7 @@ fn supply(time: Res<Time>, defs: Res<Definitions>, mut vehicles: Query<Supplied>
             0.0
         };
         drivetrain.bowl = (drivetrain.bowl - drivetrain.fuel_lph * dt / 3600.0).max(0.0);
-        let tank = controls.tank.min(1);
+        let tank = controls.tank.min(train.tanks - 1);
         // The last of a tank on a slope: the pick-up draws air.
         let starved = run.is_some_and(|run| run.starved);
         if rpm.abs() > PUMP_ABOVE && !starved {

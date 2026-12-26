@@ -488,7 +488,7 @@ impl CheckRun {
         } else {
             rpm < SHIFT_DOWN
         };
-        let wanted = if rpm > up {
+        let wanted = if rpm > up && lever != chassis.powertrain.gearbox.top() {
             lever.stepped(1)
         } else if down {
             lever.stepped(-1).max_first()
@@ -745,7 +745,8 @@ fn run_checks(
         let (right, up, forward) = (place.right(), place.up(), place.forward());
         let speed = velocity.dot(*forward);
         let centres = &def.rig.wheel_centres;
-        let wheelbase = (centres[chassis.axles[1].left].z - centres[chassis.axles[0].left].z).abs();
+        let wheelbase = chassis.wheelbase(centres);
+        let top = chassis.powertrain.gearbox.top();
         let front = &chassis.axles[0];
         let track = centres[front.right].x - centres[front.left].x;
         let tightest = steering::curvature(&chassis.steering, 1.0, wheelbase, track);
@@ -917,7 +918,7 @@ fn run_checks(
                     run.most[1] = speed;
                 }
                 run.most[2] = run.most[2].max(roll.abs());
-                let inner = [front.left, chassis.axles[1].left];
+                let inner: Vec<usize> = chassis.axles.iter().map(|axle| axle.left).collect();
                 if run.first[0].is_none()
                     && run.time > 1.0
                     && inner.iter().any(|&wheel| !gear.wheels[wheel].grounded)
@@ -1109,7 +1110,7 @@ fn run_checks(
                 // Once it is under way: the first second is the pull-off.
                 if run.time > 1.0 {
                     run.most[2] = run.most[2].max(next.steer.abs());
-                    let uphill = [front.left, chassis.axles[1].left];
+                    let uphill = chassis.axles.iter().map(|axle| axle.left);
                     for wheel in uphill {
                         run.least[0] = run.least[0].min(gear.wheels[wheel].load);
                     }
@@ -1454,9 +1455,9 @@ fn run_checks(
             Check::Cruise => {
                 next.steer = keep_line(station.x);
                 (next.throttle, next.brake) = hold_speed(speed, CRUISE * KMH);
-                if controls.gear == Gear::Fourth || run.phase > 0 {
+                if controls.gear == top || run.phase > 0 {
                     run.phase = run.phase.max(1);
-                    shift = Shift::Hold(Gear::Fourth);
+                    shift = Shift::Hold(top);
                 }
                 // Settled for ten seconds, then measured over thirty.
                 let near = (speed - CRUISE * KMH).abs() < 1.0 * KMH;
@@ -1571,7 +1572,7 @@ fn run_checks(
                 if run.time > 6.0 {
                     run.tally[0] += drivetrain.throttle * dt;
                     run.tally[1] += drivetrain.torques.axles[0] * dt;
-                    run.tally[2] += drivetrain.torques.axles[1] * dt;
+                    run.tally[2] += drivetrain.torques.axles[1..].iter().sum::<f32>() * dt;
                     run.tally[3] += speed * dt;
                     run.tally[4] += dt;
                     run.tally[5] += drivetrain.torques.engine * dt;

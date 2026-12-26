@@ -12,6 +12,8 @@
 
 use serde::Deserialize;
 
+use super::present;
+
 /// How fast a held key presses a pedal, and how fast it comes up when the
 /// key is let go: seconds for the whole travel.
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -201,9 +203,14 @@ pub struct Lamps {
     pub dash_colour: (f32, f32, f32),
     /// The tell-tale that flashes with the indicators, and the lens of
     /// the hazard switch.
-    pub turn_lens: Lens,
+    /// A vehicle may be without either.
+    #[serde(default, deserialize_with = "present")]
+    pub turn_lens: Option<Lens>,
+    #[serde(default)]
     pub turn_glow: (f32, f32, f32),
-    pub hazard_lens: Lens,
+    #[serde(default, deserialize_with = "present")]
+    pub hazard_lens: Option<Lens>,
+    #[serde(default)]
     pub hazard_glow: (f32, f32, f32),
     /// The indicator lamps outside and what they glow with. One mesh
     /// holds both sides: it is cut in two along the vehicle's middle.
@@ -218,6 +225,33 @@ pub struct Lamps {
     /// metres.
     pub adapt_lux: (f32, f32),
     pub adapt_distance: f32,
+    /// Every other lamp of the model (handoff VT1): its lenses, what
+    /// they glow with and what lights them. A lamp nothing switches
+    /// is listed too, so that it is dark: some models store their
+    /// lamps lit.
+    #[serde(default)]
+    pub more: Vec<LampGroup>,
+}
+
+/// What lights a lamp.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LitBy {
+    /// The lights' switch, at either of its lit states.
+    Lights,
+    /// The brake pedal.
+    Brake,
+    /// Reverse gear, with the key on.
+    Reverse,
+    /// Nothing yet.
+    Nothing,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LampGroup {
+    pub lens: Vec<Lens>,
+    pub glow: (f32, f32, f32),
+    pub by: LitBy,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -271,10 +305,12 @@ pub struct Switches {
     pub wipers: Switch,
     /// Off, on.
     pub hazard: Switch,
-    /// Left tank, right tank.
-    pub fuel: Switch,
-    /// In, out.
-    pub choke: Switch,
+    /// Left tank, right tank. Not on a vehicle with one tank.
+    #[serde(default, deserialize_with = "present")]
+    pub fuel: Option<Switch>,
+    /// In, out. Not on a diesel.
+    #[serde(default, deserialize_with = "present")]
+    pub choke: Option<Switch>,
     pub hand_throttle: Switch,
     /// Let go, pressed.
     pub horn: Switch,
@@ -285,16 +321,16 @@ pub struct Switches {
 }
 
 impl Switches {
-    pub fn all(&self) -> [&Switch; 8] {
+    pub fn all(&self) -> [Option<&Switch>; 8] {
         [
-            &self.ignition,
-            &self.lights,
-            &self.wipers,
-            &self.hazard,
-            &self.fuel,
-            &self.choke,
-            &self.hand_throttle,
-            &self.horn,
+            Some(&self.ignition),
+            Some(&self.lights),
+            Some(&self.wipers),
+            Some(&self.hazard),
+            self.fuel.as_ref(),
+            self.choke.as_ref(),
+            Some(&self.hand_throttle),
+            Some(&self.horn),
         ]
     }
 }
@@ -324,7 +360,8 @@ pub struct Controls {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ControlsRig {
     /// The switches' parts, in the order of [`Switches::all`].
-    pub switches: [usize; 8],
+    /// None for a switch the vehicle is without.
+    pub switches: [Option<usize>; 8],
     pub stalk: usize,
     /// The wiper arms' parts.
     pub wipers: Vec<usize>,
@@ -352,10 +389,14 @@ impl ControlsRig {
                 .filter(|_| def.lights.contains(name))
                 .ok_or_else(|| format!("the controls name {name}, which is not in `lights`"))
         };
-        let mut switches = [0; 8];
+        let mut switches = [None; 8];
         for (at, switch) in controls.switches.all().into_iter().enumerate() {
-            switches[at] = part(&switch.part)?;
-            let (low, high) = def.parts[switches[at]].range;
+            let Some(switch) = switch else {
+                continue;
+            };
+            let found = part(&switch.part)?;
+            switches[at] = Some(found);
+            let (low, high) = def.parts[found].range;
             if switch.poses.iter().any(|pose| !(low..=high).contains(pose)) {
                 return Err(format!("{} is posed outside its travel", switch.part));
             }
@@ -436,7 +477,9 @@ impl Controls {
         }
         let states = [3, 3, 2, 2, 2, 2, 2, 2];
         for (switch, states) in self.switches.all().into_iter().zip(states) {
-            if switch.poses.len() != states {
+            if let Some(switch) = switch
+                && switch.poses.len() != states
+            {
                 return Err(format!("{} has {states} states", switch.part));
             }
         }

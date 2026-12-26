@@ -200,8 +200,9 @@ pub(super) fn drive(
 
     // The wheel.
     let centres = &def.rig.wheel_centres;
-    let (front, rear) = (&chassis.axles[0], &chassis.axles[1]);
-    let wheelbase = (centres[rear.left].z - centres[front.left].z).abs();
+    // The rear, for a slide, is the axle furthest back.
+    let (front, rear) = (&chassis.axles[0], &chassis.axles[chassis.axles.len() - 1]);
+    let wheelbase = chassis.wheelbase(centres);
     let track = (centres[front.right].x - centres[front.left].x).abs();
     let (front_grip, ..) = standing(chassis, gear, front);
     // The grip the limit is worked out from is the ground's as the tyres
@@ -378,6 +379,7 @@ pub(super) fn drive(
             throttle: cab.throttle_lately,
             speed: gear.speed,
             crash_speed: train.gearbox.crash_speed,
+            top: train.gearbox.top(),
         };
         let wanted = auto::choose(&data.gate, &seen, |gear| {
             engine::rpm(train.gearbox.ratio(gear) * turns)

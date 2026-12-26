@@ -52,7 +52,7 @@ use super::{
         },
     },
     RunningGear, StepCost, VehicleControls, steering,
-    suspension::{AxleTravel, Spring, axle_loads},
+    suspension::{AxleTravel, Spring, axle_loads, beam_loads},
     tyre::{self, Rolling},
     wheel_shares,
 };
@@ -110,6 +110,10 @@ impl Ground<'_, '_> {
         (surface, wetness)
     }
 }
+
+/// The travel of the bogie's axle ahead, kept until the one behind is
+/// read.
+type BeamTravel = AxleTravel;
 
 /// Where a wheel's cast landed.
 struct Landing {
@@ -254,7 +258,7 @@ pub(super) fn step(
         let speed = velocity.dot(forward);
         gear.steer =
             steering::turn_towards(&chassis.steering, gear.steer, controls.steer, speed, dt);
-        let wheelbase = (centres[chassis.axles[1].left].z - centres[chassis.axles[0].left].z).abs();
+        let wheelbase = chassis.wheelbase(centres);
         let front = &chassis.axles[0];
         let front_track = centres[front.right].x - centres[front.left].x;
         let curve = steering::curvature(&chassis.steering, gear.steer, wheelbase, front_track);
@@ -324,9 +328,12 @@ pub(super) fn step(
             })
             .collect();
 
-        // 3. The loads, axle by axle.
+        // 3. The loads, axle by axle. The two axles of a bogie are one to
+        // their springs: each side's beam carries the mean of its two
+        // wheels' travel and shares what the spring makes between them.
         let mut loads = vec![0.0; gear.wheels.len()];
-        for axle in &chassis.axles {
+        let mut on_beams: Option<BeamTravel> = None;
+        for (at_axle, axle) in chassis.axles.iter().enumerate() {
             let (left, right) = (axle.left, axle.right);
             let mut read = |wheel: usize| {
                 let state = &mut gear.wheels[wheel];
@@ -362,6 +369,52 @@ pub(super) fn step(
                 (left_travel, left_speed, left_closing),
                 (right_travel, right_speed, right_closing),
             ) = (read(left), read(right));
+            if let Some(mate) = chassis.bogie_mate(at_axle) {
+                let travel = AxleTravel {
+                    left: left_travel,
+                    right: right_travel,
+                    left_speed,
+                    right_speed,
+                    left_closing,
+                    right_closing,
+                };
+                let Some(first) = on_beams.take() else {
+                    // The axle ahead: wait for the one behind.
+                    on_beams = Some(travel);
+                    continue;
+                };
+                let ahead = &chassis.axles[mate];
+                let wheels = [[ahead.left, axle.left], [ahead.right, axle.right]];
+                let mass = |side: [usize; 2]| shares[side[0]] + shares[side[1]];
+                let springs = (
+                    Spring::of(mass(wheels[0]), ahead.frequency_hz, GRAVITY),
+                    Spring::of(mass(wheels[1]), ahead.frequency_hz, GRAVITY),
+                );
+                let track = centres[ahead.right].x - centres[ahead.left].x;
+                let side_force: f32 = wheels
+                    .iter()
+                    .flatten()
+                    .map(|&wheel| gear.wheels[wheel].side_force)
+                    .sum();
+                let grounded = |wheel: usize| gear.wheels[wheel].grounded;
+                let on_ground = wheels.map(|side| side.map(grounded));
+                let each = beam_loads(
+                    ahead,
+                    suspension,
+                    springs,
+                    (first, travel),
+                    wheels.map(|side| side.map(|wheel| shares[wheel])),
+                    on_ground,
+                    track,
+                    side_force,
+                    dt,
+                );
+                for (side, on) in wheels.iter().zip(each) {
+                    loads[side[0]] = on[0];
+                    loads[side[1]] = on[1];
+                }
+                continue;
+            }
             let springs = (
                 Spring::of(shares[left], axle.frequency_hz, GRAVITY),
                 Spring::of(shares[right], axle.frequency_hz, GRAVITY),
@@ -553,8 +606,7 @@ pub(super) fn step(
             })
             .collect();
         let mut spins: Vec<f32> = gear.wheels.iter().map(|wheel| wheel.spin).collect();
-        let rear = &chassis.axles[1];
-        let crown = 0.5 * (spins[rear.left] + spins[rear.right]);
+        let crown = line::shaft_speed(chassis.shaft(), &spins);
         let (line, firing) = drivetrain.prepare(
             entity,
             chassis,
@@ -596,16 +648,25 @@ pub(super) fn step(
             .collect();
         let held = drivetrain.holds(chassis, &line);
         let on = |axle: [usize; 2]| loads[axle[0]] + loads[axle[1]];
-        let (on_front, on_rear) = (on(line.front), on(line.rear));
-        let rear_share = if !line.tied {
-            1.0
-        } else if on_front + on_rear > 0.0 {
-            on_rear / (on_front + on_rear)
-        } else {
-            0.5
-        };
+        // The axles it reaches: those of the driven shaft, and the front
+        // one while it is locked to them. The last listed takes what the
+        // others leave.
+        let reached: Vec<[usize; 2]> = line
+            .shaft()
+            .chain(line.tied.then_some(line.front))
+            .collect();
+        let on_all: f32 = reached.iter().map(|&axle| on(axle)).sum();
         let mut holds: Vec<f32> = met.iter().map(|wheel| wheel.resist).collect();
-        for (axle, share) in [(line.rear, rear_share), (line.front, 1.0 - rear_share)] {
+        let mut left_over = 1.0;
+        for (at_axle, &axle) in reached.iter().enumerate() {
+            let share = if at_axle + 1 == reached.len() {
+                left_over
+            } else if on_all > 0.0 {
+                on(axle) / on_all
+            } else {
+                1.0 / reached.len() as f32
+            };
+            left_over -= share;
             for (wheel, other) in [(axle[0], axle[1]), (axle[1], axle[0])] {
                 holds[wheel] += (0.5 * held * share).min(stands[other]);
             }
@@ -642,8 +703,8 @@ pub(super) fn step(
         let own = |wheel: usize| {
             0.5 * met[wheel].resist / treads[wheel].as_ref().map_or(radius, |tread| tread.radius)
         };
-        let pairs = [line.rear, line.front];
-        for [left, right] in pairs {
+        let pairs: Vec<[usize; 2]> = line.shaft().chain([line.front]).collect();
+        for &[left, right] in &pairs {
             if let (Some((on_left, _)), Some((on_right, _))) = (asks[left], asks[right]) {
                 let most = own(left).min(own(right));
                 let mean = 0.5 * (on_left + on_right);
@@ -670,7 +731,7 @@ pub(super) fn step(
                 *held *= grip / both;
             }
         }
-        for [left, right] in pairs {
+        for &[left, right] in &pairs {
             if let (Some((_, on_left)), Some((_, on_right))) = (asks[left], asks[right]) {
                 // Each brake takes its share of the difference.
                 let most = 2.0 * own(left).min(own(right));

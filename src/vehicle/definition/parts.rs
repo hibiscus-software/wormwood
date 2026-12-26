@@ -167,9 +167,19 @@ impl Fittings {
         self.slots.iter().position(|slot| slot.id == id)
     }
 
-    /// The slot with this role.
+    /// The first slot with this role.
     pub fn role(&self, role: Role) -> Option<usize> {
         self.slots.iter().position(|slot| slot.role == role)
+    }
+
+    /// Every slot with this role: a vehicle may want two batteries, or
+    /// a set of plugs for each bank of its engine (handoff VT1).
+    pub fn roles(&self, role: Role) -> impl Iterator<Item = usize> + '_ {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(move |(_, slot)| slot.role == role)
+            .map(|(at, _)| at)
     }
 }
 

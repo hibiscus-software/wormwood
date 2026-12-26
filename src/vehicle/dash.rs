@@ -48,7 +48,7 @@ pub enum DashTest {
 }
 
 /// The definition's parts that are the dashboard's, by their index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DashRig {
     /// Speed, amperes, oil, temperature, fuel.
     pub needles: [usize; 5],
@@ -58,6 +58,10 @@ pub struct DashRig {
     pub levers: [usize; 3],
     /// Clutch, brake, throttle.
     pub pedals: [usize; 3],
+    /// The rev counter.
+    pub tacho: Option<usize>,
+    /// The needles that are held at one angle.
+    pub fixed: Vec<(usize, f32)>,
 }
 
 impl DashRig {
@@ -98,6 +102,15 @@ impl DashRig {
                 part(&dash.pedal_brake.part)?,
                 part(&dash.pedal_throttle.part)?,
             ],
+            tacho: match &dash.tacho {
+                Some(tacho) => Some(part(&tacho.part)?),
+                None => None,
+            },
+            fixed: dash
+                .fixed
+                .iter()
+                .map(|(name, angle)| Ok((part(name)?, *angle)))
+                .collect::<Result<_, String>>()?,
         })
     }
 }
@@ -107,6 +120,8 @@ impl DashRig {
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct DashShown {
     needles: [f32; 5],
+    /// The rev counter's reading, rpm.
+    tacho: f32,
     /// Gear fore and aft, gear across, front axle, range, handbrake.
     levers: [f32; 5],
     /// Not yet shown once: the first frame goes straight to its place.
@@ -200,8 +215,14 @@ fn show(time: Res<Time>, defs: Res<Definitions>, test: Res<DashTest>, mut vehicl
             throw(&dash.transfer_range, f32::from(state.low_range)),
             throw(&dash.handbrake, f32::from(controls.handbrake)),
         ];
+        let revs = match (&dash.tacho, *test) {
+            (Some(tacho), DashTest::At(share)) => tacho.low + (tacho.high - tacho.low) * share,
+            (Some(_), _) if state.ignition => state.rpm,
+            _ => 0.0,
+        };
         let mut next = shown.clone();
         if !next.settled || *test != DashTest::Live {
+            next.tacho = revs;
             next.needles = wanted;
             next.levers = levers;
             next.settled = true;
@@ -209,6 +230,7 @@ fn show(time: Res<Time>, defs: Res<Definitions>, test: Res<DashTest>, mut vehicl
             for (needle, wanted) in next.needles.iter_mut().zip(wanted) {
                 towards(needle, wanted, dt, dash.needle_time);
             }
+            towards(&mut next.tacho, revs, dt, dash.needle_time);
             for (lever, wanted) in next.levers.iter_mut().zip(levers) {
                 towards(lever, wanted, dt, dash.lever_time);
             }
@@ -238,7 +260,13 @@ fn show(time: Res<Time>, defs: Res<Definitions>, test: Res<DashTest>, mut vehicl
                     .copied()
                     .zip(shown.levers[2..].iter().copied()),
             )
-            .chain(rig.pedals.iter().copied().zip(pedals));
+            .chain(rig.pedals.iter().copied().zip(pedals))
+            .chain(
+                rig.tacho
+                    .zip(dash.tacho.as_ref())
+                    .map(|(part, tacho)| (part, tacho.angle(shown.tacho))),
+            )
+            .chain(rig.fixed.iter().copied());
         for (part, angle) in angles {
             if (pose.parts[part] - angle).abs() > FINE {
                 pose.set_part(def, part, angle);
@@ -269,8 +297,8 @@ fn find_lenses(
             .and_then(|vehicle| defs.get(vehicle.def).chassis.as_ref())
             .map(|chassis| &chassis.dash);
         let lamps: [Option<&Lamp>; 2] = [
-            dash.map(|dash| &dash.oil_lamp),
-            dash.map(|dash| &dash.high_beam),
+            dash.and_then(|dash| dash.oil_lamp.as_ref()),
+            dash.and_then(|dash| dash.high_beam.as_ref()),
         ];
         for (lamp, wanted) in lamps.into_iter().enumerate() {
             let Some(wanted) = wanted else {
@@ -416,7 +444,7 @@ mod tests {
             inside(part, needle.low_angle);
             inside(part, needle.high_angle);
         }
-        for gear in crate::vehicle::definition::powertrain::Gear::ALL {
+        for gear in crate::vehicle::definition::powertrain::Gearbox::of_lever(&dash.gear) {
             let lean = dash.gear.pose(gear);
             inside(rig.gear.0, lean.fore);
             inside(rig.gear.1, lean.across);

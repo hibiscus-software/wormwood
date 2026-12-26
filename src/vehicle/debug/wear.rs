@@ -293,11 +293,10 @@ pub(super) fn apply(world: &mut World, vehicle: Entity, ask: Ask) {
     };
     let mut events = Vec::new();
     let set = |parts: &mut Parts, role: Role, condition: f32| {
-        if let Some(fit) = fittings
-            .role(role)
-            .and_then(|slot| parts.slots[slot].as_mut())
-        {
-            fit.condition = condition;
+        for slot in fittings.roles(role) {
+            if let Some(fit) = parts.slots[slot].as_mut() {
+                fit.condition = condition;
+            }
         }
     };
     match ask {

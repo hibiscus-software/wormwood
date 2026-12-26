@@ -232,7 +232,20 @@ pub struct StepCost {
 /// The mass each wheel carries at rest on level ground, kilograms: the
 /// split nearest to equal that balances the centre of mass.
 pub fn wheel_shares(def: &VehicleDef) -> Vec<f32> {
-    let centres = &def.rig.wheel_centres;
+    // The two axles of a bogie stand on one pivot between them: each
+    // side's two wheels carry the same, as if both were at the pivot.
+    let mut centres = def.rig.wheel_centres.clone();
+    if let Some(chassis) = &def.chassis
+        && let Some(bogie) = &chassis.bogie
+    {
+        let (ahead, behind) = (&chassis.axles[bogie.axles.0], &chassis.axles[bogie.axles.1]);
+        for [one, other] in [[ahead.left, behind.left], [ahead.right, behind.right]] {
+            let pivot = 0.5 * (centres[one].z + centres[other].z);
+            centres[one].z = pivot;
+            centres[other].z = pivot;
+        }
+    }
+    let centres = &centres;
     let com = def.centre_of_mass();
     let count = centres.len() as f32;
     // Loads a + b x + c z with the three balances (sum, moment about Z,

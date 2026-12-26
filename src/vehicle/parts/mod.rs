@@ -158,10 +158,9 @@ pub struct Fitout(pub Preset);
 impl Parts {
     pub fn new(def: &VehicleDef, preset: &Preset) -> Self {
         let slots = def.fittings.as_ref().map_or(&[][..], |f| &f.slots[..]);
-        let tank = def
-            .chassis
-            .as_ref()
-            .map_or(0.0, |chassis| chassis.powertrain.fuel.tank_l);
+        let tanks = def.chassis.as_ref().map_or([0.0; 2], |chassis| {
+            [chassis.powertrain.tank(0), chassis.powertrain.tank(1)]
+        });
         let (coolant, oil) = def.fittings.as_ref().map_or((0.0, 0.0), |fittings| {
             (fittings.fluids.coolant_l, fittings.fluids.oil_l)
         });
@@ -170,7 +169,7 @@ impl Parts {
         match preset {
             Preset::Complete => Self {
                 slots: vec![Some(new); slots.len()],
-                fuel: [tank; 2],
+                fuel: tanks,
                 coolant,
                 oil,
                 charge: 1.0,
@@ -196,7 +195,10 @@ impl Parts {
                     .iter()
                     .map(|slot| loadout.fitted.contains(&slot.id).then(|| new.clone()))
                     .collect(),
-                fuel: loadout.fuel.map(|litres| litres.clamp(0.0, tank)),
+                fuel: [
+                    loadout.fuel[0].clamp(0.0, tanks[0]),
+                    loadout.fuel[1].clamp(0.0, tanks[1]),
+                ],
                 coolant: loadout.coolant.clamp(0.0, coolant),
                 oil: loadout.oil.clamp(0.0, oil),
                 charge: loadout.charge.clamp(0.0, 1.0),
@@ -206,13 +208,15 @@ impl Parts {
         }
     }
 
-    /// Whether the part of this role is there. A vehicle with no slot for
+    /// Whether the part of this role is there: every one of them, where
+    /// the vehicle has several slots for it. A vehicle with no slot for
     /// it has it built in.
     pub fn has(&self, def: &VehicleDef, role: Role) -> bool {
-        match def.fittings.as_ref().and_then(|f| f.role(role)) {
-            Some(slot) => self.slots.get(slot).is_some_and(Option::is_some),
-            None => true,
-        }
+        def.fittings.as_ref().is_none_or(|fittings| {
+            fittings
+                .roles(role)
+                .all(|slot| self.slots.get(slot).is_some_and(Option::is_some))
+        })
     }
 
     /// Fits a new part of the slot's first kind, or takes what is there
@@ -442,10 +446,9 @@ pub fn part_loads(def: &VehicleDef, parts: &Parts) -> Vec<(Vec3, f32)> {
         }
     }
     let fluids = &fittings.fluids;
-    let tank = def
-        .chassis
-        .as_ref()
-        .map_or(0.0, |chassis| chassis.powertrain.fuel.tank_l);
+    let tanks = def.chassis.as_ref().map_or([0.0; 2], |chassis| {
+        [chassis.powertrain.tank(0), chassis.powertrain.tank(1)]
+    });
     let (petrol, water, oil) = fluids.kg_per_l;
     // What is short of full, in whole steps: full is no load at all.
     let short = |litres: f32, full: f32| ((full - litres) / LOAD_STEP).round() * LOAD_STEP;
@@ -455,8 +458,8 @@ pub fn part_loads(def: &VehicleDef, parts: &Parts) -> Vec<(Vec3, f32)> {
             loads.push((Vec3::from(place), kg));
         }
     };
-    fluid(fluids.tanks_at[0], parts.fuel[0], tank, petrol);
-    fluid(fluids.tanks_at[1], parts.fuel[1], tank, petrol);
+    fluid(fluids.tanks_at[0], parts.fuel[0], tanks[0], petrol);
+    fluid(fluids.tanks_at[1], parts.fuel[1], tanks[1], petrol);
     fluid(fluids.coolant_at, parts.coolant, fluids.coolant_l, water);
     fluid(fluids.oil_at, parts.oil, fluids.oil_l, oil);
     loads

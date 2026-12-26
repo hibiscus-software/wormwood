@@ -18,6 +18,7 @@ use super::{
     controls::Controls,
     powertrain::{Dash, Powertrain},
 };
+use crate::vehicle::powertrain::line::Beside;
 
 /// The springs and dampers, the same at every wheel but for the spring
 /// rate, which each axle sets by its frequency.
@@ -43,12 +44,46 @@ pub struct Suspension {
 }
 
 /// Whether an axle is driven.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 pub enum Driven {
     Always,
     /// Only with the front drive engaged.
     Selectable,
+    /// Always, through an open centre differential that sends it this
+    /// share of the torque and that the driver can lock: the lever that
+    /// engages a `Selectable` axle locks it (handoff VT1).
+    Centre(f32),
     Never,
+}
+
+/// Two axles on balance beams (handoff VT1): on each side a beam pivoted
+/// on the frame carries one wheel at each end, so the two wheels share
+/// that side's load equally and one rises as the other falls. The spring
+/// is the pivot's: its rate, track, anti-roll bar and roll centre are
+/// those of the first of the two axles.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct Bogie {
+    /// Indices into the chassis's axles, the one ahead first.
+    pub axles: (usize, usize),
+    /// The beams' nodes, left and right: each turns about its own X as
+    /// its side's wheels stand apart.
+    pub beams: (String, String),
+    /// From the pivot to either axle, metres.
+    pub arm: f32,
+    /// Nodes that stay pointed at a place on another as the axles move:
+    /// the rods and shafts between frame and axles.
+    #[serde(default)]
+    pub links: Vec<Link>,
+}
+
+/// A node kept pointed at a point of another node.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct Link {
+    pub node: String,
+    /// The node it points at, and the point in that node's frame.
+    pub at: String,
+    #[serde(default)]
+    pub point: (f32, f32, f32),
 }
 
 /// A rigid axle: two of the definition's wheels on one beam.
@@ -214,8 +249,11 @@ impl Tyres {
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Chassis {
     pub suspension: Suspension,
-    /// Front first.
+    /// Front first: two or more, the first of them steered.
     pub axles: Vec<Axle>,
+    /// A pair of them on balance beams.
+    #[serde(default)]
+    pub bogie: Option<Bogie>,
     pub steering: Steering,
     pub brakes: Brakes,
     pub aero: Aero,
@@ -273,9 +311,47 @@ macro_rules! surface {
     };
 }
 
-/// Every tunable number, group by group. The axle entries are for a
-/// vehicle of two axles, which is all there is.
-pub fn tunables() -> Vec<Tunable> {
+/// What the panel calls an axle: by its place among them.
+pub fn axle_group(axles: usize, at: usize) -> &'static str {
+    match (axles, at) {
+        (_, 0) => "front axle",
+        (2, _) => "rear axle",
+        (3, 1) => "middle axle",
+        (3, _) => "rear axle",
+        (_, 1) => "second axle",
+        (_, 2) => "third axle",
+        _ => "last axle",
+    }
+}
+
+/// An axle's numbers. Those behind the first also have their own stops.
+macro_rules! axle {
+    ($list:ident, $chassis:ident, $at:literal) => {
+        if $chassis.axles.len() > $at {
+            let group = axle_group($chassis.axles.len(), $at);
+            $list.extend([
+                tune!(group, "frequency (Hz)", 0.05, axles[$at].frequency_hz),
+                tune!(group, "anti-roll (N/m)", 500.0, axles[$at].anti_roll),
+                tune!(group, "spring track (m)", 0.02, axles[$at].spring_track),
+                tune!(group, "roll centre (m)", 0.01, axles[$at].roll_centre),
+            ]);
+            if $at > 0 {
+                $list.extend([
+                    tune!(group, "bump cut (m)", 0.005, axles[$at].bump_cut),
+                    tune!(group, "roll limit (m)", 0.005, axles[$at].roll_limit),
+                ]);
+            }
+            $list.extend([
+                tune!(group, "side stiffness (x)", 0.01, axles[$at].side_stiffness),
+                tune!(group, "side peak (x)", 0.01, axles[$at].side_peak),
+            ]);
+        }
+    };
+}
+
+/// Every tunable number of this chassis, group by group: as many axles
+/// and gears as it has, up to four and six.
+pub fn tunables(chassis: &Chassis) -> Vec<Tunable> {
     let mut list = vec![
         tune!("suspension", "travel up (m)", 0.005, suspension.travel_up),
         tune!(
@@ -315,35 +391,12 @@ pub fn tunables() -> Vec<Tunable> {
             0.01,
             suspension.leaf_friction
         ),
-        tune!("front axle", "frequency (Hz)", 0.05, axles[0].frequency_hz),
-        tune!("front axle", "anti-roll (N/m)", 500.0, axles[0].anti_roll),
-        tune!(
-            "front axle",
-            "spring track (m)",
-            0.02,
-            axles[0].spring_track
-        ),
-        tune!("front axle", "roll centre (m)", 0.01, axles[0].roll_centre),
-        tune!(
-            "front axle",
-            "side stiffness (x)",
-            0.01,
-            axles[0].side_stiffness
-        ),
-        tune!("front axle", "side peak (x)", 0.01, axles[0].side_peak),
-        tune!("rear axle", "frequency (Hz)", 0.05, axles[1].frequency_hz),
-        tune!("rear axle", "anti-roll (N/m)", 500.0, axles[1].anti_roll),
-        tune!("rear axle", "spring track (m)", 0.02, axles[1].spring_track),
-        tune!("rear axle", "roll centre (m)", 0.01, axles[1].roll_centre),
-        tune!("rear axle", "bump cut (m)", 0.005, axles[1].bump_cut),
-        tune!("rear axle", "roll limit (m)", 0.005, axles[1].roll_limit),
-        tune!(
-            "rear axle",
-            "side stiffness (x)",
-            0.01,
-            axles[1].side_stiffness
-        ),
-        tune!("rear axle", "side peak (x)", 0.01, axles[1].side_peak),
+    ];
+    axle!(list, chassis, 0);
+    axle!(list, chassis, 1);
+    axle!(list, chassis, 2);
+    axle!(list, chassis, 3);
+    list.extend([
         tune!("steering", "inner lock (deg)", 0.5, steering.max_angle),
         tune!("steering", "lock to lock (s)", 0.05, steering.lock_time),
         tune!("steering", "half rate at (m/s)", 0.5, steering.slow_speed),
@@ -364,9 +417,9 @@ pub fn tunables() -> Vec<Tunable> {
         ),
         tune!("tyres", "hold below (m/s)", 0.1, tyres.low_speed),
         tune!("tyres", "sink resistance", 0.005, tyres.sink_resistance),
-    ];
-    list.extend(powertrain());
-    list.extend(dash());
+    ]);
+    list.extend(powertrain(chassis));
+    list.extend(dash(chassis));
     surface!(list, "tarmac", tarmac);
     surface!(list, "gravel", gravel);
     surface!(list, "grass", grass);
@@ -405,26 +458,48 @@ macro_rules! throw {
 }
 
 macro_rules! gear_pose {
-    ($list:ident, $label:expr, $name:ident) => {
+    ($list:ident, $label:expr, $($place:tt)+) => {
         $list.extend([
             tune!(
                 "gear lever",
                 concat!($label, " fore (deg)"),
                 0.5,
-                dash.gear.$name.fore
+                dash.gear.$($place)+.fore
             ),
             tune!(
                 "gear lever",
                 concat!($label, " across (deg)"),
                 0.5,
-                dash.gear.$name.across
+                dash.gear.$($place)+.across
             ),
         ]);
     };
 }
 
+/// The same for a forward gear the chassis has.
+macro_rules! forward_pose {
+    ($list:ident, $chassis:ident, $label:expr, $at:literal) => {
+        if $chassis.dash.gear.forward.len() > $at {
+            gear_pose!($list, $label, forward[$at]);
+        }
+    };
+}
+
+macro_rules! forward_ratio {
+    ($list:ident, $chassis:ident, $label:expr, $at:literal) => {
+        if $chassis.powertrain.gearbox.forward.len() > $at {
+            $list.push(tune!(
+                "gearbox",
+                $label,
+                0.01,
+                powertrain.gearbox.forward[$at]
+            ));
+        }
+    };
+}
+
 /// The dashboard's stored poses: needle sweeps and lever positions.
-fn dash() -> Vec<Tunable> {
+fn dash(chassis: &Chassis) -> Vec<Tunable> {
     let mut list = Vec::new();
     needle!(list, speed);
     needle!(list, amp);
@@ -432,10 +507,12 @@ fn dash() -> Vec<Tunable> {
     needle!(list, temp);
     needle!(list, fuel);
     gear_pose!(list, "neutral", neutral);
-    gear_pose!(list, "first", first);
-    gear_pose!(list, "second", second);
-    gear_pose!(list, "third", third);
-    gear_pose!(list, "fourth", fourth);
+    forward_pose!(list, chassis, "first", 0);
+    forward_pose!(list, chassis, "second", 1);
+    forward_pose!(list, chassis, "third", 2);
+    forward_pose!(list, chassis, "fourth", 3);
+    forward_pose!(list, chassis, "fifth", 4);
+    forward_pose!(list, chassis, "sixth", 5);
     gear_pose!(list, "reverse", reverse);
     throw!(list, "front axle", transfer_front);
     throw!(list, "range", transfer_range);
@@ -448,8 +525,8 @@ fn dash() -> Vec<Tunable> {
 
 /// The powertrain's numbers. The torque curve is a table and is changed
 /// in the file.
-fn powertrain() -> Vec<Tunable> {
-    vec![
+fn powertrain(chassis: &Chassis) -> Vec<Tunable> {
+    let mut list = vec![
         tune!("engine", "idle (rpm)", 10.0, powertrain.engine.idle_rpm),
         tune!("engine", "limit (rpm)", 50.0, powertrain.engine.limit_rpm),
         tune!(
@@ -531,10 +608,14 @@ fn powertrain() -> Vec<Tunable> {
             10.0,
             powertrain.clutch.release_rpm
         ),
-        tune!("gearbox", "1st", 0.01, powertrain.gearbox.first),
-        tune!("gearbox", "2nd", 0.01, powertrain.gearbox.second),
-        tune!("gearbox", "3rd", 0.01, powertrain.gearbox.third),
-        tune!("gearbox", "4th", 0.01, powertrain.gearbox.fourth),
+    ];
+    forward_ratio!(list, chassis, "1st", 0);
+    forward_ratio!(list, chassis, "2nd", 1);
+    forward_ratio!(list, chassis, "3rd", 2);
+    forward_ratio!(list, chassis, "4th", 3);
+    forward_ratio!(list, chassis, "5th", 4);
+    forward_ratio!(list, chassis, "6th", 5);
+    list.extend([
         tune!("gearbox", "reverse", 0.01, powertrain.gearbox.reverse),
         tune!(
             "gearbox",
@@ -570,7 +651,8 @@ fn powertrain() -> Vec<Tunable> {
         ),
         tune!("fuel", "idle (L/h)", 0.1, powertrain.fuel.idle_lph),
         tune!("fuel", "per kWh (L)", 0.01, powertrain.fuel.per_kwh),
-    ]
+    ]);
+    list
 }
 
 /// The groups of [`tunables`], in order.
@@ -585,6 +667,39 @@ pub fn groups(list: &[Tunable]) -> Vec<&'static str> {
 }
 
 impl Chassis {
+    /// The wheels of the axles that are always driven, in the axles'
+    /// order: they turn as one shaft.
+    pub fn shaft(&self) -> impl Iterator<Item = [usize; 2]> + '_ {
+        self.axles
+            .iter()
+            .filter(|axle| axle.driven == Driven::Always)
+            .map(|axle| [axle.left, axle.right])
+    }
+
+    /// The axles behind the front one.
+    pub fn rear(&self) -> &[Axle] {
+        &self.axles[1..]
+    }
+
+    /// From the steered axle to the middle of the others, metres: what
+    /// the steering's geometry turns about. `centres` are the wheels'.
+    pub fn wheelbase(&self, centres: &[bevy::math::Vec3]) -> f32 {
+        let behind = self.rear();
+        let middle =
+            behind.iter().map(|axle| centres[axle.left].z).sum::<f32>() / behind.len() as f32;
+        (middle - centres[self.axles[0].left].z).abs()
+    }
+
+    /// The other axle of the bogie this axle is on.
+    pub fn bogie_mate(&self, axle: usize) -> Option<usize> {
+        let (ahead, behind) = self.bogie.as_ref()?.axles;
+        match axle {
+            axle if axle == ahead => Some(behind),
+            axle if axle == behind => Some(ahead),
+            _ => None,
+        }
+    }
+
     /// What must hold of the numbers; `wheels` is how many wheels the
     /// definition has.
     pub fn check(&self, wheels: usize) -> Result<(), String> {
@@ -596,8 +711,11 @@ impl Chassis {
         {
             return Err("the bump stop must lie within the upward travel".into());
         }
-        if self.axles.len() != 2 {
-            return Err("a chassis has two axles, front first".into());
+        if self.axles.len() < 2 {
+            return Err("a chassis has two axles or more, front first".into());
+        }
+        if !self.axles[0].steered || self.axles[1..].iter().any(|axle| axle.steered) {
+            return Err("the first axle is the one that steers, and the only one".into());
         }
         let mut seen = vec![false; wheels];
         for axle in &self.axles {
@@ -653,8 +771,37 @@ impl Chassis {
         if self.steering.lock_time <= 0.0 || self.steering.max_angle <= 0.0 {
             return Err("steering needs a lock and a lock time".into());
         }
-        if self.axles[1].driven != Driven::Always || self.axles[0].driven == Driven::Always {
-            return Err("the rear axle is the one always driven, and the front is not".into());
+        if self.axles[0].driven == Driven::Always
+            || self.axles[1..]
+                .iter()
+                .any(|axle| !matches!(axle.driven, Driven::Always | Driven::Never))
+            || self.shaft().next().is_none()
+        {
+            return Err(
+                "an axle behind the front is always driven (or never), and the front is not".into(),
+            );
+        }
+        if self.shaft().count() > 1 + Beside::MOST {
+            return Err(format!(
+                "no more than {} axles are always driven",
+                1 + Beside::MOST
+            ));
+        }
+        if let Driven::Centre(share) = self.axles[0].driven
+            && !(share > 0.0 && share < 1.0)
+        {
+            return Err("a centre differential sends the front a share between 0 and 1".into());
+        }
+        if let Some(bogie) = &self.bogie {
+            let (ahead, behind) = bogie.axles;
+            if ahead == 0 || ahead >= behind || behind >= self.axles.len() || bogie.arm <= 0.0 {
+                return Err(
+                    "the bogie is over two axles behind the front, on beams of some length".into(),
+                );
+            }
+        }
+        if self.dash.gear.forward.len() != self.powertrain.gearbox.forward.len() {
+            return Err("the gear lever needs a pose for each forward gear".into());
         }
         self.controls
             .check()

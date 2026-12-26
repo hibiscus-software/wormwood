@@ -333,14 +333,7 @@ impl Rig {
             steer: gear.steer,
             throttle: controls.throttle,
             brake: controls.brake,
-            gear: match state.gear {
-                Gear::Reverse => -1,
-                Gear::Neutral => 0,
-                Gear::First => 1,
-                Gear::Second => 2,
-                Gear::Third => 3,
-                Gear::Fourth => 4,
-            },
+            gear: state.gear.number(),
             rpm: state.rpm,
             wheels,
         }
