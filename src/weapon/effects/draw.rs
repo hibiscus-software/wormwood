@@ -45,14 +45,14 @@ pub struct Buffers {
 }
 
 impl Buffers {
-    fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.positions.clear();
         self.normals.clear();
         self.uvs.clear();
         self.colours.clear();
     }
 
-    fn quad(&mut self, corners: [Vec3; 4], normal: Vec3, cell: u8, colour: [f32; 4]) {
+    pub fn quad(&mut self, corners: [Vec3; 4], normal: Vec3, cell: u8, colour: [f32; 4]) {
         let (least, most) = cell_uv(cell);
         // Bottom left, bottom right, top right, top left; a sheet's v
         // runs down.
@@ -71,7 +71,7 @@ impl Buffers {
     }
 
     /// Fills what is left of `quads` quads with quads of no size.
-    fn pad(&mut self, quads: usize) {
+    pub fn pad(&mut self, quads: usize) {
         let all = quads * 4;
         self.positions.resize(all, [0.0; 3]);
         self.normals.resize(all, [0.0, 1.0, 0.0]);
@@ -221,7 +221,8 @@ pub fn mesh(quads: usize) -> Mesh {
     mesh
 }
 
-fn put(mesh: &mut Mesh, buffers: &Buffers) {
+/// Puts the vertices of a frame into a mesh of quads.
+pub fn put(mesh: &mut Mesh, buffers: &Buffers) {
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, buffers.positions.clone());
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, buffers.normals.clone());
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, buffers.uvs.clone());
