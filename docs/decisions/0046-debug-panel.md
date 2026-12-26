@@ -53,11 +53,12 @@ library. Key: F4 (agreed).
 - **Items**: a filter and the list; a click lays one on the ground.
 - **Vitals**: make whole; the zones (click to choose, damage, bleed,
   fracture); the needs; the load; the effects at work.
-- **Vehicle**: nine pages. Vehicles (spawn, remove, detail level,
+- **Vehicle**: ten pages. Vehicles (spawn, remove, detail level,
   upright, shove), Drive (debug drive, automatic clutch, dashboard,
   lights), Doors and seats, Pose (parts, steer, wheel spin, clips),
   Parts (complete or bare, tools, kit, fluids, what is fitted), Wear
-  (see 0045), Checks (the course and its checks), Tune (the chassis
+  (see 0045), Sound (the loops playing, solo and mute, a button for
+  each one-shot; see 0050), Checks (the course and its checks), Tune (the chassis
   numbers, written to file), Readouts.
 - **Weapon**: the weapon's readout, its moving parts (a radio button
   for each state's values, a button for each cycle, "Cycle all" and
