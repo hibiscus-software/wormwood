@@ -575,6 +575,68 @@ mod measured {
             }
         }
     }
+
+    /// Step 7. Sighted at a level look the head is within 12 degrees of
+    /// upright and neither shoulder joint is more than 2 cm above where
+    /// the stance's own still pose has it: the rifle is brought to the
+    /// head, not the head laid over to the rifle or the shoulders
+    /// shrugged up to it.
+    #[test]
+    fn a_sighted_body_holds_its_head_up() {
+        let Some(stand) = Stand::new() else {
+            eprintln!("skipped: the bodies, clips or takes are not on disk (git lfs pull)");
+            return;
+        };
+        let movement = Movement::from_repository();
+        let reach = Vec2::splat(super::SEAT_EYE);
+        for rifle in rifles(&stand) {
+            for (name, body) in &stand.bodies {
+                for (what, take_name, crouch) in STANCES {
+                    let take = hold_of(&stand, &rifle.shift, take_name);
+                    // The stance's own still pose.
+                    let mut still = stand.clips.pose(body, "idle", 0.0);
+                    let low = stand.clips.pose(body, "crouch_idle", 0.0);
+                    for (joint, low) in still.joints.iter_mut().zip(&low.joints) {
+                        joint.translation = joint.translation.lerp(low.translation, crouch);
+                        joint.rotation = joint.rotation.slerp(low.rotation, crouch);
+                    }
+                    let upright = stand
+                        .clips
+                        .pose(body, "idle", 0.0)
+                        .rotation(Bone::Head)
+                        .unwrap();
+                    let (mut pose, at, _) =
+                        at_the_eye(&stand, &movement, body, &rifle, (take, crouch), (0.0, 0.0));
+                    let butt = at.transform_point(rifle.butt);
+                    seat(&mut pose, butt, stand.motion.pocket, reach, 1.0).unwrap();
+                    hold(&stand, &mut pose, &rifle, at, take);
+                    let head = pose.rotation(Bone::Head).unwrap() * upright.inverse();
+                    let tilt = (head * Vec3::Y).angle_between(Vec3::Y).to_degrees();
+                    let lift = Side::BOTH.map(|side| {
+                        pose.position(Bone::UpperArm(side)).unwrap().y
+                            - still.position(Bone::UpperArm(side)).unwrap().y
+                    });
+                    println!(
+                        "{}, {name} {what}: the head {tilt:.1} deg from upright; the shoulder \
+                         joints {:+.0} mm (left) and {:+.0} mm (right) from the still pose's",
+                        rifle.name,
+                        lift[0] * 1000.0,
+                        lift[1] * 1000.0
+                    );
+                    assert!(
+                        tilt < 12.0,
+                        "{name} {what}: the head is {tilt} degrees over"
+                    );
+                    for up in lift {
+                        assert!(
+                            up < SHOULDER_LIFT + 1e-3,
+                            "{name} {what}: a shoulder is {up} m up"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// As `held::check_systems`.
