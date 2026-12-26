@@ -28,7 +28,7 @@ use crate::{
     character::debug::{DrawHead, ReviewCamera, RifleReview},
     core::Settings,
     input::Actions,
-    render::{MainCamera, OWN_HEAD_LAYER},
+    render::{FIRST_PERSON_LAYER, MainCamera, OWN_HEAD_LAYER},
 };
 pub use eye::Eye;
 #[cfg(test)]
@@ -80,10 +80,11 @@ impl PlayerLook {
 }
 
 /// What the camera draws in a mode: looking out of the body, everything
-/// but the body's own head; flying free of it, the head as well.
+/// but the body's own head, and what closes the openings the head
+/// leaves; flying free of it, the head as well.
 pub(super) fn layers(mode: CameraMode) -> RenderLayers {
     match mode {
-        CameraMode::FirstPerson => RenderLayers::layer(0),
+        CameraMode::FirstPerson => RenderLayers::layer(0).with(FIRST_PERSON_LAYER),
         CameraMode::FreeFly | CameraMode::ThirdPerson => {
             RenderLayers::layer(0).with(OWN_HEAD_LAYER)
         }

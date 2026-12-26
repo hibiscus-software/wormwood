@@ -22,6 +22,11 @@ use bevy::camera::visibility::RenderLayers;
 /// What the first-person camera leaves out and the lights still see.
 pub const OWN_HEAD_LAYER: usize = 6;
 
+/// What only the first-person camera draws, and no light: what closes
+/// the openings that hiding the head leaves, the neck of the worn top
+/// (`player::body`, handoff 12c).
+pub const FIRST_PERSON_LAYER: usize = 10;
+
 /// What only casts shadows: no camera has this layer, the lights that
 /// cast shadows do. A plant's reduced mesh stands here for its full one in
 /// the shadow maps (`world::vegetation::render::lod`,

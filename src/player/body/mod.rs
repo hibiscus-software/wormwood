@@ -25,6 +25,7 @@ use avian3d::prelude::*;
 use bevy::{
     camera::visibility::RenderLayers,
     gltf::{Gltf, GltfNode},
+    light::NotShadowCaster,
     prelude::*,
 };
 
@@ -39,10 +40,10 @@ use crate::{
             AssembleSystems, Assembled, Character, CharacterLibrary, CharacterLod, Detail,
             MeshNode, part_files,
         },
-        skeleton::{BodyMeasurements, RestPose},
+        skeleton::{BodyMeasurements, Bone, CharacterSkeleton, RestPose},
     },
     core::{Settings, loading::required},
-    render::OWN_HEAD_LAYER,
+    render::{FIRST_PERSON_LAYER, OWN_HEAD_LAYER},
 };
 
 /// Which character the player is: an id of `characters.ron`. Follows the
@@ -86,10 +87,14 @@ pub(super) fn build(app: &mut App) {
                 .chain()
                 .run_if(in_state(AppState::InGame)),
         )
-        .add_systems(Update, hide_own_head.after(AssembleSystems))
+        .add_systems(Update, (hide_own_head, cap_own_neck).after(AssembleSystems))
         .add_systems(
             Update,
-            (pack::wear_pack, pack::hide_own_pack)
+            (
+                pack::wear_pack,
+                pack::hide_own_pack,
+                pack::hide_weapon_on_back,
+            )
                 .chain()
                 .after(AssembleSystems)
                 .run_if(in_state(AppState::InGame)),
@@ -224,6 +229,8 @@ fn change_character(
 
 /// The player's body, when it has just been measured.
 type Remeasured = (With<PlayerBody>, Changed<BodyMeasurements>);
+/// The player's body in the frame it was put together.
+type JustAssembled = (With<PlayerBody>, Added<Assembled>);
 
 type Refitted<'a> = (
     &'a mut BodyMeasurements,
@@ -296,6 +303,78 @@ fn hide_own_head(
     }
 }
 
+/// What closes the neck of the player's body for the first-person
+/// view.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct OwnNeckCap;
+
+/// The radius of the neck's cap on a body 1.8 m tall, metres: inside
+/// the collar of what is worn.
+const NECK_CAP_RADIUS: f32 = 0.07;
+/// How far down the neck from its lower joint the cap is, as a share
+/// of the way to the upper one.
+const NECK_CAP_DOWN: f32 = 0.3;
+
+/// Where the cap is in the space of the neck's lower joint, given where
+/// the upper one is in it, and how wide it is on a body `height` tall:
+/// across the neck, a little under the joint.
+pub fn neck_cap(to_upper: Vec3, height: f32) -> (Transform, f32) {
+    let along = to_upper.normalize_or(Vec3::Y);
+    (
+        Transform {
+            translation: -to_upper * NECK_CAP_DOWN,
+            // A circle faces its own +Z.
+            rotation: Quat::from_rotation_arc(Vec3::Z, along),
+            scale: Vec3::ONE,
+        },
+        NECK_CAP_RADIUS * height / 1.8,
+    )
+}
+
+/// Closes the neck of the player's body for the first-person view
+/// (handoff 12c): with the head out of sight a look down goes into the
+/// collar of the worn top and out through the body. A dark disc across
+/// the neck, which only the first-person camera draws and no light
+/// (`render::layers`), is what is seen there instead.
+fn cap_own_neck(
+    mut commands: Commands,
+    body: Query<(&CharacterSkeleton, &BodyMeasurements), JustAssembled>,
+    joints: Query<&Transform>,
+    caps: Query<Entity, With<OwnNeckCap>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for (skeleton, measurements) in &body {
+        let (Some(lower), Some(upper)) = (skeleton.get(Bone::Neck(1)), skeleton.get(Bone::Neck(2)))
+        else {
+            continue;
+        };
+        let Ok(to_upper) = joints.get(upper).map(|upper| upper.translation) else {
+            continue;
+        };
+        for cap in &caps {
+            commands.entity(cap).despawn();
+        }
+        let (place, radius) = neck_cap(to_upper, measurements.height);
+        commands.spawn((
+            Name::new("Own neck cap"),
+            OwnNeckCap,
+            Mesh3d(meshes.add(Circle::new(radius))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: Color::srgb(0.012, 0.011, 0.01),
+                unlit: true,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            })),
+            place,
+            RenderLayers::layer(FIRST_PERSON_LAYER),
+            NotShadowCaster,
+            ChildOf(lower),
+        ));
+    }
+}
+
 /// The body faces where the player does (`stance::turn`): with the view,
 /// and in free-fly as it was left. Prone, it lies along the ground.
 fn face_the_view(
@@ -306,5 +385,41 @@ fn face_the_view(
     let rotation = body_rotation(*facing, *posture, *lie);
     if body.rotation != rotation {
         body.rotation = rotation;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::player::camera::{CameraMode, layers};
+
+    /// Handoff 12c, step 8. The cap of the neck lies across the neck, a
+    /// little under its lower joint, inside the collar on both bodies;
+    /// the first-person camera draws it and the others do not, and no
+    /// camera that draws it draws the head.
+    #[test]
+    fn the_neck_is_closed_for_the_view_out_of_the_body() {
+        // The neck of the male body: its upper joint from its lower.
+        let to_upper = Vec3::new(0.0, 0.0526, 0.0116);
+        let (place, radius) = neck_cap(to_upper, 1.8);
+        assert!(place.translation.y < 0.0 && place.translation.length() < 0.03);
+        let facing = place.rotation * Vec3::Z;
+        assert!(facing.angle_between(to_upper) < 1e-3, "{facing}");
+        // The collar of the sweater is 75 mm from the neck's line at
+        // its narrowest there.
+        assert!((0.05..0.075).contains(&radius), "{radius}");
+        let (_, small) = neck_cap(to_upper, 1.65);
+        assert!(small < radius && small > 0.05);
+
+        let cap = RenderLayers::layer(FIRST_PERSON_LAYER);
+        let head = RenderLayers::layer(OWN_HEAD_LAYER);
+        let out = layers(CameraMode::FirstPerson);
+        assert!(out.intersects(&cap) && !out.intersects(&head));
+        for mode in [CameraMode::FreeFly, CameraMode::ThirdPerson] {
+            let drawn = layers(mode);
+            assert!(!drawn.intersects(&cap) && drawn.intersects(&head));
+        }
+        // The lights see the head and not the cap.
+        assert!(!crate::render::light_layers().intersects(&cap));
     }
 }

@@ -21,10 +21,55 @@ use crate::{
         model::{Character, CharacterLibrary},
         wearables::PackMount,
     },
-    inventory::{Definitions, Items, instance::Holder, scene::item_scene},
+    inventory::{
+        Definitions, Items,
+        instance::{Holder, ItemId, WeaponSlot},
+        scene::item_scene,
+    },
     player::Player,
     render::OWN_HEAD_LAYER,
+    weapon::held::HeldRifle,
 };
+
+/// Whether a weapon the player's body carries is out of the
+/// first-person camera's sight: the one on the back, while it is all
+/// the way there. A stock or a muzzle over the shoulder is otherwise in
+/// the corner of a level view.
+pub fn weapon_out_of_sight(weapon: Option<(ItemId, WeaponSlot)>, up: f32) -> bool {
+    weapon.is_some_and(|(_, slot)| slot == WeaponSlot::Back) && up <= 0.0
+}
+
+/// Takes the weapon on the player's back out of the first-person
+/// camera's sight, and gives it back as it comes to the hands (handoff
+/// 12c). As the pack, it moves to the layer the lights still draw, so
+/// the shadow keeps it.
+pub(super) fn hide_weapon_on_back(
+    mut commands: Commands,
+    body: Query<Entity, With<PlayerBody>>,
+    rifles: Query<(Entity, &HeldRifle)>,
+    children: Query<&Children>,
+    meshes: Query<Option<&RenderLayers>, With<Mesh3d>>,
+) {
+    let Some(body) = body.iter().next() else {
+        return;
+    };
+    for (rifle, held) in rifles.iter().filter(|(_, held)| held.holder == body) {
+        let hidden = weapon_out_of_sight(held.weapon, held.up);
+        for entity in children.iter_descendants(rifle) {
+            let Ok(now) = meshes.get(entity) else {
+                continue;
+            };
+            let is_hidden = now.is_some_and(|layers| !layers.intersects(&RenderLayers::layer(0)));
+            if hidden && !is_hidden {
+                commands
+                    .entity(entity)
+                    .insert(RenderLayers::layer(OWN_HEAD_LAYER));
+            } else if !hidden && is_hidden {
+                commands.entity(entity).remove::<RenderLayers>();
+            }
+        }
+    }
+}
 
 /// The pack shown on the back, by its scene.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
@@ -82,5 +127,24 @@ pub(super) fn hide_own_pack(
                     .insert(RenderLayers::layer(OWN_HEAD_LAYER));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Handoff 12c, step 8. The weapon on the back is out of the view
+    /// out of the body while it is there; on its way to the hands, in
+    /// them, and on the sling it is drawn.
+    #[test]
+    fn the_weapon_on_the_back_is_not_in_the_view() {
+        let weapon = ItemId(3);
+        assert!(weapon_out_of_sight(Some((weapon, WeaponSlot::Back)), 0.0));
+        assert!(!weapon_out_of_sight(Some((weapon, WeaponSlot::Back)), 0.01));
+        assert!(!weapon_out_of_sight(Some((weapon, WeaponSlot::Back)), 1.0));
+        assert!(!weapon_out_of_sight(Some((weapon, WeaponSlot::Sling)), 0.0));
+        // The rifle of the takes is nobody's.
+        assert!(!weapon_out_of_sight(None, 0.0));
     }
 }

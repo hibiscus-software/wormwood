@@ -375,6 +375,37 @@ pub fn shoulder<J: Joints>(
     Some(())
 }
 
+/// The look down from which the body starts to draw back from under the
+/// view, and the one at which it has drawn back all the way, radians.
+const CLEAR_FROM: f32 = 30.0 * std::f32::consts::PI / 180.0;
+const CLEAR_TO: f32 = 80.0 * std::f32::consts::PI / 180.0;
+/// How far the hips then are back and down, metres.
+pub const CLEAR_BACK: f32 = 0.13;
+pub const CLEAR_DOWN: f32 = 0.05;
+
+/// How much of the way the body has drawn back from under a view that
+/// looks `pitch` radians up: none to 30 degrees down, all at 80.
+pub fn cleared(pitch: f32) -> f32 {
+    let share = ((-pitch - CLEAR_FROM) / (CLEAR_TO - CLEAR_FROM)).clamp(0.0, 1.0);
+    share * share * (3.0 - 2.0 * share)
+}
+
+/// Keeps the body out of its own view (handoff 12c): a view that looks
+/// down looks at its own chest from a hand's breadth, so as the look
+/// goes down the hips go back, away from the way the body looks
+/// (`yaw`), and down, and the chest with them. The head, which the
+/// view does not draw, goes too; the arms are brought back to what
+/// they hold by whoever holds it. `upright`: how much of it is made
+/// (none lying down).
+pub fn clear_view(joints: &mut impl Joints, (pitch, yaw): (f32, f32), upright: f32) -> Option<()> {
+    let share = cleared(pitch) * upright.clamp(0.0, 1.0);
+    if share <= 0.0 {
+        return Some(());
+    }
+    let back = Quat::from_rotation_y(yaw) * Vec3::NEG_Z * CLEAR_BACK;
+    joints.shift(Bone::Pelvis, (back + Vec3::NEG_Y * CLEAR_DOWN) * share)
+}
+
 /// The joints that make the look, from the lowest up.
 const CHAIN: [Bone; 8] = [
     Bone::Spine(1),

@@ -344,6 +344,11 @@ pub fn pose_after(
             (shoulder.weight * upright, held),
         )?;
     }
+    // Out from under a view that looks down: only a body that is
+    // looked out of has an eye given it.
+    if upper.layers.aim && upper.eye.is_some() {
+        aim::clear_view(joints, (upper.pitch, upper.yaw), upright)?;
+    }
     let aimed = eyes(joints)?;
     // Not over a rifle take: the takes breathe themselves.
     if upper.layers.breathing {

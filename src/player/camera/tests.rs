@@ -21,7 +21,7 @@ use crate::{
         },
         bench::{self, Body, Clips, Pose},
         ik::feet::{self, Footing, Ground},
-        procedural::{Breath, Hold, PoseTuning, UpperBody, pose as lay_layers},
+        procedural::{Breath, Hold, PoseTuning, UpperBody, aim, pose as lay_layers},
         skeleton::{Bone, Joints, SPINE_JOINTS},
     },
     inventory::defs::Rig,
@@ -213,6 +213,7 @@ fn the_eye_is_steady_over_the_whole_pitch_range() {
                     }
                 };
                 let level = look(0.0).camera;
+                let stance_upright = 1.0 - stance.lying();
                 // To 60 degrees up and down, the handoff's acceptance, and
                 // to the ends of the view.
                 let mut worst = [(Vec3::ZERO, 0.0_f32); 2];
@@ -225,7 +226,14 @@ fn the_eye_is_steady_over_the_whole_pitch_range() {
                         let moved = seen.camera - level;
                         camera.x = camera.x.max(moved.xz().length());
                         camera.y = camera.y.max(moved.y.abs());
-                        *apart = apart.max(seen.apart);
+                        // Under a look down the body is drawn back from
+                        // under the view on purpose (handoff 12c, step
+                        // 8), and the head, which the view does not
+                        // draw, with it: that much is not counted.
+                        let drawn = aim::cleared(pitch)
+                            * stance_upright
+                            * Vec2::new(aim::CLEAR_BACK, aim::CLEAR_DOWN).length();
+                        *apart = apart.max((seen.apart - drawn).max(0.0));
                     }
                 }
                 let [(to_60, apart_60), (whole, apart)] = worst;

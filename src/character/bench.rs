@@ -28,6 +28,13 @@ use crate::{
 /// The male and the female body of the game.
 pub const MALE: &str = "models/characters/char_male_01/body.near.glb";
 pub const FEMALE: &str = "models/character/pilot_female/body.near.glb";
+/// The body and what each wears in play, as the files of their skins.
+pub const WORN_MALE: [&str; 3] = [
+    MALE,
+    "models/characters/char_male_01/sweater.near.glb",
+    "models/characters/char_male_01/trousers.near.glb",
+];
+pub const WORN_FEMALE: [&str; 2] = [FEMALE, "models/character/pilot_female/garment.near.glb"];
 /// The locomotion clips.
 pub const LOCOMOTION: &str = "animations/character/locomotion.glb";
 
@@ -199,6 +206,168 @@ impl Clips {
     }
 }
 
+/// The skinned meshes of a file, for measuring where a pose puts the
+/// skin (handoff 12c): each vertex with the joints it hangs on, by the
+/// joints' names, so that a garment's file is posed by its wearer's
+/// pose.
+pub struct Skinned {
+    pub meshes: Vec<SkinnedMesh>,
+}
+
+/// One primitive of a skinned mesh.
+pub struct SkinnedMesh {
+    /// The name of the node it is the mesh of.
+    pub name: String,
+    /// Where each vertex is in the mesh's own space, bound.
+    pub points: Vec<Vec3>,
+    /// The four joints of each vertex, as places in `joints`, and how
+    /// much it hangs on each.
+    pub on: Vec<[u16; 4]>,
+    pub weights: Vec<[f32; 4]>,
+    /// The joints of its skin: their names and inverse bind matrices.
+    pub joints: Vec<(String, Mat4)>,
+}
+
+impl Skinned {
+    /// Reads a binary glTF file; nothing where it is not on disk.
+    pub fn read(asset: &str) -> Option<Self> {
+        let bytes = std::fs::read(on_disk(asset)).ok()?;
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        if bytes.len() < 20 || &bytes[..4] != b"glTF" {
+            return None;
+        }
+        let json_end = 20 + word(12);
+        let gltf: serde_json::Value = serde_json::from_slice(&bytes[20..json_end]).ok()?;
+        let bin = bytes.get(json_end + 8..)?;
+        let at =
+            |value: &serde_json::Value, key: &str| value.get(key)?.as_u64().map(|n| n as usize);
+        // An accessor's numbers, each element as `width` floats.
+        let read = |accessor: usize, width: usize| -> Option<Vec<f32>> {
+            let accessor = gltf.get("accessors")?.get(accessor)?;
+            let view = gltf.get("bufferViews")?.get(at(accessor, "bufferView")?)?;
+            let kind = at(accessor, "componentType")?;
+            let size = match kind {
+                5120 | 5121 => 1,
+                5122 | 5123 => 2,
+                5125 | 5126 => 4,
+                _ => return None,
+            };
+            let start =
+                at(view, "byteOffset").unwrap_or(0) + at(accessor, "byteOffset").unwrap_or(0);
+            let stride = at(view, "byteStride").unwrap_or(size * width);
+            let normalized = accessor
+                .get("normalized")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let mut out = Vec::with_capacity(at(accessor, "count")? * width);
+            for element in 0..at(accessor, "count")? {
+                for part in 0..width {
+                    let from = start + element * stride + part * size;
+                    let raw = bin.get(from..from + size)?;
+                    out.push(match kind {
+                        5121 if normalized => f32::from(raw[0]) / 255.0,
+                        5121 => f32::from(raw[0]),
+                        5123 => {
+                            let value = f32::from(u16::from_le_bytes([raw[0], raw[1]]));
+                            if normalized { value / 65535.0 } else { value }
+                        }
+                        5125 => u32::from_le_bytes(raw.try_into().ok()?) as f32,
+                        5126 => f32::from_le_bytes(raw.try_into().ok()?),
+                        _ => return None,
+                    });
+                }
+            }
+            Some(out)
+        };
+        let nodes = gltf.get("nodes")?.as_array()?;
+        let name_of = |node: usize| -> Option<String> {
+            Some(nodes.get(node)?.get("name")?.as_str()?.to_owned())
+        };
+        let mut meshes = Vec::new();
+        for node in nodes {
+            let (Some(mesh), Some(skin)) = (at(node, "mesh"), at(node, "skin")) else {
+                continue;
+            };
+            let skin = gltf.get("skins")?.get(skin)?;
+            let binds = read(at(skin, "inverseBindMatrices")?, 16)?;
+            let joints: Vec<(String, Mat4)> = skin
+                .get("joints")?
+                .as_array()?
+                .iter()
+                .zip(binds.chunks_exact(16))
+                .map(|(joint, bind)| {
+                    Some((
+                        name_of(joint.as_u64()? as usize)?,
+                        Mat4::from_cols_slice(bind),
+                    ))
+                })
+                .collect::<Option<_>>()?;
+            let mesh = gltf.get("meshes")?.get(mesh)?;
+            for primitive in mesh.get("primitives")?.as_array()? {
+                let attributes = primitive.get("attributes")?;
+                let points = read(at(attributes, "POSITION")?, 3)?;
+                let on = read(at(attributes, "JOINTS_0")?, 4)?;
+                let weights = read(at(attributes, "WEIGHTS_0")?, 4)?;
+                meshes.push(SkinnedMesh {
+                    name: node
+                        .get("name")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    points: points.chunks_exact(3).map(Vec3::from_slice).collect(),
+                    on: on
+                        .chunks_exact(4)
+                        .map(|four| [four[0], four[1], four[2], four[3]].map(|joint| joint as u16))
+                        .collect(),
+                    weights: weights
+                        .chunks_exact(4)
+                        .map(|four| [four[0], four[1], four[2], four[3]])
+                        .collect(),
+                    joints: joints.clone(),
+                });
+            }
+        }
+        Some(Self { meshes })
+    }
+}
+
+impl SkinnedMesh {
+    /// Where each joint of the skin carries a bound point in a pose of
+    /// `body`, in the body's own space: nothing for a joint the body
+    /// has not.
+    pub fn carriers(&self, pose: &Pose) -> Vec<Option<Affine3A>> {
+        let world = pose.body.rig.world(&pose.joints);
+        self.joints
+            .iter()
+            .map(|(name, bind)| {
+                let node = pose.body.rig.node(name)?;
+                Some(world[node] * Affine3A::from_mat4(*bind))
+            })
+            .collect()
+    }
+
+    /// Where a vertex is under `carriers`, by linear blend skinning as
+    /// the game's shader does it.
+    pub fn skinned(&self, carriers: &[Option<Affine3A>], vertex: usize) -> Vec3 {
+        let mut at = Vec3::ZERO;
+        let mut whole = 0.0;
+        for (joint, weight) in self.on[vertex].into_iter().zip(self.weights[vertex]) {
+            if weight <= 0.0 {
+                continue;
+            }
+            if let Some(Some(carrier)) = carriers.get(usize::from(joint)) {
+                at += carrier.transform_point3(self.points[vertex]) * weight;
+                whole += weight;
+            }
+        }
+        if whole > 0.0 {
+            at / whole
+        } else {
+            self.points[vertex]
+        }
+    }
+}
+
 /// The bodies and the locomotion clips, or nothing where they are not on
 /// disk.
 pub fn bodies() -> Option<([(&'static str, Body); 2], Clips)> {
@@ -212,6 +381,35 @@ pub fn bodies() -> Option<([(&'static str, Body); 2], Clips)> {
 mod tests {
     use super::*;
     use crate::character::skeleton::Side;
+
+    /// The skin is read as the game draws it: at rest every vertex of
+    /// the body and of what it wears is where it was bound.
+    #[test]
+    fn the_skin_at_rest_is_where_it_was_bound() {
+        let Some((bodies, _)) = bodies() else {
+            eprintln!("skipped: the bodies or clips are not on disk (git lfs pull)");
+            return;
+        };
+        for ((name, body), files) in bodies.iter().zip([&WORN_MALE[..], &WORN_FEMALE[..]]) {
+            let rest = body.rest();
+            for file in files {
+                let skinned = Skinned::read(file).unwrap();
+                assert!(!skinned.meshes.is_empty(), "{file}");
+                let mut seen = 0;
+                for mesh in &skinned.meshes {
+                    let carriers = mesh.carriers(&rest);
+                    assert!(carriers.iter().all(Option::is_some), "{name} {file}");
+                    for vertex in (0..mesh.points.len()).step_by(7) {
+                        let at = mesh.skinned(&carriers, vertex);
+                        let off = at.distance(mesh.points[vertex]);
+                        assert!(off < 2e-3, "{name} {file} {}: {off} m", mesh.name);
+                        seen += 1;
+                    }
+                }
+                println!("{name} {file}: {seen} vertices where they were bound");
+            }
+        }
+    }
 
     /// The bench's bodies are the ones the game measures, and a pose is
     /// where the file says: the feet are on the ground standing still.
