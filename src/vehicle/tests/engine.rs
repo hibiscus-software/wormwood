@@ -130,7 +130,7 @@ fn gear_speed_table() {
         engine::rad_s(1000.0) / ratio * def.wheels.radius * 3.6
     };
     println!("km/h at 1,000 rpm (high, low), and at the 4,500 rpm limit (high, low):");
-    for gear in Gear::ALL {
+    for gear in (-1..=train.gearbox.top().number()).map(Gear::numbered) {
         if gear == Gear::Neutral {
             continue;
         }

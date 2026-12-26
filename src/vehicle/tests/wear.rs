@@ -33,14 +33,14 @@ const KMH: f32 = 1.0 / 3.6;
 
 /// A jeep on the test course, its engine running and warm, driven by
 /// what the test sets of its controls.
-struct Drive {
-    app: App,
-    jeep: Entity,
+pub(super) struct Drive {
+    pub(super) app: App,
+    pub(super) jeep: Entity,
 }
 
 impl Drive {
     /// Put at `at` in the course's frame and let down onto its springs.
-    fn at(at: Transform) -> Self {
+    pub(super) fn at(at: Transform) -> Self {
         let mut app = course_app(FIXED_HZ);
         let jeep = jeep(&mut app, at);
         app.update();
@@ -60,7 +60,7 @@ impl Drive {
     }
 
     /// A block of the course's own kind, for the jeep to meet.
-    fn block(&mut self, size: Vec3, at: Vec3) {
+    pub(super) fn block(&mut self, size: Vec3, at: Vec3) {
         self.app.world_mut().spawn((
             RigidBody::Static,
             Collider::cuboid(size.x, size.y, size.z),
@@ -70,7 +70,7 @@ impl Drive {
         ));
     }
 
-    fn step(&mut self, set: impl FnOnce(&mut VehicleControls)) {
+    pub(super) fn step(&mut self, set: impl FnOnce(&mut VehicleControls)) {
         set(&mut self
             .app
             .world_mut()
@@ -79,7 +79,7 @@ impl Drive {
         self.app.update();
     }
 
-    fn run(&mut self, seconds: f32, mut set: impl FnMut(&mut VehicleControls)) {
+    pub(super) fn run(&mut self, seconds: f32, mut set: impl FnMut(&mut VehicleControls)) {
         for _ in 0..(seconds * FIXED_HZ as f32) as usize {
             self.step(&mut set);
         }
@@ -87,7 +87,7 @@ impl Drive {
 
     /// Sends it forward at `kmh`, out of gear, its wheels turning with
     /// the road.
-    fn launch(&mut self, kmh: f32) {
+    pub(super) fn launch(&mut self, kmh: f32) {
         let world = self.app.world_mut();
         let forward = *world.get::<Transform>(self.jeep).unwrap().forward();
         world.get_mut::<LinearVelocity>(self.jeep).unwrap().0 = forward * kmh * KMH;
@@ -97,22 +97,22 @@ impl Drive {
         }
     }
 
-    fn parts(&mut self) -> Mut<'_, Parts> {
+    pub(super) fn parts(&mut self) -> Mut<'_, Parts> {
         self.app.world_mut().get_mut::<Parts>(self.jeep).unwrap()
     }
 
-    fn place(&self) -> Transform {
+    pub(super) fn place(&self) -> Transform {
         *self.app.world().get::<Transform>(self.jeep).unwrap()
     }
 
     /// The condition of the part of this role, 0 to 1.
-    fn condition(&mut self, role: Role) -> f32 {
+    pub(super) fn condition(&mut self, role: Role) -> f32 {
         let slot = jeep_def().fittings.as_ref().unwrap().role(role).unwrap();
         share(self.parts().slots[slot].as_ref().unwrap().condition)
     }
 
     /// The messages of this kind sent since they were last taken.
-    fn told<M: Message>(&mut self) -> Vec<M> {
+    pub(super) fn told<M: Message>(&mut self) -> Vec<M> {
         self.app
             .world_mut()
             .resource_mut::<Messages<M>>()
@@ -120,15 +120,15 @@ impl Drive {
             .collect()
     }
 
-    fn shown(&self) -> WearState {
+    pub(super) fn shown(&self) -> WearState {
         *self.app.world().get::<WearState>(self.jeep).unwrap()
     }
 
-    fn engine(&self) -> EngineState {
+    pub(super) fn engine(&self) -> EngineState {
         *self.app.world().get::<EngineState>(self.jeep).unwrap()
     }
 
-    fn state(&self) -> PartsState {
+    pub(super) fn state(&self) -> PartsState {
         self.app
             .world()
             .get::<PartsState>(self.jeep)
@@ -138,12 +138,12 @@ impl Drive {
 }
 
 /// Where the checks that need room stand: the brake test's lane.
-fn lane() -> Transform {
+pub(super) fn lane() -> Transform {
     Transform::from_xyz(24.0, 0.0, 40.0)
 }
 
 /// A wall across the lane, met square on at `kmh`: the blows it took.
-fn frontal(kmh: f32) -> (Drive, Vec<ImpactTaken>) {
+pub(super) fn frontal(kmh: f32) -> (Drive, Vec<ImpactTaken>) {
     let mut drive = Drive::at(lane());
     drive.block(Vec3::new(8.0, 3.0, 1.0), Vec3::new(24.0, 1.5, 31.0));
     drive.launch(kmh);
@@ -287,7 +287,7 @@ fn grounding_strikes_the_underside() {
 /// Turns a stopped engine on the starter until it fires: the seconds it
 /// took, if it did within fifteen, and the fastest the starter turned
 /// it before.
-fn crank(
+pub(super) fn crank(
     prepare: impl FnOnce(&mut Parts),
     (engine_c, air_c, choke): (f32, f32, f32),
 ) -> (Option<f32>, f32, usize) {
@@ -320,7 +320,7 @@ fn crank(
     (None, fastest, clicks)
 }
 
-fn started(found: (Option<f32>, f32, usize)) -> String {
+pub(super) fn started(found: (Option<f32>, f32, usize)) -> String {
     match found {
         (Some(after), rpm, _) => format!("fires after {after:.1} s, cranked at {rpm:.0} rpm"),
         (None, rpm, 0) => format!("does not fire in 15 s, cranked at {rpm:.0} rpm"),

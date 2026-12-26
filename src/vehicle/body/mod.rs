@@ -24,7 +24,7 @@ use bevy::prelude::*;
 use crate::{physics::GameLayer, world::terrain::CollisionObserver};
 
 use super::{
-    Vehicle,
+    Omitted, Vehicle,
     controls::Cab,
     dash::DashShown,
     definition::{BodyKind, Definitions, Shape, VehicleDef},
@@ -73,12 +73,13 @@ fn add_body(
     add: On<Add<Vehicle>>,
     mut commands: Commands,
     defs: Res<Definitions>,
-    vehicles: Query<(&Vehicle, &VehiclePose, Option<&Fitout>)>,
+    vehicles: Query<(&Vehicle, &VehiclePose, Option<&Fitout>, Option<&Omitted>)>,
 ) {
-    let Ok((vehicle, pose, fitout)) = vehicles.get(add.entity) else {
+    let Ok((vehicle, pose, fitout, without)) = vehicles.get(add.entity) else {
         return;
     };
     let def = defs.get(vehicle.def);
+    let without = without.map_or(0, |without| without.0);
     let colliders = def
         .rig
         .collision
@@ -90,18 +91,22 @@ fn add_body(
                 .shape
                 .as_ref()
                 .unwrap_or_else(|| panic!("vehicle {}: {name} holds no shape", def.id));
-            commands
-                .spawn((
-                    Name::new(name.clone()),
-                    VehicleCollider(at),
-                    collider(def, shape, name),
-                    // What it hits is told of, for the damage (handoff V7).
-                    CollisionEventsEnabled,
-                    GameLayer::vehicle(),
-                    pose.to_root(def, node),
-                    ChildOf(add.entity),
-                ))
-                .id()
+            let mut made = commands.spawn((
+                Name::new(name.clone()),
+                VehicleCollider(at),
+                collider(def, shape, name),
+                // What it hits is told of, for the damage (handoff V7).
+                CollisionEventsEnabled,
+                GameLayer::vehicle(),
+                pose.to_root(def, node),
+                ChildOf(add.entity),
+            ));
+            // Kept, so that the shapes stay one for one with the list,
+            // but nothing touches it.
+            if def.collision_without(at, without) {
+                made.insert(ColliderDisabled);
+            }
+            made.id()
         })
         .collect();
     let mut body = commands.entity(add.entity);

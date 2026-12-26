@@ -23,6 +23,14 @@
 //! - the clutch, between the crank and the rear crown wheel through the
 //!   gears.
 //!
+//! A vehicle of more axles (handoff VT1) has the same couplings over more
+//! wheels. The axles that are always driven turn as one shaft: each
+//! further one is tied to the first, and the handbrake, the losses and the
+//! clutch work on the mean of them all. Where the front axle is driven
+//! through an open centre differential ([`Line::centre`]) the clutch
+//! compares the crank with both shafts, each by its share of the torque,
+//! and the tie is the differential's lock.
+//!
 //! A step is cut into [`STEPS`] small ones. In each the tyres' forces are
 //! taken at the wheels' spins and every body is turned on freely; then the
 //! couplings are gone round a few times, each giving the impulse that
@@ -81,8 +89,65 @@ pub struct Line {
     /// The wheels of the axle that is always driven, and of the other.
     pub rear: [usize; 2],
     pub front: [usize; 2],
+    /// The other axles that are always driven: they turn as one with
+    /// `rear`.
+    pub beside: Beside,
+    /// The share of the torque an open centre differential sends to the
+    /// front axle. Zero: there is none, and the front axle is driven only
+    /// while it is tied.
+    pub centre: f32,
     /// Of the crank and flywheel, kg m².
     pub engine_inertia: f32,
+}
+
+/// The axles a shaft drives besides its first: the wheels of each.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Beside {
+    axles: [[usize; 2]; Beside::MOST],
+    count: usize,
+}
+
+impl Beside {
+    /// As many as a coupling has room for.
+    pub const MOST: usize = 2;
+
+    /// `None` if there are more than [`Beside::MOST`].
+    pub fn of(axles: impl IntoIterator<Item = [usize; 2]>) -> Option<Self> {
+        let mut beside = Self::default();
+        for axle in axles {
+            *beside.axles.get_mut(beside.count)? = axle;
+            beside.count += 1;
+        }
+        Some(beside)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = [usize; 2]> + '_ {
+        self.axles.iter().copied().take(self.count)
+    }
+}
+
+impl Line {
+    /// The axles of the shaft that is always driven, `rear` first.
+    pub fn shaft(&self) -> impl Iterator<Item = [usize; 2]> + '_ {
+        std::iter::once(self.rear).chain(self.beside.iter())
+    }
+
+    /// Whether what holds the shaft still holds this wheel: the open
+    /// centre differential passes nothing it is not given back.
+    pub fn holds(&self, wheel: usize) -> bool {
+        self.shaft().any(|axle| axle.contains(&wheel)) || (self.tied && self.front.contains(&wheel))
+    }
+}
+
+/// The speed of the shaft that is always driven, rad/s at its crown
+/// wheels: the mean of its axles'.
+pub fn shaft_speed(axles: impl IntoIterator<Item = [usize; 2]>, spins: &[f32]) -> f32 {
+    let (mut sum, mut count) = (0.0, 0.0);
+    for [left, right] in axles {
+        sum += 0.5 * (spins[left] + spins[right]);
+        count += 1.0;
+    }
+    if count > 0.0 { sum / count } else { 0.0 }
 }
 
 /// The crank.
@@ -135,12 +200,16 @@ pub struct Ran {
     pub held: bool,
 }
 
+/// The most bodies a coupling joins: the crank and the wheels of the
+/// front axle and of every axle of the driven shaft.
+const JOINS: usize = 3 + 2 * (1 + Beside::MOST);
+
 /// A coupling: the bodies it joins (0 is the crank, wheel `i` is `i + 1`)
 /// and how much of each one's speed it compares.
 #[derive(Clone, Copy, Debug, Default)]
 struct Coupling {
-    bodies: [usize; 5],
-    shares: [f32; 5],
+    bodies: [usize; JOINS],
+    shares: [f32; JOINS],
     count: usize,
     /// The most impulse it passes in a small step, N m s.
     most: f32,
@@ -233,24 +302,56 @@ pub fn run(
         .map(|at| Coupling::new(&[(at + 1, 1.0)], 0.0))
         .collect();
     let mut hold = Coupling::new(&[(0, 1.0)], 0.0);
-    let mut handbrake = Coupling::new(&[(rear_left, 0.5), (rear_right, 0.5)], 0.0);
+    // The driven shaft's wheels, and each one's share of its speed.
+    let shaft: Vec<usize> = line.shaft().flatten().map(|wheel| wheel + 1).collect();
+    let each = 1.0 / shaft.len() as f32;
+    let on_shaft = |share: f32| shaft.iter().map(move |&wheel| (wheel, share));
+    let mut handbrake = Coupling::new(&on_shaft(each).collect::<Vec<_>>(), 0.0);
     let mut tie = Coupling::new(
-        &[
-            (front_left, 0.5),
-            (front_right, 0.5),
-            (rear_left, -0.5),
-            (rear_right, -0.5),
-        ],
+        &[(front_left, 0.5), (front_right, 0.5)]
+            .into_iter()
+            .chain(on_shaft(-each))
+            .collect::<Vec<_>>(),
         0.0,
     );
-    let mut clutch = Coupling::new(
-        &[
-            (0, 1.0),
-            (rear_left, -0.5 * line.ratio),
-            (rear_right, -0.5 * line.ratio),
-        ],
-        0.0,
-    );
+    // The axles of the shaft turn as one.
+    let mut joined: Vec<Coupling> = line
+        .beside
+        .iter()
+        .map(|axle| {
+            let [left, right] = axle.map(|wheel| wheel + 1);
+            Coupling::new(
+                &[
+                    (rear_left, 0.5),
+                    (rear_right, 0.5),
+                    (left, -0.5),
+                    (right, -0.5),
+                ],
+                f32::MAX,
+            )
+        })
+        .collect();
+    let mut clutch = if line.centre > 0.0 {
+        let (ahead, behind) = (line.centre, 1.0 - line.centre);
+        Coupling::new(
+            &[
+                (0, 1.0),
+                (front_left, -0.5 * ahead * line.ratio),
+                (front_right, -0.5 * ahead * line.ratio),
+            ]
+            .into_iter()
+            .chain(on_shaft(-each * behind * line.ratio))
+            .collect::<Vec<_>>(),
+            0.0,
+        )
+    } else {
+        Coupling::new(
+            &std::iter::once((0, 1.0))
+                .chain(on_shaft(-each * line.ratio))
+                .collect::<Vec<_>>(),
+            0.0,
+        )
+    };
     for _ in 0..STEPS {
         let turned = engine(crank);
         ease[0] = 1.0 / line.engine_inertia;
@@ -287,6 +388,9 @@ pub fn run(
         handbrake.begin(step * line.brake + lost, &mut speeds, &ease);
         let tied = if line.tied { f32::MAX } else { 0.0 };
         tie.begin(tied, &mut speeds, &ease);
+        for join in &mut joined {
+            join.begin(f32::MAX, &mut speeds, &ease);
+        }
         let bites = if in_gear { step * line.clutch } else { 0.0 };
         clutch.begin(bites, &mut speeds, &ease);
         for _ in 0..ROUNDS {
@@ -299,6 +403,9 @@ pub fn run(
             handbrake.most = step * line.brake + line.loss * (line.ratio * clutch.passed).abs();
             handbrake.close(&mut speeds, &ease);
             tie.close(&mut speeds, &ease);
+            for join in &mut joined {
+                join.close(&mut speeds, &ease);
+            }
             clutch.close(&mut speeds, &ease);
         }
 
@@ -309,7 +416,7 @@ pub fn run(
             speeds[0] = 0.0;
         }
         for (at, wheel) in wheels.iter().enumerate() {
-            let driven = line.rear.contains(&at) || (line.tied && line.front.contains(&at));
+            let driven = line.holds(at);
             let braked = wheel.resist > 0.0 && brakes[at].locked();
             let held = braked || (driven && line_holds);
             if held && speeds[at + 1].abs() < STILL {
@@ -320,7 +427,8 @@ pub fn run(
             rolled.spin = spins[at];
             rolled.locked = held && spins[at] == 0.0;
             let through = [&handbrake, &tie, &clutch]
-                .iter()
+                .into_iter()
+                .chain(&joined)
                 .flat_map(|coupling| {
                     coupling
                         .joins()
@@ -403,6 +511,8 @@ mod tests {
             tied: false,
             rear: [2, 3],
             front: [0, 1],
+            beside: Beside::default(),
+            centre: 0.0,
             engine_inertia: 0.25,
         }
     }

@@ -36,7 +36,7 @@ use crate::{
 };
 
 use super::{
-    Vehicle,
+    Omitted, Vehicle,
     clips::{ClipGraphs, ClipRig},
     definition::{Definitions, LevelShadows, VehicleDef},
 };
@@ -154,23 +154,32 @@ fn choose_levels(
     mut commands: Commands,
     defs: Res<Definitions>,
     cameras: Query<&GlobalTransform, With<MainCamera>>,
-    mut vehicles: Query<(Entity, &Vehicle, &GlobalTransform, &mut VehicleLod)>,
+    mut vehicles: Query<(
+        Entity,
+        &Vehicle,
+        &GlobalTransform,
+        &mut VehicleLod,
+        Option<&Omitted>,
+    )>,
 ) {
     let Some(eye) = cameras.iter().next().map(GlobalTransform::translation) else {
         return;
     };
-    for (entity, vehicle, at, mut lod) in &mut vehicles {
+    for (entity, vehicle, at, mut lod, without) in &mut vehicles {
         let def = defs.get(vehicle.def);
         let distance = eye.distance(at.translation());
+        // One without an option stops before the level that has it in
+        // its mesh.
+        let levels = def.levels_without(without.map_or(0, |without| without.0));
         let wanted = lod
             .forced
             .unwrap_or_else(|| settle(def, lod.wanted, distance))
-            .min(def.levels() - 1);
+            .min(levels - 1);
         if lod.wanted != wanted {
             lod.wanted = wanted;
         }
         let first = def.level_distances.first().copied().unwrap_or(f32::MAX);
-        for level in 0..def.levels() {
+        for level in 0..levels {
             let needed = level == wanted || (level == 0 && distance < first * KEEP);
             if needed && lod.holders[level].is_none() {
                 let finish = &def.finishes[vehicle.finish];
@@ -236,7 +245,7 @@ fn level_ready(
     detail: Res<GrassQuality>,
     mut clips: ClipGraphs,
     holders: Query<(&VehicleLevel, &ChildOf, &LevelFile)>,
-    vehicles: Query<&Vehicle>,
+    vehicles: Query<(&Vehicle, Option<&Omitted>)>,
     children: Query<&Children>,
     nodes: Query<(&Name, &Transform), Without<Mesh3d>>,
     meshes: Query<(), With<Mesh3d>>,
@@ -245,10 +254,11 @@ fn level_ready(
     let Ok((holder, parent, file)) = holders.get(ready.entity) else {
         return;
     };
-    let Ok(vehicle) = vehicles.get(parent.parent()) else {
+    let Ok((vehicle, without)) = vehicles.get(parent.parent()) else {
         return;
     };
     let def = defs.get(vehicle.def);
+    let without = without.map_or(0, |without| without.0);
     let mut named: HashMap<&str, (Entity, Quat)> = HashMap::new();
     let mut placed: HashMap<&str, Transform> = HashMap::new();
     let mut player = None;
@@ -270,6 +280,17 @@ fn level_ready(
         }
         if player.is_none() && players.contains(entity) {
             player = Some(entity);
+        }
+    }
+    // What it was spawned without is not drawn, with all below it.
+    for (at, option) in def.options.iter().enumerate() {
+        if without & (1 << at) == 0 {
+            continue;
+        }
+        for node in &option.nodes {
+            if let Some(&(entity, _)) = named.get(node.as_str()) {
+                commands.entity(entity).insert(Visibility::Hidden);
+            }
         }
     }
     // The full-detail level has every node the definition names; the

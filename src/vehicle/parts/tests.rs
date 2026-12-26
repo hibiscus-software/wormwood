@@ -839,3 +839,224 @@ fn a_patch_kit_mends_a_flat_tyre() {
     assert!(fit(&mut yard.bench(), slot).is_ok());
     assert!(yard.parts.slots[slot].as_ref().unwrap().flat());
 }
+
+/// The trucks of handoff VT1: every slot of each gives up its part and
+/// takes it back, a road wheel only on the jack; the part that comes off
+/// is the one its data names, and a wheel is in the hands.
+#[test]
+fn every_part_of_a_truck_comes_off_and_goes_back() {
+    for id in ["gaz66", "ural4320"] {
+        crate::vehicle::tests::on_vehicle(id, || {
+            let mut yard = Yard::new(Preset::Complete);
+            yard.pocket(WRENCHES);
+            yard.pocket(LUG);
+            let fittings = yard.def.fittings.as_ref().unwrap();
+            let whole = yard.state();
+            for (slot, data) in fittings.slots.iter().enumerate() {
+                let wheel = match data.role {
+                    Role::Wheel(wheel) => Some(wheel),
+                    _ => None,
+                };
+                let jack = |up| Job::Jack {
+                    wheel: wheel.unwrap_or(0),
+                    up,
+                };
+                let wind = |yard: &mut Yard, job| {
+                    let mut events = Vec::new();
+                    while !advance(&mut yard.bench(), job, 0.0, 0.5, &mut events)
+                        .unwrap()
+                        .done
+                    {}
+                };
+                if wheel.is_some() {
+                    assert_eq!(
+                        yard.line(&data.id).1.as_deref(),
+                        Some("Jack it up first"),
+                        "{id} {}",
+                        data.id
+                    );
+                    yard.lying(JACK);
+                    wind(&mut yard, jack(true));
+                }
+                assert_eq!(
+                    remove(&mut yard.bench(), slot),
+                    Ok(vec![Event::Removed(slot)]),
+                    "{id} {}",
+                    data.id
+                );
+                assert!(yard.parts.slots[slot].is_none());
+                let part = yard
+                    .items
+                    .iter()
+                    .find(|item| yard.defs.get(item.def).id == data.fits[0].item)
+                    .unwrap_or_else(|| panic!("{id}: no {} came off", data.fits[0].item))
+                    .id;
+                if matches!(data.role, Role::Wheel(_) | Role::Spare) {
+                    assert_eq!(yard.items.in_hands(WHO), Some(part), "{id} {}", data.id);
+                }
+                let fitted = fit(&mut yard.bench(), slot);
+                assert!(fitted.is_ok(), "{id} {}: {fitted:?}", data.id);
+                assert!(yard.items.get(part).is_none(), "it is on the truck");
+                if wheel.is_some() {
+                    wind(&mut yard, jack(false));
+                    let tool = yard.items.in_hands(WHO).unwrap();
+                    yard.items.take(tool);
+                    yard.near.clear();
+                }
+            }
+            // All back: it is the truck it was, but for the coolant the
+            // radiator spilt.
+            let after = yard.state();
+            assert_eq!(after.wheels, whole.wheels, "{id}");
+            assert_eq!(
+                (after.battery, after.plugs, after.radiator, after.spare),
+                (whole.battery, whole.plugs, whole.radiator, whole.spare)
+            );
+            assert_eq!(yard.parts.coolant, 0.0);
+            println!(
+                "{id}: {} slots off and on again: {}",
+                fittings.slots.len(),
+                fittings
+                    .slots
+                    .iter()
+                    .map(|slot| slot.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        });
+    }
+}
+
+/// What each truck burns goes into its tanks and nothing else does;
+/// water and oil go where they go on the jeep.
+#[test]
+fn a_truck_takes_its_own_fuel() {
+    for (id, fuel, wrong, tanks) in [
+        ("gaz66", Fluid::Petrol, Fluid::Diesel, 2),
+        ("ural4320", Fluid::Diesel, Fluid::Petrol, 1),
+    ] {
+        crate::vehicle::tests::on_vehicle(id, || {
+            let mut yard = Yard::new(Preset::Complete);
+            let fittings = yard.def.fittings.as_ref().unwrap();
+            let chassis = yard.def.chassis.as_ref().unwrap();
+            let size = chassis.powertrain.fuel.tank_l;
+            let full: f32 = yard.parts.fuel.iter().sum();
+            assert!((full - size * tanks as f32).abs() < 1e-3, "{id}: {full} L");
+            yard.parts.fuel = [0.0; 2];
+            yard.parts.coolant = 0.0;
+            yard.parts.oil = 0.0;
+            let lines = |yard: &Yard, into| fill_offers(yard.def, &yard.parts, &yard.hand(), into);
+            let can = yard.hands(CAN);
+            let fill = |fluid, litres| Some(Contents { fluid, litres });
+            yard.items.set_contents(&yard.defs, can, fill(wrong, 20.0));
+            for tank in 0..tanks {
+                assert_eq!(
+                    lines(&yard, Reservoir::Fuel(tank))[0].2.as_deref(),
+                    Some("Wrong fluid"),
+                    "{id}"
+                );
+            }
+            assert_eq!(
+                pour(&mut yard.bench(), Reservoir::Fuel(0), 0.1),
+                Err("Wrong fluid".to_owned())
+            );
+            yard.items.set_contents(&yard.defs, can, fill(fuel, 20.0));
+            for tank in 0..tanks {
+                assert_eq!(lines(&yard, Reservoir::Fuel(tank))[0].2, None, "{id}");
+            }
+            // A tank the truck does not have holds nothing and takes
+            // nothing.
+            if tanks < yard.parts.fuel.len() {
+                assert_eq!(chassis.powertrain.tank(tanks), 0.0);
+                assert!(lines(&yard, Reservoir::Fuel(tanks))[0].2.is_some(), "{id}");
+            }
+            while !pour(&mut yard.bench(), Reservoir::Fuel(0), 0.1)
+                .unwrap()
+                .done
+            {}
+            assert!((yard.parts.fuel[0] - 20.0).abs() < 1e-3, "{id}");
+            // Water into the radiator, to what it holds.
+            yard.items
+                .set_contents(&yard.defs, can, fill(Fluid::Water, 20.0));
+            assert_eq!(lines(&yard, Reservoir::Coolant)[0].2, None, "{id}");
+            while !pour(&mut yard.bench(), Reservoir::Coolant, 0.5)
+                .unwrap()
+                .done
+            {}
+            assert!((yard.parts.coolant - 20.0).abs() < 1e-3, "{id}");
+            assert!(fittings.fluids.coolant_l > 20.0 && fittings.fluids.oil_l > 5.0);
+            yard.items.take(can);
+            let oil = yard.hands("VEH_FLUID_OIL_CAN");
+            yard.items
+                .set_contents(&yard.defs, oil, fill(Fluid::Oil, 5.0));
+            while !pour(&mut yard.bench(), Reservoir::Oil, 0.5).unwrap().done {}
+            assert!((yard.parts.oil - 5.0).abs() < 1e-3, "{id}");
+            println!(
+                "{id}: {tanks} x {size} L of {fuel:?}, coolant {} L, oil {} L",
+                fittings.fluids.coolant_l, fittings.fluids.oil_l
+            );
+        });
+    }
+}
+
+/// What a truck starts on: the Ural wants both its batteries and no
+/// plugs at all, the GAZ-66 its one battery and both banks' plugs; the
+/// weaker of two batteries is the one the starter has.
+#[test]
+fn a_trucks_parts_decide_whether_it_starts() {
+    for id in ["gaz66", "ural4320"] {
+        crate::vehicle::tests::on_vehicle(id, || {
+            let def = jeep_def();
+            let fittings = def.fittings.as_ref().unwrap();
+            let state = |parts: &Parts| PartsState::of(def, parts, 20.0);
+            let complete = Parts::new(def, &Preset::Complete);
+            let whole = state(&complete);
+            assert!(
+                whole.live() && whole.sparks() && whole.starter() == 1.0,
+                "{id}"
+            );
+            let batteries: Vec<usize> = fittings.roles(Role::Battery).collect();
+            let plugs: Vec<usize> = fittings.roles(Role::Plugs).collect();
+            println!(
+                "{id}: {} batteries, {} sets of plugs",
+                batteries.len(),
+                plugs.len()
+            );
+            // Any one battery out: nothing electric.
+            for &slot in &batteries {
+                let mut parts = complete.clone();
+                parts.set(slot, false);
+                let dead = state(&parts);
+                assert!(!dead.live() && dead.starter() == 0.0, "{id}");
+            }
+            // Any one set of plugs out: it cranks and never catches.
+            for &slot in &plugs {
+                let mut parts = complete.clone();
+                parts.set(slot, false);
+                let plugless = state(&parts);
+                assert!(plugless.live() && !plugless.sparks(), "{id}");
+            }
+            // A tired battery among good ones is the one that cranks.
+            let tired = |slots: &[usize]| {
+                let mut parts = complete.clone();
+                for &slot in slots {
+                    parts.slots[slot].as_mut().unwrap().condition = 30.0;
+                }
+                PartsState::of(def, &parts, -10.0).engine.starter_speed
+            };
+            let (fresh, one, all) = (tired(&[]), tired(&batteries[..1]), tired(&batteries));
+            println!("{id}: the starter turns at {fresh:.2} new, {one:.2} one tired, {all:.2} all");
+            assert!(one < fresh - 0.05, "{id}");
+            assert!((one - all).abs() < 1e-6, "{id}: the weaker one governs");
+        });
+    }
+    let defs = crate::vehicle::Definitions::load();
+    let count = |id: &str, role| {
+        let def = defs.get(defs.find(id).unwrap());
+        def.fittings.as_ref().unwrap().roles(role).count()
+    };
+    assert_eq!(count("gaz66", Role::Battery), 1);
+    assert_eq!(count("gaz66", Role::Plugs), 2);
+    assert_eq!(count("ural4320", Role::Battery), 2);
+    assert_eq!(count("ural4320", Role::Plugs), 0);
+}

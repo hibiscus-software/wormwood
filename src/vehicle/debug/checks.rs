@@ -352,6 +352,15 @@ const ACCEL_SHIFT_UP: f32 = 3800.0;
 const SHIFT_UP_EASY: f32 = 2600.0;
 const SHIFT_DOWN: f32 = 1100.0;
 const SHIFT_EVERY: f32 = 0.8;
+/// The shift points above are those of an engine limited at this speed,
+/// rpm; another engine's are in proportion to its own limit (handoff
+/// VT1).
+const SHIFTS_AT_LIMIT: f32 = 4500.0;
+
+/// A shift point for this chassis's engine.
+fn shift_at(chassis: &Chassis, rpm: f32) -> f32 {
+    rpm * chassis.powertrain.engine.limit_rpm / SHIFTS_AT_LIMIT
+}
 
 /// How far to either side of the cones the slalom's line swings, how far
 /// before the first cone a run starts, and how far ahead the driver aims.
@@ -476,19 +485,22 @@ impl CheckRun {
             return lever;
         }
         let rpm = engine::rpm(drivetrain.ratio(chassis, lever) * speed / radius);
-        let up = if throttle > 0.7 {
-            self.shift_up
-        } else {
-            SHIFT_UP_EASY
-        };
+        let up = shift_at(
+            chassis,
+            if throttle > 0.7 {
+                self.shift_up
+            } else {
+                SHIFT_UP_EASY
+            },
+        );
         // First has no synchromesh: it is taken again only at a crawl.
         let crawl = 0.8 * chassis.powertrain.gearbox.crash_speed;
         let down = if lever == Gear::Second {
             speed < crawl
         } else {
-            rpm < SHIFT_DOWN
+            rpm < shift_at(chassis, SHIFT_DOWN)
         };
-        let wanted = if rpm > up {
+        let wanted = if rpm > up && lever != chassis.powertrain.gearbox.top() {
             lever.stepped(1)
         } else if down {
             lever.stepped(-1).max_first()
@@ -530,6 +542,12 @@ pub struct StartCheck {
     /// Seconds the vehicle is first held at the check's station (a film
     /// waits for the model to be in the picture).
     pub hold: f32,
+    /// The vehicle it is run on (handoff VT1); the first that can drive
+    /// if none is named or it is gone.
+    pub on: Option<Entity>,
+    /// What is made for it where no vehicle can drive; the first
+    /// definition that can, in the order of the files, if none is named.
+    pub make: Option<super::super::DefId>,
 }
 
 /// A vehicle held still at a check's station until the check starts.
@@ -745,7 +763,8 @@ fn run_checks(
         let (right, up, forward) = (place.right(), place.up(), place.forward());
         let speed = velocity.dot(*forward);
         let centres = &def.rig.wheel_centres;
-        let wheelbase = (centres[chassis.axles[1].left].z - centres[chassis.axles[0].left].z).abs();
+        let wheelbase = chassis.wheelbase(centres);
+        let top = chassis.powertrain.gearbox.top();
         let front = &chassis.axles[0];
         let track = centres[front.right].x - centres[front.left].x;
         let tightest = steering::curvature(&chassis.steering, 1.0, wheelbase, track);
@@ -917,7 +936,7 @@ fn run_checks(
                     run.most[1] = speed;
                 }
                 run.most[2] = run.most[2].max(roll.abs());
-                let inner = [front.left, chassis.axles[1].left];
+                let inner: Vec<usize> = chassis.axles.iter().map(|axle| axle.left).collect();
                 if run.first[0].is_none()
                     && run.time > 1.0
                     && inner.iter().any(|&wheel| !gear.wheels[wheel].grounded)
@@ -1109,7 +1128,7 @@ fn run_checks(
                 // Once it is under way: the first second is the pull-off.
                 if run.time > 1.0 {
                     run.most[2] = run.most[2].max(next.steer.abs());
-                    let uphill = [front.left, chassis.axles[1].left];
+                    let uphill = chassis.axles.iter().map(|axle| axle.left);
                     for wheel in uphill {
                         run.least[0] = run.least[0].min(gear.wheels[wheel].load);
                     }
@@ -1454,9 +1473,9 @@ fn run_checks(
             Check::Cruise => {
                 next.steer = keep_line(station.x);
                 (next.throttle, next.brake) = hold_speed(speed, CRUISE * KMH);
-                if controls.gear == Gear::Fourth || run.phase > 0 {
+                if controls.gear == top || run.phase > 0 {
                     run.phase = run.phase.max(1);
-                    shift = Shift::Hold(Gear::Fourth);
+                    shift = Shift::Hold(top);
                 }
                 // Settled for ten seconds, then measured over thirty.
                 let near = (speed - CRUISE * KMH).abs() < 1.0 * KMH;
@@ -1571,7 +1590,7 @@ fn run_checks(
                 if run.time > 6.0 {
                     run.tally[0] += drivetrain.throttle * dt;
                     run.tally[1] += drivetrain.torques.axles[0] * dt;
-                    run.tally[2] += drivetrain.torques.axles[1] * dt;
+                    run.tally[2] += drivetrain.torques.axles[1..].iter().sum::<f32>() * dt;
                     run.tally[3] += speed * dt;
                     run.tally[4] += dt;
                     run.tally[5] += drivetrain.torques.engine * dt;
@@ -1835,14 +1854,20 @@ pub fn start_asked(
     if pieces.is_empty() {
         course::spawn(&mut commands, &mut meshes, &mut materials);
     }
-    let found = vehicles.iter().next();
+    let (on, make) = (asked.on.take(), asked.make.take());
+    let found = on
+        .and_then(|on| vehicles.get(on).ok())
+        .or_else(|| vehicles.iter().next());
     let (entity, def, asleep) = match found {
         Some((entity, vehicle, asleep)) => (entity, vehicle.def, asleep),
         None => {
-            let Some(def) = defs
-                .iter()
-                .find(|(_, def)| def.chassis.is_some())
-                .map(|(id, _)| id)
+            let Some(def) = make
+                .filter(|&def| defs.get(def).chassis.is_some())
+                .or_else(|| {
+                    defs.iter()
+                        .find(|(_, def)| def.chassis.is_some())
+                        .map(|(id, _)| id)
+                })
             else {
                 return;
             };

@@ -11,37 +11,49 @@
 
 use serde::Deserialize;
 
-/// A gear of the main gearbox.
+use super::present;
+use crate::inventory::defs::Fluid;
+
+/// A gear of the main gearbox. How many forward gears there are is the
+/// gearbox's to say (`Gearbox::forward`).
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Gear {
     Reverse,
     #[default]
     Neutral,
-    First,
-    Second,
-    Third,
-    Fourth,
+    /// Counted from 1.
+    Forward(u8),
 }
 
+/// The names of the forward gears.
+const NAMES: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+#[allow(non_upper_case_globals)]
 impl Gear {
-    pub const ALL: [Gear; 6] = [
-        Gear::Reverse,
-        Gear::Neutral,
-        Gear::First,
-        Gear::Second,
-        Gear::Third,
-        Gear::Fourth,
-    ];
+    pub const First: Gear = Gear::Forward(1);
+    pub const Second: Gear = Gear::Forward(2);
+    pub const Third: Gear = Gear::Forward(3);
+    pub const Fourth: Gear = Gear::Forward(4);
+
+    /// The most forward gears a gearbox may have: as many as have names.
+    pub const MOST: usize = NAMES.len();
 
     pub fn name(self) -> &'static str {
         match self {
             Gear::Reverse => "R",
             Gear::Neutral => "N",
-            Gear::First => "1",
-            Gear::Second => "2",
-            Gear::Third => "3",
-            Gear::Fourth => "4",
+            Gear::Forward(gear) => NAMES
+                .get(usize::from(gear).wrapping_sub(1))
+                .copied()
+                .unwrap_or("?"),
         }
+    }
+
+    /// The gear of that name, whichever box has it.
+    pub fn named(name: &str) -> Option<Gear> {
+        (-1..=Self::MOST as i32)
+            .map(Self::numbered)
+            .find(|gear| gear.name().eq_ignore_ascii_case(name))
     }
 
     /// First, if this is below it.
@@ -52,11 +64,38 @@ impl Gear {
         }
     }
 
+    /// Which forward gear this is, counted from 1; nothing for reverse
+    /// and neutral.
+    pub fn forward(self) -> Option<usize> {
+        match self {
+            Gear::Forward(gear) => Some(usize::from(gear)),
+            _ => None,
+        }
+    }
+
+    /// Where it is in the lever's row: reverse -1, neutral 0, first 1.
+    pub fn number(self) -> i32 {
+        match self {
+            Gear::Reverse => -1,
+            Gear::Neutral => 0,
+            Gear::Forward(gear) => i32::from(gear),
+        }
+    }
+
+    /// The gear at that place of the row.
+    pub fn numbered(number: i32) -> Gear {
+        match number {
+            ..0 => Gear::Reverse,
+            0 => Gear::Neutral,
+            above => Gear::Forward(above.min(Self::MOST as i32) as u8),
+        }
+    }
+
     /// The gear a step up (1) or down (-1) the lever's row: reverse,
-    /// neutral, first to fourth.
+    /// neutral, first and up. The gearbox says where the row ends
+    /// (`Gearbox::top`).
     pub fn stepped(self, by: i32) -> Gear {
-        let at = Self::ALL.iter().position(|gear| *gear == self).unwrap_or(1) as i32;
-        Self::ALL[(at + by).clamp(0, Self::ALL.len() as i32 - 1) as usize]
+        Self::numbered((self.number() + by).max(-1))
     }
 }
 
@@ -123,10 +162,8 @@ pub struct Clutch {
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Gearbox {
-    pub first: f32,
-    pub second: f32,
-    pub third: f32,
-    pub fourth: f32,
+    /// The forward gears' ratios, first first.
+    pub forward: Vec<f32>,
     pub reverse: f32,
     /// Without the clutch a gear goes in only with the engine within this
     /// of the speed the gear wants, rpm.
@@ -147,11 +184,24 @@ impl Gearbox {
         match gear {
             Gear::Reverse => -self.reverse,
             Gear::Neutral => 0.0,
-            Gear::First => self.first,
-            Gear::Second => self.second,
-            Gear::Third => self.third,
-            Gear::Fourth => self.fourth,
+            Gear::Forward(_) => gear
+                .forward()
+                .and_then(|gear| self.forward.get(gear - 1))
+                .copied()
+                .unwrap_or(0.0),
         }
+    }
+
+    /// Every place of a lever with these poses.
+    pub fn of_lever(lever: &GearLever) -> impl Iterator<Item = Gear> + '_ {
+        [Gear::Reverse, Gear::Neutral]
+            .into_iter()
+            .chain((1..=lever.forward.len()).map(|gear| Gear::Forward(gear as u8)))
+    }
+
+    /// The highest gear.
+    pub fn top(&self) -> Gear {
+        Gear::Forward(self.forward.len() as u8)
     }
 }
 
@@ -220,6 +270,38 @@ pub struct Electrics {
     pub charge_a: f32,
 }
 
+/// What an engine burns (handoff VT1). A diesel has no spark and no
+/// choke: it wants no plugs and its mixture is never wrong.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FuelKind {
+    #[default]
+    Petrol,
+    Diesel,
+}
+
+impl FuelKind {
+    /// What a can must hold to be poured into the tank.
+    pub fn fluid(self) -> Fluid {
+        match self {
+            FuelKind::Petrol => Fluid::Petrol,
+            FuelKind::Diesel => Fluid::Diesel,
+        }
+    }
+}
+
+/// An engine that is slow to fire in the cold: with its coolant below
+/// `below_c` it must be turned `times` as long.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ColdStart {
+    pub below_c: f32,
+    pub times: f32,
+}
+
+fn two() -> usize {
+    2
+}
+
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Powertrain {
     pub engine: Engine,
@@ -229,6 +311,14 @@ pub struct Powertrain {
     pub fuel: Fuel,
     pub cooling: Cooling,
     pub electrics: Electrics,
+    /// What the engine burns, and with it what kind of engine it is.
+    #[serde(default)]
+    pub fuel_kind: FuelKind,
+    /// How many tanks of `fuel.tank_l` there are: one or two.
+    #[serde(default = "two")]
+    pub tanks: usize,
+    #[serde(default, deserialize_with = "present")]
+    pub cold_start: Option<ColdStart>,
 }
 
 /// A needle: the part that is it, and its angle (degrees, of the part) at
@@ -273,10 +363,8 @@ pub struct Lean {
 pub struct GearLever {
     pub part: String,
     pub neutral: Lean,
-    pub first: Lean,
-    pub second: Lean,
-    pub third: Lean,
-    pub fourth: Lean,
+    /// One for each forward gear, first first.
+    pub forward: Vec<Lean>,
     pub reverse: Lean,
 }
 
@@ -285,10 +373,11 @@ impl GearLever {
         match gear {
             Gear::Reverse => self.reverse,
             Gear::Neutral => self.neutral,
-            Gear::First => self.first,
-            Gear::Second => self.second,
-            Gear::Third => self.third,
-            Gear::Fourth => self.fourth,
+            Gear::Forward(_) => gear
+                .forward()
+                .and_then(|gear| self.forward.get(gear - 1))
+                .copied()
+                .unwrap_or(self.neutral),
         }
     }
 }
@@ -311,8 +400,18 @@ pub struct Dash {
     pub needle_time: f32,
     /// The lamps: the node whose lens lights, and the material of the
     /// lens under it.
-    pub oil_lamp: Lamp,
-    pub high_beam: Lamp,
+    #[serde(default, deserialize_with = "present")]
+    pub oil_lamp: Option<Lamp>,
+    #[serde(default, deserialize_with = "present")]
+    pub high_beam: Option<Lamp>,
+    /// The rev counter, where the dashboard has one: rpm.
+    #[serde(default, deserialize_with = "present")]
+    pub tacho: Option<Needle>,
+    /// Needles of things that are not simulated, each held at one angle
+    /// (degrees of its part): a tyre or air pressure that is as it
+    /// should be (handoff VT1).
+    #[serde(default)]
+    pub fixed: Vec<(String, f32)>,
     /// The oil lamp is lit below this pressure, kgf/cm².
     pub oil_lamp_below: f32,
     pub gear: GearLever,
@@ -339,7 +438,23 @@ pub struct Lamp {
 }
 
 impl Powertrain {
+    /// What the tank of this index holds, litres: nothing where there
+    /// is no such tank.
+    pub fn tank(&self, at: usize) -> f32 {
+        if at < self.tanks {
+            self.fuel.tank_l
+        } else {
+            0.0
+        }
+    }
+
     pub fn check(&self) -> Result<(), String> {
+        if !(1..=2).contains(&self.tanks) {
+            return Err("a vehicle has one fuel tank or two".into());
+        }
+        if self.cold_start.is_some_and(|cold| cold.times < 1.0) {
+            return Err("a cold engine takes no less turning than a warm one".into());
+        }
         let engine = &self.engine;
         if engine.torque_curve.len() < 2
             || !engine.torque_curve.is_sorted_by(|a, b| a.0 < b.0)
@@ -357,15 +472,22 @@ impl Powertrain {
             return Err("the clutch needs a capacity, and to be home above where it bites".into());
         }
         let gearbox = &self.gearbox;
-        let ratios = [
-            gearbox.first,
-            gearbox.second,
-            gearbox.third,
-            gearbox.fourth,
-            gearbox.reverse,
-        ];
-        if ratios.iter().any(|ratio| *ratio <= 0.0) {
+        if gearbox.forward.is_empty() || gearbox.forward.len() > Gear::MOST {
+            return Err(format!(
+                "the gearbox needs one to {} forward gears",
+                Gear::MOST
+            ));
+        }
+        if gearbox
+            .forward
+            .iter()
+            .chain([&gearbox.reverse])
+            .any(|ratio| *ratio <= 0.0)
+        {
             return Err("every gear needs a ratio above zero".into());
+        }
+        if !gearbox.forward.is_sorted_by(|low, high| low > high) {
+            return Err("the forward gears' ratios fall from first to top".into());
         }
         let transfer = &self.transfer;
         if transfer.high <= 0.0 || transfer.low <= 0.0 || transfer.final_drive <= 0.0 {

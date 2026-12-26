@@ -67,10 +67,26 @@ pub(super) fn course_app(frames_a_second: f64) -> App {
     app
 }
 
-/// A UAZ-469 on the course, where `at` puts it.
+thread_local! {
+    /// The vehicle the next rigs and runs are of: the jeep, unless a
+    /// test of another says so with [`of`] (handoff VT1).
+    pub(super) static VEHICLE: std::cell::Cell<&'static str> =
+        const { std::cell::Cell::new("uaz469") };
+}
+
+/// Runs `run` with its rigs and checks made of the named vehicle.
+pub(super) fn of<T>(vehicle: &'static str, run: impl FnOnce() -> T) -> T {
+    VEHICLE.set(vehicle);
+    let out = run();
+    VEHICLE.set("uaz469");
+    out
+}
+
+/// A UAZ-469 (or the vehicle a test asked for) on the course, where `at`
+/// puts it.
 pub(super) fn jeep(app: &mut App, at: Transform) -> Entity {
     let defs = app.world().resource::<Definitions>();
-    let def = defs.find("uaz469").unwrap();
+    let def = defs.find(VEHICLE.get()).unwrap();
     let bundle = vehicle(defs, def, 0, at);
     app.world_mut().spawn(bundle).id()
 }
@@ -117,7 +133,7 @@ pub(super) fn run_prepared(
         let world = app.world_mut();
         let seats: Vec<(usize, f32, Entity)> = {
             let defs = world.resource::<Definitions>();
-            let def = defs.get(defs.find("uaz469").unwrap());
+            let def = defs.get(defs.find(VEHICLE.get()).unwrap());
             aboard
                 .iter()
                 .map(|(seat, kg)| (def.seat(seat).unwrap(), *kg))
@@ -133,7 +149,7 @@ pub(super) fn run_prepared(
         app.update();
         let def_mass = {
             let defs = app.world().resource::<Definitions>();
-            defs.get(defs.find("uaz469").unwrap()).mass_kg
+            defs.get(defs.find(VEHICLE.get()).unwrap()).mass_kg
         };
         let laden = app.world().get::<Mass>(entity).unwrap().0;
         let added: f32 = aboard.iter().map(|(_, kg)| kg).sum();
@@ -145,7 +161,7 @@ pub(super) fn run_prepared(
     let world = app.world_mut();
     let def = {
         let defs = world.resource::<Definitions>();
-        defs.get(defs.find("uaz469").unwrap()).clone()
+        defs.get(defs.find(VEHICLE.get()).unwrap()).clone()
     };
     checks::begin(
         &mut world.commands(),
@@ -538,6 +554,27 @@ fn a_corner_without_its_wheel_stands_on_its_drum() {
 #[test]
 #[ignore = "a timing; run it in release"]
 fn cost() {
+    cost_of("uaz469");
+}
+
+/// The same for every vehicle that drives (handoff VT1: one Ural-4320
+/// beside one jeep):
+/// `cargo test --release vehicle::tests::course::cost_of_each -- --ignored --nocapture`.
+#[test]
+#[ignore = "a timing; run it in release"]
+fn cost_of_each() {
+    let defs = Definitions::load();
+    let driven: Vec<&'static str> = defs
+        .iter()
+        .filter(|(_, def)| def.chassis.is_some())
+        .map(|(_, def)| &*def.id.clone().leak())
+        .collect();
+    for id in driven {
+        of(id, || cost_of(id));
+    }
+}
+
+fn cost_of(id: &'static str) {
     const STEPS: u32 = 600;
     let time = |count: usize, moving: bool| {
         let mut app = course_app(FIXED_HZ);
@@ -555,7 +592,7 @@ fn cost() {
             let world = app.world_mut();
             let drivetrain = {
                 let defs = world.resource::<Definitions>();
-                let def = defs.get(defs.find("uaz469").unwrap());
+                let def = defs.get(defs.find(VEHICLE.get()).unwrap());
                 Drivetrain::running(def.chassis.as_ref().unwrap(), def.wheels.nodes.len())
             };
             world
@@ -605,7 +642,7 @@ fn cost() {
         for moving in [true, false] {
             let (whole, step, awake) = time(count, moving);
             println!(
-                "{count} jeeps {}: vehicle step {step:.1} us, whole step {whole:.1} us \
+                "{count} of {id} {}: vehicle step {step:.1} us, whole step {whole:.1} us \
                  ({:.1} us over none), {awake} awake",
                 if moving { "moving" } else { "parked" },
                 whole - empty,

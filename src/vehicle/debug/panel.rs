@@ -60,8 +60,9 @@ use crate::{
 
 use super::{
     super::{
-        AutoClutch, Cab, DefId, Definitions, Drivetrain, EngineState, LevelRig, Occupants, Panels,
-        Parts, Preset, RunningGear, Vehicle, VehicleControls, VehicleDef, VehicleLod, VehiclePose,
+        AutoClutch, Cab, DefId, Definitions, Drivetrain, EngineState, Fitout, LevelRig, Occupants,
+        Omitted, Panels, Parts, Preset, RunningGear, Vehicle, VehicleControls, VehicleDef,
+        VehicleLod, VehiclePose,
         controls::{Operate, operate_in_world},
         dash::DashTest,
         definition::{
@@ -71,7 +72,7 @@ use super::{
         },
         dynamics::StepCost,
         parts::ToolsWaived,
-        spawn_vehicle,
+        vehicle,
     },
     checks::{Check, CheckRun, StartCheck},
     course::{self, CoursePiece},
@@ -104,6 +105,10 @@ const CORNERS: [(&str, f32, f32); 4] = [
 pub struct Panel {
     /// Which of the spawn list is offered.
     spawn: usize,
+    /// The options the next spawn goes without, a bit for each.
+    without: u32,
+    /// Whether the next spawn is bare of parts.
+    bare: bool,
     /// Whether the shapes, centre of mass and wheel rays are drawn.
     pub draw: bool,
     clip: usize,
@@ -426,6 +431,7 @@ fn draw(
                 }
             }
             if let Some(_page) = ui.tab_item("Checks") {
+                let listed = list.0.get(panel.spawn).map(|&(def, _)| def);
                 checks_page(
                     ui,
                     &mut commands,
@@ -433,7 +439,11 @@ fn draw(
                     &mut start,
                     &pieces,
                     (&mut meshes, &mut materials),
-                    near.as_ref().and_then(|near| near.run),
+                    (
+                        near.as_ref().map(|near| (near.entity, near.def, near.run)),
+                        listed.map(|def| defs.get(def)),
+                        listed,
+                    ),
                 );
             }
             if let Some(_page) = ui.tab_item("Tune") {
@@ -457,8 +467,8 @@ fn draw(
     let Some((entity, id)) = tuned_of.filter(|_| !tuned.is_empty()) else {
         return;
     };
-    let list = tunables();
     if let Some(chassis) = defs.get_mut(id).chassis.as_mut() {
+        let list = tunables(chassis);
         for (at, value) in tuned {
             *(list[at].field)(chassis) = value;
         }
@@ -493,8 +503,36 @@ fn vehicles_page(
         at.y = heightmap.map_or(eye.y, |heightmap| heightmap.height_at(at.x, at.z));
         let yaw = ahead.x.atan2(ahead.z) + std::f32::consts::FRAC_PI_2;
         let place = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw));
-        spawn_vehicle(commands, defs, def, finish, place);
+        // With the vehicle, not after it: its body is made as it is
+        // added, from what is on it then.
+        let preset = if panel.bare {
+            Preset::Bare
+        } else {
+            Preset::Complete
+        };
+        commands.spawn((
+            vehicle(defs, def, finish, place),
+            Omitted(panel.without),
+            Fitout(preset),
+        ));
         info!("vehicle: spawned {}", defs.get(def).id);
+    }
+    if let Some(&(def, _)) = list.0.get(panel.spawn) {
+        let def = defs.get(def);
+        // What it may be spawned without (handoff VT1), and its fit-out.
+        panel.without &= (1 << def.options.len()) - 1;
+        for (at, option) in def.options.iter().enumerate() {
+            let mut with = panel.without & (1 << at) == 0;
+            if ui.checkbox(format!("{}##option{at}", option.name), &mut with) {
+                panel.without ^= 1 << at;
+            }
+            ui.same_line();
+        }
+        if def.fittings.is_some() {
+            ui.checkbox("Bare of parts", &mut panel.bare);
+        } else {
+            ui.new_line();
+        }
     }
     if ui.button("Remove nearest")
         && let Some(near) = &near
@@ -870,13 +908,12 @@ pub(super) fn fluids(ui: &Ui, def: &VehicleDef, parts: &mut Mut<Parts>) -> bool 
     let Some(fittings) = &def.fittings else {
         return false;
     };
-    let tank = def
-        .chassis
-        .as_ref()
-        .map_or(0.0, |chassis| chassis.powertrain.fuel.tank_l);
+    let tanks = def.chassis.as_ref().map_or([0.0; 2], |chassis| {
+        [chassis.powertrain.tank(0), chassis.powertrain.tank(1)]
+    });
     let full = [
-        tank,
-        tank,
+        tanks[0],
+        tanks[1],
         fittings.fluids.coolant_l,
         fittings.fluids.oil_l,
         100.0,
@@ -961,6 +998,12 @@ fn parts_page(ui: &Ui, commands: &mut Commands, near: &mut Near, waived: bool) {
     }
 }
 
+use crate::vehicle::definition::powertrain::Gear as Top;
+
+/// The nearest vehicle, as the Checks page has it: what it is and the
+/// check it has run.
+type Checked<'a> = (Entity, &'a VehicleDef, Option<&'a CheckRun>);
+
 /// The Checks page: the test course, the checks, and what the nearest
 /// vehicle's check has measured.
 fn checks_page(
@@ -970,8 +1013,14 @@ fn checks_page(
     start: &mut ResMut<StartCheck>,
     pieces: &Query<Entity, With<CoursePiece>>,
     (meshes, materials): (&mut Assets<Mesh>, &mut Assets<StandardMaterial>),
-    run: Option<&CheckRun>,
+    (near, listed, make): (
+        Option<Checked>,
+        Option<&VehicleDef>,
+        Option<crate::vehicle::DefId>,
+    ),
 ) {
+    let run = near.and_then(|(.., run)| run);
+    let near = near.map(|(entity, def, _)| (entity, def));
     let mut there = !pieces.is_empty();
     if ui.checkbox("Test course", &mut there) {
         if there {
@@ -982,16 +1031,30 @@ fn checks_page(
             }
         }
     }
-    let names: Vec<String> = Check::ALL.iter().map(|check| check.name()).collect();
+    // The checks, and one more for each gear the vehicle has past the
+    // fourth (handoff VT1): the nearest vehicle's, or the spawn list's
+    // where there is none.
+    let of = near.map(|(_, def)| def).or(listed);
+    let top = of
+        .and_then(|def| def.chassis.as_ref())
+        .map_or(Top::Fourth, |chassis| chassis.powertrain.gearbox.top());
+    let checks: Vec<Check> = Check::ALL
+        .into_iter()
+        .chain((5..=top.number()).map(|gear| Check::GearLimit(Top::numbered(gear))))
+        .collect();
+    let names: Vec<String> = checks.iter().map(|check| check.name()).collect();
+    panel.check = panel.check.min(checks.len() - 1);
     ui.set_next_item_width(280.0);
     ui.combo_simple_string("##check", &mut panel.check, &names);
     ui.same_line();
     if ui.button("Run check") {
-        start.check = Some(Check::ALL[panel.check]);
+        start.check = Some(checks[panel.check]);
+        start.on = near.map(|(entity, _)| entity);
+        start.make = make;
     }
     ui.text_wrapped(
-        "A check is run on the first vehicle that can drive, on the course; both are made \
-         if they are not there.",
+        "A check is run on the nearest vehicle that can drive, on the course; where there \
+         is none, the vehicle chosen on the Vehicles page is made for it.",
     );
     ui.separator();
     let Some(run) = run else {
@@ -1028,7 +1091,7 @@ fn tune_page(ui: &Ui, panel: &mut Panel, def: &VehicleDef) -> Vec<(usize, f32)> 
     }
     ui.same_line();
     ui.text(&panel.saved);
-    let list = tunables();
+    let list = tunables(chassis);
     for group in groups(&list) {
         if !ui.collapsing_header(group, TreeNodeFlags::empty()) {
             continue;
@@ -1129,7 +1192,8 @@ mod tests {
 
     #[test]
     fn every_step_of_the_chassis_fits_what_it_is_written_with() {
-        for tunable in tunables() {
+        let chassis = crate::vehicle::tests::jeep_def().chassis.as_ref().unwrap();
+        for tunable in tunables(chassis) {
             let places = decimals(tunable.step) as i32;
             let scaled = tunable.step * 10f32.powi(places);
             assert!(

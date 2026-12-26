@@ -28,6 +28,17 @@ pub use chassis::Chassis;
 use super::dash::DashRig;
 pub use model::{Model, Shape};
 
+/// Reads a field that a data file may leave out, written plainly where
+/// it is there (`lamp: (..)`, not `lamp: Some((..))`): with
+/// `#[serde(default, deserialize_with = "present")]`.
+pub(crate) fn present<'de, D, T>(from: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(from).map(Some)
+}
+
 /// Index of a definition in [`Definitions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DefId(pub usize);
@@ -183,6 +194,24 @@ pub struct Part {
     pub slides: bool,
 }
 
+/// Something a vehicle is spawned with or without (handoff VT1): a bed
+/// cover, a roof rack. Without it its nodes are not drawn and its
+/// collision shapes are not there.
+#[derive(Deserialize, Clone, Debug)]
+pub struct OptionDef {
+    pub id: String,
+    pub name: String,
+    /// Nodes of the model, each hidden with all below it.
+    pub nodes: Vec<String>,
+    /// Of the definition's `collision`.
+    #[serde(default)]
+    pub collision: Vec<String>,
+    /// The first detail level that has it in its one mesh, where it
+    /// cannot be hidden: a vehicle without it stops at the level before.
+    #[serde(default, deserialize_with = "present")]
+    pub baked_from: Option<usize>,
+}
+
 /// A vehicle, as its data file has it.
 #[derive(Deserialize, Clone, Debug)]
 pub struct VehicleDef {
@@ -217,6 +246,9 @@ pub struct VehicleDef {
     pub collision: Vec<String>,
     #[serde(default)]
     pub clips: Vec<String>,
+    /// What it may be spawned without (`spawn::Omitted`).
+    #[serde(default)]
+    pub options: Vec<OptionDef>,
     /// What opens and closes, the seats, what the look can rest on and
     /// how one rides (handoff V4, `access`).
     #[serde(default)]
@@ -263,6 +295,25 @@ pub struct VehicleDef {
 impl VehicleDef {
     pub fn levels(&self) -> usize {
         self.level_distances.len() + 1
+    }
+
+    /// The detail levels of one spawned without the options of `without`
+    /// (a bit for each of `options`).
+    pub fn levels_without(&self, without: u32) -> usize {
+        self.options
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| without & (1 << at) != 0)
+            .filter_map(|(_, option)| option.baked_from)
+            .fold(self.levels(), usize::min)
+            .max(1)
+    }
+
+    /// Whether a collision shape is one of an option in `without`.
+    pub fn collision_without(&self, shape: usize, without: u32) -> bool {
+        self.options.iter().enumerate().any(|(at, option)| {
+            without & (1 << at) != 0 && option.collision.contains(&self.collision[shape])
+        })
     }
 
     /// In the vehicle's frame.

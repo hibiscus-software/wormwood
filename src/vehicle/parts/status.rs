@@ -160,11 +160,12 @@ pub fn condition(def: &VehicleDef, parts: &Parts, overheating: bool) -> Vec<Stat
     }
     if let Some(chassis) = &def.chassis {
         let tank = chassis.powertrain.fuel.tank_l;
-        for (at, (name, litres)) in ["Left tank", "Right tank"]
-            .into_iter()
-            .zip(parts.fuel)
-            .enumerate()
-        {
+        let names = if chassis.powertrain.tanks == 1 {
+            &["Fuel tank"][..]
+        } else {
+            &["Left tank", "Right tank"][..]
+        };
+        for (at, (&name, litres)) in names.iter().zip(parts.fuel).enumerate() {
             let mut tank = level(name, litres, tank);
             if parts.wear.fuel_leak[at] {
                 tank = line(name, &format!("{}, leaking", tank.value), Standing::Worn);

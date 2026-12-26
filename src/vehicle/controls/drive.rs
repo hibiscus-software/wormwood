@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use super::{
     AtTheWheel, Cab, HandbrakeReleased, HandbrakeSet, Operate, Said, SwitchClicked,
     TransferShifted, auto, gate, hands,
-    operate::{Seen, operate},
+    operate::{Seen, key_blocked, operate},
 };
 use crate::{
     core::Settings,
@@ -200,8 +200,9 @@ pub(super) fn drive(
 
     // The wheel.
     let centres = &def.rig.wheel_centres;
-    let (front, rear) = (&chassis.axles[0], &chassis.axles[1]);
-    let wheelbase = (centres[rear.left].z - centres[front.left].z).abs();
+    // The rear, for a slide, is the axle furthest back.
+    let (front, rear) = (&chassis.axles[0], &chassis.axles[chassis.axles.len() - 1]);
+    let wheelbase = chassis.wheelbase(centres);
     let track = (centres[front.right].x - centres[front.left].x).abs();
     let (front_grip, ..) = standing(chassis, gear, front);
     // The grip the limit is worked out from is the ground's as the tyres
@@ -249,8 +250,11 @@ pub(super) fn drive(
     }
 
     // The key and the horn.
+    let blocked = key_blocked(&Seen { def, state, panels });
     if keys.key && data.ignition.requires_key {
         cab.refuse(data.ignition.no_key.clone(), now);
+    } else if let Some(refusal) = blocked.filter(|_| keys.key && !state.running) {
+        cab.refuse(refusal.to_owned(), now);
     } else {
         (next.ignition, next.starter) = cab.hand.step(
             (next.ignition, state.running),
@@ -378,6 +382,7 @@ pub(super) fn drive(
             throttle: cab.throttle_lately,
             speed: gear.speed,
             crash_speed: train.gearbox.crash_speed,
+            top: train.gearbox.top(),
         };
         let wanted = auto::choose(&data.gate, &seen, |gear| {
             engine::rpm(train.gearbox.ratio(gear) * turns)

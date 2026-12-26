@@ -66,6 +66,11 @@ pub fn operate(
             if data.ignition.requires_key {
                 return Err(data.ignition.no_key.clone());
             }
+            if !controls.ignition
+                && let Some(refusal) = key_blocked(seen)
+            {
+                return Err(refusal.to_owned());
+            }
             controls.ignition = !controls.ignition;
             // The cab tells of the switch when it sees it turned.
             Ok(None)
@@ -168,6 +173,18 @@ pub fn wipers_blocked(seen: &Seen) -> bool {
         .as_ref()
         .and_then(|rig| rig.blocked_by)
         .is_some_and(|panel| seen.panels.fraction(panel) > 0.0)
+}
+
+/// Why the key does not turn on: a panel that must be shut is not.
+pub fn key_blocked<'a>(seen: &Seen<'a>) -> Option<&'a str> {
+    seen.def
+        .rig
+        .controls
+        .as_ref()?
+        .key_blocked
+        .iter()
+        .find(|(panel, _)| seen.panels.fraction(*panel) > 0.0)
+        .map(|(_, refusal)| refusal.as_str())
 }
 
 /// [`operate`] on a vehicle in the world, its messages sent.

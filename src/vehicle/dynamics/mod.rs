@@ -232,7 +232,20 @@ pub struct StepCost {
 /// The mass each wheel carries at rest on level ground, kilograms: the
 /// split nearest to equal that balances the centre of mass.
 pub fn wheel_shares(def: &VehicleDef) -> Vec<f32> {
-    let centres = &def.rig.wheel_centres;
+    // The two axles of a bogie stand on one pivot between them: each
+    // side's two wheels carry the same, as if both were at the pivot.
+    let mut centres = def.rig.wheel_centres.clone();
+    if let Some(chassis) = &def.chassis
+        && let Some(bogie) = &chassis.bogie
+    {
+        let (ahead, behind) = (&chassis.axles[bogie.axles.0], &chassis.axles[bogie.axles.1]);
+        for [one, other] in [[ahead.left, behind.left], [ahead.right, behind.right]] {
+            let pivot = 0.5 * (centres[one].z + centres[other].z);
+            centres[one].z = pivot;
+            centres[other].z = pivot;
+        }
+    }
+    let centres = &centres;
     let com = def.centre_of_mass();
     let count = centres.len() as f32;
     // Loads a + b x + c z with the three balances (sum, moment about Z,
@@ -319,6 +332,22 @@ fn pose_running_gear(
         }
         if let Some(part) = def.rig.steering_wheel {
             next.set_part(def, part, gear.steer * 180.0 * chassis.steering.wheel_turns);
+        }
+        // The balance beams: each tilts as its side's two wheels stand
+        // apart. Turned about its own X, a beam's rear end goes down.
+        if let Some(bogie) = &chassis.bogie {
+            let (ahead, behind) = (&chassis.axles[bogie.axles.0], &chassis.axles[bogie.axles.1]);
+            let sides = [
+                (&bogie.beams.0, ahead.left, behind.left),
+                (&bogie.beams.1, ahead.right, behind.right),
+            ];
+            for (beam, front, rear) in sides {
+                let apart = gear.wheels[front].travel - gear.wheels[rear].travel;
+                let tilt = (0.5 * apart / bogie.arm).clamp(-1.0, 1.0).asin();
+                if let Some(part) = def.parts.iter().position(|part| &part.node == beam) {
+                    next.set_part(def, part, tilt.to_degrees());
+                }
+            }
         }
         if *pose != next {
             *pose = next;

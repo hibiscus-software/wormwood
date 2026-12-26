@@ -125,6 +125,7 @@ pub enum Carry {
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fluid {
     Petrol,
+    Diesel,
     Water,
     Oil,
 }
@@ -133,6 +134,7 @@ impl Fluid {
     pub fn name(self) -> &'static str {
         match self {
             Self::Petrol => "petrol",
+            Self::Diesel => "diesel",
             Self::Water => "water",
             Self::Oil => "oil",
         }
@@ -142,6 +144,7 @@ impl Fluid {
     pub fn title(self) -> &'static str {
         match self {
             Self::Petrol => "Petrol",
+            Self::Diesel => "Diesel",
             Self::Water => "Water",
             Self::Oil => "Oil",
         }

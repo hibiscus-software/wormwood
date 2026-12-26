@@ -87,6 +87,8 @@ pub struct Seen {
     pub speed: f32,
     /// The speed below which first goes in (it has no synchromesh).
     pub crash_speed: f32,
+    /// The highest gear the box has.
+    pub top: Gear,
 }
 
 /// The engine speed a gear is changed up at with this much throttle.
@@ -112,10 +114,10 @@ pub fn choose(gate: &Gate, seen: &Seen, rpm_in: impl Fn(Gear) -> f32) -> Gear {
             } else {
                 // Rolling: the lowest gear the engine is not past its
                 // change in.
-                [Gear::Second, Gear::Third]
-                    .into_iter()
+                (2..seen.top.number())
+                    .map(Gear::numbered)
                     .find(|gear| rpm_in(*gear) < up)
-                    .unwrap_or(Gear::Fourth)
+                    .unwrap_or(seen.top)
             }
         }
         lever => {
@@ -127,7 +129,7 @@ pub fn choose(gate: &Gate, seen: &Seen, rpm_in: impl Fn(Gear) -> f32) -> Gear {
                 Gear::Second => slow,
                 _ => true,
             };
-            if rpm > up && lever != Gear::Fourth {
+            if rpm > up && lever != seen.top {
                 lever.stepped(1)
             } else if may_go_down
                 && (rpm < gate.auto_down_rpm
@@ -181,6 +183,7 @@ mod tests {
             throttle,
             speed,
             crash_speed,
+            top: Gear::Fourth,
         };
         let at = |gear, rpm| speed_at(&rpm_at, gear, rpm);
         let between = 0.5 * (gate.auto_up_easy_rpm + gate.auto_up_rpm);
@@ -217,6 +220,7 @@ mod tests {
                     throttle,
                     speed,
                     crash_speed,
+                    top: Gear::Fourth,
                 };
                 assert_eq!(
                     choose(&gate, &seen, rpm_at(speed)),
@@ -236,6 +240,7 @@ mod tests {
             throttle,
             speed,
             crash_speed,
+            top: Gear::Fourth,
         };
         let lugging = speed_at(&rpm_at, Gear::Fourth, gate.auto_down_rpm - 50.0);
         assert_eq!(
@@ -317,6 +322,7 @@ mod tests {
             throttle,
             speed,
             crash_speed,
+            top: Gear::Fourth,
         };
         assert_eq!(
             choose(&gate, &seen(Gear::Neutral, 0.0, 0.0), rpm_at(0.0)),

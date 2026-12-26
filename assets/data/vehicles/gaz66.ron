@@ -1,0 +1,1384 @@
+// GAZ-66 (`src/vehicle/definition`, handoff VT1). Everything about this
+// truck is here; nothing in code names it. Lengths in metres, angles in
+// degrees, in the model's frame: +Y up, -Z forward, -X the driver's side,
+// origin on the ground midway between the axles. See
+// `docs/decisions/0050-trucks.md` for where each number came from and
+// which are not confirmed.
+(
+    id: "gaz66",
+    name: "GAZ-66",
+    body: Dynamic,
+    finishes: [
+        (
+            id: "weathered",
+            name: "Weathered",
+            levels: [
+                "models/vehicles/gaz66/Weathered/VEH_GAZ66.gltf",
+                "models/vehicles/gaz66/Weathered/VEH_GAZ66_LOD1.gltf",
+                "models/vehicles/gaz66/Weathered/VEH_GAZ66_LOD2.gltf",
+                "models/vehicles/gaz66/Weathered/VEH_GAZ66_LOD3.gltf",
+            ],
+            textures: ["textures/vehicles/gaz66/Weathered"],
+        ),
+        (
+            id: "clean",
+            name: "Clean",
+            levels: [
+                "models/vehicles/gaz66/Clean/VEH_GAZ66.gltf",
+                "models/vehicles/gaz66/Clean/VEH_GAZ66_LOD1.gltf",
+                "models/vehicles/gaz66/Clean/VEH_GAZ66_LOD2.gltf",
+                "models/vehicles/gaz66/Clean/VEH_GAZ66_LOD3.gltf",
+            ],
+            textures: ["textures/vehicles/gaz66/Clean"],
+        ),
+        (
+            id: "civilian",
+            name: "Civilian",
+            levels: [
+                "models/vehicles/gaz66/Civilian/VEH_GAZ66_Civilian.gltf",
+                "models/vehicles/gaz66/Civilian/VEH_GAZ66_Civilian_LOD1.gltf",
+                "models/vehicles/gaz66/Civilian/VEH_GAZ66_Civilian_LOD2.gltf",
+                "models/vehicles/gaz66/Civilian/VEH_GAZ66_Civilian_LOD3.gltf",
+            ],
+            textures: ["textures/vehicles/gaz66/Civilian", "textures/vehicles/gaz66/Weathered"],
+        ),
+        (
+            id: "dark_green",
+            name: "Dark green",
+            levels: [
+                "models/vehicles/gaz66/DarkGreen/VEH_GAZ66_DarkGreen.gltf",
+                "models/vehicles/gaz66/DarkGreen/VEH_GAZ66_DarkGreen_LOD1.gltf",
+                "models/vehicles/gaz66/DarkGreen/VEH_GAZ66_DarkGreen_LOD2.gltf",
+                "models/vehicles/gaz66/DarkGreen/VEH_GAZ66_DarkGreen_LOD3.gltf",
+            ],
+            textures: ["textures/vehicles/gaz66/DarkGreen", "textures/vehicles/gaz66/Weathered"],
+        ),
+    ],
+    level_distances: [25.0, 75.0, 180.0],
+    shadows: [Always, Always, Far, Never],
+    // Kerb weight without the winch. The cab and engine sit over the
+    // front axle: 61% of it is on the front wheels, and the centre of
+    // mass is a metre up (neither is from a measured source: 0050).
+    mass_kg: 3440.0,
+    centre_of_mass: (0.0, 1.0, -0.36),
+    inertia_box: (2.32, 2.44, 5.65),
+    inertia_scale: (1.0, 1.0, 1.0),
+    wheels: (
+        // The model's 12.00-18 tyre.
+        radius: 0.5435,
+        width: 0.321,
+        steer_range: (-25.0, 25.0),
+        // The right wheels are the ones turned half round here.
+        nodes: [
+            (node: "wheel_fl", steer: Some("hub_fl"), spin_sign: 1.0),
+            (node: "wheel_fr", steer: Some("hub_fr"), spin_sign: -1.0),
+            (node: "wheel_rl", steer: None, spin_sign: 1.0),
+            (node: "wheel_rr", steer: None, spin_sign: -1.0),
+        ],
+    ),
+    dampers: [
+        (upper: "damper_fl_upper", lower: "damper_fl_lower"),
+        (upper: "damper_fr_upper", lower: "damper_fr_lower"),
+        (upper: "damper_rl_upper", lower: "damper_rl_lower"),
+        (upper: "damper_rr_upper", lower: "damper_rr_lower"),
+    ],
+    parts: [
+        // The cab tips forward about its front hinge, with the seats,
+        // the controls, the doors and its hulls; the stay's two links
+        // are turned to their end angles with it.
+        (node: "cab", axis: X, range: (-42.0, 0.0)),
+        (node: "cab_stay", axis: X, range: (-0.46, 0.0)),
+        (node: "cab_stay_upper", axis: X, range: (-69.19, 0.0)),
+        (node: "door_fl", axis: Y, range: (-62.0, 0.0)),
+        (node: "door_fr", axis: Y, range: (0.0, 62.0)),
+        (node: "tailgate", axis: X, range: (0.0, 90.0)),
+        // The benches fold up against the bed's sides.
+        (node: "bench_l", axis: Z, range: (0.0, 90.0)),
+        (node: "bench_r", axis: Z, range: (-90.0, 0.0)),
+        (node: "spare_carrier", axis: Z, range: (-157.0, 0.0)),
+        (node: "battery_lid", axis: Z, range: (-99.0, 0.0)),
+        // The column stands nearly upright: the wheel turns about its
+        // own Y.
+        (node: "steering_wheel", axis: Y, range: (-480.0, 480.0)),
+        // The archive gives no sweep for these needles: they stay at
+        // rest until the dials have been read in game (0050).
+        (node: "needle_speed", axis: Z, range: (-270.0, 270.0)),
+        (node: "needle_amp", axis: Z, range: (-270.0, 270.0)),
+        (node: "needle_oil", axis: Z, range: (-270.0, 270.0)),
+        (node: "needle_temp", axis: Z, range: (-270.0, 270.0)),
+        (node: "needle_fuel", axis: Z, range: (-270.0, 270.0)),
+        (node: "lever_gear", axis: X, range: (-15.0, 15.0)),
+        (node: "lever_gear", axis: Z, range: (-15.0, 15.0)),
+        (node: "lever_transfer_a", axis: X, range: (-15.0, 15.0)),
+        (node: "lever_transfer_b", axis: X, range: (-15.0, 15.0)),
+        (node: "lever_handbrake", axis: X, range: (-30.0, 30.0)),
+        (node: "pedal_clutch", axis: X, range: (-20.0, 20.0)),
+        (node: "pedal_brake", axis: X, range: (-20.0, 20.0)),
+        (node: "pedal_throttle", axis: X, range: (-20.0, 20.0)),
+        (node: "ctrl_ignition", axis: Z, range: (-120.0, 120.0)),
+        (node: "ctrl_lights", axis: Z, range: (-5.0, 30.0), slides: true),
+        (node: "ctrl_wiper", axis: Z, range: (-5.0, 30.0), slides: true),
+        (node: "ctrl_hazard", axis: Z, range: (-5.0, 30.0), slides: true),
+        (node: "ctrl_fuel_sel", axis: Z, range: (-90.0, 90.0)),
+        // These two stand on the engine cover and are pulled upwards.
+        (node: "ctrl_choke", axis: Y, range: (-5.0, 40.0), slides: true),
+        (node: "ctrl_throttle", axis: Y, range: (-5.0, 40.0), slides: true),
+        (node: "horn_button", axis: Y, range: (-10.0, 10.0), slides: true),
+        (node: "ctrl_turn", axis: Z, range: (-25.0, 25.0)),
+        (node: "wiper_l", axis: Z, range: (-180.0, 180.0)),
+        (node: "wiper_r", axis: Z, range: (-180.0, 180.0)),
+    ],
+    nodes: [
+        "body", "cab", "platform", "engine", "axle_front", "axle_rear",
+        "wheel_spare", "top_canvas", "top_bows", "windshield",
+        "engine_cover", "cab_lock_lever", "fan_engine",
+        "fuelcap_l", "fuelcap_r", "fuelneck_l", "fuelneck_r",
+        "fuelcap_l_open", "fuelcap_r_open",
+        "propshaft_front", "propshaft_mid", "propshaft_rear",
+        "lever_pto", "dip_switch", "needle_air", "needle_tyre",
+        // What nothing works yet (0050 lists what each is).
+        "ctrl_trailer_indicator", "ctrl_socket", "ctrl_fuse_a",
+        "ctrl_fuse_b", "ctrl_fuse_c", "ctrl_trailer", "ctrl_search",
+        "ctrl_lamp_test", "ctrl_defrost", "ctrl_intake", "ctrl_preheater",
+        "ctrl_tank_valve", "ctrl_battery", "ctrl_preheater_fuse",
+        "ctrl_glow", "ctrl_tyre", "ctrl_shutter", "ctrl_fan", "ctrl_cab",
+    ],
+    sockets: [
+        "socket_battery", "socket_radiator",
+        "socket_plug_1", "socket_plug_2", "socket_plug_3", "socket_plug_4",
+        "socket_plug_5", "socket_plug_6", "socket_plug_7", "socket_plug_8",
+        "socket_fuel_l", "socket_fuel_r",
+        "socket_jack", "socket_roll", "socket_wheel_brace",
+        "socket_jack_fl", "socket_jack_fr", "socket_jack_rl", "socket_jack_rr",
+        "socket_cargo",
+        "socket_driver", "socket_passenger",
+        "socket_rear_1", "socket_rear_2", "socket_rear_3", "socket_rear_4",
+        "socket_rear_5", "socket_rear_6", "socket_rear_7", "socket_rear_8",
+    ],
+    lights: [
+        "light_head_l", "light_head_r", "light_tail_l", "light_tail_r",
+        "light_dash", "light_cab",
+    ],
+    collision: [
+        "col_body_frame", "col_body_front", "col_body_transfer",
+        "col_body_motor", "col_body_locker", "col_body_tank_l",
+        "col_body_tank_r", "col_body_carrier",
+        "col_floor_cab", "col_cab_core", "col_cab_front", "col_cab_roof",
+        "col_cab_back", "col_cab_sill_l", "col_cab_sill_r",
+        "col_door_fl", "col_door_fr",
+        "col_floor_cargo", "col_platform_front", "col_platform_l",
+        "col_platform_r", "col_platform_wheelbox_l",
+        "col_platform_wheelbox_r", "col_tailgate",
+        "col_bench_l", "col_bench_r",
+        "col_platform_canopy", "col_platform_curtain_l",
+        "col_platform_curtain_r", "col_top_front",
+    ],
+    clips: [
+        "fuelcap_l_open", "fuelcap_l_close",
+        "fuelcap_r_open", "fuelcap_r_close",
+    ],
+    // What it may be spawned without. The coarsest level has the cover
+    // in its one mesh, so a truck without it stops at the level before.
+    options: [
+        (
+            id: "cover",
+            name: "Bed cover",
+            nodes: ["top_canvas", "top_bows"],
+            collision: [
+                "col_platform_canopy", "col_platform_curtain_l",
+                "col_platform_curtain_r", "col_top_front",
+            ],
+            baked_from: 3,
+        ),
+    ],
+    panels: [
+        // The cab does not move with anyone in it or with a door open,
+        // either way.
+        (
+            id: "cab",
+            motion: Parts([
+                (part: "cab", closed: 0.0, open: -42.0),
+                (part: "cab_stay", closed: 0.0, open: -0.46),
+                (part: "cab_stay_upper", closed: 0.0, open: -69.19),
+            ]),
+            seconds: 3.0,
+            sweep: Some("col_cab_front"),
+            needs: [
+                (panel: "door_fl", open: false, refusal: "Close the doors first"),
+                (panel: "door_fr", open: false, refusal: "Close the doors first"),
+            ],
+            empty: (seats: ["driver", "passenger"], refusal: "Someone is in the cab"),
+        ),
+        (
+            id: "door_fl",
+            motion: Parts([(part: "door_fl", closed: 0.0, open: -62.0)]),
+            seconds: 0.7,
+            sweep: Some("col_door_fl"),
+            needs: [(panel: "cab", open: false, on: Some(Open), refusal: "Cab is tilted")],
+        ),
+        (
+            id: "door_fr",
+            motion: Parts([(part: "door_fr", closed: 0.0, open: 62.0)]),
+            seconds: 0.7,
+            sweep: Some("col_door_fr"),
+            needs: [(panel: "cab", open: false, on: Some(Open), refusal: "Cab is tilted")],
+        ),
+        (
+            id: "tailgate",
+            motion: Parts([(part: "tailgate", closed: 0.0, open: 90.0)]),
+            seconds: 0.9,
+            sweep: Some("col_tailgate"),
+        ),
+        // A bench folds only with nobody on it.
+        (
+            id: "bench_l",
+            motion: Parts([(part: "bench_l", closed: 0.0, open: 90.0)]),
+            seconds: 1.0,
+            sweep: Some("col_bench_l"),
+            empty: (
+                seats: ["bench_1", "bench_2", "bench_3", "bench_4"],
+                refusal: "Someone is sitting on it",
+            ),
+        ),
+        (
+            id: "bench_r",
+            motion: Parts([(part: "bench_r", closed: 0.0, open: -90.0)]),
+            seconds: 1.0,
+            sweep: Some("col_bench_r"),
+            empty: (
+                seats: ["bench_5", "bench_6", "bench_7", "bench_8"],
+                refusal: "Someone is sitting on it",
+            ),
+        ),
+        (
+            id: "spare_carrier",
+            motion: Parts([(part: "spare_carrier", closed: 0.0, open: -157.0)]),
+            seconds: 2.5,
+            sweep: Some("col_body_carrier"),
+        ),
+        (
+            id: "battery_lid",
+            motion: Parts([(part: "battery_lid", closed: 0.0, open: -99.0)]),
+            seconds: 0.8,
+        ),
+        (
+            id: "fuelcap_l",
+            motion: Clips(open: "fuelcap_l_open", close: "fuelcap_l_close"),
+            seconds: 0.6,
+        ),
+        (
+            id: "fuelcap_r",
+            motion: Clips(open: "fuelcap_r_open", close: "fuelcap_r_close"),
+            seconds: 0.6,
+        ),
+    ],
+    // The two cab seats are got into from the ground through their
+    // doors and not at all with the cab tilted. A bench seat is got into
+    // by someone standing in the bed (`floor`: the deck's height), or
+    // from the ground behind while the tailgate lies open; getting off
+    // one puts its rider on the deck, upright or crouched under the
+    // cover, and does not open the tailgate.
+    seats: [
+        (
+            id: "driver",
+            name: "Driver's seat",
+            socket: "socket_driver",
+            drives: true,
+            doors: [
+                (panel: "door_fl", stand: (-1.75, -1.00)),
+                (panel: "door_fr", stand: (1.75, -1.00)),
+            ],
+            needs: [(panel: "cab", open: false, refusal: "Cab is tilted")],
+        ),
+        (
+            id: "passenger",
+            name: "Passenger seat",
+            socket: "socket_passenger",
+            doors: [
+                (panel: "door_fr", stand: (1.75, -1.00)),
+                (panel: "door_fl", stand: (-1.75, -1.00)),
+            ],
+            needs: [(panel: "cab", open: false, refusal: "Cab is tilted")],
+        ),
+        (
+            id: "bench_1",
+            name: "Bench seat",
+            socket: "socket_rear_1",
+            facing: -90.0,
+            doors: [
+                (panel: "tailgate", stand: (0.0, -0.01), floor: 0.986),
+                (panel: "tailgate", stand: (0.0, 3.90), opens: false),
+            ],
+            needs: [(panel: "bench_l", open: false, refusal: "Bench is folded")],
+        ),
+        (
+            id: "bench_2",
+            name: "Bench seat",
+            socket: "socket_rear_2",
+            facing: -90.0,
+            doors: [
+                (panel: "tailgate", stand: (0.0, 0.81), floor: 0.986),
+                (panel: "tailgate", stand: (0.0, 3.90), opens: false),
+            ],
+            needs: [(panel: "bench_l", open: false, refusal: "Bench is folded")],
+        ),
+        (
+            id: "bench_3",
+            name: "Bench seat",
+            socket: "socket_rear_3",
+            facing: -90.0,
+            doors: [
+                (panel: "tailgate", stand: (0.0, 1.64), floor: 0.986),
+                (panel: "tailgate", stand: (0.0, 3.90), opens: false),
+            ],
+            needs: [(panel: "bench_l", open: false, refusal: "Bench is folded")],
+        ),
+        (
+            id: "bench_4",
+            name: "Bench seat",
+            socket: "socket_rear_4",
+            facing: -90.0,
+            doors: [
+                (panel: "tailgate", stand: (0.0, 2.20), floor: 0.986),
+                (panel: "tailgate", stand: (0.0, 3.90), opens: false),
+            ],
+            needs: [(panel: "bench_l", open: false, refusal: "Bench is folded")],
+        ),
+        (
+            id: "bench_5",
+            name: "Bench seat",
+            socket: "socket_rear_5",
+            facing: 90.0,
+            doors: [
+                (panel: "tailgate", stand: (0.0, -0.01), floor: 0.986),
+                (panel: "tailgate", stand: (0.0, 3.90), opens: false),
+            ],
+            needs: [(panel: "bench_r", open: false, refusal: "Bench is folded")],
+        ),
+        (
+            id: "bench_6",
+            name: "Bench seat",
+            socket: "socket_rear_6",
+            facing: 90.0,
+            doors: [
+                (panel: "tailgate", stand: (0.0, 0.81), floor: 0.986),
+                (panel: "tailgate", stand: (0.0, 3.90), opens: false),
+            ],
+            needs: [(panel: "bench_r", open: false, refusal: "Bench is folded")],
+        ),
+        (
+            id: "bench_7",
+            name: "Bench seat",
+            socket: "socket_rear_7",
+            facing: 90.0,
+            doors: [
+                (panel: "tailgate", stand: (0.0, 1.64), floor: 0.986),
+                (panel: "tailgate", stand: (0.0, 3.90), opens: false),
+            ],
+            needs: [(panel: "bench_r", open: false, refusal: "Bench is folded")],
+        ),
+        (
+            id: "bench_8",
+            name: "Bench seat",
+            socket: "socket_rear_8",
+            facing: 90.0,
+            doors: [
+                (panel: "tailgate", stand: (0.0, 2.20), floor: 0.986),
+                (panel: "tailgate", stand: (0.0, 3.90), opens: false),
+            ],
+            needs: [(panel: "bench_r", open: false, refusal: "Bench is folded")],
+        ),
+    ],
+    interactions: [
+        (
+            id: "door_fl",
+            kind: "door",
+            name: "Driver's door",
+            target: Shape("col_door_fl"),
+            actions: [
+                Toggle(panel: "door_fl", open: "Open", close: "Close"),
+                Sit(seat: "driver"),
+            ],
+        ),
+        (
+            id: "door_fr",
+            kind: "door",
+            name: "Passenger door",
+            target: Shape("col_door_fr"),
+            actions: [
+                Toggle(panel: "door_fr", open: "Open", close: "Close"),
+                Sit(seat: "passenger"),
+            ],
+        ),
+        // The cab is tilted from its front, or by the lock's lever
+        // behind the driver's door.
+        (
+            id: "cab",
+            kind: "hood",
+            name: "Cab",
+            target: Shape("col_cab_front"),
+            actions: [Toggle(panel: "cab", open: "Tilt the cab", close: "Lower the cab")],
+            when: [Outside],
+        ),
+        (
+            id: "cab_lock",
+            kind: "hood",
+            name: "Cab lock",
+            target: Sphere(node: "cab_lock_lever", radius: 0.12),
+            actions: [Toggle(panel: "cab", open: "Tilt the cab", close: "Lower the cab")],
+            when: [Outside],
+        ),
+        (
+            id: "tailgate",
+            kind: "tailgate",
+            name: "Tailgate",
+            target: Shape("col_tailgate"),
+            actions: [Toggle(panel: "tailgate", open: "Lower", close: "Raise")],
+        ),
+        (
+            id: "bench_l",
+            kind: "bench",
+            name: "Bench",
+            target: Shape("col_bench_l"),
+            actions: [Toggle(panel: "bench_l", open: "Fold up", close: "Fold down")],
+        ),
+        (
+            id: "bench_r",
+            kind: "bench",
+            name: "Bench",
+            target: Shape("col_bench_r"),
+            actions: [Toggle(panel: "bench_r", open: "Fold up", close: "Fold down")],
+        ),
+        (
+            id: "spare_carrier",
+            kind: "carrier",
+            name: "Spare wheel",
+            target: Shape("col_body_carrier"),
+            actions: [
+                Toggle(panel: "spare_carrier", open: "Lower", close: "Raise"),
+                Slot(slot: "spare"),
+            ],
+        ),
+        (
+            id: "locker",
+            kind: "locker",
+            name: "Battery locker",
+            target: Shape("col_body_locker"),
+            actions: [
+                Toggle(panel: "battery_lid", open: "Open", close: "Close"),
+                Slot(slot: "battery"),
+            ],
+            when: [Outside],
+        ),
+        (
+            id: "fuelcap_l",
+            kind: "fuel cap",
+            name: "Fuel cap",
+            target: Sphere(node: "socket_fuel_l", radius: 0.10),
+            actions: [
+                Toggle(panel: "fuelcap_l", open: "Open", close: "Close"),
+                Fill(into: Fuel(0), panel: Some("fuelcap_l")),
+            ],
+        ),
+        (
+            id: "fuelcap_r",
+            kind: "fuel cap",
+            name: "Fuel cap",
+            target: Sphere(node: "socket_fuel_r", radius: 0.10),
+            actions: [
+                Toggle(panel: "fuelcap_r", open: "Open", close: "Close"),
+                Fill(into: Fuel(1), panel: Some("fuelcap_r")),
+            ],
+        ),
+        // Under the cab: found only past it once it is tilted.
+        (
+            id: "radiator",
+            kind: "radiator",
+            name: "Radiator",
+            target: Sphere(node: "socket_radiator", radius: 0.30),
+            actions: [
+                Slot(slot: "radiator"),
+                Fill(into: Coolant, panel: Some("cab")),
+            ],
+            when: [Outside],
+        ),
+        (
+            id: "plugs_left",
+            kind: "part",
+            name: "Spark plugs, left bank",
+            target: Sphere(node: "socket_plug_2", radius: 0.14),
+            actions: [Slot(slot: "plugs_left")],
+            when: [Outside],
+        ),
+        (
+            id: "plugs_right",
+            kind: "part",
+            name: "Spark plugs, right bank",
+            target: Sphere(node: "socket_plug_6", radius: 0.14),
+            actions: [Slot(slot: "plugs_right")],
+            when: [Outside],
+        ),
+        (
+            id: "oil_filler",
+            kind: "oil filler",
+            name: "Oil filler",
+            target: Sphere(node: "fan_engine", radius: 0.12),
+            actions: [Fill(into: Oil, panel: Some("cab"))],
+            when: [Outside],
+        ),
+        (
+            id: "wheel_fl",
+            kind: "wheel",
+            name: "Front left wheel",
+            target: Sphere(node: "wheel_fl", radius: 0.50, exact: true),
+            actions: [Slot(slot: "wheel_fl"), Jack(wheel: 0)],
+            when: [Outside],
+        ),
+        (
+            id: "wheel_fr",
+            kind: "wheel",
+            name: "Front right wheel",
+            target: Sphere(node: "wheel_fr", radius: 0.50, exact: true),
+            actions: [Slot(slot: "wheel_fr"), Jack(wheel: 1)],
+            when: [Outside],
+        ),
+        (
+            id: "wheel_rl",
+            kind: "wheel",
+            name: "Rear left wheel",
+            target: Sphere(node: "wheel_rl", radius: 0.50, exact: true),
+            actions: [Slot(slot: "wheel_rl"), Jack(wheel: 2)],
+            when: [Outside],
+        ),
+        (
+            id: "wheel_rr",
+            kind: "wheel",
+            name: "Rear right wheel",
+            target: Sphere(node: "wheel_rr", radius: 0.50, exact: true),
+            actions: [Slot(slot: "wheel_rr"), Jack(wheel: 3)],
+            when: [Outside],
+        ),
+        (
+            id: "seat_bench_1",
+            kind: "seat",
+            name: "Bench seat",
+            target: Sphere(node: "socket_rear_1", radius: 0.28),
+            actions: [Sit(seat: "bench_1")],
+        ),
+        (
+            id: "seat_bench_2",
+            kind: "seat",
+            name: "Bench seat",
+            target: Sphere(node: "socket_rear_2", radius: 0.28),
+            actions: [Sit(seat: "bench_2")],
+        ),
+        (
+            id: "seat_bench_3",
+            kind: "seat",
+            name: "Bench seat",
+            target: Sphere(node: "socket_rear_3", radius: 0.28),
+            actions: [Sit(seat: "bench_3")],
+        ),
+        (
+            id: "seat_bench_4",
+            kind: "seat",
+            name: "Bench seat",
+            target: Sphere(node: "socket_rear_4", radius: 0.28),
+            actions: [Sit(seat: "bench_4")],
+        ),
+        (
+            id: "seat_bench_5",
+            kind: "seat",
+            name: "Bench seat",
+            target: Sphere(node: "socket_rear_5", radius: 0.28),
+            actions: [Sit(seat: "bench_5")],
+        ),
+        (
+            id: "seat_bench_6",
+            kind: "seat",
+            name: "Bench seat",
+            target: Sphere(node: "socket_rear_6", radius: 0.28),
+            actions: [Sit(seat: "bench_6")],
+        ),
+        (
+            id: "seat_bench_7",
+            kind: "seat",
+            name: "Bench seat",
+            target: Sphere(node: "socket_rear_7", radius: 0.28),
+            actions: [Sit(seat: "bench_7")],
+        ),
+        (
+            id: "seat_bench_8",
+            kind: "seat",
+            name: "Bench seat",
+            target: Sphere(node: "socket_rear_8", radius: 0.28),
+            actions: [Sit(seat: "bench_8")],
+        ),
+        (
+            id: "ctrl_ignition",
+            kind: "switch",
+            name: "Ignition",
+            target: Sphere(node: "ctrl_ignition", radius: 0.025, exact: true),
+            actions: [Use(control: Ignition, verbs: ["Ignition on", "Ignition off"])],
+            when: [Seats(["driver"])],
+        ),
+        (
+            id: "ctrl_lights",
+            kind: "switch",
+            name: "Lights",
+            target: Sphere(node: "ctrl_lights", radius: 0.025, exact: true),
+            actions: [Use(control: Lights, verbs: ["Lights: dim", "Lights: bright", "Lights off"])],
+            when: [Seats(["driver"])],
+        ),
+        (
+            id: "ctrl_wiper",
+            kind: "switch",
+            name: "Wipers",
+            target: Sphere(node: "ctrl_wiper", radius: 0.025, exact: true),
+            actions: [Use(control: Wipers, verbs: ["Wipers on", "Wipers off"])],
+            when: [Seats(["driver"])],
+        ),
+        (
+            id: "ctrl_hazard",
+            kind: "switch",
+            name: "Hazard lights",
+            target: Sphere(node: "ctrl_hazard", radius: 0.025, exact: true),
+            actions: [Use(control: Hazard, verbs: ["Hazards on", "Hazards off"])],
+            when: [Seats(["driver"])],
+        ),
+        (
+            id: "ctrl_fuel_sel",
+            kind: "fuel selector",
+            name: "Fuel selector",
+            target: Sphere(node: "ctrl_fuel_sel", radius: 0.025, exact: true),
+            actions: [
+                Use(control: Tank(0), verbs: ["Left tank"]),
+                Use(control: Tank(1), verbs: ["Right tank"]),
+            ],
+            when: [Seats(["driver"])],
+        ),
+        (
+            id: "ctrl_choke",
+            kind: "knob",
+            name: "Choke",
+            target: Sphere(node: "ctrl_choke", radius: 0.025, exact: true),
+            actions: [Use(control: Choke, verbs: ["Pull the choke", "Push the choke in"])],
+            when: [Seats(["driver", "passenger"])],
+        ),
+        (
+            id: "ctrl_throttle",
+            kind: "knob",
+            name: "Hand throttle",
+            target: Sphere(node: "ctrl_throttle", radius: 0.025, exact: true),
+            actions: [Use(control: HandThrottle, verbs: ["Pull the hand throttle", "Push the hand throttle in"])],
+            when: [Seats(["driver", "passenger"])],
+        ),
+    ],
+    // As the jeep's, with what this truck's parts weigh. The engine's
+    // parts are under the cab; the battery is in the locker behind it.
+    // The eight plugs are two boxed sets, one a bank. The jack goes
+    // under the axle beside a wheel, at the model's own points.
+    fittings: Some((
+        slots: [
+            (
+                id: "battery", name: "Battery", role: Battery, socket: "socket_battery",
+                fits: [(item: "VEH_PART_BATTERY_HEAVY", kg: 58.0)],
+                tools: ["VEH_TOOL_WRENCH_SET"],
+                fit_s: 10.0, remove_s: 8.0,
+                panel: Some("battery_lid"),
+                drawn: Item,
+            ),
+            (
+                id: "radiator", name: "Radiator", role: Radiator, socket: "socket_radiator",
+                fits: [(item: "VEH_PART_RADIATOR_HEAVY", kg: 22.0)],
+                tools: ["VEH_TOOL_WRENCH_SET"],
+                fit_s: 18.0, remove_s: 15.0,
+                panel: Some("cab"),
+                drawn: Item,
+            ),
+            (
+                id: "plugs_left", name: "Spark plugs, left bank", role: Plugs, socket: "socket_plug_1",
+                fits: [(item: "VEH_PART_PLUG_SPARK", kg: 0.3)],
+                tools: ["VEH_TOOL_WRENCH_SET"],
+                fit_s: 8.0, remove_s: 8.0,
+                panel: Some("cab"),
+                drawn: Nothing,
+            ),
+            (
+                id: "plugs_right", name: "Spark plugs, right bank", role: Plugs, socket: "socket_plug_5",
+                fits: [(item: "VEH_PART_PLUG_SPARK", kg: 0.3)],
+                tools: ["VEH_TOOL_WRENCH_SET"],
+                fit_s: 8.0, remove_s: 8.0,
+                panel: Some("cab"),
+                drawn: Nothing,
+            ),
+            (
+                id: "wheel_fl", name: "Front left wheel", role: Wheel(0), socket: "wheel_fl",
+                fits: [(item: "VEH_PART_WHEEL_GAZ66", kg: 80.0)],
+                tools: ["VEH_TOOL_LUG_WRENCH"],
+                fit_s: 20.0, remove_s: 18.0,
+                drawn: Nodes(["wheel_fl"]),
+            ),
+            (
+                id: "wheel_fr", name: "Front right wheel", role: Wheel(1), socket: "wheel_fr",
+                fits: [(item: "VEH_PART_WHEEL_GAZ66", kg: 80.0)],
+                tools: ["VEH_TOOL_LUG_WRENCH"],
+                fit_s: 20.0, remove_s: 18.0,
+                drawn: Nodes(["wheel_fr"]),
+            ),
+            (
+                id: "wheel_rl", name: "Rear left wheel", role: Wheel(2), socket: "wheel_rl",
+                fits: [(item: "VEH_PART_WHEEL_GAZ66", kg: 80.0)],
+                tools: ["VEH_TOOL_LUG_WRENCH"],
+                fit_s: 20.0, remove_s: 18.0,
+                drawn: Nodes(["wheel_rl"]),
+            ),
+            (
+                id: "wheel_rr", name: "Rear right wheel", role: Wheel(3), socket: "wheel_rr",
+                fits: [(item: "VEH_PART_WHEEL_GAZ66", kg: 80.0)],
+                tools: ["VEH_TOOL_LUG_WRENCH"],
+                fit_s: 20.0, remove_s: 18.0,
+                drawn: Nodes(["wheel_rr"]),
+            ),
+            (
+                id: "spare", name: "Spare wheel", role: Spare, socket: "wheel_spare",
+                fits: [(item: "VEH_PART_WHEEL_GAZ66", kg: 80.0)],
+                tools: ["VEH_TOOL_LUG_WRENCH"],
+                fit_s: 12.0, remove_s: 10.0,
+                panel: Some("spare_carrier"),
+                drawn: Nodes(["wheel_spare"]),
+            ),
+        ],
+        jack: (
+            item: "VEH_TOOL_JACK",
+            lift: 0.08,
+            seconds: 5.0,
+            inset: 0.40,
+            height: 0.44,
+            sag_mm: 8.0,
+            points: ["socket_jack_fl", "socket_jack_fr", "socket_jack_rl", "socket_jack_rr"],
+        ),
+        fluids: (
+            coolant_l: 23.0,
+            oil_l: 8.0,
+            pour_fuel: 1.0,
+            siphon: 0.5,
+            pour_water: 0.7,
+            drain: 1.0,
+            pour_oil: 0.2,
+            siphon_tool: "VEH_TOOL_SIPHON_HOSE",
+            oil_low: 0.25,
+            overheat_c: 105.0,
+            kg_per_l: (0.74, 1.0, 0.88),
+            tanks_at: ((-0.801, 0.738, 0.079), (0.801, 0.738, 0.079)),
+            coolant_at: (0.0, 1.05, -2.26),
+            oil_at: (0.0, 0.85, -1.64),
+        ),
+        tool_reach: 2.0,
+        work_slack: 0.5,
+        // The list of parts is shown with the cab tilted.
+        status: (panel: "cab", within: 2.6, open_from: 0.9),
+    )),
+    // Wear and failure, as the jeep's (handoff V7, decision 0045), with
+    // the engine's speeds brought down to this one's and a tyre that
+    // sits lower when flat. The two banks of plugs wear as one.
+    wear: Some((
+        wear_scale: 1.0,
+        seed: 66,
+        heat: (
+            // Standing, the fan alone does 45% of the radiator's work;
+            // the road's air does the rest, all of it from 65 km/h.
+            fan: 0.45,
+            ram_speed: 18.0,
+            radiator_worst: 0.5,
+            hood_open: 2.0,
+            dry_heat: 1.3,
+            // Above 105 C (`fluids.overheat_c`) 85% of the torque; above
+            // 115 C 60%, and the coolant boils off at 0.1 L/s; at 125 C
+            // none. Stopped there, it starts again below 95 C. Turned
+            // for 20 s within 2 C of 125, it seizes.
+            hot_power: 0.85,
+            boil_c: 115.0,
+            boil_power: 0.6,
+            boil_lps: 0.1,
+            stop_c: 125.0,
+            restart_c: 95.0,
+            seize_s: 20.0,
+            seize_band_c: 2.0,
+            cold_c: 0.0,
+            warm_c: 50.0,
+        ),
+        oil: (
+            // 0.02 L/h at 1,800 rpm is 0.5 L in 1,000 km at 40 km/h; ten
+            // times that in a worn engine.
+            burn_lph: 0.02,
+            burn_rpm: 1800.0,
+            burn_worn: 10.0,
+            low_wear: 3.0,
+            dry_s: 60.0,
+            dry_idle: 4.0,
+            dry_wear: 0.01,
+            thin_c: 95.0,
+            thin_per_c: 0.012,
+            worn_pressure: 0.5,
+        ),
+        engine: (
+            per_hour: 0.004,
+            fast_rpm: 3200.0,
+            fast: 4.0,
+            hot: 100.0,
+            boiling: 1500.0,
+            cold_hard: 8.0,
+            hard_rpm: 2600.0,
+            hard_load: 0.7,
+            torque_low: 0.6,
+            low_at: 0.2,
+            dead_below: 0.1,
+            start_worn: 1.5,
+            idle_wander_rpm: 70.0,
+            idle_wander_s: 0.7,
+        ),
+        plugs: (
+            per_hour: 0.01,
+            rich: 150.0,
+            worn_engine: 4.0,
+            misfire_from: 0.5,
+            misfire_most: 0.15,
+            misfire_idle: 0.5,
+            start_slow: 2.0,
+            weak_below: 0.2,
+            three_cylinders: 0.75,
+            start_chance: 0.4,
+        ),
+        choke: (
+            stumble_s: 60.0,
+            lean_start: 3.0,
+            lean_power: 0.3,
+            lean_miss: 0.25,
+            rich_fuel: 0.5,
+            rich_idle_rpm: 300.0,
+        ),
+        battery: (
+            capacity_worst: 0.4,
+            crank_exponent: 0.3,
+            full_c: 5.0,
+            per_c: 0.0133,
+            click_below: 0.55,
+            torque_least: 0.85,
+            deep_below: 0.2,
+            deep_cost: 0.02,
+        ),
+        radiator: (
+            leak_from: 0.7,
+            leak_at: 0.1,
+            leak_most: 0.05,
+        ),
+        tyres: (
+            // 40,000 km of gentle road in a tyre.
+            per_km: 0.000025,
+            slide_wear: 30.0,
+            tread_from: 0.6,
+            tread_gone: 0.1,
+            tread_cut: 0.25,
+            puncture_per_km: 0.0002,
+            puncture_worn: 40.0,
+            // Gravel, grass, mud.
+            rough: (2.0, 1.5, 1.5),
+            slow_s: (120.0, 300.0),
+            flat_drop: 0.10,
+            flat_grip: 0.5,
+            flat_rolling: 0.10,
+            walk_speed: 1.5,
+            flat_per_km: 1.0,
+            // A 15 cm kerb at 30 km/h is a knock of 22 to 28; nothing
+            // in ordinary driving is above 6.
+            knock_from: 10.0,
+            knock_cost: 0.01,
+            knock_burst: 40.0,
+        ),
+        impacts: (
+            least_kmh: 8.0,
+            radiator_per_kmh: 0.015,
+            lamp_from: 25.0,
+            lamp_sure: 60.0,
+            engine_from: 50.0,
+            engine_per_kmh: 0.01,
+            under_chance: 0.5,
+            oil_leak_lps: 0.003,
+            fuel_leak_lps: 0.02,
+            fuel_leak_to: 0.2,
+        ),
+        fuel: (
+            reserve_l: 10.0,
+            surge_slope: 8.0,
+            surge_off_s: 9.0,
+            surge_on_s: 1.0,
+        ),
+        repairs: (
+            engine_item: "VEH_REPAIR_ENGINE_KIT",
+            engine_tools: ["VEH_TOOL_WRENCH_SET"],
+            engine_s: 45.0,
+            engine_restores: 0.35,
+            engine_ceiling: 0.8,
+            engine_cool_c: 60.0,
+            tyre_item: "VEH_REPAIR_TIRE_PATCH",
+            tyre_s: 30.0,
+            tyre_least: 0.2,
+        ),
+        words: (good: 0.7, worn: 0.4),
+    )),
+    seating: Some((
+        enter_seconds: 1.2,
+        exit_seconds: 1.0,
+        move_seconds: 0.9,
+        exit_below_kmh: 15.0,
+        hip_offset: (0.0, 0.0, 0.0),
+        first_person: (
+            yaw: 150.0,
+            pitch: (-60.0, 70.0),
+            fov_scale: 1.0,
+        ),
+        // Further out and higher than the jeep's, for the size of it.
+        third_person: (
+            pivot_height: 1.7,
+            distance: (5.0, 14.0),
+            start: 8.5,
+            step: 0.75,
+            pitch: (-10.0, 75.0),
+            clearance: 0.25,
+            follow_after: 2.0,
+            follow_seconds: 0.6,
+            fov_scale: 1.0,
+        ),
+    )),
+    chassis: Some((
+        suspension: (
+            // The model's limits: 0.08 up at the rear, 0.05 at the front
+            // (`bump_cut` below), 0.08 down.
+            travel_up: 0.08,
+            travel_down: 0.08,
+            damping_bump: 0.3,
+            damping_rebound: 0.45,
+            bump_stop_length: 0.02,
+            bump_stop_rate: 10.0,
+            bump_stop_return: 0.15,
+            leaf_friction: 0.06,
+        ),
+        // Two rigid axles on leaf springs 0.99 m apart; the front one is
+        // engaged by its lever, as the jeep's.
+        axles: [
+            (
+                node: "axle_front",
+                left: 0,
+                right: 1,
+                frequency_hz: 1.6,
+                anti_roll: 0.0,
+                spring_track: 0.99,
+                roll_centre: 0.62,
+                bump_cut: 0.03,
+                roll_limit: 0.0,
+                steered: true,
+                driven: Selectable,
+                side_stiffness: 1.0,
+                side_peak: 1.0,
+            ),
+            (
+                node: "axle_rear",
+                left: 2,
+                right: 3,
+                frequency_hz: 2.0,
+                anti_roll: 0.0,
+                spring_track: 0.99,
+                roll_centre: 0.62,
+                bump_cut: 0.0,
+                roll_limit: 0.0,
+                steered: false,
+                driven: Always,
+                side_stiffness: 1.08,
+                side_peak: 1.12,
+            ),
+        ],
+        steering: (
+            // The model's lock; with the 3.3 m wheelbase it is the
+            // 9.5 m turning radius at the outer wheel.
+            max_angle: 25.0,
+            lock_time: 1.6,
+            slow_speed: 11.1,
+            // 20.5 to 1.
+            wheel_turns: 2.6,
+            wheel_part: "steering_wheel",
+        ),
+        brakes: (
+            peak_g: 0.65,
+            front_bias: 0.62,
+            // A drum on the transfer case's output: 1,500 N m there is
+            // 10,245 N m at the crown wheel, which holds the truck at its
+            // gross weight on 17 degrees through the rear tyres.
+            handbrake_nm: 1500.0,
+        ),
+        aero: (
+            // As the jeep's, everything that grows with the square of the
+            // speed: set so that fourth tops out at 90 km/h.
+            drag_coefficient: 1.2,
+            frontal_area: 5.0,
+        ),
+        tyres: (
+            // One wheel with its drum and half shaft, kg m2.
+            wheel_inertia: 14.0,
+            // Grip lost for each resting load carried beyond the first.
+            load_sensitivity: 0.12,
+            // Grip is down to sliding at this many times the peak's slip.
+            falloff: 4.0,
+            // A forward slip counts against the side grip up to this
+            // many times the slip of its peak and no further, so a
+            // spinning or locked wheel keeps a share of its side grip
+            // (0044).
+            spin_counts: 2.5,
+            // Below about this speed, m/s, the tyre holds instead of
+            // slipping.
+            low_speed: 1.0,
+            // A corner without its wheel stands on the brake drum.
+            drum_radius: 0.19,
+            drum_grip: 0.4,
+            // Rolling resistance added at a full `sink`.
+            sink_resistance: 0.05,
+            // For each kind of ground, dry: `long` against slip ratio and
+            // `lat` against slip angle (radians), each rising at
+            // `stiffness` to `peak` and falling to `sliding`; `rolling`
+            // resistance as a share of the load; `wet_grip` the share of
+            // the grip left when soaked; `wet_rolling` the resistance
+            // added then; `sink` how far a resting wheel settles in.
+            tarmac: (
+                long: (stiffness: 9.0, peak: 0.9, sliding: 0.7),
+                lat: (stiffness: 7.0, peak: 0.9, sliding: 0.7),
+                rolling: 0.015,
+                wet_grip: 0.75,
+                wet_rolling: 0.0,
+                sink: 0.0,
+            ),
+            gravel: (
+                long: (stiffness: 4.0, peak: 0.65, sliding: 0.55),
+                lat: (stiffness: 3.5, peak: 0.65, sliding: 0.55),
+                rolling: 0.03,
+                wet_grip: 0.85,
+                wet_rolling: 0.005,
+                sink: 0.0,
+            ),
+            grass: (
+                long: (stiffness: 3.5, peak: 0.5, sliding: 0.4),
+                lat: (stiffness: 3.0, peak: 0.5, sliding: 0.4),
+                rolling: 0.06,
+                wet_grip: 0.85,
+                wet_rolling: 0.01,
+                sink: 0.0,
+            ),
+            mud: (
+                long: (stiffness: 2.5, peak: 0.35, sliding: 0.3),
+                lat: (stiffness: 2.0, peak: 0.35, sliding: 0.3),
+                rolling: 0.12,
+                wet_grip: 0.85,
+                wet_rolling: 0.06,
+                sink: 0.05,
+            ),
+            sand: (
+                long: (stiffness: 2.5, peak: 0.45, sliding: 0.4),
+                lat: (stiffness: 2.0, peak: 0.45, sliding: 0.4),
+                rolling: 0.15,
+                wet_grip: 0.85,
+                wet_rolling: 0.0,
+                sink: 0.05,
+            ),
+            snow: (
+                long: (stiffness: 2.0, peak: 0.3, sliding: 0.25),
+                lat: (stiffness: 1.75, peak: 0.3, sliding: 0.25),
+                rolling: 0.05,
+                wet_grip: 0.85,
+                wet_rolling: 0.0,
+                sink: 0.0,
+            ),
+        ),
+        // The ZMZ-66 V8 and the GAZ-66's driveline.
+        powertrain: (
+            engine: (
+                idle_rpm: 550.0,
+                // The governor: it cuts over 200 rpm about 3,300.
+                limit_rpm: 3300.0,
+                limit_band_rpm: 200.0,
+                stall_rpm: 300.0,
+                // 284 N m at 2,000 to 2,500 and 115 hp (84.6 kW) at
+                // 3,200.
+                torque_curve: [
+                    (500.0, 205.0),
+                    (1000.0, 250.0),
+                    (1500.0, 272.0),
+                    (2000.0, 284.0),
+                    (2500.0, 284.0),
+                    (3000.0, 266.0),
+                    (3200.0, 252.0),
+                    (3400.0, 232.0),
+                ],
+                torque_scale: 1.0,
+                friction: 28.0,
+                friction_per_rpm: 0.02,
+                inertia: 0.9,
+                idle_authority: 0.35,
+                idle_gain: 2.0,
+                lug_shudder: 60.0,
+                compression: 220.0,
+                starter_torque: 280.0,
+                starter_rpm: 350.0,
+                catch_rpm: 200.0,
+                catch_warm_s: 0.6,
+                catch_cold_s: 1.5,
+                backfire_rpm: 2500.0,
+                backfire_chance: 0.05,
+            ),
+            clutch: (
+                capacity: 450.0,
+                engage_time: 0.5,
+                bite_rpm: 700.0,
+                home_rpm: 1200.0,
+                release_rpm: 420.0,
+            ),
+            gearbox: (
+                forward: [6.55, 3.09, 1.71, 1.0],
+                reverse: 7.77,
+                match_rpm: 150.0,
+                crash_speed: 1.7,
+                shift_time: 0.9,
+            ),
+            transfer: (
+                high: 1.0,
+                low: 1.982,
+                final_drive: 6.83,
+                efficiency: 0.85,
+                low_below: 1.4,
+            ),
+            fuel: (
+                // Two tanks of 105 L.
+                tank_l: 105.0,
+                // 26 L in 100 km at 60 km/h.
+                idle_lph: 2.5,
+                per_kwh: 0.45,
+                bowl_l: 0.03,
+            ),
+            cooling: (
+                thermostat_c: 80.0,
+                warm_idle: 0.05,
+                warm_power: 0.25,
+                shed: 0.0006,
+                shed_speed: 0.00004,
+                radiator: 0.05,
+                air_c: 8.0,
+            ),
+            electrics: (
+                battery_ah: 75.0,
+                starter_a: 250.0,
+                ignition_a: 3.0,
+                lights_a: 10.0,
+                high_beam_a: 10.0,
+                wipers_a: 4.0,
+                indicators_a: 3.5,
+                horn_a: 6.0,
+                brake_lamps_a: 3.5,
+                generator_a: 32.0,
+                generator_rpm: 900.0,
+                charge_a: 20.0,
+            ),
+        ),
+        dash: (
+            // No sweep is known for this truck's needles: both ends of
+            // each are the rest pose.
+            speed: (part: "needle_speed", low: 0.0, low_angle: 0.0, high: 120.0, high_angle: 0.0),
+            amp: (part: "needle_amp", low: -30.0, low_angle: 0.0, high: 30.0, high_angle: 0.0),
+            oil: (part: "needle_oil", low: 0.0, low_angle: 0.0, high: 6.0, high_angle: 0.0),
+            temp: (part: "needle_temp", low: 40.0, low_angle: 0.0, high: 120.0, high_angle: 0.0),
+            fuel: (part: "needle_fuel", low: 0.0, low_angle: 0.0, high: 1.0, high_angle: 0.0),
+            needle_time: 0.25,
+            oil_lamp_below: 0.5,
+            // Reverse left and forward, 1 and 2 in the middle, 3 and 4
+            // on the right, as the jeep's.
+            gear: (
+                part: "lever_gear",
+                neutral: (fore: 0.0, across: 0.0),
+                forward: [
+                    (fore: -7.0, across: 0.0),
+                    (fore: 7.0, across: 0.0),
+                    (fore: -7.0, across: -5.0),
+                    (fore: 7.0, across: -5.0),
+                ],
+                reverse: (fore: -7.0, across: 5.0),
+            ),
+            transfer_front: (part: "lever_transfer_a", off: 0.0, on: 9.0),
+            transfer_range: (part: "lever_transfer_b", off: -5.0, on: 9.0),
+            handbrake: (part: "lever_handbrake", off: 0.0, on: -18.0),
+            pedal_clutch: (part: "pedal_clutch", off: 0.0, on: 16.0),
+            pedal_brake: (part: "pedal_brake", off: 0.0, on: 16.0),
+            pedal_throttle: (part: "pedal_throttle", off: 0.0, on: 16.0),
+            lever_time: 0.15,
+        ),
+        controls: (
+            pedals: (
+                throttle_press: 0.25,
+                throttle_release: 0.15,
+                brake_press: 0.20,
+                brake_release: 0.10,
+                clutch_press: 0.10,
+                clutch_release: 0.20,
+                // The foot on the brake key stops short of locking the
+                // front wheels, so that the jeep can still be steered:
+                // when one locks above `brake_lock_speed` m/s the pedal
+                // comes up at `brake_ease` (seconds for the whole
+                // travel), to no less than `brake_least`, and goes down
+                // again at `brake_find`.
+                brake_ease: 0.25,
+                brake_find: 2.5,
+                brake_least: 0.15,
+                brake_lock_speed: 2.0,
+            ),
+            // As the jeep's, asking for less: a truck this tall is not
+            // cornered at 0.6 g.
+            steering: (
+                limit_g: 0.4,
+                limit_grip: 0.68,
+                // The handoff's 4 degrees are more than 0.6 g from
+                // 51 km/h up (1.5 g asked for at 80), and a key held at
+                // 80 km/h spun the jeep; 1 degree leaves the 0.6 g rule
+                // in charge up to its top speed.
+                least_angle: 1.0,
+                // The jeep pushes wide of its front wheels by about 1.5
+                // degrees for each g: without it in the key's lock a
+                // held key got 0.46 g of its 0.6 at 60 km/h, 0.39 at 80
+                // and 0.35 at 90, with the tyres at under half of what
+                // they hold (Cody: turning was too hard and too slow
+                // when going fast).
+                understeer: 2.0,
+                centre_rate: 1.2,
+                centre_speed: 10.0,
+                centre_most: 2.0,
+                // Nobody drives with the wheel clamped: someone on one
+                // side puts the centre of mass 19 mm off the line the
+                // wheels push along, and with the wheel held at exactly
+                // nothing the jeep was 26 m off its line after 500 m
+                // (handoff V6, decision 0031). With no key held the
+                // hands keep the heading: from `line_speed` m/s, once
+                // the jeep turns slower than `line_settle` rad/s, an
+                // error is taken out in about `line_time` s with at
+                // most `line_most` of the lock (0.04 is a degree at the
+                // road wheels), and the line is given up `line_lost`
+                // degrees off it.
+                line_speed: 3.0,
+                line_settle: 0.02,
+                line_time: 0.35,
+                line_most: 0.04,
+                line_lost: 8.0,
+                // A slide (handoff V6b). With no key held the wheel
+                // comes back to the way the rear axle is going, not to
+                // the middle of the body: once the rear tyres slip
+                // sideways more than `slide_from` of their peak's slip
+                // angle, the wheel turns into the slide by
+                // `slide_follow` of what is beyond that, as caster does.
+                // The steering help (a setting): from `help_from` of
+                // that angle a key held into the turn turns the wheel no
+                // further in and `help_lock` of the slide's angle the
+                // other way; a key held against the slide may go as far
+                // as the slide does.
+                slide_from: 0.7,
+                slide_follow: 1.0,
+                help_from: 1.0,
+                help_lock: 0.5,
+            ),
+            gate: (
+                throw_cm: 4.0,
+                counts_per_cm: 315.0,
+                select: 0.6,
+                release: 0.4,
+                mouth: 0.3,
+                snap: 0.45,
+                too_fast: "Too fast: no synchromesh",
+                auto_up_rpm: 2900.0,
+                auto_up_easy_rpm: 2000.0,
+                auto_down_rpm: 900.0,
+                auto_kick_rpm: 2200.0,
+                auto_dwell_s: 0.8,
+            ),
+            ignition: (
+                hold_s: 0.3,
+                requires_key: false,
+                no_key: "No key",
+                // Nothing is started with the cab off the engine.
+                blocked: [(panel: "cab", refusal: "Cab is tilted")],
+            ),
+            lamps: (
+                head: ["light_head_l", "light_head_r"],
+                dim: (lumens: 150000.0, angle: 40.0, range: 60.0, dip: 1.6),
+                bright: (lumens: 400000.0, angle: 16.0, range: 110.0, dip: 0.6),
+                head_colour: (1.0, 0.72, 0.42),
+                // This model stores its lamps lit: each has a material
+                // of its own that is put out and lit here.
+                head_lens: [(node: "cab", material: "LampHead")],
+                head_glow: ((400.0, 290.0, 170.0), (3000.0, 2150.0, 1250.0)),
+                tail: ["light_tail_l", "light_tail_r"],
+                tail_lumens: 60.0,
+                brake_lumens: 500.0,
+                tail_range: 8.0,
+                tail_colour: (1.0, 0.05, 0.02),
+                tail_lens: [(node: "body", material: "LampTail")],
+                tail_glow: ((1.5, 0.08, 0.04), (1.5, 0.08, 0.04)),
+                brake_above: 0.05,
+                dash: "light_dash",
+                dash_lumens: 12.0,
+                dash_range: 1.6,
+                dash_colour: (1.0, 0.75, 0.45),
+                signal_lens: [
+                    (node: "cab", material: "LampIndicator"),
+                    (node: "body", material: "LampIndicator"),
+                ],
+                signal_glow: (2.4, 0.6, 0.02),
+                charge: (0.03, 0.25),
+                adapt_lux: (8.0, 20.0),
+                adapt_distance: 15.0,
+                // Every other lamp material of the model and what lights
+                // it. The searchlight and the cab lamp have no switch
+                // yet.
+                more: [
+                    (lens: [(node: "body", material: "LampBrake")], glow: (7.0, 0.07, 0.02), by: Brake),
+                    (lens: [(node: "body", material: "LampReverse")], glow: (3.7, 3.8, 4.0), by: Reverse),
+                    (lens: [(node: "cab", material: "LampSide")], glow: (2.0, 1.06, 0.26), by: Lights),
+                    (lens: [(node: "cab", material: "LampDash")], glow: (0.27, 0.36, 0.21), by: Lights),
+                    (lens: [(node: "cab", material: "LampSearch")], glow: (0.0, 0.0, 0.0), by: Nothing),
+                    (lens: [(node: "cab", material: "LampCab")], glow: (0.0, 0.0, 0.0), by: Nothing),
+                ],
+            ),
+            indicators: (
+                hz: 1.5,
+                arm: 0.25,
+                cancel: 0.05,
+                stalk: "ctrl_turn",
+                stalk_angle: 10.0,
+            ),
+            wipers: (
+                // From the model's park, 72 degrees each, mirrored.
+                arms: [("wiper_l", 0.0, -72.0), ("wiper_r", 0.0, 72.0)],
+                per_minute: 45.0,
+                blocked_by: None,
+                refusal: "",
+            ),
+            switches: (
+                ignition: (part: "ctrl_ignition", poses: [0.0, -45.0, -80.0]),
+                lights: (part: "ctrl_lights", poses: [0.0, 8.0, 16.0]),
+                wipers: (part: "ctrl_wiper", poses: [0.0, 8.0]),
+                hazard: (part: "ctrl_hazard", poses: [0.0, 8.0]),
+                fuel: (part: "ctrl_fuel_sel", poses: [40.0, -40.0]),
+                choke: (part: "ctrl_choke", poses: [0.0, 22.0]),
+                hand_throttle: (part: "ctrl_throttle", poses: [0.0, 22.0]),
+                horn: (part: "horn_button", poses: [0.0, -3.0]),
+                seconds: 0.12,
+                hand_throttle_out: 0.12,
+            ),
+            range_needs_front: "Engage the front axle first",
+            range_too_fast: "Too fast for the range lever",
+            front_needs_high: "Low range is in",
+        ),
+    )),
+)

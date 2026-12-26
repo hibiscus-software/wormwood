@@ -1,0 +1,146 @@
+// Ural-4320 wreck (`src/vehicle/definition`, handoff VT1): static
+// salvage, burnt or rusted. Same frame as the live truck; the hull sits
+// 0.285 m lower, on its rims, with the tailgate down. It is placed in
+// the world by handoff V11; here it only spawns from the panel.
+(
+    id: "ural4320_wreck",
+    name: "Ural-4320 wreck",
+    body: Static,
+    finishes: [
+        (
+            id: "burnt",
+            name: "Burnt",
+            levels: [
+                "models/vehicles/ural4320_wreck/VEH_URAL4320_WRECK.gltf",
+                "models/vehicles/ural4320_wreck/VEH_URAL4320_WRECK_LOD1.gltf",
+                "models/vehicles/ural4320_wreck/VEH_URAL4320_WRECK_LOD2.gltf",
+            ],
+            textures: ["textures/vehicles/ural4320_wreck/Textures_Wreck"],
+        ),
+        (
+            id: "rusted",
+            name: "Rusted",
+            levels: [
+                "models/vehicles/ural4320_wreck/VEH_URAL4320_WRECK_RUSTED.gltf",
+                "models/vehicles/ural4320_wreck/VEH_URAL4320_WRECK_RUSTED_LOD1.gltf",
+                "models/vehicles/ural4320_wreck/VEH_URAL4320_WRECK_RUSTED_LOD2.gltf",
+            ],
+            textures: ["textures/vehicles/ural4320_wreck/Textures_Rusted"],
+        ),
+    ],
+    level_distances: [40.0, 110.0],
+    shadows: [Always, Always, Never],
+    // Stripped and burnt out: no cover, glass, seats or tyres.
+    mass_kg: 5500.0,
+    centre_of_mass: (0.0, 0.85, -0.13),
+    inertia_box: (2.5, 2.5, 7.37),
+    inertia_scale: (1.0, 1.0, 1.0),
+    // What still moves, each with its hull. The tailgate rests down
+    // (90 degrees) and can be raised.
+    parts: [
+        (node: "hood", axis: X, range: (0.0, 53.0)),
+        (node: "hood_prop", axis: X, range: (0.0, 63.5)),
+        (node: "tailgate", axis: X, range: (-90.0, 0.0)),
+        (node: "spare_carrier", axis: Z, range: (-95.0, 0.0)),
+        (node: "battery_lid", axis: Z, range: (0.0, 103.0)),
+        (node: "toolbox_lid", axis: Z, range: (-78.0, 0.0)),
+    ],
+    // The seven wheels can each be hidden (taken).
+    nodes: [
+        "body", "wheel_fl", "wheel_fr", "wheel_ml", "wheel_mr",
+        "wheel_rl", "wheel_rr", "wheel_spare", "roof_rack", "fuel_cap_l",
+    ],
+    sockets: [
+        "socket_battery", "socket_battery_2", "socket_radiator",
+        "socket_fuel_l",
+        "socket_jack", "socket_roll", "socket_wheel_brace",
+        "socket_jack_fl", "socket_jack_fr", "socket_jack_ml",
+        "socket_jack_mr", "socket_jack_rl", "socket_jack_rr",
+        "socket_cargo",
+    ],
+    collision: [
+        "col_body_rails", "col_body_engine", "col_body_bumper",
+        "col_body_tank", "col_body_battery", "col_step_l", "col_step_r",
+        "col_toolbox_outer", "col_toolbox_inner", "col_toolbox_front",
+        "col_toolbox_back", "col_toolbox_lid", "col_battery_lid",
+        "col_spare_carrier",
+        "col_cab", "col_wing_l", "col_wing_r", "col_hood", "col_door_l",
+        "col_roof_rack",
+        "col_floor_cargo", "col_front_cargo", "col_side_cargo_l",
+        "col_side_cargo_r", "col_body_bench_l", "col_body_bench_r",
+        "col_tailgate",
+    ],
+    panels: [
+        (
+            id: "hood",
+            motion: Parts([
+                (part: "hood", closed: 0.0, open: 53.0),
+                (part: "hood_prop", closed: 0.0, open: 63.5),
+            ]),
+            seconds: 1.4,
+            sweep: Some("col_hood"),
+        ),
+        // It rests open: "closed" is where it lies, "open" raised shut.
+        (
+            id: "tailgate",
+            motion: Parts([(part: "tailgate", closed: 0.0, open: -90.0)]),
+            seconds: 1.0,
+            sweep: Some("col_tailgate"),
+        ),
+        (
+            id: "spare_carrier",
+            motion: Parts([(part: "spare_carrier", closed: 0.0, open: -95.0)]),
+            seconds: 3.0,
+            sweep: Some("col_spare_carrier"),
+        ),
+        (
+            id: "battery_lid",
+            motion: Parts([(part: "battery_lid", closed: 0.0, open: 103.0)]),
+            seconds: 0.8,
+            sweep: Some("col_battery_lid"),
+        ),
+        (
+            id: "toolbox_lid",
+            motion: Parts([(part: "toolbox_lid", closed: 0.0, open: -78.0)]),
+            seconds: 0.8,
+            sweep: Some("col_toolbox_lid"),
+        ),
+    ],
+    interactions: [
+        (
+            id: "hood",
+            kind: "hood",
+            name: "Hood",
+            target: Shape("col_hood"),
+            actions: [Toggle(panel: "hood", open: "Open", close: "Close")],
+        ),
+        (
+            id: "tailgate",
+            kind: "tailgate",
+            name: "Tailgate",
+            target: Shape("col_tailgate"),
+            actions: [Toggle(panel: "tailgate", open: "Raise", close: "Lower")],
+        ),
+        (
+            id: "spare_carrier",
+            kind: "carrier",
+            name: "Spare wheel",
+            target: Shape("col_spare_carrier"),
+            actions: [Toggle(panel: "spare_carrier", open: "Lower", close: "Raise")],
+        ),
+        (
+            id: "battery_box",
+            kind: "locker",
+            name: "Battery box",
+            target: Shape("col_battery_lid"),
+            actions: [Toggle(panel: "battery_lid", open: "Open", close: "Close")],
+        ),
+        (
+            id: "toolbox",
+            kind: "locker",
+            name: "Tool case",
+            target: Shape("col_toolbox_lid"),
+            actions: [Toggle(panel: "toolbox_lid", open: "Open", close: "Close")],
+        ),
+    ],
+)

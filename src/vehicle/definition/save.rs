@@ -51,7 +51,19 @@ fn locate(text: &str, path: &str) -> Option<Range<usize>> {
         }
         nth = index;
     }
-    let start = at + text[at..].find(|c: char| !c.is_whitespace())?;
+    let mut start = at + text[at..].find(|c: char| !c.is_whitespace())?;
+    // The last key's index is into a plain list of numbers.
+    if text[start..].starts_with('[') {
+        start += 1;
+        for _ in 0..nth {
+            let comma = text[start..].find([',', ']'])?;
+            if !text[start + comma..].starts_with(',') {
+                return None;
+            }
+            start += comma + 1;
+        }
+        start += text[start..].find(|c: char| !c.is_whitespace())?;
+    }
     let length = text[start..]
         .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E')))
         .unwrap_or(text.len() - start);
@@ -73,7 +85,7 @@ fn number(value: f32) -> String {
 /// `text` with every tunable number of `chassis` written in.
 pub fn write_back(text: &str, chassis: &Chassis) -> Result<String, String> {
     let mut text = text.to_owned();
-    for tunable in tunables() {
+    for tunable in tunables(chassis) {
         let range = locate(&text, tunable.path)
             .ok_or_else(|| format!("no `{}` under `chassis`", tunable.path))?;
         text.replace_range(range, &number((tunable.read)(chassis)));
@@ -114,7 +126,7 @@ mod tests {
         assert_eq!(unchanged, text, "writing the file's own numbers changed it");
 
         let mut tuned = def.chassis.clone().unwrap();
-        for (at, tunable) in tunables().iter().enumerate() {
+        for (at, tunable) in tunables(&tuned.clone()).iter().enumerate() {
             // A different change to each, so that a number written to the
             // wrong key shows.
             *(tunable.field)(&mut tuned) += tunable.step * (1 + at % 7) as f32;
@@ -122,7 +134,7 @@ mod tests {
         let written = write_back(&text, &tuned).unwrap();
         let read = super::super::load::parse(&written, "the written text");
         let read = read.chassis.unwrap();
-        for tunable in tunables() {
+        for tunable in tunables(&tuned) {
             let (wanted, got) = ((tunable.read)(&tuned), (tunable.read)(&read));
             assert!(
                 (wanted - got).abs() <= 1e-4 * wanted.abs().max(1.0),

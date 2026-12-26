@@ -28,7 +28,7 @@ use super::{
     body::PlayerBody,
     camera::posed_point,
     interact::{self, InteractTuning},
-    stance::ease,
+    stance::{Stance, ease},
     vitals::load::Burden,
 };
 use crate::{
@@ -46,6 +46,9 @@ pub(super) use view::{look, view};
 /// How long a door is waited for before getting in or out that way is
 /// given up, seconds.
 const DOOR_WAIT_S: f32 = 3.0;
+/// Someone whose feet are no more than this below a floor aboard stands
+/// on it, metres.
+const ABOARD_BELOW: f32 = 0.3;
 /// Where the hips are taken to be before the body has been posed, from
 /// the point under the feet.
 const HIPS: Vec3 = Vec3::new(0.0, 0.95, 0.0);
@@ -243,15 +246,26 @@ pub fn board(world: &mut World, who: Entity, vehicle: Entity, seat: usize) -> Re
         if def.seating.is_none() || seat >= def.seats.len() {
             return Err(gone());
         }
+        if let Some(refusal) = world
+            .get::<Panels>(vehicle)
+            .and_then(|panels| panels.seat_refusal(def, seat))
+        {
+            return Err(refusal.to_owned());
+        }
         let mut occupants = world.get_mut::<Occupants>(vehicle).ok_or_else(gone)?;
         if !occupants.take(seat, who, mass) {
             return Err("Seat is taken".to_owned());
         }
         let was = already.as_ref().map(|seated| seat_frame(def, seated.seat));
+        let rig = &def.access.seats[seat];
         Ok((
             seat_frame(def, seat),
             was,
-            def.access.seats[seat].doors.clone(),
+            rig.doors
+                .iter()
+                .zip(&rig.kinds)
+                .map(|(&(panel, stand), kind)| (panel, stand, kind.floor))
+                .collect::<Vec<_>>(),
         ))
     })?;
     let into = place.compute_affine().inverse();
@@ -277,15 +291,20 @@ pub fn board(world: &mut World, who: Entity, vehicle: Entity, seat: usize) -> Re
     let view = *world.resource::<PlayerLook>();
     let turned = Quat::from_rotation_y(facing);
     let ahead = place.rotation * frame.rotation * Vec3::NEG_Z;
-    // The nearest way in.
-    let door = doors
+    // The nearest way in: of those aboard for someone who stands aboard
+    // (in a bed, handoff VT1), of the others otherwise.
+    let feet = into.transform_point3(transform.translation);
+    let aboard = |floor: Option<f32>| floor.is_some_and(|floor| feet.y > floor - ABOARD_BELOW);
+    let stands_aboard = doors.iter().any(|&(_, _, floor)| aboard(floor));
+    let (door, opens) = doors
         .iter()
-        .map(|&(panel, stand)| {
-            let at = place.transform_point(Vec3::new(stand.x, 0.0, stand.y));
-            (panel, at.distance_squared(transform.translation))
+        .filter(|&&(_, _, floor)| aboard(floor) == stands_aboard)
+        .map(|&(panel, stand, floor)| {
+            let at = Vec3::new(stand.x, floor.unwrap_or(0.0), stand.y);
+            (panel, floor.is_none(), at.distance_squared(feet))
         })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(panel, _)| panel)
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(panel, opens, _)| (panel, opens))
         .ok_or_else(gone)?;
     // From here the root carries the body's heading and the body faces
     // ahead in it: the same pose, in a frame that can tilt with the seat.
@@ -314,7 +333,12 @@ pub fn board(world: &mut World, who: Entity, vehicle: Entity, seat: usize) -> Re
             Seated {
                 vehicle,
                 seat,
-                phase: Phase::Opening { door, since: now },
+                // Nothing opens for someone already aboard.
+                phase: if opens {
+                    Phase::Opening { door, since: now }
+                } else {
+                    Phase::Entering
+                },
                 look: Vec2::new(wrap(view.yaw - yaw_of(ahead)), view.pitch),
                 orbit: None,
                 from: Transform {
@@ -452,6 +476,16 @@ fn unseat(world: &mut World, who: Entity, feet: Vec3) {
     if let Some(mut occupants) = world.get_mut::<Occupants>(seated.vehicle) {
         occupants.leave(who);
     }
+    // Under something low (a bed's cover) the body comes off the seat
+    // crouched.
+    if world
+        .run_system_cached_with(exit::upright, (who, feet))
+        .is_ok_and(|room| !room)
+        && let Some(mut stance) = world.get_mut::<Stance>(who)
+    {
+        stance.height = 1.0;
+        stance.wanted = 1.0;
+    }
     orbit::restore(world, who);
 }
 
@@ -508,8 +542,12 @@ pub(super) fn advance(
         }
         Phase::Riding => {}
         Phase::Leaving { way, to, since } => {
-            let (door, _) = def.access.seats[seated.seat].doors[way];
-            if panels.open_through(def, door) {
+            let rig = &def.access.seats[seated.seat];
+            let (door, _) = rig.doors[way];
+            // A way aboard is through nothing, and one that does not
+            // open by itself was open when it was chosen.
+            let kind = rig.kinds[way];
+            if kind.floor.is_some() || !kind.opens || panels.open_through(def, door) {
                 seated.phase = Phase::Exiting { to };
                 seated.through = 0.0;
             } else if now - since > DOOR_WAIT_S {

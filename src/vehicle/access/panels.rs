@@ -27,6 +27,7 @@ use super::super::{
     lod::{LevelRig, VehicleLevel, VehicleLod},
     pose::VehiclePose,
 };
+use super::seats::Occupants;
 
 /// How far ahead of a panel its shape is tried, as a share of its travel.
 const LOOK_AHEAD: f32 = 0.06;
@@ -157,19 +158,63 @@ impl Panels {
             .map(|(.., refusal)| refusal.as_str())
     }
 
-    /// Opens a panel if it is shut, shuts it if it is open, or says why
-    /// not.
-    pub fn toggle<'a>(&mut self, def: &'a VehicleDef, panel: usize) -> Result<(), &'a str> {
+    /// Why a panel may not go that way with these people aboard: what
+    /// [`Self::refusal`] says, or someone in a seat it carries.
+    pub fn barred<'a>(
+        &self,
+        def: &'a VehicleDef,
+        panel: usize,
+        way: Way,
+        occupants: &Occupants,
+    ) -> Option<&'a str> {
+        self.refusal(def, panel, way).or_else(|| {
+            let (seats, refusal) = def.access.panels[panel].empty.as_ref()?;
+            seats
+                .iter()
+                .any(|&seat| !occupants.is_free(seat))
+                .then_some(refusal.as_str())
+        })
+    }
+
+    /// Why a seat cannot be sat in as the panels stand.
+    pub fn seat_refusal<'a>(&self, def: &'a VehicleDef, seat: usize) -> Option<&'a str> {
+        def.access.seats[seat]
+            .needs
+            .iter()
+            .find(|(panel, open, _)| {
+                if *open {
+                    !self.0[*panel].is_open()
+                } else {
+                    !self.0[*panel].is_closed()
+                }
+            })
+            .map(|(.., refusal)| refusal.as_str())
+    }
+
+    /// [`Self::toggle`], unless someone sits where the panel may not
+    /// move under them.
+    pub fn toggle_with<'a>(
+        &mut self,
+        def: &'a VehicleDef,
+        panel: usize,
+        occupants: &Occupants,
+    ) -> Result<(), &'a str> {
         let way = if self.0[panel].open {
             Way::Close
         } else {
             Way::Open
         };
-        if let Some(refusal) = self.refusal(def, panel, way) {
+        if let Some(refusal) = self.barred(def, panel, way, occupants) {
             return Err(refusal);
         }
         self.0[panel].toggle();
         Ok(())
+    }
+
+    /// As [`Self::toggle_with`], with nobody aboard.
+    #[cfg(test)]
+    pub fn toggle<'a>(&mut self, def: &'a VehicleDef, panel: usize) -> Result<(), &'a str> {
+        self.toggle_with(def, panel, &Occupants::default())
     }
 
     /// Asks for a panel to be open, opening what it needs first. True

@@ -69,6 +69,18 @@ pub struct PanelDef {
     pub sweep: Option<String>,
     #[serde(default)]
     pub needs: Vec<Need>,
+    /// Seats that must be empty before it moves either way: a cab that
+    /// tilts with its seats, a bench that folds (handoff VT1).
+    #[serde(default, deserialize_with = "super::present")]
+    pub empty: Option<Empty>,
+}
+
+/// Seats that must be empty, and what the prompt says when one is not.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Empty {
+    pub seats: Vec<String>,
+    pub refusal: String,
 }
 
 /// A way into and out of a seat: the panel that must be open and where
@@ -77,6 +89,16 @@ pub struct PanelDef {
 #[serde(deny_unknown_fields)]
 pub struct Door {
     pub panel: String,
+    /// The way is to a place aboard (the floor of a bed, handoff VT1):
+    /// `stand` is on the vehicle's own floor, this high in its frame,
+    /// not on the ground beside it. Nothing opens for it, and it is the
+    /// way in for whoever stands aboard.
+    #[serde(default, deserialize_with = "super::present")]
+    pub floor: Option<f32>,
+    /// Getting out this way opens its panel. One that does not is a way
+    /// out only while the panel stands open.
+    #[serde(default = "yes")]
+    pub opens: bool,
     /// In the vehicle's frame, on the ground: x to its right, z back.
     pub stand: (f32, f32),
 }
@@ -128,6 +150,10 @@ pub struct SeatDef {
     pub drives: bool,
     /// The ways in and out, in the order getting out tries them.
     pub doors: Vec<Door>,
+    /// What must hold of a panel for the seat to be sat in at all: a
+    /// bench folded down, a cab that is not tilted. `on` is not read.
+    #[serde(default)]
+    pub needs: Vec<Need>,
 }
 
 /// What the look is tested against.
@@ -278,6 +304,19 @@ pub struct PanelRig {
     pub sweep: Option<usize>,
     /// Panel index, wanted state, the way it applies to, refusal.
     pub needs: Vec<(usize, bool, Option<Way>, String)>,
+    /// The seats that must be empty, and the refusal.
+    pub empty: Option<(Vec<usize>, String)>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What kind of way a seat's door is: see [`Door`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WayKind {
+    pub floor: Option<f32>,
+    pub opens: bool,
 }
 
 /// A seat's node and doors, found in the definition.
@@ -287,6 +326,10 @@ pub struct SeatRig {
     pub node: usize,
     /// Panel index and where to stand, for each door.
     pub doors: Vec<(usize, Vec2)>,
+    /// What kind of way each door is.
+    pub kinds: Vec<WayKind>,
+    /// Panel index, wanted state and refusal, for each need.
+    pub needs: Vec<(usize, bool, String)>,
 }
 
 /// A target found in the definition.
@@ -400,6 +443,17 @@ impl VehicleDef {
                     need.refusal.clone(),
                 ));
             }
+            if let Some(empty) = &def.empty {
+                let seats = empty
+                    .seats
+                    .iter()
+                    .map(|seat| {
+                        self.seat(seat)
+                            .ok_or_else(|| format!("{by} names seat {seat}, which is not one"))
+                    })
+                    .collect::<Result<_, _>>()?;
+                found.empty = Some((seats, empty.refusal.clone()));
+            }
             rig.panels.push(found);
         }
         for (at, def) in self.seats.iter().enumerate() {
@@ -417,9 +471,22 @@ impl VehicleDef {
             for door in &def.doors {
                 doors.push((panel(&door.panel, &by)?, Vec2::from(door.stand)));
             }
+            let mut needs = Vec::new();
+            for need in &def.needs {
+                needs.push((panel(&need.panel, &by)?, need.open, need.refusal.clone()));
+            }
             rig.seats.push(SeatRig {
                 node: self.model.index(&def.socket).unwrap_or_default(),
                 doors,
+                kinds: def
+                    .doors
+                    .iter()
+                    .map(|door| WayKind {
+                        floor: door.floor,
+                        opens: door.opens,
+                    })
+                    .collect(),
+                needs,
             });
         }
         for (at, def) in self.interactions.iter().enumerate() {

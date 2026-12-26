@@ -36,6 +36,10 @@ pub struct CarryRules {
     pub light_kg: f32,
     pub heavy_kg: f32,
     pub slowest: f32,
+    /// Past `heavy_kg` the walk goes on slowing, to `crawl` of itself at
+    /// `most_kg` (a truck's wheel, handoff VT1).
+    pub most_kg: f32,
+    pub crawl: f32,
     /// Seconds the arms take to come onto the thing and off it.
     pub arms_seconds: f32,
     /// A can that is poured from is tipped this far forward, degrees,
@@ -48,6 +52,10 @@ impl CarryRules {
     /// The share of its walking speed a body keeps with `kg` in its
     /// hands.
     pub fn pace(&self, kg: f32) -> f32 {
+        if kg > self.heavy_kg {
+            let along = ((kg - self.heavy_kg) / (self.most_kg - self.heavy_kg)).min(1.0);
+            return self.slowest + (self.crawl - self.slowest) * along;
+        }
         let along = ((kg - self.light_kg) / (self.heavy_kg - self.light_kg)).clamp(0.0, 1.0);
         1.0 + (self.slowest - 1.0) * along
     }
@@ -232,16 +240,21 @@ pub(super) fn hold(
 mod tests {
     use super::super::vitals::VitalsRules;
 
-    /// A light thing costs nothing, the heaviest that can be carried
-    /// slows the walk to the data's share, and between it is a straight
-    /// line.
+    /// A light thing costs nothing, a heavy one slows the walk to the
+    /// data's share, and between it is a straight line. Heavier still (a
+    /// truck's wheel, handoff VT1) it goes on down another straight line
+    /// to a crawl, and no further.
     #[test]
     fn the_heavier_the_slower() {
         let rules = VitalsRules::from_repository().carry;
         assert_eq!(rules.pace(0.0), 1.0);
         assert_eq!(rules.pace(rules.light_kg), 1.0);
         assert!((rules.pace(rules.heavy_kg) - rules.slowest).abs() < 1e-6);
-        assert_eq!(rules.pace(200.0), rules.slowest);
+        assert_eq!(rules.pace(rules.most_kg), rules.crawl);
+        assert_eq!(rules.pace(200.0), rules.crawl);
+        let heavier = 0.5 * (rules.heavy_kg + rules.most_kg);
+        assert!((rules.pace(heavier) - 0.5 * (rules.slowest + rules.crawl)).abs() < 1e-6);
+        assert!((rules.pace(80.0) - 0.5333333).abs() < 1e-5 && rules.pace(150.0) == 0.3);
         let middle = 0.5 * (rules.light_kg + rules.heavy_kg);
         assert!((rules.pace(middle) - 0.5 * (1.0 + rules.slowest)).abs() < 1e-6);
         assert!((rules.pace(10.0) - 1.0).abs() < 1e-6 && (rules.pace(60.0) - 0.6).abs() < 1e-6);

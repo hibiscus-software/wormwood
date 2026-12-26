@@ -260,7 +260,7 @@ pub(super) fn run(
             },
             usize::from(controls.wipers),
             usize::from(controls.hazard),
-            controls.tank.min(1),
+            controls.tank.min(chassis.powertrain.tanks - 1),
             usize::from(controls.choke > 0.0),
             usize::from(controls.hand_throttle > 0.0),
             usize::from(controls.horn),
@@ -270,7 +270,8 @@ pub(super) fn run(
             .into_iter()
             .zip(states)
             .zip(rig.switches)
-            .map(|((switch, state), part)| {
+            .filter_map(|((switch, state), part)| Some((switch?, state, part?)))
+            .map(|(switch, state, part)| {
                 let span = switch
                     .poses
                     .iter()

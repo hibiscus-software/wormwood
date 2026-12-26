@@ -20,7 +20,7 @@ use bevy::prelude::*;
 
 use crate::vehicle::definition::{
     controls::Gate,
-    powertrain::{Gear, GearLever, Lean},
+    powertrain::{Gear, GearLever, Gearbox, Lean},
 };
 
 /// The knob counts as in the channel within this of it, degrees.
@@ -51,8 +51,7 @@ pub struct Shape {
 impl Shape {
     pub fn of(lever: &GearLever) -> Self {
         let neutral = lever.neutral;
-        let slots: Vec<Slot> = Gear::ALL
-            .into_iter()
+        let slots: Vec<Slot> = Gearbox::of_lever(lever)
             .filter(|gear| *gear != Gear::Neutral)
             .map(|gear| {
                 let lean = lever.pose(gear);
@@ -234,7 +233,14 @@ mod tests {
         planes.sort_unstable();
         planes.dedup();
         assert_eq!(planes.len(), 3);
-        for gear in Gear::ALL {
+        for gear in [
+            Gear::Reverse,
+            Gear::Neutral,
+            Gear::First,
+            Gear::Second,
+            Gear::Third,
+            Gear::Fourth,
+        ] {
             let rest = shape.rest(gear);
             assert_eq!(shape.asked(&gate().1, rest, Gear::Neutral), gear);
         }
