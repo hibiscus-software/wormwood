@@ -1,0 +1,93 @@
+// Recoil (`src/weapon/recoil.rs`, handoff W5). Every figure is a
+// starting value for Cody to judge in play; none is measured.
+//
+// A shot's impulse is the bullet's mass times its speed from this
+// barrel, plus the powder's mass times `gas_speed_ms`, times the
+// `impulse` of every fitted part that has one. Divided by the weight of
+// the weapon as it is built and loaded, that is the kick speed, metres
+// a second, and everything below is so much for each metre a second.
+(
+    // What the powder gas leaves the muzzle at, metres a second.
+    gas_speed_ms: 1200.0,
+    // The powder in each load, grams, by the round's item id.
+    loads: {
+        "AMMO_556X45_M193": (powder_g: 1.60),
+        "AMMO_556X45_M855": (powder_g: 1.65),
+        "AMMO_556X45_M856": (powder_g: 1.65),
+        "AMMO_556X45_M855A1": (powder_g: 1.65),
+        "AMMO_556X45_M856A1": (powder_g: 1.65),
+        "AMMO_556X45_M995": (powder_g: 1.65),
+        "AMMO_556X45_SSAAP": (powder_g: 1.65),
+    },
+    // What a fitted part does, by its item id. `impulse` multiplies the
+    // shot's impulse (a bare thread is 1), `climb` the rise and the
+    // turn. `stock: true` is a stock to put to the shoulder; `folds` is
+    // the state of a part that, off its rest value, has the stock folded
+    // away.
+    parts: {
+        // The compensator alone: 0.90.
+        "MOD_MUZZLE_PWS_FRC_TRIAD": (impulse: 0.90),
+        // On the compensator, which it cannot be fitted without: the two
+        // together are 0.75.
+        "MOD_SUPP_OCL_POLONIUM": (impulse: 0.8333),
+        "MOD_BUTTPAD_MAGPUL_CTR": (climb: 0.95),
+        "MOD_FGRIP_BCM_MOD_3_MLOK_BLK": (climb: 0.88),
+        "MOD_STOCK_MAGPUL_CTR": (stock: true),
+        "MOD_STOCKADPT_SIG_1913_LPT": (folds: Some("hinge")),
+    },
+    // The rise and the turn with the stock folded, and with none at all.
+    stock_folded: 1.6,
+    no_stock: 2.2,
+    // The rise and the turn by how the weapon is held.
+    hold: (
+        left_hand_off: 1.8,
+        crouched: 0.85,
+        prone: 0.6,
+        moving: 1.15,
+        not_aiming: 1.25,
+    ),
+    // Back along the bore: metres for each metre a second of kick, and
+    // the seconds in which it is back (within a twentieth).
+    back: (
+        m_per_ms: 0.009,
+        return_s: 0.12,
+    ),
+    // The muzzle's rise, degrees for each metre a second, and the turn
+    // to one side, as a share of the rise. `rise_spread` is how much the
+    // rise varies either way from shot to shot, `turn_spread` the same
+    // for the turn; `turn_bias` is how much oftener it goes right than
+    // left (0 evenly, 1 always right).
+    rise: (
+        deg_per_ms: 0.55,
+        turn_share: 0.25,
+        rise_spread: 0.10,
+        turn_spread: 0.50,
+        turn_bias: 0.2,
+        // The share of the rise and the turn the rifle springs back from
+        // by itself, and the seconds that takes after one shot. The rest
+        // stays as a change in where the player looks, and goes into the
+        // look over `climb_s`.
+        recovers: 0.65,
+        recover_s: 0.25,
+        climb_s: 0.05,
+    ),
+    // A held trigger: the first `first_shots` climb in full, then the
+    // climb of each shot falls to `sustained` of that over
+    // `settle_shots` more. A pause of `gap_s` ends the burst.
+    burst: (
+        first_shots: 3,
+        settle_shots: 2,
+        sustained: 0.45,
+        gap_s: 0.3,
+    ),
+    // The camera's own kick: `share` of the rifle's rise, back in
+    // `return_s`, and a roll of `roll_deg` at a kick of `roll_at_ms`
+    // metres a second, to the side the rifle turned. Both are scaled by
+    // the `view_kick` setting and move no bullet.
+    view: (
+        share: 0.30,
+        roll_deg: 0.4,
+        roll_at_ms: 1.5,
+        return_s: 0.18,
+    ),
+)
