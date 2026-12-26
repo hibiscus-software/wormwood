@@ -63,6 +63,11 @@ serde_json = "=1.0.157"
 # the winit window Bevy made (the same winit Bevy builds against).
 winit = { version = "=0.30.13", default-features = false }
 
+[dev-dependencies]
+# `profiling`: the library's mock backend, an audio graph that runs with
+# no sound card, for the tests that play (`audio::vehicle::voices`).
+bevy_seedling = { version = "=0.9.0", features = ["effects", "profiling"] }
+
 [build-dependencies]
 # Puts the icon into the Windows executable (build.rs).
 winresource = "=0.1.34"
