@@ -51,6 +51,16 @@ pub struct SpentCase {
     case: Case,
     /// The child that shows it.
     shown: Entity,
+    /// How many times it has been thrown: it is used again.
+    thrown: u32,
+}
+
+impl SpentCase {
+    /// Which throw of this case is in the air or on the ground: a sound
+    /// that has played for one throw plays again for the next (W7).
+    pub fn thrown(&self) -> u32 {
+        self.thrown
+    }
 }
 
 /// The cases asked for since the last step, and the rolls of how each
@@ -143,6 +153,7 @@ fn throw(
                 };
                 taken.push(entity);
                 case.left = rules.seconds;
+                case.thrown = case.thrown.wrapping_add(1);
                 *placed = Transform::from_translation(at).with_rotation(turned);
                 position.0 = at;
                 *rotation = Rotation::from(turned);
@@ -168,6 +179,7 @@ fn throw(
                             left: rules.seconds,
                             case: thrown.case,
                             shown,
+                            thrown: 1,
                         },
                         Name::new("Spent case"),
                         RigidBody::Dynamic,

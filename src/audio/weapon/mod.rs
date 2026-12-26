@@ -14,6 +14,8 @@
 //! - [`shot`]: the shot by where it is heard from: its close set, the
 //!   tail by the trees round the shooter, the far versions, the wash
 //!   under a long burst, and the delay of all of it.
+//! - [`bullets`]: the crack of a bullet going by, the sound of what it
+//!   strikes, and a spent case landing.
 //! - [`book`]: what has been asked for and what of it plays: the delay,
 //!   the takes, and who gives way when there are too many.
 //! - [`voices`]: the book's orders played through bevy_seedling.
@@ -25,6 +27,7 @@
 //! See `docs/decisions/0054-weapon-audio.md`.
 
 pub mod book;
+pub mod bullets;
 pub mod data;
 pub mod shot;
 pub mod voices;
@@ -118,6 +121,9 @@ pub(super) fn build_asks(app: &mut App) {
             (
                 shot::shots,
                 shot::washes,
+                bullets::passes,
+                bullets::strikes,
+                bullets::cases,
             )
                 .chain()
                 .in_set(WeaponSoundSystems),
