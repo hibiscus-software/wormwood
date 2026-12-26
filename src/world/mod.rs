@@ -15,6 +15,8 @@ pub mod vegetation;
 pub mod water;
 pub mod wind;
 
+pub use props::Wettable;
+
 use bevy::prelude::*;
 
 pub struct WorldPlugin;

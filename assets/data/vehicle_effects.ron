@@ -1,0 +1,284 @@
+// What vehicles leave in the air and on the ground (`src/vehicle/effects/`,
+// handoff V10): the sizes of the pools, and what each kind of ground
+// throws from under a wheel. What a particular vehicle has (its exhaust,
+// its lamps, its glass) is the `effects` block of its own file in
+// `vehicles/`. Starting values for Cody to judge in play. Colours are
+// linear.
+//
+// A look: colour, how much of it shows at its thickest, metres across at
+// first and at the end, seconds it lasts (least, most), m/s it is sent
+// at (least, most), degrees it spreads, m/s it rises once it has the
+// speed of the air, how fast it takes that speed (1/s), and the shares
+// of gravity and of the wind it takes.
+(
+    // The most there can be at once, for all vehicles together: quads
+    // drawn added (sparks, backfires), quads drawn lit (smoke, dust,
+    // spray, bits), backfire lights, stains, pieces of skid mark, lens
+    // glows, beams and the sides each is drawn with, drops on glass.
+    limits: (
+        glow: 192,
+        dust: 1536,
+        lights: 2,
+        stains: 48,
+        skids: 512,
+        lamps: 96,
+        beams: 12,
+        beam_sides: 14,
+        drops: 6000,
+    ),
+    // The wetness of the ground (0 dry to 1 soaked) at which the wet
+    // column begins to take over from the dry one, and at which it has.
+    wet: (0.15, 0.5),
+    // By the ground: what a wheel throws dry and wet. Each entry: which
+    // effect it is and what its quads are cut from; quads a second for
+    // each m/s of road speed above `from_kmh` (rolling) and for each m/s
+    // the tread slides over the ground above `slide_from_ms` (sliding);
+    // the most a wheel makes a second; the share of the vehicle's speed
+    // what a rolling wheel lifts keeps; how steeply it goes up.
+    // `dust` is how much dust a hard landing raises there, dry.
+    grounds: (
+        tarmac: (
+            // Nothing rolling; grey smoke only in a hard skid.
+            dry: [
+                (
+                    what: TyreSmoke, form: Smoke,
+                    rolling: 0.0, from_kmh: 0.0, sliding: 5.0, slide_from_ms: 3.0, most: 40.0,
+                    carried: 0.3, up: 0.6,
+                    look: (
+                        colour: (0.62, 0.62, 0.63), alpha: 0.16,
+                        size_m: (0.3, 1.6), life_s: (1.2, 2.2), speed_ms: (0.3, 1.2),
+                        spread_deg: 30.0, rise_ms: 0.3, drag: 2.5, gravity: 0.0, wind: 1.0,
+                    ),
+                ),
+            ],
+            // Fine spray behind each wheel from about 30 km/h.
+            wet: [
+                (
+                    what: Spray, form: Puff,
+                    rolling: 2.0, from_kmh: 30.0, sliding: 2.0, slide_from_ms: 1.0, most: 36.0,
+                    carried: 0.55, up: 0.9,
+                    look: (
+                        colour: (0.80, 0.82, 0.84), alpha: 0.10,
+                        size_m: (0.25, 1.5), life_s: (0.7, 1.3), speed_ms: (1.0, 3.0),
+                        spread_deg: 25.0, rise_ms: 0.0, drag: 2.0, gravity: 0.15, wind: 0.8,
+                    ),
+                ),
+            ],
+            dust: 0.15,
+            dust_colour: (0.42, 0.40, 0.37),
+        ),
+        gravel: (
+            // A plume that grows with speed, hangs for several seconds
+            // and drifts with the wind.
+            dry: [
+                (
+                    what: Dust, form: Puff,
+                    rolling: 1.0, from_kmh: 5.0, sliding: 3.0, slide_from_ms: 0.5, most: 30.0,
+                    carried: 0.25, up: 0.5,
+                    look: (
+                        colour: (0.52, 0.47, 0.40), alpha: 0.20,
+                        size_m: (0.5, 3.2), life_s: (3.0, 5.5), speed_ms: (0.4, 1.6),
+                        spread_deg: 35.0, rise_ms: 0.25, drag: 1.6, gravity: 0.0, wind: 1.0,
+                    ),
+                ),
+                (
+                    what: Stones, form: Chip,
+                    rolling: 0.0, from_kmh: 0.0, sliding: 2.5, slide_from_ms: 1.0, most: 20.0,
+                    carried: 0.0, up: 0.5,
+                    look: (
+                        colour: (0.40, 0.38, 0.35), alpha: 1.0,
+                        size_m: (0.025, 0.025), life_s: (0.5, 1.0), speed_ms: (2.0, 6.0),
+                        spread_deg: 25.0, rise_ms: 0.0, drag: 0.3, gravity: 1.0, wind: 0.0,
+                    ),
+                ),
+            ],
+            // No dust; small stones and dirty spray.
+            wet: [
+                (
+                    what: Stones, form: Chip,
+                    rolling: 0.3, from_kmh: 15.0, sliding: 2.5, slide_from_ms: 1.0, most: 20.0,
+                    carried: 0.4, up: 0.6,
+                    look: (
+                        colour: (0.30, 0.28, 0.26), alpha: 1.0,
+                        size_m: (0.025, 0.025), life_s: (0.5, 1.0), speed_ms: (2.0, 6.0),
+                        spread_deg: 25.0, rise_ms: 0.0, drag: 0.3, gravity: 1.0, wind: 0.0,
+                    ),
+                ),
+                (
+                    what: Spray, form: Puff,
+                    rolling: 0.8, from_kmh: 20.0, sliding: 2.0, slide_from_ms: 1.0, most: 24.0,
+                    carried: 0.5, up: 0.8,
+                    look: (
+                        colour: (0.50, 0.46, 0.40), alpha: 0.12,
+                        size_m: (0.25, 1.2), life_s: (0.6, 1.1), speed_ms: (1.0, 3.0),
+                        spread_deg: 25.0, rise_ms: 0.0, drag: 2.0, gravity: 0.2, wind: 0.7,
+                    ),
+                ),
+            ],
+            dust: 1.0,
+            dust_colour: (0.52, 0.47, 0.40),
+        ),
+        grass: (
+            // Almost nothing; bits of grass when a wheel spins.
+            dry: [
+                (
+                    what: GrassBits, form: Splinter,
+                    rolling: 0.0, from_kmh: 0.0, sliding: 3.0, slide_from_ms: 1.0, most: 24.0,
+                    carried: 0.0, up: 0.6,
+                    look: (
+                        colour: (0.33, 0.36, 0.17), alpha: 1.0,
+                        size_m: (0.06, 0.06), life_s: (0.6, 1.2), speed_ms: (1.5, 5.0),
+                        spread_deg: 30.0, rise_ms: 0.0, drag: 1.2, gravity: 1.0, wind: 0.3,
+                    ),
+                ),
+            ],
+            // Thrown wet soil when a wheel spins.
+            wet: [
+                (
+                    what: Clods, form: Clod,
+                    rolling: 0.0, from_kmh: 0.0, sliding: 3.5, slide_from_ms: 0.8, most: 28.0,
+                    carried: 0.0, up: 0.6,
+                    look: (
+                        colour: (0.16, 0.13, 0.10), alpha: 1.0,
+                        size_m: (0.07, 0.07), life_s: (0.6, 1.2), speed_ms: (2.0, 6.0),
+                        spread_deg: 28.0, rise_ms: 0.0, drag: 0.4, gravity: 1.0, wind: 0.0,
+                    ),
+                ),
+            ],
+            dust: 0.3,
+            dust_colour: (0.40, 0.38, 0.30),
+        ),
+        mud: (
+            // Clods thrown up and back, more with wheelspin.
+            dry: [
+                (
+                    what: Clods, form: Clod,
+                    rolling: 0.5, from_kmh: 5.0, sliding: 4.0, slide_from_ms: 0.5, most: 32.0,
+                    carried: 0.4, up: 0.8,
+                    look: (
+                        colour: (0.17, 0.14, 0.11), alpha: 1.0,
+                        size_m: (0.08, 0.08), life_s: (0.6, 1.3), speed_ms: (2.0, 6.5),
+                        spread_deg: 28.0, rise_ms: 0.0, drag: 0.4, gravity: 1.0, wind: 0.0,
+                    ),
+                ),
+            ],
+            // The same, with brown spray.
+            wet: [
+                (
+                    what: Clods, form: Clod,
+                    rolling: 0.5, from_kmh: 5.0, sliding: 4.0, slide_from_ms: 0.5, most: 32.0,
+                    carried: 0.4, up: 0.8,
+                    look: (
+                        colour: (0.14, 0.11, 0.09), alpha: 1.0,
+                        size_m: (0.08, 0.08), life_s: (0.6, 1.3), speed_ms: (2.0, 6.5),
+                        spread_deg: 28.0, rise_ms: 0.0, drag: 0.4, gravity: 1.0, wind: 0.0,
+                    ),
+                ),
+                (
+                    what: Spray, form: Puff,
+                    rolling: 0.6, from_kmh: 10.0, sliding: 2.5, slide_from_ms: 0.5, most: 24.0,
+                    carried: 0.5, up: 0.8,
+                    look: (
+                        colour: (0.34, 0.26, 0.19), alpha: 0.16,
+                        size_m: (0.25, 1.1), life_s: (0.5, 1.0), speed_ms: (1.0, 3.5),
+                        spread_deg: 28.0, rise_ms: 0.0, drag: 2.0, gravity: 0.3, wind: 0.6,
+                    ),
+                ),
+            ],
+            dust: 0.0,
+            dust_colour: (0.30, 0.25, 0.20),
+        ),
+        sand: (
+            // A lighter, larger plume.
+            dry: [
+                (
+                    what: Dust, form: Puff,
+                    rolling: 1.1, from_kmh: 5.0, sliding: 3.5, slide_from_ms: 0.5, most: 30.0,
+                    carried: 0.25, up: 0.6,
+                    look: (
+                        colour: (0.70, 0.64, 0.52), alpha: 0.17,
+                        size_m: (0.6, 4.0), life_s: (3.0, 5.0), speed_ms: (0.5, 2.0),
+                        spread_deg: 38.0, rise_ms: 0.3, drag: 1.5, gravity: 0.0, wind: 1.0,
+                    ),
+                ),
+            ],
+            // Less.
+            wet: [
+                (
+                    what: Dust, form: Puff,
+                    rolling: 0.25, from_kmh: 15.0, sliding: 1.5, slide_from_ms: 0.8, most: 10.0,
+                    carried: 0.25, up: 0.5,
+                    look: (
+                        colour: (0.52, 0.47, 0.38), alpha: 0.14,
+                        size_m: (0.4, 1.8), life_s: (1.0, 2.0), speed_ms: (0.5, 2.0),
+                        spread_deg: 35.0, rise_ms: 0.1, drag: 1.8, gravity: 0.1, wind: 0.8,
+                    ),
+                ),
+            ],
+            dust: 1.0,
+            dust_colour: (0.70, 0.64, 0.52),
+        ),
+        // Snow is not in this handoff.
+        snow: (dry: [], wet: [], dust: 0.0, dust_colour: (0.9, 0.9, 0.9)),
+    ),
+    // A wheel in water (a river's, by `world::water`, or a puddle's):
+    // metres deep from which it counts and at which the wave is whole;
+    // the bow wave of a front wheel, quads a second for each m/s; the
+    // splash of going in, quads for each m/s above `splash_from_ms`.
+    water: (
+        from_m: 0.04,
+        full_m: 0.35,
+        wave: 3.0,
+        wave_most: 40.0,
+        wave_look: (
+            colour: (0.78, 0.80, 0.82), alpha: 0.22,
+            size_m: (0.3, 1.6), life_s: (0.6, 1.1), speed_ms: (1.5, 4.5),
+            spread_deg: 30.0, rise_ms: 0.0, drag: 1.5, gravity: 0.6, wind: 0.4,
+        ),
+        splash: 3.0,
+        splash_most: 24,
+        splash_from_ms: 1.0,
+        splash_look: (
+            colour: (0.80, 0.83, 0.86), alpha: 0.7,
+            size_m: (0.05, 0.05), life_s: (0.5, 1.0), speed_ms: (2.0, 5.5),
+            spread_deg: 35.0, rise_ms: 0.0, drag: 0.4, gravity: 1.0, wind: 0.0,
+        ),
+    ),
+    // Sparks: the colour is their brightness too (over 1 it blooms);
+    // the size is how wide one is, at first and at its end.
+    sparks: (
+        colour: (5.0, 3.0, 1.2), alpha: 1.0,
+        size_m: (0.012, 0.006), life_s: (0.15, 0.45), speed_ms: (2.0, 7.0),
+        spread_deg: 35.0, rise_ms: 0.0, drag: 1.0, gravity: 0.6, wind: 0.0,
+    ),
+    // The glass of a broken lamp.
+    shards: (
+        colour: (0.85, 0.90, 0.92), alpha: 0.8,
+        size_m: (0.03, 0.03), life_s: (0.6, 1.2), speed_ms: (1.0, 4.0),
+        spread_deg: 50.0, rise_ms: 0.0, drag: 0.4, gravity: 1.0, wind: 0.0,
+    ),
+    // Dust from under the body on a hard landing (its colour is the
+    // ground's), from a blow, and the puff of a tyre that bursts.
+    landing: (
+        colour: (0.5, 0.5, 0.5), alpha: 0.18,
+        size_m: (0.5, 2.4), life_s: (1.5, 3.0), speed_ms: (1.0, 3.0),
+        spread_deg: 20.0, rise_ms: 0.15, drag: 2.5, gravity: 0.0, wind: 1.0,
+    ),
+    impact: (
+        colour: (0.45, 0.42, 0.38), alpha: 0.20,
+        size_m: (0.3, 1.6), life_s: (1.0, 2.2), speed_ms: (0.8, 3.0),
+        spread_deg: 45.0, rise_ms: 0.15, drag: 2.5, gravity: 0.0, wind: 1.0,
+    ),
+    burst: (
+        colour: (0.50, 0.48, 0.45), alpha: 0.25,
+        size_m: (0.3, 1.4), life_s: (0.8, 1.6), speed_ms: (1.5, 4.0),
+        spread_deg: 80.0, rise_ms: 0.1, drag: 3.0, gravity: 0.0, wind: 1.0,
+    ),
+    // A drop from a leak, as it falls (its colour and size are the
+    // vehicle's).
+    drip: (
+        colour: (1.0, 1.0, 1.0), alpha: 0.85,
+        size_m: (0.02, 0.02), life_s: (0.5, 0.5), speed_ms: (0.0, 0.1),
+        spread_deg: 5.0, rise_ms: 0.0, drag: 0.0, gravity: 1.0, wind: 0.0,
+    ),
+)

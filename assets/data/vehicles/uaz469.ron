@@ -1154,6 +1154,281 @@
             Siphon: (sound: "V45", at: Reservoir, class: Work, gain_db: -8.0, fade: (0.3, 0.3)),
         },
     )),
+    // What it leaves in the air and on the ground (handoff V10,
+    // `src/vehicle/effects`; see `docs/decisions/0052-vehicle-effects.md`).
+    // Points are in the vehicle's frame (x right, y up, z back). What
+    // each kind of ground throws from under a wheel is in
+    // `assets/data/vehicle_effects.ron`. Every strength here is a first
+    // value, set by reasoning: Cody to judge in play. A look is
+    // described at the top of that file.
+    effects: Some((
+        // Beyond this distance from the eye it has no effects but the
+        // glow of its lamps. With more vehicles than `crowd` within
+        // reach each makes less: `crowd` over how many there are.
+        reach_m: 250.0,
+        crowd: 2.0,
+        exhaust: (
+            // The end of the tailpipe, under the rear on the left, and
+            // the way it points.
+            pipe: At(-0.277, 0.454, 1.95),
+            way: (0.0, -0.1, 1.0),
+            // How fast the gas leaves, and quads a second: at idle and
+            // at `full_rpm`.
+            speed_ms: (1.5, 8.0),
+            full_rpm: 4000.0,
+            rate: (10.0, 28.0),
+            // A warm engine: barely there.
+            haze: (
+                colour: (0.72, 0.72, 0.74), alpha: 0.03,
+                size_m: (0.08, 0.6), life_s: (0.8, 1.4), speed_ms: (0.0, 0.4),
+                spread_deg: 12.0, rise_ms: 0.25, drag: 2.5, gravity: 0.0, wind: 1.0,
+            ),
+            // A cold one: white vapour, all of it with the coolant 15
+            // degrees or more under 50, or the air 5 or more under 5.
+            vapour: (
+                colour: (0.93, 0.94, 0.95), alpha: 0.24,
+                size_m: (0.10, 1.2), life_s: (1.6, 2.8), speed_ms: (0.0, 0.5),
+                spread_deg: 14.0, rise_ms: 0.4, drag: 2.2, gravity: 0.0, wind: 1.0,
+            ),
+            cold_c: (50.0, 15.0),
+            cold_air_c: (5.0, 5.0),
+            // A worn one (`WearState.smoke` at 1, full load): blue-grey;
+            // `smoke_idle` of it with no load.
+            smoke: (
+                colour: (0.40, 0.44, 0.52), alpha: 0.32,
+                size_m: (0.10, 1.3), life_s: (2.0, 3.5), speed_ms: (0.0, 0.5),
+                spread_deg: 14.0, rise_ms: 0.3, drag: 2.0, gravity: 0.0, wind: 1.0,
+            ),
+            smoke_idle: 0.4,
+            // Petrol: nothing more under load. A diesel has a black
+            // colour, an alpha and the load it begins at here.
+            fuel: (colour: (0.03, 0.03, 0.03), alpha: 0.0, from_load: 0.6),
+            // The puff of a start, and of the throttle opened faster
+            // than `puff_opening` a second, `puff_gap_s` after the last.
+            puff: (
+                colour: (0.50, 0.50, 0.53), alpha: 0.30,
+                size_m: (0.15, 1.4), life_s: (1.5, 2.5), speed_ms: (0.0, 1.0),
+                spread_deg: 20.0, rise_ms: 0.3, drag: 2.2, gravity: 0.0, wind: 1.0,
+            ),
+            puff_quads: 6,
+            puff_opening: 3.0,
+            puff_gap_s: 1.5,
+            backfire: (
+                flash_m: 0.25,
+                colour: (1.0, 0.60, 0.25),
+                brightness: 5.0,
+                life_s: 0.04,
+                lumens: 40000.0,
+                range_m: 8.0,
+                puff_quads: 3,
+            ),
+        ),
+        steam: (
+            // The grille, the hood's two sides and its back edge.
+            vents: [
+                (-0.30, 1.00, -1.79), (0.30, 1.00, -1.79),
+                (-0.78, 1.26, -1.20), (0.78, 1.26, -1.20),
+                (0.0, 1.33, -0.83),
+            ],
+            // With the hood open most of it rises from the engine, and
+            // there is this many times as much.
+            open: (0.0, 1.15, -1.25),
+            open_more: 1.8,
+            hood: "hood",
+            // Quads a second at `WearState.steam` 1.
+            rate: 22.0,
+            look: (
+                colour: (0.94, 0.95, 0.96), alpha: 0.28,
+                size_m: (0.2, 1.8), life_s: (1.5, 3.0), speed_ms: (0.5, 1.5),
+                spread_deg: 25.0, rise_ms: 0.6, drag: 2.0, gravity: 0.0, wind: 1.0,
+            ),
+            burst_quads: 10,
+        ),
+        leaks: (
+            // Where each drips from, drops a second, and the colour of
+            // the drop and of the stain it leaves.
+            coolant: (at: (0.0, 0.50, -1.60), rate: 2.0, colour: (0.10, 0.14, 0.11)),
+            oil: (at: (0.0, 0.42, -1.10), rate: 0.5, colour: (0.02, 0.02, 0.02)),
+            fuel: [
+                (at: (-0.586, 0.40, 0.05), rate: 1.5, colour: (0.10, 0.09, 0.07)),
+                (at: (0.586, 0.40, 0.05), rate: 1.5, colour: (0.10, 0.09, 0.07)),
+            ],
+            drop_m: 0.018,
+            // Slower than this it is parked, and its drips stain.
+            parked_ms: 0.3,
+            // A stain: metres across at first and at its largest, what
+            // a drop adds, how much shows, how many it keeps, and how
+            // far it must move for a new one.
+            stain_m: (0.06, 0.45),
+            stain_grow_m: 0.004,
+            stain_alpha: 0.75,
+            stains: 4,
+            stain_apart_m: 0.3,
+        ),
+        // A can poured into a filler (the fillers are `fittings.fluids`).
+        pour: (
+            above_m: 0.22,
+            rate: 40.0,
+            width_m: 0.012,
+            fuel_colour: (0.75, 0.62, 0.30),
+            water_colour: (0.80, 0.85, 0.90),
+            oil_colour: (0.20, 0.13, 0.05),
+            alpha: 0.7,
+        ),
+        wheels: (
+            // Times what the ground's table says.
+            throw: 1.0,
+            // A rolling wheel lets go this share of its radius behind
+            // the contact.
+            behind: 0.6,
+            // A wheel's load over its load at rest from which it has
+            // landed hard, and the quads from under the body.
+            landing_load: 2.2,
+            landing_quads: 8,
+            // Sparks a second for each m/s on tarmac.
+            flat_sparks: 0.6,
+            drum_sparks: 2.5,
+            burst_quads: 8,
+            // A blow: quads of dust for each km/h, and from
+            // `sparks_kmh` sparks as well.
+            impact_quads: 0.3,
+            impact_most: 16,
+            sparks_kmh: 25.0,
+            lamp_shards: 8,
+            // The body's middle and half its width, height and length.
+            body_at: (0.0, 0.90, 0.05),
+            body_half: (0.89, 0.60, 1.90),
+            // Skid marks: from this many times the tyre's peak slip,
+            // with the tread sliding this fast; how much shows, seconds
+            // to fade, metres between two pieces.
+            skid_slip: 1.3,
+            skid_slide_ms: 1.0,
+            skid_alpha: 0.55,
+            skid_fade_s: 60.0,
+            skid_step_m: 0.3,
+        ),
+        // The lenses: what each is, its middle and the way it faces.
+        lamps: [
+            (kind: Head(0), at: Node("light_head_l"), facing: (0.0, 0.0, -1.0)),
+            (kind: Head(1), at: Node("light_head_r"), facing: (0.0, 0.0, -1.0)),
+            (kind: Tail, at: At(-0.687, 0.836, 1.93), facing: (0.0, 0.0, 1.0)),
+            (kind: Tail, at: At(0.687, 0.836, 1.93), facing: (0.0, 0.0, 1.0)),
+            (kind: TurnLeft, at: At(-0.568, 0.79, -1.795), facing: (0.0, 0.0, -1.0)),
+            (kind: TurnLeft, at: At(-0.78, 0.836, 1.93), facing: (0.0, 0.0, 1.0)),
+            (kind: TurnRight, at: At(0.568, 0.79, -1.795), facing: (0.0, 0.0, -1.0)),
+            (kind: TurnRight, at: At(0.78, 0.836, 1.93), facing: (0.0, 0.0, 1.0)),
+        ],
+        // The glow on a lit lens. `brightness` is times the white of
+        // the picture before tone mapping (over 1 it blooms); `size_m`
+        // metres across close by.
+        glow: (
+            dipped: (colour: (1.0, 0.80, 0.55), brightness: 4.0, size_m: 0.5),
+            main: (colour: (1.0, 0.82, 0.60), brightness: 10.0, size_m: 0.9),
+            tail: (colour: (1.0, 0.05, 0.02), brightness: 1.2, size_m: 0.25),
+            brake: (colour: (1.0, 0.06, 0.02), brightness: 3.0, size_m: 0.4),
+            turn: (colour: (1.0, 0.45, 0.05), brightness: 2.5, size_m: 0.3),
+            // By day it has this share of its brightness.
+            day: 0.2,
+            // From far off never smaller than this many thousandths of
+            // its distance; not drawn beyond `far_m`.
+            least_mrad: 4.0,
+            far_m: 3000.0,
+            // Full within `full_deg` of the way the lens faces, none
+            // beyond `none_deg`.
+            full_deg: 50.0,
+            none_deg: 88.0,
+        ),
+        // The beam of a headlamp in thick air: metres long, half angle
+        // and degrees below the level, dipped and main.
+        beam: (
+            dipped: (28.0, 14.0, 2.5),
+            main: (60.0, 8.0, 0.6),
+            colour: (1.0, 0.82, 0.60),
+            // At the lamp, with the air as thick as it gets; main beam
+            // this many times that; by day this share.
+            brightness: 0.35,
+            main_more: 1.6,
+            day: 0.2,
+            // Fog and haze: nothing at the first extinction (1/m; the
+            // clear air's haze is under it) and all at the second.
+            fog: (0.0006, 0.012),
+            fog_share: 1.0,
+            // Rain, mm/h.
+            rain: (0.5, 20.0),
+            rain_share: 0.6,
+            // Quads of dust and spray hanging in the beam.
+            dust: (3.0, 40.0),
+            dust_share: 0.7,
+            far_m: 150.0,
+        ),
+        glass: (
+            // The panes: the middle, the ways that are right and up
+            // along it and the way it faces, half its width and height,
+            // the panel it is part of, whether the wipers sweep it, and
+            // how much of the rain reaches it.
+            panes: [
+                (
+                    at: (0.0, 1.642, -0.485), right: (1.0, 0.0, 0.0), up: (0.0, 0.900, 0.436),
+                    out: (0.0, 0.436, -0.900), half: (0.743, 0.2455),
+                    panel: Some("windshield"), wiped: true, catches: 1.0,
+                ),
+                (
+                    at: (-0.807, 1.57, -0.17), right: (0.0, 0.0, 1.0), up: (0.0, 1.0, 0.0),
+                    out: (-1.0, 0.0, 0.0), half: (0.27, 0.235),
+                    panel: Some("door_fl"), wiped: false, catches: 0.35,
+                ),
+                (
+                    at: (0.807, 1.57, -0.17), right: (0.0, 0.0, -1.0), up: (0.0, 1.0, 0.0),
+                    out: (1.0, 0.0, 0.0), half: (0.27, 0.235),
+                    panel: Some("door_fr"), wiped: false, catches: 0.35,
+                ),
+                (
+                    at: (-0.807, 1.57, 0.61), right: (0.0, 0.0, 1.0), up: (0.0, 1.0, 0.0),
+                    out: (-1.0, 0.0, 0.0), half: (0.33, 0.235),
+                    panel: Some("door_rl"), wiped: false, catches: 0.35,
+                ),
+                (
+                    at: (0.807, 1.57, 0.61), right: (0.0, 0.0, -1.0), up: (0.0, 1.0, 0.0),
+                    out: (1.0, 0.0, 0.0), half: (0.33, 0.235),
+                    panel: Some("door_rr"), wiped: false, catches: 0.35,
+                ),
+            ],
+            // A blade: from and to along its arm from the pivot. The
+            // arms hang from the top of the frame; at 0 degrees the left
+            // one's blade lies toward the middle (0), the right one's
+            // too (180).
+            blade_m: (0.05, 0.38),
+            blades_deg: [0.0, 180.0],
+            // Seconds for a dry pane to fill in rain of `full_rate`
+            // mm/h, and for a wet one to dry.
+            fill_s: 25.0,
+            full_rate: 10.0,
+            dry_s: 240.0,
+            // Drops on a square metre that is full, a drop's size, its
+            // colour and how much of it shows; and the film over a wet
+            // part.
+            drops_m2: 1800.0,
+            drop_m: (0.004, 0.014),
+            colour: (0.75, 0.80, 0.85),
+            alpha: 0.5,
+            film_alpha: 0.10,
+            // Drawn out upward by this many times its width for each
+            // m/s above `streak_from_ms`, at most `streak_most`.
+            streak: 0.08,
+            streak_from_ms: 8.0,
+            streak_most: 2.0,
+            near_m: 12.0,
+            lift_m: 0.004,
+        ),
+        // The model's materials that get wet, with the share of its
+        // colour a soaked one loses; the cab's inside and the lenses are
+        // not named and stay dry. And the ones that keep the rain off
+        // what is under them.
+        wet: (
+            materials: [("UAZ / Body", 0.05), ("UAZ / Canvas", 0.30), ("UAZ / Wheel", 0.12)],
+            cover: ["UAZ / Body", "UAZ / Canvas"],
+        ),
+    )),
     // The running gear (handoff V2, `src/vehicle/dynamics`) and what turns
     // it (handoff V3, `src/vehicle/powertrain`). One rigid body on four
     // cast wheels; every number below but the torque curve can be changed
