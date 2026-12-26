@@ -69,7 +69,7 @@ The whole test suite (791 tests) passes at (0, 0) and at
 | UAZ standing, fastest it stirs | 0.0129 m/s | 0.0115 m/s | 0.0117 m/s |
 | UAZ at 60 km/h, wheel load spread | 0.0535 | 0.0538 | 0.0536 |
 | UAZ at 60 km/h, sideways drift in 10 s | 0.349 m | 0.292 m | 0.000 m |
-| Tiles against the whole collider, 250 m sprint | 1.1 mm | under 2 mm | 9.8 mm |
+| Tiles against the whole collider, 250 m sprint | 1.1 mm | 1.5 mm | 9.8 mm |
 
 (`player::tests::far`, `vehicle::tests::handling::far_from_the_origin…`,
 `world::map::offset::far`.)
@@ -196,3 +196,141 @@ its run on the single collider and its wheels' contact differs on one
 tick; the capsule's 250 m sprint over three seams is within 1.1 mm,
 never leaves the ground and shows no step in its height. The vehicle
 and wading tests pass unchanged.
+
+## Far terrain in rings
+
+Beyond the apron the land is drawn from two coarse rasters
+(`world::map::far`, `world::terrain::far`, `shaders/terrain/far.wesl`).
+
+**The rasters are a placeholder.** `tools/map/gen_far_placeholder.py`
+writes `far_height.png` (16-bit, 2001 x 2001 samples of 32 m: a 64 km
+square), `far_colour.png` (8-bit sRGB, the same grid) and `far.json` in
+the slice's folder. They are noise: low hills, the Tysna's valley
+carried on east and west, fields, woods and wet ground by noise. The
+slice's edge heights are carried outward and blended into the noise over
+2.5 km, so the far land meets the slice (tested: 0.19 m apart on average
+along the edge and 2.87 m at worst, at the river's banks, which a 32 m
+raster cannot follow).
+`far.json` says `placeholder: true`. M6 replaces all three.
+
+**The rings.** Six levels follow the camera. Each is 128 cells a side;
+level 0's cells are the raster's 32 m and each further level's are twice
+the last, to 1,024 m, so the last level reaches 65 km. Level 0 is a
+whole square and the others are rings: two flat meshes of 16,641
+vertices serve all six, and the level is told by the mesh tag.
+
+- A level's middle is snapped to two of its own cells, counted from the
+  raster's corner. A vertex is always at the same place in the world:
+  nothing swims, and level 0's vertices are the raster's samples.
+- Heights are read from the 16-bit raster in the vertex shader, between
+  samples by hand (an integer texture is not filtered).
+- Over its outer 8 cells a level moves onto the next level's grid; on
+  the edge the two are the same surface. The CPU side of that is tested
+  for 5,000 camera positions (the inner edge always falls on the outer
+  level's grid lines, inside its unmoved part, outside its hole). The
+  shader's half was looked at in one still from 3,000 m: no crack seen.
+- A ring is not drawn (fragments discarded, in the prepass too) inside
+  the level within it, nor inside the square of the map and its apron
+  less 16 m. The material is an alpha mask for one reason: Bevy's depth
+  prepass runs a fragment shader only for a material that may discard.
+- The apron stays (1 km, ground material, 1 m columns) and is now what
+  joins the map to the far land: every line leaving the map's edge
+  slopes to the far land's height at the apron's outer edge, the
+  corners are 32 x 32 grids that do the same, and a 40 m skirt hangs
+  from the outer edge for where a coarse ring lies below it. The rings
+  reach 16 m under it. Tested: the outer edge is on the far heights all
+  the way round.
+- Shading: the colour raster (resampled to 2,048 texels with mips), a
+  slope map baked from the heights for the normal, Bevy's PBR lighting
+  as rough ground: sun, moon, sky light, the clouds' shadow maps. No
+  detail textures. The haze and fog are laid over it by depth like any
+  terrain. No shadows cast, no collision.
+- The far wood ends where it ended.
+
+**Counts.** 32,768 triangles for level 0 and 25,080 for each ring:
+158,168 triangles and six draws, the same every frame. Memory: 8 MB of
+heights, 22 MB of colour and 22 MB of slope with their mips.
+
+**Cost: not measured.** The handoff's limit is 0.7 ms on High at 1080p
+from the ground. No timed run was made (other sessions were building on
+the machine, and Cody measures in game). The game was launched twice to
+see that the pipelines compile (0 failed) and to look at one still from
+300 m and one from 3,000 m at noon; the stills at 2 m, 10,000 m and at
+dusk were not taken.
+
+**Seen in those two stills, to be decided in M6:**
+
+- The clouds' shadow maps cover the land near the camera and repeat
+  beyond it (as `sky::clouds::shadows` says they do). On far land seen
+  from the air the repeats show as rows of the same shadows with square
+  ends. The far land wants the maps' mean beyond their reach, as the
+  fog already takes.
+- The apron is meadow and the far land is the raster's colour: the
+  apron's square shows from the air. It goes when the map's own ground
+  runs out to where the rasters take over.
+- The river's sheet ends 1 km beyond the map; the far land has its
+  valley but no water.
+
+## For M6
+
+What the big map has to settle, with what this handoff found:
+
+- **Heights per cell on disk.** `Heightmap` is one array for the whole
+  map (2049 squared, 17 MB). A 10 km map at 1 m is 100 million samples:
+  400 MB as floats, 200 MB as 16 bits. It has to be cut into cells that
+  load round the observers. Tiles (64 m, 65 x 65) and render chunks are
+  already cut that way and ask only for the samples of one cell and its
+  shared edge; `Heightmap::height_at`, `normal_at` and `cast_ray` are
+  what must learn to answer from loaded cells, and to say when one is
+  not loaded.
+- **Ground map and land use per cell.** The ground map is one texture
+  for the map and is baked whole at the first run (kept in the cache
+  folder). Per cell it can be baked and kept the same way; the noise it
+  uses is already in world coordinates and runs on across cells. Land
+  use, forest depth and the road surface map are whole rasters read
+  into memory at load.
+- **The plan per cell.** Vegetation is already planned per 64 m cell
+  from the land use; the plan for all 1,024 cells of the slice is made
+  at load (88 ms). 24,400 cells cannot be: plan on entering range.
+- **Coarse rasters.** The far height and colour rasters made from the
+  real map, in place of the placeholder; whether 32 m and 64 km are the
+  right grid; a colour that agrees with the ground near the camera
+  where the two meet; whether the far wood (cards per cell) carries on
+  over far land.
+- **River and roads across cell edges.** The river is one centre line
+  with widths and one flow raster; roads are whole polylines baked into
+  one raster. Both must be cut so that a cell holds what crosses it and
+  the pieces meet at the edges (the ribbons' and the water sheet's
+  vertices on a shared edge must be the same vertices).
+- **Where the 1 m data ends.** Today: 1 m heights to the slice's edge,
+  the apron for 1 km, then the 32 m raster. M6 decides how far the 1 m
+  ground goes, what lies between it and the rasters, and where the
+  wall stands.
+- **Precision.** Keep the walkable ground within 5 km of the origin on
+  each axis (above). Beyond 16 km, slow movement needs origin shifting.
+- **Collision.** The pool is 48 tiles whatever the map's size. Bullets
+  and other long rays must use `Heightmap::cast_ray`, not the physics
+  engine, for the ground.
+- **The switch.** `WORMWOOD_WORLD_OFFSET` stays, so a cell far from the
+  origin can be tried at any time.
+
+## For Cody to look at
+
+At `WORMWOOD_WORLD_OFFSET` unset, `5000,5000` and `32000,32000`:
+
+1. Stand still with the rifle sighted: does the rifle, the sight or the
+   hands shiver? Lean slowly.
+2. Walk slowly, then crawl: does the view move in jumps?
+3. Drive the UAZ along Plant Road and stop: does it settle or twitch?
+4. Wade the ford: the waterline and the ripples.
+5. Grass, water and shadows near the feet: crawling texels, banding.
+
+On the slice as it is:
+
+6. Park the UAZ, walk 500 m away and come back: it has not moved.
+7. Drive fast across the fields: no bump every 64 m.
+8. From the free camera at 2 m, 300 m, 3,000 m and 10,000 m, at noon
+   and at dusk: the land beyond the apron, any crack between rings, any
+   vertex that moves as the camera does, the apron's outer edge.
+9. The frame time on High at 1080p from the ground, with and without
+   the rings (limit 0.7 ms).

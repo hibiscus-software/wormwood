@@ -26,6 +26,11 @@ The ground map of a map is kept in the user cache folder between runs;
 metres from the origin, to see what distance does to precision. See
 `docs/decisions/0049-big-map-groundwork.md`.
 
+Beyond the slice the land runs on to the horizon from two coarse rasters
+(`far_height.png`, `far_colour.png`). They are a placeholder, made by
+`python tools/map/gen_far_placeholder.py` (numpy and Pillow), until the big
+map exists.
+
 Its roads, tracks and footpaths are on the ground, with a plain slab
 standing in for the Tysna bridge until the real one is built. See
 `docs/decisions/0041-roads.md`.
