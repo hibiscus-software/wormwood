@@ -366,6 +366,44 @@ impl SkinnedMesh {
             self.points[vertex]
         }
     }
+
+    /// Where a vertex would be under `carriers` if its joints' turns
+    /// were blended as turns (dual quaternions) and not as matrices: a
+    /// bend or a twist shared between joints then keeps the skin on
+    /// its arc where the game's linear blend cuts the corner. How far
+    /// the two are apart is how far the skin has collapsed.
+    pub fn smooth(&self, carriers: &[Option<Affine3A>], vertex: usize) -> Vec3 {
+        let (mut real, mut dual) = (Vec4::ZERO, Vec4::ZERO);
+        let (mut bound, mut whole) = (Vec3::ZERO, 0.0);
+        let mut first: Option<Quat> = None;
+        for (joint, weight) in self.on[vertex].into_iter().zip(self.weights[vertex]) {
+            if weight <= 0.0 {
+                continue;
+            }
+            let Some(Some(carrier)) = carriers.get(usize::from(joint)) else {
+                continue;
+            };
+            let (scale, turn, to) = carrier.to_scale_rotation_translation();
+            // The nearer of the two quaternions of the same turn.
+            let turn = if first.get_or_insert(turn).dot(turn) < 0.0 {
+                -turn
+            } else {
+                turn
+            };
+            let half = Quat::from_xyzw(to.x, to.y, to.z, 0.0) * turn;
+            real += Vec4::from(turn) * weight;
+            dual += Vec4::from(half) * (0.5 * weight);
+            bound += scale * self.points[vertex] * weight;
+            whole += weight;
+        }
+        if whole <= 0.0 || real.length() < 1e-6 {
+            return self.points[vertex];
+        }
+        let length = real.length();
+        let turn = Quat::from_vec4(real / length);
+        let moved = Quat::from_vec4(dual / length) * turn.conjugate();
+        turn * (bound / whole) + 2.0 * Vec3::new(moved.x, moved.y, moved.z)
+    }
 }
 
 /// The bodies and the locomotion clips, or nothing where they are not on
