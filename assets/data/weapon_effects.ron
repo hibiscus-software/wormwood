@@ -1,0 +1,147 @@
+// What a shot and a bullet's strike look like (`src/weapon/effects/`,
+// handoff W5): the flash, its light, the smoke, and what a struck
+// surface throws and keeps. Every brightness and size is here by name.
+// Starting values for Cody to judge in play. Colours are linear.
+(
+    // The most there can be at once: quads on the sheet that is drawn
+    // added (flash, jets, sparks), quads on the lit sheet (smoke, dust,
+    // bits), flash lights, bullet holes.
+    limits: (glow: 256, dust: 512, lights: 4, marks: 128),
+    flash: (
+        // Seconds it is there: a frame or two.
+        life_s: 0.02,
+        colour: (1.0, 0.70, 0.36),
+        // How bright it is drawn: times the white of the picture before
+        // tone mapping (over 1 it blooms).
+        brightness: 6.0,
+        // How much its size, its brightness and its turn vary from shot
+        // to shot, as a share.
+        vary: 0.35,
+        // A bare muzzle: a ball `ball_m` across and a jet `forward_m`
+        // long ahead of it.
+        bare: (ball_m: 0.20, forward_m: 0.14, jets: [], jet_wide: 0.5),
+        // By the muzzle device fitted (item id): the ball at the muzzle,
+        // the jet ahead, and a jet for each port: degrees round the
+        // bore from straight up (to the right is positive) and metres
+        // long. `jet_wide` is a jet's width over its length.
+        devices: {
+            "MOD_MUZZLE_PWS_FRC_TRIAD": (
+                ball_m: 0.06,
+                forward_m: 0.08,
+                jets: [(-90.0, 0.15), (0.0, 0.13), (90.0, 0.15)],
+                jet_wide: 0.45,
+            ),
+        },
+        // With a suppressor there is none, but for the first round
+        // after `rest_s` without a shot: a faint one, `brightness` of
+        // the open flash and `ball_m` across.
+        suppressed: (rest_s: 30.0, ball_m: 0.05, brightness: 0.25),
+    ),
+    // The light the flash throws on what is near: lumens as Bevy counts
+    // a point light's, no shadows. `ahead_m` in front of the muzzle,
+    // for `life_s`; `suppressed` of it for a suppressor's first round.
+    light: (
+        lumens: 90000.0,
+        colour: (1.0, 0.74, 0.45),
+        range_m: 14.0,
+        life_s: 0.025,
+        ahead_m: 0.12,
+        vary: 0.3,
+        suppressed: 0.08,
+    ),
+    smoke: (
+        colour: (0.60, 0.60, 0.62),
+        // From the muzzle, a wisp a shot: how much of it shows at its
+        // thickest, how long it lasts, how wide it is at first and at
+        // the end, how fast it leaves along the bore, how soon it has
+        // the speed of the air (1/s), how fast it rises, and the share
+        // of the wind it takes.
+        muzzle: (alpha: 0.10, life_s: (2.0, 3.0), size_m: (0.05, 0.45), speed_ms: (0.8, 2.5)),
+        // From the ejection port, the same, smaller.
+        port: (alpha: 0.05, life_s: (1.5, 2.5), size_m: (0.03, 0.25), speed_ms: (0.3, 0.8)),
+        drag: 3.0,
+        rise_ms: 0.15,
+        wind: 1.0,
+        // Over a burst each wisp is thicker than the last by this
+        // share, up to `build_most` times; a pause of `gap_s` starts
+        // it again.
+        build: 0.06,
+        build_most: 2.0,
+        gap_s: 0.3,
+        // A suppressor keeps the gas in: this much of the muzzle's
+        // smoke, and this many times the port's.
+        suppressed: (muzzle: 0.35, port: 3.0),
+    ),
+    impacts: (
+        // A strike with this much energy throws everything at its full
+        // size; a weaker one less, down to `least` of it.
+        full_energy_j: 1500.0,
+        least: 0.4,
+        // Sparks: how many off steel and off a ricochet, their colour
+        // and brightness (as the flash's), life, speed and length.
+        sparks: (
+            steel: 6,
+            ricochet: 3,
+            colour: (1.0, 0.62, 0.25),
+            brightness: 5.0,
+            life_s: (0.12, 0.35),
+            speed_ms: (4.0, 14.0),
+            size_m: 0.012,
+            long: 8.0,
+            spread_deg: 55.0,
+        ),
+        // By the surface: the puff (colour, how much shows, metres wide
+        // at first and at the end, seconds, speed off the surface), the
+        // bits it throws (how many, metres across, speed, seconds) and
+        // the hole it keeps (metres across, least and most). Flesh has
+        // nothing.
+        surfaces: {
+            Soil: (
+                puff: Some((colour: (0.34, 0.29, 0.22), alpha: 0.40, size_m: (0.08, 0.45), life_s: 1.3, speed_ms: 1.2)),
+                bits: Some((kind: Clod, count: 6, colour: (0.20, 0.16, 0.12), size_m: (0.03, 0.07), speed_ms: (1.5, 4.5), life_s: 0.9)),
+                sparks: false,
+                mark: Some((0.05, 0.08)),
+            ),
+            SoftWood: (
+                puff: Some((colour: (0.62, 0.52, 0.38), alpha: 0.22, size_m: (0.04, 0.20), life_s: 0.8, speed_ms: 0.8)),
+                bits: Some((kind: Splinter, count: 5, colour: (0.70, 0.56, 0.36), size_m: (0.02, 0.06), speed_ms: (1.5, 5.0), life_s: 0.9)),
+                sparks: false,
+                mark: Some((0.025, 0.04)),
+            ),
+            ThickWood: (
+                puff: Some((colour: (0.55, 0.46, 0.34), alpha: 0.22, size_m: (0.04, 0.20), life_s: 0.8, speed_ms: 0.8)),
+                bits: Some((kind: Splinter, count: 4, colour: (0.62, 0.50, 0.33), size_m: (0.02, 0.05), speed_ms: (1.5, 4.0), life_s: 0.9)),
+                sparks: false,
+                mark: Some((0.025, 0.04)),
+            ),
+            Brick: (
+                puff: Some((colour: (0.52, 0.36, 0.30), alpha: 0.45, size_m: (0.08, 0.55), life_s: 1.6, speed_ms: 1.5)),
+                bits: Some((kind: Chip, count: 5, colour: (0.50, 0.30, 0.24), size_m: (0.012, 0.035), speed_ms: (2.0, 6.0), life_s: 0.9)),
+                sparks: false,
+                mark: Some((0.04, 0.07)),
+            ),
+            Concrete: (
+                puff: Some((colour: (0.58, 0.57, 0.54), alpha: 0.45, size_m: (0.08, 0.55), life_s: 1.6, speed_ms: 1.5)),
+                bits: Some((kind: Chip, count: 5, colour: (0.55, 0.54, 0.51), size_m: (0.012, 0.035), speed_ms: (2.0, 6.0), life_s: 0.9)),
+                sparks: false,
+                mark: Some((0.04, 0.07)),
+            ),
+            SteelSheet: (puff: None, bits: None, sparks: true, mark: Some((0.02, 0.028))),
+            ThickSteel: (puff: None, bits: None, sparks: true, mark: Some((0.02, 0.028))),
+            Glass: (
+                puff: None,
+                bits: Some((kind: Shard, count: 8, colour: (0.90, 0.95, 1.0), size_m: (0.01, 0.035), speed_ms: (1.5, 6.0), life_s: 0.8)),
+                sparks: false,
+                mark: Some((0.07, 0.11)),
+            ),
+        },
+        // A bullet that goes into water: the spray and the drops, where
+        // it went in; the bed throws nothing and keeps no hole.
+        water: (
+            spray: (colour: (0.85, 0.88, 0.90), alpha: 0.5, size_m: (0.08, 0.5), life_s: 0.7, speed_ms: 2.5),
+            drops: (kind: Clod, count: 7, colour: (0.80, 0.84, 0.86), size_m: (0.02, 0.05), speed_ms: (2.0, 5.0), life_s: 0.8),
+        ),
+        // A hole is laid this far off its surface, metres.
+        mark_lift_m: 0.003,
+    ),
+)
