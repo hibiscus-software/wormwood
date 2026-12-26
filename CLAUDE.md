@@ -40,7 +40,9 @@ stage and take precedence over any tool default.
   items, in `inventory`), `audio` (engine,
   buses and everything that plays), `character` (bodies, skeleton,
   materials, morphs, worn garments; never depends on `player`), `vehicle`
-  (definitions, spawning, detail levels, bodies), `render`
+  (definitions, spawning, detail levels, bodies, and its effects, which
+  use the pooled quads behind `effects`, a name for the weapons' pool),
+  `render`
   (all camera render config),
   `ui` (menus and widgets, style in `docs/ui/WORMWOOD_UI_V3.md`), `debug`.
 
