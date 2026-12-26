@@ -16,6 +16,8 @@
 //! WeatherSpatial ┴► WeatherUnder ─┬► WeatherBus ──┼► WorldBus
 //! WeatherThunder ─────────────────┘               │
 //! EffectsSpatial ──────────────────► EffectsBus ──┘
+//! VehicleVoices ───────────────────────┘ │
+//! WeaponVoices ─► WeaponBus ─► limiter ──┘
 //!
 //! WorldBus ─┬► (in air) ────────────────┬► MainBus
 //!           └► low-pass ─► (in water) ──┘
@@ -44,6 +46,7 @@
 
 pub mod bank;
 pub mod crossfade;
+pub mod vary;
 
 use bevy::{ecs::component::Mutable, prelude::*};
 use bevy_seedling::{
@@ -58,6 +61,7 @@ use crate::{app::Play, core::Settings, render::MainCamera, world::water::Submerg
 
 pub use bank::{Sound, SoundBank, Take, UsedSounds};
 pub use crossfade::ladder_weights;
+pub use vary::{Variation, amp};
 
 /// Seconds a bus takes to follow a volume setting.
 pub const BUS_SMOOTH_SECONDS: f32 = 0.3;
@@ -156,6 +160,31 @@ pub struct VehicleVoices;
 /// by are about sixty.
 const VEHICLE_VOICES: usize = 96;
 
+/// What a weapon plays (handoff W7): each voice through a volume, a
+/// low-pass and a place of its own, as the vehicles' are.
+#[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct WeaponVoices;
+
+/// Where the weapons' voices meet. A close shot peaks over full scale
+/// (`assets/data/audio_levels.ron`), so the bus ends in a limiter: the
+/// shot is held under full scale here, and not by the master's limiter,
+/// which would pull the whole world down with it.
+#[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct WeaponBus;
+
+/// The weapons' pool: `weapon_audio.ron` holds them to fewer voices than
+/// this, and some of those are on their way out.
+const WEAPON_VOICES: usize = 48;
+/// The weapons' limiter: seconds to come down on a peak (it looks that
+/// far ahead) and to let go, and how far under full scale it holds, dB.
+const WEAPON_LIMIT_ATTACK: f32 = 0.002;
+const WEAPON_LIMIT_RELEASE: f32 = 0.12;
+pub const WEAPON_LIMIT_HEADROOM_DB: f32 = 1.0;
+
+/// Where the listener is: the main camera.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ear(pub Option<Vec3>);
+
 /// Which bus a volume setting drives.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 enum Bus {
@@ -169,7 +198,9 @@ pub(super) fn build(app: &mut App) {
         .insert_resource(SoundBank::load())
         .init_resource::<UsedSounds>()
         .init_resource::<Ducking>()
+        .init_resource::<Ear>()
         .add_systems(Startup, (spawn_buses, bank::report_missing))
+        .add_systems(PreUpdate, hear)
         .add_systems(
             Update,
             (
@@ -318,6 +349,30 @@ fn spawn_buses(mut commands: Commands, settings: Res<Settings>) {
         ))
         .connect(EffectsBus);
     commands.spawn(vehicle_pool()).connect(EffectsBus);
+    commands
+        .spawn((VolumeNode::default(), WeaponBus))
+        .chain_node((
+            LimiterNode::new(WEAPON_LIMIT_ATTACK, WEAPON_LIMIT_RELEASE),
+            LimiterConfig {
+                headroom: Volume::Decibels(WEAPON_LIMIT_HEADROOM_DB),
+                ..default()
+            },
+        ))
+        .connect(EffectsBus);
+    commands.spawn(weapon_pool()).connect(WeaponBus);
+}
+
+/// The weapons' pool: the vehicles' chain of effects.
+fn weapon_pool() -> impl Bundle {
+    (
+        SamplerPool(WeaponVoices),
+        PoolSize(8..=WEAPON_VOICES),
+        sample_effects![
+            VolumeNode::default(),
+            FastLowpassNode::<2>::default(),
+            spatial_node()
+        ],
+    )
 }
 
 /// The vehicles' pool: every voice through a volume, a low-pass and a
@@ -347,6 +402,12 @@ pub(crate) fn build_mock(app: &mut App) {
     .add_systems(Startup, |mut commands: Commands| {
         commands.spawn(vehicle_pool());
     });
+}
+
+/// The listener is the main camera.
+fn hear(cameras: Query<&GlobalTransform, With<MainCamera>>, mut ear: ResMut<Ear>) {
+    let at = cameras.iter().next().map(GlobalTransform::translation);
+    ear.set_if_neq(Ear(at));
 }
 
 /// Hears the world from the main camera.

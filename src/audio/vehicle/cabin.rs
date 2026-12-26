@@ -14,11 +14,14 @@
 //! outside hears the cab's sounds quiet and muffled. An open door lets
 //! both through.
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 
-use crate::vehicle::definition::audio::{CabinSound, Class};
+use crate::vehicle::{
+    Definitions, Vehicle,
+    definition::audio::{CabinSound, Class},
+};
 
-use super::engine::amp;
+use super::{Sounding, engine::amp};
 
 /// The low-pass that takes nothing away, Hz.
 pub const OPEN_HZ: f32 = 20_000.0;
@@ -67,6 +70,83 @@ pub fn heard(cabin: &CabinSound, class: Class, inside: f32, open: f32) -> Heard 
     Heard {
         gain: amp(muffle.gain_db * amount + close_db),
         cutoff_hz: OPEN_HZ * (muffle.cutoff_hz / OPEN_HZ).powf(amount),
+    }
+}
+
+/// What the cabs do to a sound that is not a vehicle's own (a shot, a
+/// bullet's crack, a strike).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Through {
+    pub heard: Heard,
+    /// How far the sound was made in a shut cab the listener sits in, 0
+    /// to 1.
+    pub shared: f32,
+}
+
+impl Default for Through {
+    fn default() -> Self {
+        Self {
+            heard: Heard {
+                gain: 1.0,
+                cutoff_hz: OPEN_HZ,
+            },
+            shared: 0.0,
+        }
+    }
+}
+
+/// What one cab does to a sound made at `source` (in the vehicle's
+/// frame) for a listener `inside` it (0 to 1) with the cab `open` (0 to
+/// 1): made outside, it is one of the sounds heard through the cab;
+/// made inside, it is one of the cab's own.
+pub fn foreign(cabin: &CabinSound, source: Vec3, listener: f32, open: f32) -> Through {
+    let made_inside = inside(cabin, source);
+    let class = if made_inside > 0.0 {
+        Class::Cab
+    } else {
+        Class::Engine
+    };
+    Through {
+        heard: heard(cabin, class, listener, open),
+        shared: made_inside * listener.clamp(0.0, 1.0) * (1.0 - open.clamp(0.0, 1.0)),
+    }
+}
+
+/// The cab of every vehicle that sounds, for whatever else is heard
+/// through one.
+#[derive(SystemParam)]
+pub struct Cabs<'w, 's> {
+    defs: Option<Res<'w, Definitions>>,
+    vehicles: Query<
+        'w,
+        's,
+        (
+            &'static Vehicle,
+            &'static GlobalTransform,
+            &'static Sounding,
+        ),
+    >,
+}
+
+impl Cabs<'_, '_> {
+    /// What the listener hears of a sound made at `source`, in the
+    /// world: through every cab that is between the two.
+    pub fn heard(&self, source: Vec3) -> Through {
+        let mut through = Through::default();
+        let Some(defs) = &self.defs else {
+            return through;
+        };
+        for (vehicle, place, sounding) in &self.vehicles {
+            let Some(audio) = &defs.get(vehicle.def).audio else {
+                continue;
+            };
+            let local = place.affine().inverse().transform_point3(source);
+            let one = foreign(&audio.cabin, local, sounding.inside, sounding.open);
+            through.heard.gain *= one.heard.gain;
+            through.heard.cutoff_hz = through.heard.cutoff_hz.min(one.heard.cutoff_hz);
+            through.shared = through.shared.max(one.shared);
+        }
+        through
     }
 }
 
@@ -145,5 +225,29 @@ mod tests {
         let half = heard(cabin, Class::Engine, 0.5, 0.0);
         let shut = heard(cabin, Class::Engine, 1.0, 0.0);
         assert!(half.cutoff_hz < OPEN_HZ && half.cutoff_hz > shut.cutoff_hz);
+    }
+
+    /// A shot outside is heard in a shut cab as the engine is: quieter,
+    /// through the low-pass. A shot in the cab is the cab's own sound:
+    /// close to those in it, quiet and muffled outside.
+    #[test]
+    fn a_sound_that_is_not_the_vehicles_goes_through_the_same_rule() {
+        let cabin = cabin();
+        let seat = (Vec3::from(cabin.min) + Vec3::from(cabin.max)) * 0.5;
+        let field = Vec3::new(40.0, 1.0, 0.0);
+        let outside_in = foreign(cabin, field, 1.0, 0.0);
+        assert_eq!(outside_in.heard, heard(cabin, Class::Engine, 1.0, 0.0));
+        assert_eq!(outside_in.shared, 0.0);
+        let both_out = foreign(cabin, field, 0.0, 0.0);
+        assert_eq!(both_out, Through::default());
+        let both_in = foreign(cabin, seat, 1.0, 0.0);
+        assert!(both_in.heard.gain > 1.0);
+        assert_eq!(both_in.shared, 1.0);
+        // A door open lets it out: less of the cab is shared.
+        let door = foreign(cabin, seat, 1.0, 0.5);
+        assert!(door.shared < both_in.shared && door.shared > 0.0);
+        let inside_out = foreign(cabin, seat, 0.0, 0.0);
+        assert_eq!(inside_out.heard, heard(cabin, Class::Cab, 0.0, 0.0));
+        assert!(inside_out.heard.gain < 0.5);
     }
 }

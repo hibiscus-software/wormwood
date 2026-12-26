@@ -14,9 +14,9 @@
 //! asked for fades and its voice is given back; a silent layer costs
 //! nothing.
 //!
-//! A one-shot has only one to three takes, so each playing is varied:
-//! a take other than the last one, at a pitch and a gain a little either
-//! side of its own.
+//! A one-shot has only one to three takes, so each playing is varied
+//! (`audio::engine::vary`): a take other than the last one, at a pitch
+//! and a gain a little either side of its own.
 
 use std::collections::HashMap;
 
@@ -24,11 +24,14 @@ use bevy::prelude::*;
 use bevy_seedling::prelude::*;
 
 use crate::{
-    audio::engine::{Sound, SoundBank, Take, VehicleVoices, amplitude, effect_mut, spatial_node},
-    vehicle::{Definitions, definition::audio::Variation},
+    audio::engine::{
+        Sound, SoundBank, Take, VehicleVoices, amplitude, effect_mut, spatial_node,
+        vary::{chance, pick, varied},
+    },
+    vehicle::Definitions,
 };
 
-use super::{Layer, Loop, Mix, OneShot, VehicleSoundSystems, debug::Desk, engine::amp};
+use super::{Layer, Loop, Mix, OneShot, VehicleSoundSystems, debug::Desk};
 
 /// Seconds a voice lingers after its fade before it is given back.
 const LINGER: f32 = 0.25;
@@ -95,35 +98,6 @@ pub(super) fn build(app: &mut App) {
 pub(super) fn build_silent(app: &mut App) {
     app.init_resource::<Samples>()
         .add_systems(Update, play.after(VehicleSoundSystems));
-}
-
-/// A number from 0 up to 1.
-fn chance(rng: &mut u64) -> f32 {
-    // xorshift64*
-    *rng ^= *rng >> 12;
-    *rng ^= *rng << 25;
-    *rng ^= *rng >> 27;
-    ((rng.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 40) as f32) / (1u64 << 24) as f32
-}
-
-/// Which of `count` takes to play: any but the last one played.
-pub fn pick(count: usize, last: Option<usize>, rng: &mut u64) -> usize {
-    match (count, last) {
-        (0 | 1, _) => 0,
-        (_, Some(last)) if last < count => {
-            let other = (chance(rng) * (count - 1) as f32) as usize;
-            let other = other.min(count - 2);
-            if other >= last { other + 1 } else { other }
-        }
-        _ => ((chance(rng) * count as f32) as usize).min(count - 1),
-    }
-}
-
-/// What this playing's pitch and amplitude are multiplied by.
-pub fn varied(variation: Variation, rng: &mut u64) -> (f32, f32) {
-    let pitch = 1.0 + variation.pitch * (2.0 * chance(rng) - 1.0);
-    let gain = amp(variation.gain_db * (2.0 * chance(rng) - 1.0));
-    (pitch, gain)
 }
 
 /// Loads every sound the definitions name, and says once which are not
@@ -571,48 +545,5 @@ mod tests {
             );
         }
         assert_eq!(world.resource::<Desk>().voices, asked.len());
-    }
-
-    /// With two or three takes the same one is never played twice
-    /// running, and every take gets played.
-    #[test]
-    fn a_take_is_never_played_twice_running() {
-        let mut rng = 0x1234_5678_9abc_def1;
-        for count in [2, 3] {
-            let mut last = None;
-            let mut played = vec![0; count];
-            for _ in 0..500 {
-                let take = pick(count, last, &mut rng);
-                assert!(take < count);
-                assert_ne!(Some(take), last, "{count} takes");
-                played[take] += 1;
-                last = Some(take);
-            }
-            assert!(played.iter().all(|times| *times > 100), "{played:?}");
-        }
-        assert_eq!(pick(1, Some(0), &mut rng), 0);
-        assert_eq!(pick(0, None, &mut rng), 0);
-    }
-
-    /// Pitch within 4 % and gain within 1.5 dB either side, and spread
-    /// over both.
-    #[test]
-    fn each_playing_is_varied_within_its_bounds() {
-        let variation = Variation {
-            pitch: 0.04,
-            gain_db: 1.5,
-        };
-        let mut rng = 0x1234_5678_9abc_def1;
-        let (mut low, mut high) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
-        for _ in 0..2_000 {
-            let (pitch, gain) = varied(variation, &mut rng);
-            assert!((0.96..=1.04).contains(&pitch), "{pitch}");
-            let db = 20.0 * gain.log10();
-            assert!((-1.5..=1.5).contains(&db), "{db}");
-            low = (low.0.min(pitch), low.1.min(db));
-            high = (high.0.max(pitch), high.1.max(db));
-        }
-        assert!(low.0 < 0.965 && high.0 > 1.035, "{low:?} to {high:?}");
-        assert!(low.1 < -1.3 && high.1 > 1.3, "{low:?} to {high:?}");
     }
 }

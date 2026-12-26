@@ -595,6 +595,7 @@ mod tests {
             sample: Handle::default(),
             peak_seconds: 0.0,
             onset_seconds: 0.0,
+            seconds: 0.0,
         };
         let mut takes = ThunderTakes::default();
         takes.0.insert("T01", (vec![take(), take(), take()], None));

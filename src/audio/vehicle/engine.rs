@@ -59,10 +59,7 @@ pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// An amplitude from decibels.
-pub fn amp(db: f32) -> f32 {
-    10f32.powf(db / 20.0)
-}
+pub use crate::audio::engine::amp;
 
 /// The shares of a ladder of loops whose homes rise: equal power between
 /// the two around `value` on a logarithmic scale, the first alone below

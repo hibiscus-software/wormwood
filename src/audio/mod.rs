@@ -14,10 +14,12 @@
 //!   distant details.
 //! - [`weather`]: weather sound (wind and rain now; thunder and snow later).
 //! - [`vehicle`]: what a vehicle sounds like, from its `audio` block.
+//! - [`weapon`]: what a weapon sounds like, from `weapon_audio.ron`.
 
 pub mod ambience;
 pub mod engine;
 pub mod vehicle;
+pub mod weapon;
 pub mod weather;
 
 use bevy::prelude::*;
@@ -30,5 +32,6 @@ impl Plugin for AudioPlugin {
         ambience::build(app);
         weather::build(app);
         vehicle::build(app);
+        weapon::build(app);
     }
 }

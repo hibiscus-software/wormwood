@@ -128,6 +128,7 @@ impl SoundBank {
                     sample: required(assets.load(path)),
                     peak_seconds: moment(loudest_moment),
                     onset_seconds: moment(onset),
+                    seconds: moment(seconds),
                 }
             })
             .collect()
@@ -148,6 +149,8 @@ pub struct Take {
     /// When the take's sound begins, seconds from its start (for sounds
     /// that must arrive at a moment, like thunder).
     pub onset_seconds: f32,
+    /// How long the take is, seconds (0 if its file cannot be read).
+    pub seconds: f32,
 }
 
 /// Length of the windows [`loudest_moment`] compares, and of the finer
@@ -183,9 +186,28 @@ pub fn onset(bytes: &[u8]) -> Option<f32> {
     Some(first as f32 * hop)
 }
 
-/// Signal power of a WAV file in windows of `seconds`, each starting half
-/// a window after the one before, and that step in seconds.
-fn powers(bytes: &[u8], seconds: f32) -> Option<(Vec<f32>, f32)> {
+/// What a WAV file (PCM 16 or 24 bit, or 32-bit float) holds.
+struct Wav<'a> {
+    format: u16,
+    channels: usize,
+    rate: u32,
+    bits: u16,
+    data: &'a [u8],
+}
+
+impl Wav<'_> {
+    /// Bytes to a sample.
+    fn width(&self) -> usize {
+        usize::from(self.bits / 8)
+    }
+
+    fn frames(&self) -> usize {
+        self.data.len() / (self.channels * self.width())
+    }
+}
+
+/// Reads a WAV file's format and finds its samples.
+fn wav(bytes: &[u8]) -> Option<Wav<'_>> {
     let u16_at = |i: usize| Some(u16::from_le_bytes(bytes.get(i..i + 2)?.try_into().ok()?));
     let u32_at = |i: usize| Some(u32::from_le_bytes(bytes.get(i..i + 4)?.try_into().ok()?));
     if bytes.get(0..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
@@ -208,41 +230,58 @@ fn powers(bytes: &[u8], seconds: f32) -> Option<(Vec<f32>, f32)> {
             }
         } else if id == b"data" {
             let data = bytes.get(body..(body + size).min(bytes.len()))?;
-            let width = usize::from(bits / 8);
-            if channels == 0 || rate == 0 || width == 0 {
+            if channels == 0 || rate == 0 || bits < 8 {
                 return None;
             }
-            let sample = |frame: usize, channel: usize| -> Option<f32> {
-                let i = (frame * channels + channel) * width;
-                let b = data.get(i..i + width)?;
-                Some(match (format, bits) {
-                    (1, 16) => f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0,
-                    (1, 24) => {
-                        (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0
-                    }
-                    (3, 32) => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
-                    _ => return None,
-                })
-            };
-            let frames = data.len() / (channels * width);
-            let window = ((rate as f32 * seconds) as usize).max(2);
-            let hop = window / 2;
-            let mut powers = Vec::with_capacity(frames / hop + 1);
-            for start in (0..frames.saturating_sub(window)).step_by(hop) {
-                let mut power = 0.0;
-                for frame in (start..start + window).step_by(4) {
-                    for channel in 0..channels {
-                        let v = sample(frame, channel)?;
-                        power += v * v;
-                    }
-                }
-                powers.push(power);
-            }
-            return Some((powers, hop as f32 / rate as f32));
+            return Some(Wav {
+                format,
+                channels,
+                rate,
+                bits,
+                data,
+            });
         }
         at = body + size + (size & 1);
     }
     None
+}
+
+/// How long a WAV file is, seconds, or `None` if it cannot be read.
+pub fn seconds(bytes: &[u8]) -> Option<f32> {
+    let wav = wav(bytes)?;
+    Some(wav.frames() as f32 / wav.rate as f32)
+}
+
+/// Signal power of a WAV file in windows of `seconds`, each starting half
+/// a window after the one before, and that step in seconds.
+fn powers(bytes: &[u8], seconds: f32) -> Option<(Vec<f32>, f32)> {
+    let wav = wav(bytes)?;
+    let (channels, width) = (wav.channels, wav.width());
+    let sample = |frame: usize, channel: usize| -> Option<f32> {
+        let i = (frame * channels + channel) * width;
+        let b = wav.data.get(i..i + width)?;
+        Some(match (wav.format, wav.bits) {
+            (1, 16) => f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0,
+            (1, 24) => (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0,
+            (3, 32) => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            _ => return None,
+        })
+    };
+    let frames = wav.frames();
+    let window = ((wav.rate as f32 * seconds) as usize).max(2);
+    let hop = window / 2;
+    let mut powers = Vec::with_capacity(frames / hop + 1);
+    for start in (0..frames.saturating_sub(window)).step_by(hop) {
+        let mut power = 0.0;
+        for frame in (start..start + window).step_by(4) {
+            for channel in 0..channels {
+                let v = sample(frame, channel)?;
+                power += v * v;
+            }
+        }
+        powers.push(power);
+    }
+    Some((powers, hop as f32 / wav.rate as f32))
 }
 
 /// Sounds the game plays, registered by each feature for the startup
@@ -306,6 +345,8 @@ mod tests {
         let begins = onset(&wav).unwrap();
         assert!((begins - 1.45).abs() < 0.011, "{begins}");
         assert_eq!(onset(b"not a wav"), None);
+        assert!((seconds(&wav).unwrap() - 3.0).abs() < 1e-4);
+        assert_eq!(seconds(b"not a wav"), None);
     }
 
     #[test]

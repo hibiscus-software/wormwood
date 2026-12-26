@@ -33,7 +33,7 @@
 //!
 //! Every level moves a little each frame, so nothing jumps.
 
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{ecs::system::SystemParam, platform::collections::HashMap, prelude::*};
 use bevy_seedling::prelude::*;
 
 use super::rain::{RainEar, surface_level};
@@ -323,6 +323,39 @@ impl Index {
             .flatten()
             .filter_map(|&i| plants.get(i as usize))
     }
+}
+
+/// The trees round a spot, for whoever else wants them counted (a
+/// shot's tail is the forest's among trees, handoff W7): read from the
+/// cells the foliage sound already keeps, so a count costs the few
+/// cells round the spot.
+#[derive(SystemParam)]
+pub struct Trees<'w> {
+    stand: Option<Res<'w, Stand>>,
+    ear: Option<Res<'w, FoliageEar>>,
+}
+
+impl Trees<'_> {
+    /// How many trees stand within `radius` of `at`; none where the
+    /// stand is not planted yet.
+    pub fn within(&self, at: Vec2, radius: f32) -> usize {
+        let (Some(stand), Some(ear)) = (&self.stand, &self.ear) else {
+            return 0;
+        };
+        trees_within(ear.index.near(&stand.plants, at, radius), at, radius)
+    }
+}
+
+/// Of `plants`, the trees (nothing lower than a crown that can knock)
+/// within `radius` of `at`.
+fn trees_within<'a>(plants: impl Iterator<Item = &'a Placed>, at: Vec2, radius: f32) -> usize {
+    plants
+        .filter(|plant| {
+            plant.height >= KNOCK_HEIGHT
+                && Voice::of(plant.species).is_some_and(|voice| voice != Voice::Herbs)
+                && plant.xz.distance_squared(at) <= radius * radius
+        })
+        .count()
 }
 
 /// One loop.

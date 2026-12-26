@@ -199,15 +199,9 @@ pub struct HeldLoop {
     pub fade: (f32, f32),
 }
 
-/// How one-shots are varied each time they are played.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Variation {
-    /// The pitch is within this share either side.
-    pub pitch: f32,
-    /// The gain is within this many dB either side.
-    pub gain_db: f32,
-}
+/// How one-shots are varied each time they are played: the audio
+/// engine's, which the weapons use too.
+pub use crate::audio::engine::Variation;
 
 /// One loop of the engine and the engine speed it was recorded at.
 #[derive(Deserialize, Clone, Debug, PartialEq)]

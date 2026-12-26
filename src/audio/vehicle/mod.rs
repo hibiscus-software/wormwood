@@ -38,7 +38,6 @@ use bevy::prelude::*;
 
 use crate::{
     audio::{engine::Sound, weather::rain::CabCover},
-    render::MainCamera,
     vehicle::{
         Definitions, EngineState, Panels, Parts, RunningGear, Vehicle, VehicleControls, VehicleDef,
         definition::{
@@ -52,6 +51,7 @@ use crate::{
     world::{terrain::Surface, wind::Wind},
 };
 
+pub use crate::audio::engine::Ear;
 use engine::{Running, amp, smoothstep};
 use rolling::Rolling;
 
@@ -140,10 +140,6 @@ pub struct Mix {
     pub loops: Vec<Loop>,
     pub shots: Vec<OneShot>,
 }
-
-/// Where the listener is.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
-pub struct Ear(pub Option<Vec3>);
 
 /// A loop held on while something goes on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -321,7 +317,6 @@ pub fn surface_name(surface: Surface) -> &'static str {
 pub(super) fn build(app: &mut App) {
     build_mix(app);
     voices::build(app);
-    app.add_systems(Update, hear.before(VehicleSoundSystems));
 }
 
 /// The mix without the playing of it: what the tests run.
@@ -355,12 +350,6 @@ pub(super) fn build_mix(app: &mut App) {
                 .chain()
                 .in_set(VehicleSoundSystems),
         );
-}
-
-/// The listener is the main camera.
-fn hear(cameras: Query<&GlobalTransform, With<MainCamera>>, mut ear: ResMut<Ear>) {
-    let at = cameras.iter().next().map(GlobalTransform::translation);
-    ear.set_if_neq(Ear(at));
 }
 
 /// Every vehicle whose definition has an `audio` block sounds.

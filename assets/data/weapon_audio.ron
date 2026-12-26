@@ -1,0 +1,272 @@
+// What weapons sound like (weapon handoff W7; `audio::weapon`).
+//
+// Sounds are named by their ID in `assets/audio/manifest.ron`; `sounds`
+// says which folder under `assets/audio/` each is in, and how many takes
+// and how many seconds the sound list asked for, which stand for the
+// files where they are not built. Each one's playback gain is in
+// `assets/data/audio_levels.ron`; a `gain_db` here is added to that for
+// one use of the sound.
+//
+// `weapons` is keyed by the weapon's item id and `parts` by a part's. A
+// weapon without an entry is silent: its shots, its handling, its heat.
+// What a bullet does on its way and where it ends (`common`) has no
+// weapon.
+//
+// Every number is a first value set by the figures. Nobody has heard
+// any of it: see `docs/decisions/0054-weapon-audio.md`.
+(
+    mix: (
+        // The close set (the shot, its mechanical layer and a tail) is
+        // all there is out to `close_m`; it gives way to the far shot by
+        // `mid_m`, and that to the very far one by `far_layer_m`, with
+        // equal power all the way. Past `far_m` nothing is asked for; a
+        // suppressed shot has one far sound and ends at
+        // `suppressed_far_m`. A sound fades over the last tenth of its
+        // reach.
+        close_m: 40.0,
+        mid_m: 150.0,
+        far_layer_m: 600.0,
+        far_m: 2500.0,
+        suppressed_far_m: 1200.0,
+        // A shot is at its own level out to here and falls by the
+        // inverse of the distance beyond.
+        reference_m: 10.0,
+        // Metres a second: every sound is late by its distance over this.
+        sound_ms: 343.0,
+        // Nearer than this the shot is one's own and is heard at once.
+        own_m: 3.0,
+        // The most voices the weapons have at once.
+        max_voices: 24,
+        // Trees within `trunks_m` of the shooter: at the first count and
+        // under, the tail is the open field's; at the second and over,
+        // the forest's.
+        trunks_m: 30.0,
+        trunks: (2.0, 12.0),
+        // A new tail takes over from the one before over this long.
+        tail_takeover_s: 0.06,
+        // The wash under a long burst comes up after this many shots of
+        // a run, stays this long after the last, and takes these seconds
+        // to come and to go.
+        overlay_after: 4,
+        overlay_hold_s: 0.5,
+        overlay_fade_s: (0.25, 0.8),
+        // A shot within this long of the last is one more of its run (or
+        // within 1.6 of the weapon's own interval, if that is longer).
+        run_gap_s: 0.2,
+        // How each playing of a shot, and of anything else, is varied.
+        variation: (pitch: 0.03, gain_db: 1.0),
+        hand_variation: (pitch: 0.04, gain_db: 1.5),
+        // A shot fired in a shut cab, to those inside it: the low-pass.
+        // (It is louder by the cab's own `close_gain_db`.)
+        in_cab_hz: 5000.0,
+        // Bullets going by: the close crack within `close_m` of the ear.
+        crack: (close_m: 2.0, reference_m: 2.0),
+        // Strikes: at their level out to `reference_m`, not asked for
+        // past `reach_m`, at most `most` at once (the nearest are kept).
+        // A strike of the first energy (joules) or less plays at the
+        // first gain, of the second or more at the second.
+        impact: (
+            reference_m: 5.0,
+            reach_m: 400.0,
+            most: 8,
+            energy_j: (100.0, 1700.0),
+            gain_db: (-12.0, 0.0),
+        ),
+        // Spent cases landing. A round thrown out live is heard this
+        // long after it leaves the port.
+        cases: (reference_m: 1.5, reach_m: 25.0, most: 6, fall_s: 0.45),
+        // What a hand does to a weapon.
+        hand: (reference_m: 1.5, reach_m: 40.0),
+        // `Ask::Charge` is the handle back and let go in one: the second
+        // sound this long after the first.
+        charge_gap_s: 0.2,
+        // The rattle under a step, from this speed over the ground (m/s).
+        rattle_above_ms: 3.5,
+        stoppage: (
+            // The click of a case that stayed in, or of a bolt that
+            // closed on nothing, comes where the next shot would have:
+            // this long after the stoppage.
+            after_s: 0.085,
+            // The trigger pressed on a stopped weapon, and on one too
+            // worn to fire: the dry fire's click, this much quieter.
+            again_db: -6.0,
+            unfit_db: -6.0,
+            // The stoppages whose trigger still clicks when pressed
+            // again; on the others it is dead.
+            clicks_again: ["FailureToExtract", "NoLockBack"],
+        ),
+        // Hot metal: it starts above `start_c` (degrees C, the barrel),
+        // stops below `stop_c`, and waits `quiet_s` after a shot. Between
+        // takes there is a gap of between these seconds. Its gain rises
+        // from the first figure at `stop_c` to the second at `full_c`.
+        hot: (
+            start_c: 150.0,
+            stop_c: 80.0,
+            full_c: 300.0,
+            quiet_s: 2.0,
+            gap_s: (0.5, 3.0),
+            gain_db: (-12.0, 0.0),
+            most: 3,
+            reference_m: 0.5,
+            reach_m: 8.0,
+            // Metres ahead of the weapon's own middle that it ticks.
+            ahead_m: 0.3,
+        ),
+    ),
+
+    sounds: {
+        "B01": (folder: "weapon/brn180", takes: 6, seconds: 0.4),
+        "B02": (folder: "weapon/brn180", takes: 4, seconds: 0.25),
+        "B03": (folder: "weapon/brn180", takes: 4, seconds: 3.0),
+        "B04": (folder: "weapon/brn180", takes: 4, seconds: 2.0),
+        "B05": (folder: "weapon/brn180", takes: 4, seconds: 2.0),
+        "B06": (folder: "weapon/brn180", takes: 4, seconds: 3.0),
+        "B07": (folder: "weapon/brn180", takes: 2, seconds: 4.0),
+        "B08": (folder: "weapon/brn180", takes: 6, seconds: 0.35),
+        "B09": (folder: "weapon/brn180", takes: 4, seconds: 1.0),
+        "B10": (folder: "weapon/brn180", takes: 3, seconds: 1.2),
+        "B11": (folder: "weapon/brn180", takes: 2, seconds: 0.4),
+        "B12": (folder: "weapon/common", takes: 6, seconds: 0.3),
+        "B13": (folder: "weapon/common", takes: 4, seconds: 0.4),
+        "B14": (folder: "weapon/common", takes: 4, seconds: 0.5),
+        "B15": (folder: "weapon/common", takes: 6, seconds: 1.2),
+        "B16": (folder: "weapon/common", takes: 5, seconds: 0.4),
+        "B17": (folder: "weapon/common", takes: 5, seconds: 0.4),
+        "B18": (folder: "weapon/common", takes: 5, seconds: 0.5),
+        "B19": (folder: "weapon/common", takes: 5, seconds: 0.5),
+        "B20": (folder: "weapon/common", takes: 4, seconds: 0.6),
+        "B21": (folder: "weapon/common", takes: 4, seconds: 0.7),
+        "B22": (folder: "weapon/common", takes: 4, seconds: 0.5),
+        "B23": (folder: "weapon/common", takes: 4, seconds: 0.3),
+        "B24": (folder: "weapon/common", takes: 6, seconds: 0.5),
+        "B25": (folder: "weapon/common", takes: 4, seconds: 0.3),
+        "B26": (folder: "weapon/brn180", takes: 3, seconds: 0.2),
+        "B27": (folder: "weapon/brn180", takes: 3, seconds: 0.15),
+        "B28": (folder: "weapon/brn180", takes: 3, seconds: 0.3),
+        "B29": (folder: "weapon/brn180", takes: 3, seconds: 0.25),
+        "B30": (folder: "weapon/brn180", takes: 2, seconds: 0.15),
+        "B31": (folder: "weapon/brn180", takes: 3, seconds: 0.25),
+        "B32": (folder: "weapon/brn180", takes: 3, seconds: 0.4),
+        "B33": (folder: "weapon/brn180", takes: 3, seconds: 0.4),
+        "B34": (folder: "weapon/brn180", takes: 3, seconds: 0.5),
+        "B35": (folder: "weapon/brn180", takes: 3, seconds: 0.5),
+        "B36A": (folder: "weapon/brn180", takes: 2, seconds: 0.4),
+        "B36B": (folder: "weapon/brn180", takes: 2, seconds: 0.4),
+        "B37": (folder: "weapon/brn180", takes: 2, seconds: 0.3),
+        "B38A": (folder: "weapon/brn180", takes: 3, seconds: 0.5),
+        "B38B": (folder: "weapon/brn180", takes: 3, seconds: 0.5),
+        "B39A": (folder: "weapon/brn180", takes: 2, seconds: 0.8),
+        "B39B": (folder: "weapon/brn180", takes: 2, seconds: 0.8),
+        "B40": (folder: "weapon/brn180", takes: 3, seconds: 0.3),
+        "B41": (folder: "weapon/brn180", takes: 4, seconds: 0.3),
+        "B42": (folder: "weapon/common", takes: 5, seconds: 0.25),
+        "B43": (folder: "weapon/common", takes: 4, seconds: 0.2),
+        "B44": (folder: "weapon/common", takes: 2, seconds: 0.6),
+        "B45": (folder: "weapon/common", takes: 3, seconds: 0.5),
+        "B46": (folder: "weapon/common", takes: 2, seconds: 0.6),
+        "B47A": (folder: "weapon/common", takes: 3, seconds: 0.5),
+        "B47B": (folder: "weapon/common", takes: 3, seconds: 0.5),
+        "B48A": (folder: "weapon/common", takes: 2, seconds: 1.2),
+        "B48B": (folder: "weapon/common", takes: 2, seconds: 1.2),
+        "B49": (folder: "weapon/common", takes: 2, seconds: 2.5),
+        "B50": (folder: "weapon/brn180", takes: 3, seconds: 0.2),
+        "B51": (folder: "weapon/common", takes: 2, seconds: 4.0),
+    },
+
+    weapons: {
+        "WPN_AR_BRN180": (
+            shot: (
+                close: (sound: "B01"),
+                action: (sound: "B02"),
+                open_tail: (sound: "B03"),
+                wooded_tail: (sound: "B04"),
+                mid: (sound: "B05"),
+                far: (sound: "B06"),
+                overlay: (sound: "B07"),
+            ),
+            suppressed: (
+                close: (sound: "B08"),
+                // The first round after the rest W5's flash has (`flash.
+                // suppressed.rest_s` in `weapon_effects.ron`).
+                first: (sound: "B11"),
+                // The bolt is heard through it, a little under the open
+                // shot's.
+                action: (sound: "B02", gain_db: -4.0),
+                tail: (sound: "B10"),
+                far: (sound: "B09"),
+            ),
+            // By the name of the message that asks for each. Those of
+            // handoff W4b are not sent by anything yet.
+            cues: {
+                DryFire: (sound: "B26"),
+                FireModeChanged: (sound: "B27"),
+                PullBack: (sound: "B28"),
+                LetGo: (sound: "B29"),
+                BoltLockedBack: (sound: "B30"),
+                BoltReleased: (sound: "B31"),
+                MagazineOut: (sound: "B32"),
+                MagazineIn: (sound: "B33"),
+                MagazineDropped: (sound: "B34"),
+                PouchStowed: (sound: "B35"),
+                PouchDrawn: (sound: "B35"),
+                StockFolded: (sound: "B36A"),
+                StockUnfolded: (sound: "B36B"),
+                StockLength: (sound: "B37"),
+                Raised: (sound: "B38A"),
+                Lowered: (sound: "B38B"),
+                ToBack: (sound: "B39A"),
+                FromBack: (sound: "B39B"),
+                AimStarted: (sound: "B40"),
+                AimEnded: (sound: "B40", gain_db: -2.0),
+                Rattle: (sound: "B41"),
+                Stoppage: (sound: "B50"),
+                HotMetal: (sound: "B51"),
+            },
+            // `WeaponPartMoved` by what moved and where to; any place
+            // where none is given.
+            moved: [
+                (what: "Stock hinge", to: Some("Folded"), cue: StockFolded),
+                (what: "Stock hinge", to: Some("Unfolded"), cue: StockUnfolded),
+                (what: "Stock length", cue: StockLength),
+            ],
+        ),
+    },
+
+    // A part going on and coming off, by its item id; `part` for every
+    // other. The magazine's are the W4b sounds until its messages exist.
+    parts: {
+        "MOD_SUPP_OCL_POLONIUM": (fitted: (sound: "B48A"), removed: (sound: "B48B")),
+        "MOD_BARREL_BRN180_556_13P9IN": (fitted: (sound: "B49"), removed: (sound: "B49")),
+        "MAG_MAGPUL_PMAG_30_AR_M4_GEN_M3_BLK": (fitted: (sound: "B33"), removed: (sound: "B32")),
+    },
+    part: (fitted: (sound: "B47A"), removed: (sound: "B47B")),
+
+    common: (
+        crack_close: (sound: "B12"),
+        crack_far: (sound: "B13"),
+        subsonic: (sound: "B14"),
+        ricochet: (sound: "B15"),
+        // By what was struck (`physics::Material`). Sheet steel is what
+        // a vehicle's bodywork is.
+        impacts: {
+            Soil: (sound: "B16"),
+            SoftWood: (sound: "B17"),
+            ThickWood: (sound: "B17", gain_db: 1.0),
+            Brick: (sound: "B18"),
+            Concrete: (sound: "B18"),
+            SteelSheet: (sound: "B19"),
+            ThickSteel: (sound: "B20"),
+            Glass: (sound: "B21"),
+            Flesh: (sound: "B23"),
+        },
+        water: (sound: "B22"),
+        case_hard: (sound: "B24"),
+        case_soft: (sound: "B25"),
+        round_in: (sound: "B42"),
+        round_out: (sound: "B43"),
+        clip: (sound: "B44"),
+        // In the list and asked for by nothing yet.
+        loose_rounds: (sound: "B45"),
+        carton: (sound: "B46"),
+    ),
+)
