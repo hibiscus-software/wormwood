@@ -136,9 +136,79 @@ pub fn close_loop(chain: &mut Vec<f32>, overlap: usize) {
     chain.truncate(tail_start);
 }
 
+/// How alike the last `overlap` frames before `end` and the first
+/// `overlap` frames are, -1 to 1, over every channel: 1 where the end
+/// carries straight on into the start.
+pub fn seam_likeness(channels: &[Vec<f32>], end: usize, overlap: usize) -> f64 {
+    let (mut across, mut tail, mut head) = (0.0f64, 0.0f64, 0.0f64);
+    for channel in channels {
+        for i in 0..overlap {
+            let (a, b) = (f64::from(channel[end - overlap + i]), f64::from(channel[i]));
+            across += a * b;
+            tail += a * a;
+            head += b * b;
+        }
+    }
+    across / (tail * head).sqrt().max(1e-12)
+}
+
+/// Closes one take into a loop of nearly its own length. Up to
+/// `max_trim` frames come off its end, as many as make the end carry on
+/// into the start best; the last `overlap` frames left are then
+/// crossfaded into the first and removed. The crossfade keeps the level
+/// whatever the likeness: equal power for unlike ends, nearer equal gain
+/// the more alike they are. Hands back the frames trimmed and the
+/// likeness there.
+pub fn close_own_loop(channels: &mut [Vec<f32>], overlap: usize, max_trim: usize) -> (usize, f64) {
+    let n = channels[0].len();
+    let overlap = overlap.min(n / 4).max(1);
+    let max_trim = max_trim.min(n / 4);
+    let (trim, likeness) = (0..=max_trim)
+        .map(|trim| (trim, seam_likeness(channels, n - trim, overlap)))
+        .fold(
+            (0, f64::MIN),
+            |best, tried| {
+                if tried.1 > best.1 { tried } else { best }
+            },
+        );
+    let alike = likeness.clamp(0.0, 1.0);
+    for channel in channels.iter_mut() {
+        channel.truncate(n - trim);
+        let tail_start = channel.len() - overlap;
+        for i in 0..overlap {
+            let (g_out, g_in) = equal_power((i as f64 + 0.5) / overlap as f64);
+            let level = (1.0 + 2.0 * alike * f64::from(g_out) * f64::from(g_in)).sqrt() as f32;
+            channel[i] = (channel[tail_start + i] * g_out + channel[i] * g_in) / level;
+        }
+        channel.truncate(tail_start);
+    }
+    (trim, likeness)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tone that does not fit its take a whole number of times is
+    /// trimmed until it does, and closes without a step or a swell.
+    #[test]
+    fn a_tone_closes_on_its_own_period() {
+        let rate = 48_000.0;
+        let tone = |i: usize| (2.0 * PI * 23.7 * i as f64 / rate).sin() as f32;
+        let mut channels = vec![(0..96_000).map(tone).collect::<Vec<f32>>()];
+        let (trim, likeness) = close_own_loop(&mut channels, 4_800, 4_800);
+        assert!(likeness > 0.999, "{likeness}");
+        assert!(trim > 0);
+        let looped = &channels[0];
+        let n = looped.len();
+        // The largest step anywhere, the wrap included, is a sample's.
+        let step = (0..n)
+            .map(|i| (looped[(i + 1) % n] - looped[i]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(step < 0.004, "{step}");
+        let peak = looped.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!((peak - 1.0).abs() < 0.01, "{peak}");
+    }
 
     #[test]
     fn highpass_removes_dc_keeps_highs() {

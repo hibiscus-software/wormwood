@@ -115,40 +115,159 @@ const ONSET_RANGE_DB: f64 = 20.0;
 /// Counts events: peaks more than `separation_db` above the level between
 /// them and the previous counted peak.
 pub fn count_onsets(audio: &Audio, separation_db: f64) -> usize {
+    onset_times(audio, separation_db).len()
+}
+
+/// Where each event begins, seconds: events as [`count_onsets`] counts
+/// them, each put at the quietest moment before its rise.
+pub fn onset_times(audio: &Audio, separation_db: f64) -> Vec<f64> {
     let frame = ((ONSET_FRAME * f64::from(audio.rate)) as usize).max(1);
     let envelope: Vec<f64> = (0..audio.frames().div_ceil(frame))
         .map(|i| rms_db(audio, i * frame, frame))
         .collect();
     let loudest = envelope.iter().copied().fold(f64::MIN, f64::max);
     let floor = ONSET_FLOOR_DB.max(loudest - ONSET_RANGE_DB);
-    let mut count = 0;
+    let mut onsets = Vec::new();
     // Level of the last counted peak (or the highest since it), and the
-    // lowest level since then.
+    // lowest level since then with the frame it was at.
     let mut peak: Option<f64> = None;
-    let mut valley = f64::MAX;
-    for &level in &envelope {
+    let mut valley = (f64::MAX, 0);
+    for (at, &level) in envelope.iter().enumerate() {
         match peak {
             None if level > floor => {
-                count = 1;
+                onsets.push(at);
                 peak = Some(level);
-                valley = level;
+                valley = (level, at);
             }
             None => {}
             Some(p) => {
-                valley = valley.min(level);
-                if level > floor && level > valley + separation_db && p > valley + separation_db {
-                    count += 1;
+                if level < valley.0 {
+                    valley = (level, at);
+                }
+                if level > floor && level > valley.0 + separation_db && p > valley.0 + separation_db
+                {
+                    onsets.push(valley.1 + 1);
                     peak = Some(level);
-                    valley = level;
-                } else if level > p && valley >= p - separation_db {
+                    valley = (level, at);
+                } else if level > p && valley.0 >= p - separation_db {
                     // Still rising into the same event.
                     peak = Some(level);
-                    valley = level;
+                    valley = (level, at);
                 }
             }
         }
     }
-    count
+    onsets
+        .into_iter()
+        .map(|at| (at * frame) as f64 / f64::from(audio.rate))
+        .collect()
+}
+
+/// The channels averaged, low-passed at `cutoff` Hz and thinned to every
+/// `step`th frame.
+fn thinned(audio: &Audio, cutoff: f64, step: usize) -> Vec<f32> {
+    let n = audio.frames();
+    let mut mono = vec![0.0f32; n];
+    for channel in &audio.channels {
+        for (sum, sample) in mono.iter_mut().zip(channel) {
+            *sum += sample / audio.channels.len() as f32;
+        }
+    }
+    filter(
+        &mut mono,
+        &BUTTERWORTH4_Q.map(|q| Biquad::lowpass(audio.rate, cutoff, q)),
+    );
+    mono.into_iter().step_by(step.max(1)).collect()
+}
+
+/// The strongest tones of a sound between `low` and `high` Hz (an
+/// engine's firing and its harmonics), strongest first: each a frequency
+/// in Hz and its level in dB under the strongest. Up to `count`, no two
+/// within 4% of each other.
+pub fn strongest_tones(audio: &Audio, low: f64, high: f64, count: usize) -> Vec<(f64, f64)> {
+    const STEP: usize = 8;
+    /// Hz between the frequencies tried.
+    const FINE: f64 = 0.2;
+    let signal = thinned(audio, (2.0 * high).min(2_500.0), STEP);
+    let rate = f64::from(audio.rate) / STEP as f64;
+    if signal.len() < 64 {
+        return Vec::new();
+    }
+    let n = signal.len() as f64;
+    // Each frequency's power, with a Hann window (Goertzel).
+    let powers: Vec<(f64, f64)> = (0..((high - low) / FINE) as usize)
+        .map(|at| {
+            let hz = low + at as f64 * FINE;
+            let turn = std::f64::consts::TAU * hz / rate;
+            let coefficient = 2.0 * turn.cos();
+            let (mut a, mut b) = (0.0f64, 0.0f64);
+            for (i, sample) in signal.iter().enumerate() {
+                let window = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n).cos();
+                let next = f64::from(*sample) * window + coefficient * a - b;
+                b = a;
+                a = next;
+            }
+            (hz, a * a + b * b - coefficient * a * b)
+        })
+        .collect();
+    let mut peaks: Vec<(f64, f64)> = (1..powers.len().saturating_sub(1))
+        .filter(|&i| powers[i].1 > powers[i - 1].1 && powers[i].1 >= powers[i + 1].1)
+        .map(|i| powers[i])
+        .collect();
+    peaks.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let Some(&(_, top)) = peaks.first() else {
+        return Vec::new();
+    };
+    let mut kept: Vec<(f64, f64)> = Vec::new();
+    for (hz, power) in peaks {
+        if kept.len() < count
+            && kept
+                .iter()
+                .all(|(other, _)| (hz / other - 1.0).abs() > 0.04)
+        {
+            kept.push((hz, 10.0 * (power / top).max(1e-12).log10()));
+        }
+    }
+    kept
+}
+
+/// The edges of the bands [`band_levels`] measures, Hz.
+pub const BANDS_HZ: [f64; 3] = [250.0, 1_000.0, 4_000.0];
+
+/// The sound split into four bands (below 250 Hz, to 1 kHz, to 4 kHz and
+/// above), each with the channels averaged: for comparing the colour of
+/// two moments.
+pub fn bands(audio: &Audio) -> [Vec<f32>; 4] {
+    let whole = thinned(audio, 20_000.0, 1);
+    let below = |cutoff: f64| {
+        let mut low = whole.clone();
+        filter(
+            &mut low,
+            &BUTTERWORTH4_Q.map(|q| Biquad::lowpass(audio.rate, cutoff, q)),
+        );
+        low
+    };
+    let lows = BANDS_HZ.map(below);
+    let minus = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a - b).collect::<Vec<f32>>();
+    [
+        lows[0].clone(),
+        minus(&lows[1], &lows[0]),
+        minus(&lows[2], &lows[1]),
+        minus(&whole, &lows[2]),
+    ]
+}
+
+/// Level of `frames` frames of each band from `start`, dB, wrapping round
+/// the end as a loop does.
+pub fn band_levels(bands: &[Vec<f32>; 4], start: usize, frames: usize) -> [f64; 4] {
+    bands.each_ref().map(|band| {
+        let n = band.len().max(1);
+        let power: f64 = (0..frames)
+            .map(|i| f64::from(band[(start + i) % n]).powi(2))
+            .sum::<f64>()
+            / frames.max(1) as f64;
+        10.0 * power.max(1e-12).log10()
+    })
 }
 
 #[cfg(test)]

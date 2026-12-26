@@ -101,6 +101,17 @@ pub struct Sound {
     /// count is reported but does not set them aside.
     #[serde(default)]
     pub approved: Vec<(Delivery, u32)>,
+    /// A loop that keeps the length of its take: its first kept take is
+    /// closed on itself with a short crossfade, where the end best
+    /// continues into the start (`make_loop`). For short, steady tones
+    /// such as an engine at one speed.
+    #[serde(default)]
+    pub own_length: bool,
+    /// One-shots cut out of each take, each between these seconds of it
+    /// (one tick of a relay out of a take of it ticking): every window
+    /// becomes a take of its own, beginning where its sound does.
+    #[serde(default)]
+    pub cut: Vec<(f64, f64)>,
 }
 
 /// One file from a Sonniss GDC Game Audio Bundle.
