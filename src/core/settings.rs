@@ -519,6 +519,31 @@ impl VehicleCondition {
     }
 }
 
+/// How much the weapon block says of the rounds in the weapon (handoff
+/// W4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AmmoReadout {
+    /// The count in the magazine and whether a round is chambered,
+    /// always.
+    #[default]
+    Exact,
+    /// Only what has been looked at: nothing until the magazine is
+    /// loaded or checked, then how full it is in words, and nothing
+    /// again once more than a few rounds have gone.
+    Checked,
+}
+
+impl AmmoReadout {
+    pub const ALL: [Self; 2] = [Self::Exact, Self::Checked];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Exact => "Exact",
+            Self::Checked => "Checked",
+        }
+    }
+}
+
 /// The HUD (the menu's Interface tab; `docs/ui/WORMWOOD_UI_V3.md`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -552,6 +577,8 @@ pub struct InterfaceSettings {
     pub vehicle_condition: VehicleCondition,
     /// With Show HUD off, the shifter still shows while its key is held.
     pub shifter_with_hud_off: bool,
+    /// What the weapon block says of the rounds in the weapon.
+    pub ammo_readout: AmmoReadout,
 }
 
 impl Default for InterfaceSettings {
@@ -573,6 +600,7 @@ impl Default for InterfaceSettings {
             interaction_placement: InteractionPlacement::Below,
             vehicle_condition: VehicleCondition::Contextual,
             shifter_with_hud_off: false,
+            ammo_readout: AmmoReadout::Exact,
         }
     }
 }

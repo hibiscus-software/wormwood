@@ -240,6 +240,10 @@ pub struct WeaponDef {
     /// held at the eye, metres (handoff W3a): the same on every body.
     #[serde(default = "eye_relief_m")]
     pub eye_relief_m: f32,
+    /// The item id of the load its figures are read with where no round
+    /// is to hand (the Modding window's muzzle velocity and accuracy).
+    #[serde(default)]
+    pub reference_load: Option<String>,
     /// How it loads and fires itself (handoff W4). A weapon without one
     /// has no action: it is looked at and carried.
     #[serde(default)]

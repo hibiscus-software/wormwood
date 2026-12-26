@@ -14,8 +14,8 @@ use bevy::{
 
 use crate::{
     core::{
-        Crosshair, DisplayMode, FlashLevel, GraphicsQuality, HudVisibility, InteractionPlacement,
-        QualityLevels, Settings, VehicleCondition,
+        AmmoReadout, Crosshair, DisplayMode, FlashLevel, GraphicsQuality, HudVisibility,
+        InteractionPlacement, QualityLevels, Settings, VehicleCondition,
     },
     render::scale::MIN_RENDER_SCALE,
 };
@@ -102,6 +102,7 @@ pub enum Choice {
     InteractionPlacement,
     VehicleCondition,
     ShifterWithHudOff,
+    AmmoReadout,
 }
 
 /// The kind of control an option has.
@@ -203,6 +204,7 @@ impl Choice {
             Self::Crosshair => "Crosshair",
             Self::InteractionPlacement => "Interaction placement",
             Self::VehicleCondition => "Vehicle condition",
+            Self::AmmoReadout => "Ammunition readout",
             Self::ShifterWithHudOff => "Shifter with HUD off",
             Self::HighContrastIcons => "High contrast icons",
             Self::DiscordPresence => "Discord status",
@@ -267,6 +269,10 @@ impl Choice {
             }
             Self::ShifterWithHudOff => {
                 "Shows the shifter while its key is held even with Show HUD off."
+            }
+            Self::AmmoReadout => {
+                "Exact counts the rounds in the magazine. Checked shows only what you have \
+                 looked at, in words, and forgets it after a few shots."
             }
             Self::HudScale => "The size of the HUD.",
             Self::HudOpacity => "How solid the HUD is drawn.",
@@ -349,7 +355,8 @@ impl Choice {
             | Self::HudWeapon
             | Self::Crosshair
             | Self::InteractionPlacement
-            | Self::VehicleCondition => Control::Stepper,
+            | Self::VehicleCondition
+            | Self::AmmoReadout => Control::Stepper,
         }
     }
 
@@ -391,6 +398,7 @@ impl Choice {
             Self::Crosshair => s.interface.aim_mark.label().into(),
             Self::InteractionPlacement => s.interface.interaction_placement.label().into(),
             Self::VehicleCondition => s.interface.vehicle_condition.label().into(),
+            Self::AmmoReadout => s.interface.ammo_readout.label().into(),
             Self::HeadMotion
             | Self::RenderScale
             | Self::MasterVolume
@@ -564,6 +572,11 @@ impl Choice {
             let interface = &mut s.interface;
             interface.vehicle_condition =
                 cycle(&VehicleCondition::ALL, interface.vehicle_condition, delta);
+            return;
+        }
+        if self == Self::AmmoReadout {
+            let interface = &mut s.interface;
+            interface.ammo_readout = cycle(&AmmoReadout::ALL, interface.ammo_readout, delta);
             return;
         }
         let quality = &mut s.graphics.quality;
@@ -755,6 +768,11 @@ mod tests {
         assert_eq!(Choice::VehicleCondition.value(&s), "Full");
         Choice::VehicleCondition.step(&mut s, 1, &list);
         assert_eq!(s.interface.vehicle_condition, VehicleCondition::Off);
+        assert_eq!(Choice::AmmoReadout.value(&s), "Exact");
+        Choice::AmmoReadout.step(&mut s, 1, &list);
+        assert_eq!(s.interface.ammo_readout, AmmoReadout::Checked);
+        Choice::AmmoReadout.step(&mut s, 1, &list);
+        assert_eq!(Choice::AmmoReadout.value(&s), "Exact");
         assert!(!Choice::ShifterWithHudOff.checked(&s));
         Choice::ShifterWithHudOff.toggle(&mut s);
         assert!(s.interface.shifter_with_hud_off);

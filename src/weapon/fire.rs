@@ -33,7 +33,7 @@ use super::{
 use crate::inventory::{
     Definitions, Items, ammo,
     defs::{ActionDef, DefId, FireMode},
-    fitting,
+    fitting::{self, figures, group_moa},
     instance::{Holder, ItemId, Known, Location},
     model::{Assembly, PlayCycle, PlayStroke, contacts},
 };
@@ -99,59 +99,6 @@ pub struct BoltLockedBack {
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoltReleased {
     pub weapon: ItemId,
-}
-
-/// What the parts fitted to a weapon make of a shot.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Figures {
-    /// The share of a load's listed speed its bullet leaves with.
-    pub velocity_factor: f32,
-    /// The weapon's own share of the group, minutes of angle; nothing
-    /// if no part of it says.
-    pub accuracy_moa: Option<f32>,
-    pub suppressed: bool,
-    /// Metres at which the sights are zeroed.
-    pub zero_m: f32,
-}
-
-/// The figures of a weapon as it is put together: the shares of speed
-/// of its parts multiplied, their accuracies added as squares.
-pub fn figures(items: &Items, defs: &Definitions, weapon: ItemId) -> Figures {
-    let mut figures = Figures {
-        velocity_factor: 1.0,
-        accuracy_moa: None,
-        suppressed: false,
-        zero_m: 50.0,
-    };
-    let mut squares = 0.0;
-    for part in fitting::parts(items, defs, weapon) {
-        let Some(def) = items.get(part).map(|item| defs.get(item.def)) else {
-            continue;
-        };
-        if let Some(action) = def
-            .weapon
-            .as_ref()
-            .and_then(|weapon| weapon.action.as_ref())
-        {
-            figures.zero_m = action.zero_m;
-        }
-        let Some(part) = def.part.as_ref() else {
-            continue;
-        };
-        figures.velocity_factor *= part.velocity_factor.unwrap_or(1.0);
-        figures.suppressed |= part.suppressor;
-        if let Some(moa) = part.accuracy_moa {
-            squares += moa * moa;
-            figures.accuracy_moa = Some(squares.sqrt());
-        }
-    }
-    figures
-}
-
-/// The width of the group a weapon shoots with a load, minutes of
-/// angle: the weapon's and the load's, added as squares.
-pub fn group_moa(figures: &Figures, load_moa: f32) -> f32 {
-    figures.accuracy_moa.unwrap_or(0.0).hypot(load_moa)
 }
 
 /// What an action holds between calls that is not the weapon's own.
@@ -319,6 +266,13 @@ fn seen(items: &mut Items, weapon: ItemId, did: &[Did]) {
     }
 }
 
+/// How many shots left in what an action did.
+fn shots(did: &[Did]) -> u16 {
+    did.iter()
+        .filter(|did| matches!(did, Did::Fired { .. }))
+        .count() as u16
+}
+
 /// Does one thing to a weapon's action and says what came of it.
 /// Nothing for what has no action.
 pub fn work(
@@ -355,6 +309,7 @@ pub fn work(
     if !matches!(ask, Ask::Press | Ask::Release) {
         seen(items, weapon, &did);
     }
+    items.forget(weapon, shots(&did));
     did
 }
 
@@ -388,6 +343,8 @@ pub fn tick(
         }
     } else {
         write(items, triggers, weapon, &parts, &action);
+        let did: Vec<Did> = did.iter().map(|(_, did)| *did).collect();
+        items.forget(weapon, shots(&did));
     }
     did
 }

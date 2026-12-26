@@ -113,7 +113,17 @@ foregrip and the suppressor).
 | F4                | The debug panel; this is its Weapon tab                  |
 
 The panel is on the weapon in your hands, or the nearest one within
-reach. Nothing fires yet (`docs/decisions/0033-weapon-parts.md`).
+reach (`docs/decisions/0033-weapon-parts.md`).
+
+Until the trigger and the reloads have their keys, a weapon is fired
+from the tab's Firing section, with the weapon up in the hands (2 or 3):
+Fire one, Fire burst, Charge, Bolt release, and Check magazine and
+chamber. The selector is among the moving parts above it. Flight paths
+draws each shot's path and what it struck for ten seconds; the marks
+stand at 25, 50, 100, 200 and 300 m the way you were looking when they
+were set; the last twenty shots are listed. The Items tab's "Range kit"
+gives a rifle, four loaded magazines and a carton
+(`docs/decisions/0048-ammunition.md`).
 
 Parts go on and come off in the Modding window
 (`docs/decisions/0034-modding-screen.md`): in the Gear screen, right-click

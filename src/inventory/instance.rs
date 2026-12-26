@@ -366,6 +366,19 @@ impl Items {
         Some(done)
     }
 
+    /// So many more rounds have gone through a weapon since its holder
+    /// last saw into its chamber.
+    pub fn forget(&mut self, id: ItemId, gone: u16) {
+        if let Some(item) = self.items.get_mut(&id)
+            && let Known::Counted { rounds, since } = item.known
+        {
+            item.known = Known::Counted {
+                rounds,
+                since: since.saturating_add(gone),
+            };
+        }
+    }
+
     /// What its holder knows of what is in it (a magazine's rounds, a
     /// weapon's chamber).
     pub fn set_known(&mut self, id: ItemId, known: Known) {

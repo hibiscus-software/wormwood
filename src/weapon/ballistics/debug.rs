@@ -24,8 +24,8 @@ use crate::{
     debug::panel::{self, PanelSystems},
     input::OpenPanel,
     inventory::{
-        Definitions, Items,
-        instance::{Chamber, Holder, ItemId},
+        Definitions, Items, fitting,
+        instance::{Chamber, Holder, ItemId, Known},
     },
     player::{Player, PlayerCamera},
     weapon::{
@@ -74,6 +74,8 @@ impl Default for Range {
 #[derive(Clone, Copy, PartialEq)]
 enum Click {
     Work(Ask, f32),
+    /// Look into the magazine and the chamber (until a take does it).
+    Check,
     Paths(bool),
     Marks(bool),
 }
@@ -206,7 +208,7 @@ fn widgets(
                     Hammer::Down => "down",
                 },
             ));
-            let figures = fire::figures(items, defs, weapon);
+            let figures = fitting::figures(items, defs, weapon);
             ui.text(format!(
                 "speed x{:.3}   weapon {} MOA   zero {:.0} m{}",
                 figures.velocity_factor,
@@ -236,7 +238,11 @@ fn widgets(
             ui.same_line();
         }
     });
-    ui.new_line();
+    ui.disabled(action.is_none(), || {
+        if ui.button("Check magazine and chamber") {
+            clicked = Some(Click::Check);
+        }
+    });
     let mut paths = range.paths;
     if ui.checkbox("Flight paths", &mut paths) {
         clicked = Some(Click::Paths(paths));
@@ -253,16 +259,33 @@ fn widgets(
     clicked
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw(
     mut context: NonSendMut<ImguiContext>,
     open: Res<OpenPanel>,
-    (items, defs, triggers): (Res<Items>, Res<Definitions>, Res<Triggers>),
+    (mut items, defs, triggers): (ResMut<Items>, Res<Definitions>, Res<Triggers>),
     (bullets, trails): (Res<Bullets>, Res<Trails>),
     (mut range, mut work): (ResMut<Range>, MessageWriter<WorkAction>),
+    mut checks: Local<Vec<ItemId>>,
     holder: Single<&Holder, With<Player>>,
     camera: Query<&GlobalTransform, With<PlayerCamera>>,
 ) {
     let weapon = items.raised(**holder).map(|(weapon, _)| weapon);
+    // What was asked to be looked into last frame.
+    for weapon in checks.drain(..) {
+        let count = fire::magazine(&items, &defs, weapon)
+            .and_then(|magazine| Some((magazine, items.get(magazine)?.rounds.len() as u16)));
+        if let Some((magazine, rounds)) = count {
+            items.set_known(magazine, Known::Counted { rounds, since: 0 });
+        }
+        items.set_known(
+            weapon,
+            Known::Counted {
+                rounds: 0,
+                since: 0,
+            },
+        );
+    }
     let mut clicked = None;
     panel::tab(&mut context, &open, OpenPanel::Weapon, |ui| {
         clicked = widgets(
@@ -283,6 +306,7 @@ fn draw(
                 range.pull = Some((weapon, held));
             }
         }
+        (Some(Click::Check), Some(weapon)) => checks.push(weapon),
         (Some(Click::Paths(on)), _) => range.paths = on,
         (Some(Click::Marks(on)), _) => {
             // From the eye, the way it looks, level.

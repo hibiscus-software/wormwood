@@ -57,6 +57,8 @@
             // How far in front of the eye the rear sight is held, metres
             // (handoff W3a): with the iron sights, on every body.
             eye_relief_m: 0.09,
+            // The load the Modding window's figures are read with.
+            reference_load: Some("AMMO_556X45_M855"),
             // The action (handoff W4, `src/weapon/action.rs`): 700 rounds
             // a minute held on Auto, and the states of the tree that
             // stand for its hammer, trigger, bolt catch and bolt.

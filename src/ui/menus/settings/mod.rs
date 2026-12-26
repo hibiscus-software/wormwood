@@ -353,7 +353,8 @@ impl SettingsTab {
                         C::InteractionPlacement,
                         C::Crosshair,
                         C::HighContrastIcons,
-                        // Not the guide's: it has no row for it.
+                        // Not the guide's: it has no rows for these.
+                        C::AmmoReadout,
                         C::DiscordPresence,
                     ]),
                 ),

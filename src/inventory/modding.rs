@@ -442,8 +442,9 @@ pub fn candidates(
         .collect()
 }
 
-/// What the Modding window reads off a tree. The performance figures
-/// are not here: nothing computes them yet.
+/// What the Modding window reads off a tree. Of the performance
+/// figures, the two a bullet has (handoff W4); the other two nothing
+/// computes yet.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Readout {
     pub weight: f32,
@@ -451,10 +452,31 @@ pub struct Readout {
     pub size: (u8, u8),
     /// The labels of the required slots that are empty.
     pub missing: Vec<String>,
+    /// The width of the group it shoots with its reference load,
+    /// minutes of angle, and the speed that load leaves it at, metres a
+    /// second; nothing for what has no barrel that says, or no
+    /// reference load.
+    pub accuracy_moa: Option<f32>,
+    pub velocity_ms: Option<f32>,
 }
 
 pub fn readout(items: &Items, defs: &Definitions, root: ItemId) -> Readout {
+    let figures = fitting::figures(items, defs, root);
+    let load = items
+        .get(root)
+        .and_then(|item| defs.get(item.def).weapon.as_ref())
+        .and_then(|weapon| weapon.reference_load.as_deref())
+        .and_then(|id| defs.find(id))
+        .and_then(|load| defs.get(load).ammo.as_ref());
+    // A weapon with no barrel on it shoots nothing.
+    let barrelled = figures.accuracy_moa.is_some();
     Readout {
+        accuracy_moa: load
+            .filter(|_| barrelled)
+            .map(|load| fitting::group_moa(&figures, load.accuracy_moa)),
+        velocity_ms: load
+            .filter(|_| barrelled)
+            .map(|load| load.velocity_ms * figures.velocity_factor),
         weight: fitting::weight(items, defs, root),
         size: fitting::footprint(items, defs, root),
         missing: fitting::missing_required(items, defs, root)
@@ -1343,5 +1365,35 @@ mod tests {
             done > 150 && refused > 150,
             "{done} done, {refused} refused"
         );
+    }
+
+    /// The two figures a bullet has: the default build's group with
+    /// its reference load and that load's speed from its barrel; a
+    /// suppressor changes neither, and a thing with no barrel has none.
+    #[test]
+    fn the_readout_has_accuracy_and_muzzle_velocity() {
+        let defs = Definitions::from_repository();
+        let builds = Builds::from_repository(&defs);
+        let mut items = Items::default();
+        let rifle = assemble(&mut items, &defs, &builds.0[0], Location::World);
+        let read = readout(&items, &defs, rifle);
+        // 2.2 and 1.5 as squares; 948 m/s at 0.895.
+        assert!(
+            (read.accuracy_moa.unwrap() - 2.663).abs() < 0.01,
+            "{read:?}"
+        );
+        assert!((read.velocity_ms.unwrap() - 848.5).abs() < 0.5, "{read:?}");
+        let full = assemble(&mut items, &defs, &builds.0[1], Location::World);
+        let with = readout(&items, &defs, full);
+        assert_eq!(
+            (with.accuracy_moa, with.velocity_ms),
+            (read.accuracy_moa, read.velocity_ms)
+        );
+        assert!(fitting::figures(&items, &defs, full).suppressed);
+        assert!(!fitting::figures(&items, &defs, rifle).suppressed);
+        // A loose magazine: nothing to shoot with.
+        let pmag = items.create(&defs, defs.find(PMAG).unwrap(), 0, Location::World);
+        let none = readout(&items, &defs, pmag);
+        assert_eq!((none.accuracy_moa, none.velocity_ms), (None, None));
     }
 }

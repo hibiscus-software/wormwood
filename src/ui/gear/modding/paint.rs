@@ -232,6 +232,14 @@ impl Modding {
         let size = |read: &Readout| format!("{} × {}", read.size.0, read.size.1);
         let kg = |read: &Readout| format!("{:.2}", read.weight);
         let dash = "—".to_owned();
+        let moa = |read: &Readout| {
+            read.accuracy_moa
+                .map_or(dash.clone(), |moa| format!("{moa:.1}"))
+        };
+        let speed = |read: &Readout| {
+            read.velocity_ms
+                .map_or(dash.clone(), |speed| format!("{speed:.0}"))
+        };
         let figures: [(&str, String, String, &str, f32); 6] = [
             (
                 "Weight",
@@ -247,11 +255,32 @@ impl Modding {
                 "cells",
                 cells(&then) - cells(&now),
             ),
-            // Nothing works these out yet (handoff W2, step 4).
+            // Nothing works these two out yet (handoff W2, step 4).
             ("Ergonomics", dash.clone(), dash.clone(), "", 0.0),
             ("Recoil", dash.clone(), dash.clone(), "", 0.0),
-            ("Accuracy", dash.clone(), dash.clone(), "", 0.0),
-            ("Muzzle velocity", dash.clone(), dash, "", 0.0),
+            // A tighter group is better; so is a faster bullet.
+            (
+                "Accuracy",
+                moa(&now),
+                moa(&then),
+                if now.accuracy_moa.or(then.accuracy_moa).is_some() {
+                    "MOA"
+                } else {
+                    ""
+                },
+                then.accuracy_moa.unwrap_or(0.0) - now.accuracy_moa.unwrap_or(0.0),
+            ),
+            (
+                "Muzzle velocity",
+                speed(&now),
+                speed(&then),
+                if now.velocity_ms.or(then.velocity_ms).is_some() {
+                    "m/s"
+                } else {
+                    ""
+                },
+                now.velocity_ms.unwrap_or(0.0) - then.velocity_ms.unwrap_or(0.0),
+            ),
         ];
         let width = READOUTS - 1.0 - 40.0;
         p.rect(left, top + 107.0, width, 1.0, RULE, 1.0);

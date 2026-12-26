@@ -195,6 +195,95 @@ pub fn let_fall(items: &mut Items, defs: &Definitions, holder: Holder, load: Def
     items.drops.push((id, holder));
 }
 
+/// How full a magazine is, as somebody who has looked says it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Estimate {
+    Full,
+    AboutHalf,
+    NearlyEmpty,
+    Empty,
+}
+
+impl Estimate {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "Full",
+            Self::AboutHalf => "About half",
+            Self::NearlyEmpty => "Nearly empty",
+            Self::Empty => "Empty",
+        }
+    }
+}
+
+/// A count is trusted until more than this many rounds have gone
+/// since it was made.
+pub const FORGOTTEN_AFTER: u16 = 3;
+/// At least this share of what it holds is "Full", and at least this
+/// "About half".
+const FULL_SHARE: f32 = 0.8;
+const HALF_SHARE: f32 = 0.3;
+
+/// What its holder would say is in a magazine that holds `capacity`:
+/// nothing if they never counted it, or have fired more than a few
+/// rounds since.
+pub fn estimate(known: Known, capacity: u16) -> Option<Estimate> {
+    let Known::Counted { rounds, since } = known else {
+        return None;
+    };
+    if since > FORGOTTEN_AFTER {
+        return None;
+    }
+    let left = rounds.saturating_sub(since);
+    let share = f32::from(left) / f32::from(capacity.max(1));
+    Some(if left == 0 {
+        Estimate::Empty
+    } else if share >= FULL_SHARE {
+        Estimate::Full
+    } else if share >= HALF_SHARE {
+        Estimate::AboutHalf
+    } else {
+        Estimate::NearlyEmpty
+    })
+}
+
+/// The rounds of a calibre a holder carries outside a weapon: loose,
+/// in cartons and in magazines, each counted once.
+pub fn reserve(
+    items: &Items,
+    defs: &Definitions,
+    holder: Holder,
+    calibre: &str,
+    weapon: ItemId,
+) -> u32 {
+    items
+        .iter()
+        .filter(|item| items.carried(item.id, holder) && items.whole(item.id) != weapon)
+        .map(|item| {
+            let def = defs.get(item.def);
+            let loose = def
+                .ammo
+                .as_ref()
+                .is_some_and(|ammo| ammo.calibre == calibre);
+            let carton = def.carton.as_ref().is_some_and(|carton| {
+                defs.find(&carton.round)
+                    .and_then(|round| defs.get(round).ammo.as_ref())
+                    .is_some_and(|ammo| ammo.calibre == calibre)
+            });
+            let magazine = def
+                .magazine
+                .as_ref()
+                .is_some_and(|magazine| magazine.calibre == calibre);
+            if loose || carton {
+                u32::from(item.count)
+            } else if magazine {
+                item.rounds.len() as u32
+            } else {
+                0
+            }
+        })
+        .sum()
+}
+
 /// Opens a carton. Says whether it was one that was shut.
 pub fn open(items: &mut Items, defs: &Definitions, carton: ItemId) -> bool {
     match items.get_mut(carton) {
