@@ -423,10 +423,24 @@ fn carry(
                     })
                 })
                 .collect();
+            // A stoppage holds the bolt where it stopped, until a hand
+            // has drawn it further back than that (handoff W4b).
             if let Some((part, bolt)) = &stopped
                 && *part == model.def()
             {
-                held.extend(bolt.iter().copied());
+                for stuck in bolt {
+                    let rest = rig.nodes[stuck.node].rest.translation;
+                    let drawn = held.iter().any(|taken| {
+                        taken.node == stuck.node
+                            && taken
+                                .translation
+                                .zip(stuck.translation)
+                                .is_some_and(|(taken, stuck)| stuck::drawn_past(rest, stuck, taken))
+                    });
+                    if !drawn {
+                        held.push(*stuck);
+                    }
+                }
             }
             model.bypass_change_detection().hold(held);
         }
