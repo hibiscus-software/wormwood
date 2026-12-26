@@ -38,11 +38,20 @@ enum Made {
     Flat,
     /// A part half worn out.
     Worn,
+    /// Rounds: a full stack of them.
+    Stack,
 }
 
 /// A flat battery's charge and a worn part's condition.
 const FLAT: f32 = 0.05;
 const WORN: f32 = 40.0;
+
+/// The range kit's magazine, its load and its carton.
+const RANGE_KIT: [&str; 3] = [
+    "MAG_MAGPUL_PMAG_30_AR_M4_GEN_M3_BLK",
+    "AMMO_556X45_M855",
+    "AMMOBOX_556X45_M855_250",
+];
 
 /// One thing that can be spawned.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +60,9 @@ enum Row {
     Item(DefId, u8, Made),
     /// A weapon put together, by its place among the builds.
     Build(usize),
+    /// What a trip to the range wants: the first build, four loaded
+    /// magazines and a carton of two hundred and fifty (handoff W4).
+    RangeKit,
 }
 
 /// What can be spawned.
@@ -74,7 +86,9 @@ pub(super) fn build(app: &mut App) {
 /// Every definition, once for each finish whose files are there.
 fn list(defs: Res<Definitions>, builds: Res<Builds>, mut rows: ResMut<SpawnList>) {
     for (id, def) in defs.iter() {
-        if def.finishes.is_empty() {
+        if def.ammo.is_some() {
+            rows.0.push(Row::Item(id, 0, Made::Stack));
+        } else if def.finishes.is_empty() {
             rows.0.push(Row::Item(id, 0, Made::New));
         }
         // A container: empty, and full of each thing it takes.
@@ -97,6 +111,9 @@ fn list(defs: Res<Definitions>, builds: Res<Builds>, mut rows: ResMut<SpawnList>
         }
     }
     rows.0.extend((0..builds.0.len()).map(Row::Build));
+    if !builds.0.is_empty() && RANGE_KIT.iter().all(|id| defs.find(id).is_some()) {
+        rows.0.push(Row::RangeKit);
+    }
 }
 
 /// What a row is called in the list.
@@ -107,6 +124,9 @@ fn label(row: &Row, defs: &Definitions, builds: &Builds) -> String {
             let build = &builds.0[*build];
             let parts = build.parts.len() + 1;
             return format!("{:<24} {parts} parts, put together", build.name);
+        }
+        Row::RangeKit => {
+            return format!("{:<24} rifle, four loaded magazines, 250 M855", "Range kit");
         }
     };
     let mut out = format!("{:<24} {}", def.id, def.name);
@@ -120,6 +140,7 @@ fn label(row: &Row, defs: &Definitions, builds: &Builds) -> String {
         (Made::New, Some(_)) => out.push_str(" / empty"),
         (Made::Flat, _) => out.push_str(" / flat"),
         (Made::Worn, _) => out.push_str(" / worn"),
+        (Made::Stack, _) => out.push_str(" / stack of 60"),
         (Made::New, None) => {}
     }
     out
@@ -183,6 +204,40 @@ fn draw(
             info!("inventory: spawned {}", build.name);
             return;
         }
+        Row::RangeKit => {
+            let root = assemble(&mut items, &defs, &builds.0[0], Location::World);
+            lay_in_world(&mut world, root, at);
+            let [magazine, load, carton] = RANGE_KIT.map(|id| defs.find(id));
+            let (Some(magazine), Some(load), Some(carton)) = (magazine, load, carton) else {
+                return;
+            };
+            // Laid out in a row to the right of the rifle.
+            let beside = |step: f32| {
+                let mut at = at;
+                at.translation += facing * Vec3::X * (0.25 + 0.12 * step);
+                at
+            };
+            for step in 0..4 {
+                let id = spawn_in_world(
+                    &mut items,
+                    &mut world,
+                    &defs,
+                    magazine,
+                    0,
+                    beside(step as f32),
+                );
+                let holds = defs
+                    .get(magazine)
+                    .magazine
+                    .as_ref()
+                    .map_or(0, |m| m.capacity);
+                items.fill_magazine(id, load, holds);
+            }
+            spawn_in_world(&mut items, &mut world, &defs, carton, 0, beside(5.0));
+            spawned.0 += 6;
+            info!("inventory: spawned the range kit");
+            return;
+        }
     };
     let id = spawn_in_world(&mut items, &mut world, &defs, def, finish, at);
     match (made, &defs.get(def).holds) {
@@ -194,6 +249,7 @@ fn draw(
             items.set_power(id, FLAT);
         }
         (Made::Worn, _) => items.set_condition(id, WORN),
+        (Made::Stack, _) => items.fill_stack(&defs, id),
         _ => {}
     }
     spawned.0 += 1;

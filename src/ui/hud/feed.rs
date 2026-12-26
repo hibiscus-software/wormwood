@@ -30,10 +30,11 @@ use crate::{
     app::{AppState, PauseState},
     core::{Settings, time::WorldClock},
     input::{Actions, KeyBindings},
-    inventory::{Definitions as ItemDefs, Items},
+    inventory::{Definitions as ItemDefs, Items, ammo::Work},
     player::{
         Player,
         interact::{Interact, Offer, Subject, Target},
+        rounds::Handling,
         seat::Seated,
         vitals::{
             VitalsRules,
@@ -121,7 +122,7 @@ type Catalogues<'w> = (
 );
 
 /// What the player is doing with the interact key and with an item.
-type Doing<'a> = (&'a Interact, Option<&'a Using>);
+type Doing<'a> = (&'a Interact, Option<&'a Using>, Option<&'a Handling>);
 
 /// What the interact key would do to `target`, as one phrase: "Close
 /// hood", "Pick up Gauze". A lying thing keeps its name as it is
@@ -182,9 +183,13 @@ fn aim(
 ) {
     let now = time.elapsed_secs();
     let memory = &mut *memory;
-    let (interact, using) = match player.as_deref() {
-        Some((interact, using)) => (Some(*interact), using.and_then(|using| using.0)),
-        None => (None, None),
+    let (interact, using, handling) = match player.as_deref() {
+        Some((interact, using, handling)) => (
+            Some(*interact),
+            using.and_then(|using| using.0),
+            handling.and_then(|handling| handling.0),
+        ),
+        None => (None, None, None),
     };
 
     // What is being done: work on a vehicle's parts, or an item in use.
@@ -200,6 +205,18 @@ fn aim(
             Some((
                 Some(using.progress()),
                 label.map_or("Using".to_owned(), |label| format!("Using {label}")),
+            ))
+        })
+        // Rounds going into a magazine or coming out, one at a time.
+        .or_else(|| {
+            let job = handling?;
+            let what = match job.work {
+                Work::Load { .. } => "Loading",
+                Work::Unload { .. } => "Unloading",
+            };
+            Some((
+                Some(job.progress()),
+                format!("{what} {} of {}", job.moved, job.total),
             ))
         });
     // Nothing is offered while something is being done or picked up.

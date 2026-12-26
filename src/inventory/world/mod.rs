@@ -24,7 +24,7 @@ use super::{
     defs::{Bounds, DefId, Definitions},
     instance::{Holder, Instance, ItemId, Items, Location},
     model::{ModelSystems, Spec, assembly},
-    scene::item_scene,
+    scene::{Hidden, item_scene},
     storage::Ground,
 };
 
@@ -47,6 +47,21 @@ pub struct Rules {
     pub put_above: f32,
     pub chest_height: f32,
     pub thinnest_collider: f32,
+    /// Seconds a round takes into a magazine, off a clip, and out.
+    pub load_seconds: f32,
+    pub clip_load_seconds: f32,
+    pub unload_seconds: f32,
+}
+
+impl Rules {
+    /// How long rounds take to handle.
+    pub fn timing(&self) -> super::ammo::Timing {
+        super::ammo::Timing {
+            load: self.load_seconds,
+            clip_load: self.clip_load_seconds,
+            unload: self.unload_seconds,
+        }
+    }
 }
 
 impl Rules {
@@ -168,17 +183,23 @@ fn systems() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::Schedule
 
 /// The scene an instance lies in the world as, and its bounds: for what
 /// is put together from parts, the bounds of the whole.
-fn lying(items: &Items, defs: &Definitions, item: &Instance) -> (String, Option<Bounds>) {
+fn lying(items: &Items, defs: &Definitions, item: &Instance) -> (Lying, Option<Bounds>) {
     let def = defs.get(item.def);
-    let models = def.models(item.finish, item.pose);
+    let (models, hidden) = def.look(item);
     let scene = models.world.as_ref().unwrap_or(&models.inventory);
     let bounds = if def.assembles() {
         Spec::of(items, defs, item.id).bounds(defs)
     } else {
         defs.bounds(scene)
     };
-    (scene.clone(), bounds)
+    (Lying(scene.clone(), hidden), bounds)
 }
+
+/// What a lying thing that is one scene looks like: the scene and the
+/// nodes of it that are hidden. A stack that grows into a heap, or a
+/// carton that is opened, is laid there again as it looks now.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+struct Lying(String, Vec<String>);
 
 /// The box collider of a model with these bounds, and its middle.
 fn boxed(rules: &Rules, bounds: Option<Bounds>) -> (Vec3, Collider) {
@@ -253,6 +274,7 @@ fn sync(
     masses: Query<&Mass>,
     mut assembled: Query<(&mut Assembled, &mut Transform)>,
     mut models: Query<&mut Transform, Without<Assembled>>,
+    looks: Query<&Lying>,
 ) {
     let world = &mut *world;
     world.entities.retain(|id, entity| {
@@ -266,6 +288,19 @@ fn sync(
     });
     for item in items.iter().filter(|item| item.loc == Location::World) {
         let mass = Mass(items.loaded_weight(&defs, item.id).max(0.01));
+        if let Some(entity) = world.entities.get(&item.id).copied() {
+            let entity = &entity;
+            // It looks otherwise than it did (rounds went, a carton was
+            // opened): it is taken up and laid in the same place below.
+            let look = lying(&items, &defs, item).0;
+            if looks.get(*entity).is_ok_and(|now| *now != look)
+                && let Ok(at) = models.get(*entity)
+            {
+                world.places.insert(item.id, *at);
+                world.entities.remove(&item.id);
+                commands.entity(*entity).despawn();
+            }
+        }
         if let Some(entity) = world.entities.get(&item.id) {
             if masses.get(*entity).is_ok_and(|now| *now != mass) {
                 commands.entity(*entity).insert(mass);
@@ -315,7 +350,8 @@ fn sync(
                 .id();
             body.insert(Assembled { model, bounds });
         } else {
-            body.with_child(item_scene(&scene, seat));
+            body.with_child((item_scene(&scene.0, seat), Hidden(scene.1.clone())));
+            body.insert(scene);
         }
         world.entities.insert(item.id, entity);
     }

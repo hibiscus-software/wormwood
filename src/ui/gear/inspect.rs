@@ -39,7 +39,7 @@ use crate::{
         fitting,
         instance::{Charge, ItemId},
         model::{Spec, assembly},
-        scene::item_scene,
+        scene::{Hidden, item_scene},
         storage::View,
     },
     render::studio,
@@ -597,7 +597,22 @@ impl Inspector {
                         modes.join(", ")
                     )
                 }
-                None => def.label.clone(),
+                None => match &def.ammo {
+                    // A round: its load and what it does.
+                    Some(ammo) => format!(
+                        "{}   /   {:.0} m/s   /   damage {:.0}   /   penetration {:.0}{}",
+                        ammo.load,
+                        ammo.velocity_ms,
+                        ammo.damage,
+                        ammo.penetration,
+                        if ammo.tracer.is_some() {
+                            "   /   tracer"
+                        } else {
+                            ""
+                        }
+                    ),
+                    None => def.label.clone(),
+                },
             },
         };
         p.text(
@@ -792,7 +807,8 @@ fn show(
             continue;
         };
         let def = defs.get(item.def);
-        let scene = &def.models(item.finish, item.pose).inventory;
+        let (models, hidden) = def.look(item);
+        let scene = &models.inventory;
         // What is put together from parts is shown as it is, and framed
         // by the whole of it.
         let spec = def.assembles().then(|| Spec::of(&items, &defs, item.id));
@@ -847,7 +863,9 @@ fn show(
                     // It follows the instance: a part taken off while it
                     // is looked at goes from the stand as well.
                     Some(spec) => commands.spawn(assembly(spec, Some(inspector.id), at)).id(),
-                    None => commands.spawn(item_scene(scene, at)).id(),
+                    None => commands
+                        .spawn((item_scene(scene, at), Hidden(hidden.clone())))
+                        .id(),
                 },
                 camera: commands.spawn(camera).id(),
                 image,

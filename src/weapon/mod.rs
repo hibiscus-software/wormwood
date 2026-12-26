@@ -28,7 +28,7 @@ use bevy::prelude::*;
 
 use crate::inventory::{
     Definitions, Items,
-    defs::weapon::FireMode,
+    defs::{DefId, weapon::FireMode},
     fitting,
     instance::{Holder, ItemId, WeaponSlot},
     model::{ModelSystems, PlayCycle},
@@ -91,6 +91,22 @@ pub struct FireModeChanged {
     pub mode: FireMode,
 }
 
+/// A round went into a magazine by hand (handoff W4); sounds hang on it
+/// (W7).
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoundLoaded {
+    pub magazine: ItemId,
+    /// The round's definition.
+    pub load: DefId,
+}
+
+/// A round came out of a magazine by hand.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoundUnloaded {
+    pub magazine: ItemId,
+    pub load: DefId,
+}
+
 /// The corrections laid over the takes with a weapon in the hands. All
 /// on in play; the Weapon tab turns each off to show what it does.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +164,8 @@ impl Plugin for WeaponPlugin {
             .add_message::<AimEnded>()
             .add_message::<FireModeChanged>()
             .add_message::<MuzzleBlocked>()
+            .add_message::<RoundLoaded>()
+            .add_message::<RoundUnloaded>()
             .init_resource::<Corrections>()
             .insert_resource(carry::CarryTuning::load())
             .add_systems(

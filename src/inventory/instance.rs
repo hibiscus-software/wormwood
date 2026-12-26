@@ -110,6 +110,42 @@ pub struct Instance {
     /// A tyre's puncture: seconds until it is flat, and flat at none.
     /// Nothing in a tyre that holds its air, or in anything else.
     pub puncture: Option<f32>,
+    /// How many of it there are in the one cell: rounds of a stack. The
+    /// rounds left in a carton. One for everything else.
+    pub count: u16,
+    /// A carton has been opened.
+    pub opened: bool,
+    /// The rounds in a magazine by their load, the first at the bottom:
+    /// the last one in is the first one out (handoff W4).
+    pub rounds: Vec<DefId>,
+    /// What is in a weapon's chamber.
+    pub chamber: Chamber,
+    /// What the holder who last handled it knows of what is in it.
+    pub known: Known,
+}
+
+/// What is in a weapon's chamber.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[expect(dead_code, reason = "filled by the action (handoff W4, step 3)")]
+pub enum Chamber {
+    #[default]
+    Empty,
+    /// A round of this load, ready.
+    Live(DefId),
+    /// The case of a round of this load, fired.
+    Spent(DefId),
+}
+
+/// What a holder knows of a magazine's rounds, or of a weapon's
+/// chamber: nothing until it is loaded or looked at by them (handoff
+/// W4, step 6).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Known {
+    #[default]
+    Unknown,
+    /// Counted, when it held this many; `since` rounds have gone from
+    /// it since.
+    Counted { rounds: u16, since: u16 },
 }
 
 /// Every instance there is.
@@ -132,7 +168,8 @@ pub struct Items {
 }
 
 impl Items {
-    /// Makes a new instance, full and in perfect condition.
+    /// Makes a new instance, full and in perfect condition: one round, a
+    /// full carton, an empty magazine.
     pub fn create(&mut self, defs: &Definitions, def: DefId, finish: u8, loc: Location) -> ItemId {
         let id = ItemId(self.next);
         self.next += 1;
@@ -156,6 +193,15 @@ impl Items {
                 power: defs.get(def).charged.then_some(1.0),
                 states: vec![0; defs.get(def).states().len()],
                 puncture: None,
+                count: defs
+                    .get(def)
+                    .carton
+                    .as_ref()
+                    .map_or(1, |carton| carton.holds),
+                opened: false,
+                rounds: Vec::new(),
+                chamber: Chamber::Empty,
+                known: Known::Unknown,
             },
         );
         id
@@ -274,6 +320,25 @@ impl Items {
         }
     }
 
+    /// Makes a stack of rounds as large as a cell holds (the spawn
+    /// panel's). Nothing else is changed.
+    pub fn fill_stack(&mut self, defs: &Definitions, id: ItemId) {
+        if let Some(item) = self.items.get_mut(&id)
+            && let Some(ammo) = &defs.get(item.def).ammo
+        {
+            item.count = ammo.stack;
+        }
+    }
+
+    /// Fills a magazine with so many rounds of one load, counted (the
+    /// spawn panel's): what is in it before is replaced.
+    pub fn fill_magazine(&mut self, id: ItemId, load: DefId, rounds: u16) {
+        if let Some(item) = self.items.get_mut(&id) {
+            item.rounds = vec![load; usize::from(rounds)];
+            item.known = Known::Counted { rounds, since: 0 };
+        }
+    }
+
     /// Sets an instance's condition, 0 to 100.
     pub fn set_condition(&mut self, id: ItemId, condition: f32) {
         if let Some(item) = self.items.get_mut(&id) {
@@ -291,7 +356,26 @@ impl Items {
             }
             _ => 0.0,
         };
-        def.weight_kg + filled
+        // A stack weighs as many rounds as it has; a carton, a magazine
+        // and a chamber what is in them besides.
+        let round = |load: DefId| defs.get(load).weight_kg;
+        let own = match &def.ammo {
+            Some(_) => def.weight_kg * f32::from(item.count),
+            None => def.weight_kg,
+        };
+        let boxed = def
+            .carton
+            .as_ref()
+            .and_then(|carton| defs.find(&carton.round))
+            .map_or(0.0, |load| round(load) * f32::from(item.count));
+        let loaded: f32 = item.rounds.iter().map(|load| round(*load)).sum();
+        let chambered = match item.chamber {
+            Chamber::Live(load) => round(load),
+            // A fired case is about half a round.
+            Chamber::Spent(load) => round(load) * 0.5,
+            Chamber::Empty => 0.0,
+        };
+        own + filled + boxed + loaded + chambered
     }
 
     pub fn get(&self, id: ItemId) -> Option<&Instance> {

@@ -21,7 +21,7 @@ use super::{
 use crate::inventory::{
     actions::ActionId,
     fitting,
-    instance::{ItemId, WeaponSlot},
+    instance::{ItemId, Known, WeaponSlot},
     storage::{GROUND_SIZE, Grid, POCKET_SIZE, POCKETS, SPECIAL_SLOTS, View, quick::QUICK_SLOTS},
 };
 
@@ -917,6 +917,39 @@ pub fn tile(p: &mut Painter, view: &View, thumbs: &Thumbs, tile: &Tile, look: Ti
             .sum();
         let count = format!("{held} / {}", def.capacity());
         p.label(x + w - 7.0, y + h - 9.0, count, 13.0, hex(0xf1efe6));
+    }
+    // Rounds: how many lie in the cell, or are left in the carton.
+    if tile.kind == TileKind::Cell && look != TileLook::Lifted {
+        let count = match (&def.ammo, &def.carton) {
+            (Some(_), _) if item.count > 1 => Some(item.count.to_string()),
+            (_, Some(carton)) => Some(format!("{} / {}", item.count, carton.holds)),
+            _ => None,
+        };
+        if let Some(count) = count {
+            p.label(x + w - 5.0, y + h - 7.0, count, SMALL_NAME, hex(0xf1efe6));
+        }
+    }
+    // A magazine: a bar for how full it is, and the count once whoever
+    // carries it has loaded or checked it.
+    if let Some(holds) = &def.magazine
+        && look != TileLook::Lifted
+    {
+        let fill = item.rounds.len() as f32 / f32::from(holds.capacity.max(1));
+        p.rect(x + 4.0, y + h - 5.0, w - 8.0, 3.0, hex(0x1b1f1e), 0.9);
+        p.rect(
+            x + 4.0,
+            y + h - 5.0,
+            (w - 8.0) * fill,
+            3.0,
+            hex(0xc9b574),
+            1.0,
+        );
+        if tile.kind == TileKind::Cell
+            && let Known::Counted { rounds, since: 0 } = item.known
+        {
+            let count = format!("{rounds} / {}", holds.capacity);
+            p.label(x + w - 5.0, y + h - 10.0, count, SMALL_NAME, hex(0xf1efe6));
+        }
     }
     p.unclip();
 }

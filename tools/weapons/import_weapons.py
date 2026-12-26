@@ -27,6 +27,11 @@ Scenes the game does not use are left out: the compatibility copy of the
 lower, the casting-only lower, and the preview sets of parts that are also
 items of their own.
 
+The ammunition (`ammo_556`, handoff W4) is one archive with a folder for each
+asset and state (three detail levels in each) and one `Textures` folder all
+of them share: its scenes go flat into `assets/models/weapons/ammo_556/`, so
+that they share one folder of maps as the rifle's parts do.
+
 Then run `cargo run -p compress_textures --release -- --job "weapon_*"`.
 """
 import fnmatch
@@ -53,6 +58,12 @@ WEAPONS = {
         ],
         "scenes": Path("assets") / "models" / "weapons" / "brn180",
         "left_out": ["WPN_AR_BRN180_RIG.gltf", "WPN_AR_BRN180_BODY.gltf", "SET_*.gltf"],
+    },
+    "ammo_556": {
+        "archives": ["AMMO_556_V1_1_01_Runtime.zip"],
+        # A folder for each asset at the top of the archive.
+        "scenes": None,
+        "left_out": [],
     },
 }
 
@@ -117,8 +128,13 @@ def main() -> None:
         # The copy of each scene that counts is the last archive's.
         current: dict[str, Path] = {}
         for name in pack["archives"]:
-            scenes = unpack(folder / name, weapon) / pack["scenes"]
-            for scene in sorted(scenes.glob("*.gltf")):
+            unpacked = unpack(folder / name, weapon)
+            found = (
+                unpacked.glob("*/*.gltf")
+                if pack["scenes"] is None
+                else (unpacked / pack["scenes"]).glob("*.gltf")
+            )
+            for scene in sorted(found):
                 current[scene.name] = scene
         out = MODELS / weapon
         if out.exists():

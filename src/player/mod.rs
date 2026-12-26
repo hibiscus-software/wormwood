@@ -17,6 +17,7 @@ pub mod interact;
 mod lean;
 mod locomotion;
 mod movement;
+pub mod rounds;
 pub mod seat;
 mod stance;
 #[cfg(test)]
@@ -92,6 +93,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<vitals::Chance>()
             .add_message::<vitals::using::UseItem>()
             .add_message::<vitals::using::UseSaid>()
+            .add_message::<rounds::HandleRounds>()
             .add_message::<interact::OpenGear>()
             .add_message::<carry::CarryStarted>()
             .add_message::<carry::CarryEnded>()
@@ -182,6 +184,7 @@ impl Plugin for PlayerPlugin {
                 (
                     vitals::land_hard,
                     vitals::using::treat,
+                    rounds::handle,
                     vitals::using::work,
                     vitals::weigh,
                     vitals::need,
@@ -316,6 +319,7 @@ fn spawn_player(
             vitals::needs::Boosts::default(),
             vitals::using::Effects::default(),
             vitals::using::Using::default(),
+            rounds::Handling::default(),
             vitals::load::Burden::none(&vitals.load),
         ))
         .id();

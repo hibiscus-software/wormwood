@@ -16,6 +16,7 @@
 use std::collections::BTreeSet;
 
 use super::{
+    ammo,
     defs::Definitions,
     instance::{Holder, ItemId, Items, Location, WeaponSlot, turned},
     storage::{Grid, Ground, View, overlap},
@@ -70,6 +71,16 @@ pub enum Reject {
     NoWeapon,
     /// The hands are at something else: carrying, using, working.
     HandsBusy,
+    /// Not a cartridge, or a stack of them (handoff W4).
+    NotAmmo,
+    NotAStack,
+    NotAMagazine,
+    WrongCalibre,
+    MagazineFull,
+    MagazineEmpty,
+    /// The stack or the carton has none left.
+    NoRounds,
+    StackFull,
 }
 
 impl Reject {
@@ -106,6 +117,14 @@ impl Reject {
             Self::Incomplete => "Weapon incomplete",
             Self::NoWeapon => "No weapon there",
             Self::HandsBusy => "Hands busy",
+            Self::NotAmmo => "Not ammunition",
+            Self::NotAStack => "Not a stack",
+            Self::NotAMagazine => "Not a magazine",
+            Self::WrongCalibre => "Wrong calibre",
+            Self::MagazineFull => "Magazine full",
+            Self::MagazineEmpty => "Magazine empty",
+            Self::NoRounds => "No rounds",
+            Self::StackFull => "Stack full",
         }
     }
 }
@@ -285,6 +304,9 @@ pub struct Formation {
     pub parts: Vec<Part>,
     /// Quarter turns since it was picked up.
     pub turn: u8,
+    /// A stack is to be split where it is let go of, not moved whole
+    /// (Ctrl held): half of it goes.
+    pub split: bool,
 }
 
 /// Grids that are drawn as one for a selection: the two pockets are one
@@ -361,7 +383,11 @@ pub fn formation(view: &View, ids: &[ItemId], lead: ItemId, mut grab: (i32, i32)
             height = height.max(h);
         }
     }
-    Formation { parts, turn: 0 }
+    Formation {
+        parts,
+        turn: 0,
+        split: false,
+    }
 }
 
 /// Turns a group a quarter clockwise about the middle of the grabbed cell.
@@ -406,6 +432,58 @@ pub enum Plan {
         slot: u8,
         id: ItemId,
     },
+    /// A stack goes onto another of its load, as much of it as fits.
+    Merge {
+        from: ItemId,
+        onto: ItemId,
+    },
+    /// So many rounds of a stack go to a cell as a stack of their own.
+    Split {
+        id: ItemId,
+        count: u16,
+        to: (Grid, i32, i32),
+    },
+    /// Rounds are to be loaded into a magazine from a stack or a carton.
+    /// It takes time, so it is not done here: whoever let go starts the
+    /// job (`ammo::Job`).
+    Load {
+        magazine: ItemId,
+        source: ItemId,
+    },
+}
+
+/// What lies at a cell of a grid, leaving out what is being moved.
+fn occupant(view: &View, grid: Grid, x: i32, y: i32, moving: ItemId) -> Option<ItemId> {
+    view.in_grid(grid)
+        .into_iter()
+        .filter(|(other, _)| *other != moving)
+        .find(|(_, (ox, oy, w, h))| {
+            overlap(
+                (x, y, 1, 1),
+                (i32::from(*ox), i32::from(*oy), i32::from(*w), i32::from(*h)),
+            )
+        })
+        .map(|(other, _)| other)
+}
+
+/// What letting one thing go over another does besides being in its
+/// way: rounds onto their own kind, rounds or a carton onto a magazine.
+fn onto(view: &View, from: ItemId, onto: ItemId) -> Option<Result<Plan, Reject>> {
+    let (items, defs) = (view.items, view.defs);
+    let target = defs.get(items.get(onto)?.def);
+    if target.magazine.is_some()
+        && let Some(load) = ammo::gives(items, defs, from)
+    {
+        let plan = Plan::Load {
+            magazine: onto,
+            source: from,
+        };
+        return Some(ammo::takes(items, defs, onto, load).map(|()| plan));
+    }
+    if target.ammo.is_some() && items.get(from)?.def == items.get(onto)?.def {
+        return Some(ammo::merges(items, defs, from, onto).map(|()| Plan::Merge { from, onto }));
+    }
+    None
 }
 
 /// Works out what dropping `group` with its grabbed cell at `(x, y)` of
@@ -507,6 +585,40 @@ pub fn plan_at(
                 Grid::Pocket(view.holder, pocket)
             }
         };
+        // One thing let go of over another: rounds go together, or into
+        // a magazine. With Ctrl held, half a stack goes to the cell.
+        if let Some(only) = single {
+            if view.reach(only.id)
+                && let Some(under) = occupant(view, to, tx, ty, only.id)
+                && view.reach(under)
+                && let Some(plan) = onto(view, only.id, under)
+            {
+                return plan;
+            }
+            let count = view.items.get(only.id).map_or(1, |item| item.count);
+            let stack = view
+                .items
+                .get(only.id)
+                .is_some_and(|item| view.defs.get(item.def).ammo.is_some());
+            if group.split && stack && count > 1 {
+                if occupant(view, to, tx, ty, ItemId(u32::MAX)).is_some() {
+                    return Err(Reject::Occupied);
+                }
+                validate(
+                    view,
+                    &[Move {
+                        id: only.id,
+                        to: Dest::Cell(to, tx, ty),
+                        turns: 0,
+                    }],
+                )?;
+                return Ok(Plan::Split {
+                    id: only.id,
+                    count: count / 2,
+                    to: (to, tx, ty),
+                });
+            }
+        }
         moves.push(Move {
             id: part.id,
             to: Dest::Cell(to, tx, ty),
@@ -602,6 +714,41 @@ pub fn apply_plan(
             items.link(holder, *slot, *id);
             Ok(())
         }
+        Plan::Merge { from, onto } => {
+            let view = View {
+                items,
+                defs,
+                ground,
+                holder,
+            };
+            if !view.reach(*from) || !view.reach(*onto) {
+                return Err(Reject::OutOfReach);
+            }
+            let whole = items.get(*from).map_or(0, |item| item.count);
+            let went = ammo::merge(items, defs, *from, *onto)?;
+            if went == whole {
+                ground.forget(*from);
+            }
+            Ok(())
+        }
+        Plan::Split { id, count, to } => {
+            ammo::split(items, defs, ground, holder, *id, *count, Some(*to)).map(|_| ())
+        }
+        // It is a job, begun by whoever asked.
+        Plan::Load { .. } => Err(Reject::NotAMove),
+    }
+}
+
+impl Plan {
+    /// What the plan is called beside the pointer.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Moves { label, .. } => label,
+            Self::Bind { .. } => "Assign",
+            Self::Merge { .. } => "Add to stack",
+            Self::Split { .. } => "Split",
+            Self::Load { .. } => "Load",
+        }
     }
 }
 
@@ -651,8 +798,8 @@ mod tests {
             let group = formation(&self.view(), &[id], id, (0, 0));
             let plan = plan_at(&self.view(), &group, target, 0, 0)?;
             let label = match &plan {
-                Plan::Moves { label, .. } => *label,
                 Plan::Bind { .. } => "Bind",
+                plan => plan.label(),
             };
             apply_plan(&mut self.items, &self.defs, &mut self.ground, WHO, &plan)?;
             Ok(label)

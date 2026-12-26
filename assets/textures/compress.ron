@@ -3886,6 +3886,84 @@
                 (name: "ultra", width: 4096),
             ],
         ),
+        // The 5.56 ammunition (`assets/models/weapons/ammo_556/`, brought in
+        // by `tools/weapons/import_weapons.py`, handoff W4): Cody's own
+        // models and maps. One set for all the brass and steel (`M556`), one
+        // for each size of carton, 2048 wide, and a printed front for each
+        // load and size, which borrows its carton's normal and ORM. The
+        // prints are 1024 wide but for the M855 thirty's, which is 2048.
+        (
+            name: "weapon_ammo556_{}_basecolor",
+            source: "assets/source/weapons/ammo_556/AMMO_556_V1_1_01_Runtime/Textures/{}_BC.png",
+            transfer: Srgb,
+            each: Some(["M556", "Kraft30", "Kraft100", "Kraft250"]),
+            output: "assets/textures/weapons/ammo_556/{}_BC",
+            format: Bc7Srgb,
+            tiers: [
+                (name: "low", width: 512),
+                (name: "medium", width: 1024),
+                (name: "high", width: 2048),
+                (name: "ultra", width: 2048),
+            ],
+        ),
+        (
+            name: "weapon_ammo556_{}_normal",
+            source: "assets/source/weapons/ammo_556/AMMO_556_V1_1_01_Runtime/Textures/{}_N.png",
+            transfer: Linear,
+            rgb_normal: true,
+            each: Some(["M556", "Kraft30", "Kraft100", "Kraft250"]),
+            output: "assets/textures/weapons/ammo_556/{}_N",
+            format: Bc5Unorm,
+            tiers: [
+                (name: "low", width: 512),
+                (name: "medium", width: 1024),
+                (name: "high", width: 2048),
+                (name: "ultra", width: 2048),
+            ],
+        ),
+        (
+            name: "weapon_ammo556_{}_orm",
+            source: "assets/source/weapons/ammo_556/AMMO_556_V1_1_01_Runtime/Textures/{}_ORM.png",
+            transfer: Linear,
+            data: true,
+            each: Some(["M556", "Kraft30", "Kraft100", "Kraft250"]),
+            output: "assets/textures/weapons/ammo_556/{}_ORM",
+            format: Bc7Unorm,
+            tiers: [
+                (name: "low", width: 512),
+                (name: "medium", width: 1024),
+                (name: "high", width: 2048),
+                (name: "ultra", width: 2048),
+            ],
+        ),
+        (
+            name: "weapon_ammo556_{}_basecolor",
+            source: "assets/source/weapons/ammo_556/AMMO_556_V1_1_01_Runtime/Textures/{}_BC.png",
+            transfer: Srgb,
+            each: Some(["M193_30_Print", "M193_100_Print", "M193_250_Print", "M855_100_Print", "M855_250_Print", "M856_30_Print", "M856_100_Print", "M856_250_Print", "M855A1_30_Print", "M855A1_100_Print", "M855A1_250_Print", "M856A1_30_Print", "M856A1_100_Print", "M856A1_250_Print", "M995_30_Print", "M995_100_Print", "M995_250_Print", "SSAAP_30_Print", "SSAAP_100_Print", "SSAAP_250_Print"]),
+            output: "assets/textures/weapons/ammo_556/{}_BC",
+            format: Bc7Srgb,
+            tiers: [
+                (name: "low", width: 512),
+                (name: "medium", width: 1024),
+                (name: "high", width: 1024),
+                (name: "ultra", width: 1024),
+            ],
+        ),
+        (
+            name: "weapon_ammo556_{}_basecolor",
+            source: "assets/source/weapons/ammo_556/AMMO_556_V1_1_01_Runtime/Textures/{}_BC.png",
+            transfer: Srgb,
+            each: Some(["M855_30_Print"]),
+            output: "assets/textures/weapons/ammo_556/{}_BC",
+            format: Bc7Srgb,
+            tiers: [
+                (name: "low", width: 512),
+                (name: "medium", width: 1024),
+                (name: "high", width: 2048),
+                (name: "ultra", width: 2048),
+            ],
+        ),
         // The meadow plants (`tools/meadow/import_meadow.py`; CLAUDE.md,
         // Textures; docs/decisions/0044-meadow-plants.md): the model's two
         // sheets, roots at the top, both 2048 wide (the importer brings
