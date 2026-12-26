@@ -11,6 +11,8 @@
 //! here knows the player. See `docs/decisions/0029-interaction-seats.md`.
 
 pub mod panels;
+#[cfg(test)]
+mod play;
 pub mod seats;
 pub mod target;
 

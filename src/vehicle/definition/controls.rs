@@ -153,6 +153,50 @@ pub struct Ignition {
     /// one of these panels is at all open: a tilted cab (handoff VT1).
     #[serde(default)]
     pub blocked: Vec<Blocked>,
+    /// What the prompt says to whoever is at the key.
+    #[serde(default)]
+    pub hints: StartHints,
+}
+
+/// What a driver is told about starting and leaving (handoff VT1c). A
+/// vehicle's file may word any of them its own way; left out, every
+/// vehicle says the same.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct StartHints {
+    /// Sitting down at the wheel of an engine that is off; `{key}` is
+    /// the key the ignition is bound to.
+    pub hold_to_start: String,
+    /// While the key is held and the engine has not caught, the first
+    /// that applies. No battery in any of its places.
+    pub no_battery: String,
+    /// One of several is not fitted: its slot's name goes before this.
+    pub missing: String,
+    pub battery_flat: String,
+    pub no_fuel: String,
+    /// A gear is in with the clutch home.
+    pub in_gear: String,
+    /// It turns, and must for at least `cold_from_s` seconds in all.
+    pub cold: String,
+    pub cold_from_s: f32,
+    /// Getting out with the handbrake off.
+    pub handbrake_off: String,
+}
+
+impl Default for StartHints {
+    fn default() -> Self {
+        Self {
+            hold_to_start: "Hold {key} to start".to_owned(),
+            no_battery: "No battery".to_owned(),
+            missing: "missing".to_owned(),
+            battery_flat: "Battery flat".to_owned(),
+            no_fuel: "Out of fuel".to_owned(),
+            in_gear: "In gear: press the clutch".to_owned(),
+            cold: "Cold engine: keep holding".to_owned(),
+            cold_from_s: 2.0,
+            handbrake_off: "Handbrake off".to_owned(),
+        }
+    }
 }
 
 /// A lamp that lights the world: a cone from a node.

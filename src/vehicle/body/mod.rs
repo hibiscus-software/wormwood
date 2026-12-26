@@ -56,7 +56,7 @@ pub(super) fn build(app: &mut App) {
 }
 
 /// The collider of a stored shape.
-fn collider(def: &VehicleDef, shape: &Shape, name: &str) -> Collider {
+pub(crate) fn collider(def: &VehicleDef, shape: &Shape, name: &str) -> Collider {
     match shape {
         Shape::Hull(points) => Collider::convex_hull(points).unwrap_or_else(|| {
             panic!(

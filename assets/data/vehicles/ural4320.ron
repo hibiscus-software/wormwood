@@ -99,7 +99,13 @@
         // one axle at the top of its travel and the other at the bottom.
         (node: "bogie_l", axis: X, range: (-8.0, 8.0)),
         (node: "bogie_r", axis: X, range: (-8.0, 8.0)),
-        (node: "steering_wheel", axis: Z, range: (-560.0, 560.0)),
+        // The model's wheel is not centred on its node: the rim's centre
+        // and normal as measured from the mesh (handoff VT1c). They go
+        // when the repaired model arrives.
+        (
+            node: "steering_wheel", axis: Z, range: (-560.0, 560.0),
+            pivot: (at: (0.0, 0.018, 0.0425), axis: (0.0004, -0.0848, 0.9964)),
+        ),
         // The needles: the sweeps are the model's own (`rangeDeg`).
         (node: "needle_tacho", axis: Z, range: (-226.5, 0.0)),
         (node: "needle_speed", axis: Z, range: (-265.5, 0.0)),
@@ -511,6 +517,17 @@
             actions: [Toggle(panel: "battery_lid", open: "Open", close: "Close")],
             when: [Outside],
         ),
+        // The lid itself, wherever it stands: a flap 0.26 by 0.51 m
+        // hinged along its top, which no shape follows. Raised, it is
+        // above the box and the batteries, and is how the box is shut.
+        (
+            id: "battery_lid",
+            kind: "locker",
+            name: "Battery box",
+            target: Sphere(node: "battery_lid", radius: 0.20, offset: (-0.01, -0.125, 0.0)),
+            actions: [Toggle(panel: "battery_lid", open: "Open", close: "Close")],
+            when: [Outside],
+        ),
         (
             id: "toolbox",
             kind: "locker",
@@ -613,6 +630,29 @@
             actions: [Slot(slot: "wheel_rr"), Jack(wheel: 5)],
             when: [Outside],
         ),
+        // The cab's seats, each chosen by looking at it: from the ground
+        // through an open door, or from the seat beside it.
+        (
+            id: "seat_driver",
+            kind: "seat",
+            name: "Driver's seat",
+            target: Sphere(node: "socket_driver", radius: 0.30),
+            actions: [Sit(seat: "driver")],
+        ),
+        (
+            id: "seat_middle",
+            kind: "seat",
+            name: "Middle seat",
+            target: Sphere(node: "socket_passenger", radius: 0.30),
+            actions: [Sit(seat: "middle")],
+        ),
+        (
+            id: "seat_passenger",
+            kind: "seat",
+            name: "Passenger seat",
+            target: Sphere(node: "socket_passenger_2", radius: 0.30),
+            actions: [Sit(seat: "passenger")],
+        ),
         (
             id: "seat_bench_1",
             kind: "seat",
@@ -701,7 +741,9 @@
             id: "ctrl_key",
             kind: "switch",
             name: "Ignition",
-            target: Sphere(node: "ctrl_key", radius: 0.02, exact: true),
+            // Low on the dashboard behind the wheel's left spoke, where
+            // it cannot be seen from the seat: found by a look near it.
+            target: Sphere(node: "ctrl_key", radius: 0.04),
             actions: [Use(control: Ignition, verbs: ["Ignition on", "Ignition off"])],
             when: [Seats(["driver"])],
         ),
@@ -1035,7 +1077,9 @@
             damping_bump: 0.3,
             damping_rebound: 0.45,
             bump_stop_length: 0.02,
-            bump_stop_rate: 10.0,
+            // By itself three times the corner's weight at the end of
+            // its length (handoff VT1c; it was 10: 1.8 times).
+            bump_stop_rate: 17.0,
             bump_stop_return: 0.15,
             leaf_friction: 0.06,
         ),
@@ -1288,11 +1332,12 @@
                 generator_rpm: 800.0,
                 charge_a: 25.0,
             ),
-            // No plugs and no choke; below 5 C it must be turned two and
-            // a half times as long before it fires.
+            // No plugs and no choke; below 5 C it must be turned 1.7
+            // times as long before it fires: under four seconds of the
+            // key from stone cold (handoff VT1c; it was 2.5 times).
             fuel_kind: Diesel,
             tanks: 1,
-            cold_start: (below_c: 5.0, times: 2.5),
+            cold_start: (below_c: 5.0, times: 1.7),
         ),
         dash: (
             // Each needle rests on its low mark and sweeps the model's

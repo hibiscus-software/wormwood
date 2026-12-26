@@ -1143,7 +1143,24 @@ fn readouts_page(
             }
             if let (Some((drivetrain, engine, auto)), Some(chassis)) = (near.train, &def.chassis) {
                 if ui.collapsing_header("Powertrain", TreeNodeFlags::DEFAULT_OPEN) {
-                    readouts::powertrain(ui, chassis, drivetrain, engine, auto.0);
+                    // Each battery's place, and what is in it.
+                    let batteries: Vec<(String, Option<f32>)> = def
+                        .fittings
+                        .iter()
+                        .flat_map(|fittings| {
+                            fittings
+                                .roles(crate::vehicle::definition::parts::Role::Battery)
+                                .map(|slot| (fittings.slots[slot].name.clone(), slot))
+                        })
+                        .map(|(name, slot)| {
+                            let fit = near
+                                .parts
+                                .as_deref()
+                                .and_then(|parts| parts.slots[slot].as_ref());
+                            (name, fit.map(|fit| fit.condition))
+                        })
+                        .collect();
+                    readouts::powertrain(ui, chassis, drivetrain, engine, auto.0, &batteries);
                 }
                 if let (Some(controls), Some(cab), Some(gear)) =
                     (controls, near.cab, near.gear.as_deref())

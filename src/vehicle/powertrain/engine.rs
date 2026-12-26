@@ -163,7 +163,14 @@ pub fn fires(turn: u32, share: f32) -> bool {
 pub fn turn(engine: &Engine, firing: &Firing, speed: f32, angle: f32, turn: u32) -> Turned {
     let at = rpm(speed);
     let free = engine.starter_rpm * firing.starter_speed;
-    let starter = firing.starter * engine.starter_torque * (1.0 - at / free).clamp(0.0, 1.0);
+    // No battery turns it at no speed: nothing, and not 0 / 0, which
+    // went on into the driveline as a NaN and stopped the game (found by
+    // handoff VT1c's check of the key with the battery out).
+    let starter = if free > 0.0 {
+        firing.starter * engine.starter_torque * (1.0 - at / free).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     if !firing.running {
         // Turned over, not firing: compression and friction hold it still
         // and, once it turns, the friction drags on it.

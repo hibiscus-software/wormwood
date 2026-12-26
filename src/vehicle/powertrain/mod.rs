@@ -154,6 +154,8 @@ pub struct Drivetrain {
     pub cranking: bool,
     /// Seconds turned above the catching speed with the starter.
     turned_for: f32,
+    /// The start as it stands, for the prompt and the debug panel.
+    pub starting: Starting,
     /// Seconds since it fired.
     since_catch: f32,
     pub gear: Gear,
@@ -191,6 +193,19 @@ pub struct Drivetrain {
     pub oil: f32,
 }
 
+/// How a start is going (handoff VT1c): what the starter has of its
+/// torque, how long the engine has turned fast enough to fire and how
+/// long it must.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Starting {
+    /// The share of its torque the starter has: nothing with the key
+    /// off, the starter not asked for, or a battery that only clicks.
+    pub starter: f32,
+    /// Seconds turned above the catching speed, and seconds needed.
+    pub turned: f32,
+    pub needed: f32,
+}
+
 impl Drivetrain {
     pub fn new(chassis: &Chassis, wheels: usize) -> Self {
         let train = &chassis.powertrain;
@@ -199,6 +214,7 @@ impl Drivetrain {
             running: false,
             cranking: false,
             turned_for: 0.0,
+            starting: Starting::default(),
             since_catch: 0.0,
             gear: Gear::Neutral,
             low_range: false,
@@ -303,9 +319,9 @@ impl Drivetrain {
         self.cranking = starter > 0.0;
         let fed = self.bowl > 0.0;
         let catches = sparks && fed && health.starts && rpm > motor.catch_rpm;
+        let after = engine::catch_time(motor, &train.cooling, self.temperature) * health.start;
         if self.cranking && !self.running && catches {
             self.turned_for += dt;
-            let after = engine::catch_time(motor, &train.cooling, self.temperature) * health.start;
             if self.turned_for >= after {
                 // Weak plugs fire only some of the times they would: the
                 // starter has to turn it as long again.
@@ -325,6 +341,11 @@ impl Drivetrain {
         } else {
             self.turned_for = 0.0;
         }
+        self.starting = Starting {
+            starter,
+            turned: self.turned_for,
+            needed: after,
+        };
 
         // The transfer case. Low range needs the front axle engaged and
         // the vehicle near enough standing; the front axle cannot be let

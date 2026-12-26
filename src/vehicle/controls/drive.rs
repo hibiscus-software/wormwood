@@ -23,11 +23,13 @@ use crate::{
     core::Settings,
     input::{Actions, Driving},
     vehicle::{
-        AutoClutch, EngineState, Panels, RunningGear, Vehicle, VehicleControls,
+        AutoClutch, Drivetrain, EngineState, Panels, Parts, PartsState, RunningGear, Vehicle,
+        VehicleControls, VehicleDef,
         debug::checks::CheckRun,
         definition::{
             Definitions,
             chassis::{Axle, Chassis},
+            parts::Role,
             powertrain::Gear,
         },
         dynamics::{Turn, WheelState, steering, wheel_shares},
@@ -91,7 +93,48 @@ type Driven<'a> = (
     &'a RunningGear,
     &'a Panels,
     (&'a Transform, &'a AngularVelocity),
+    Option<(&'a Drivetrain, &'a PartsState, &'a Parts)>,
 );
+
+/// Why the engine has not started, to whoever holds the key: the first
+/// that applies, and nothing while it is simply turning and about to
+/// fire (handoff VT1c).
+fn start_hint(
+    def: &VehicleDef,
+    chassis: &Chassis,
+    (controls, state): (&VehicleControls, &EngineState),
+    (drivetrain, supplies, parts): (&Drivetrain, &PartsState, &Parts),
+) -> Option<String> {
+    let hints = &chassis.controls.ignition.hints;
+    if let Some(fittings) = &def.fittings {
+        let places: Vec<usize> = fittings.roles(Role::Battery).collect();
+        let empty: Vec<usize> = places
+            .iter()
+            .copied()
+            .filter(|&slot| parts.slots.get(slot).is_none_or(Option::is_none))
+            .collect();
+        if !places.is_empty() && empty.len() == places.len() {
+            return Some(hints.no_battery.clone());
+        }
+        if let Some(&slot) = empty.first() {
+            return Some(format!("{} {}", fittings.slots[slot].name, hints.missing));
+        }
+    }
+    if supplies.battery.is_none_or(|charge| charge <= 0.0) || supplies.engine.clicks {
+        return Some(hints.battery_flat.clone());
+    }
+    let train = &chassis.powertrain;
+    let tank = controls.tank.min(train.tanks - 1);
+    if drivetrain.bowl <= 0.0 && supplies.fuel[tank] <= 0.0 {
+        return Some(hints.no_fuel.clone());
+    }
+    if state.gear != Gear::Neutral && state.clutch > 0.5 {
+        return Some(hints.in_gear.clone());
+    }
+    let starting = drivetrain.starting;
+    (controls.starter && starting.needed >= hints.cold_from_s && starting.turned < starting.needed)
+        .then(|| hints.cold.clone())
+}
 
 type Told<'w> = (
     MessageWriter<'w, SwitchClicked>,
@@ -120,11 +163,23 @@ pub(super) fn drive(
     // Whoever had the wheel has let go of it: the pedals come up, the
     // starter and the horn are let go and the clutch is the pedal's
     // again, so that an engine left running in gear stalls as it would.
-    // The levers, the key and the switches stay as they were left.
+    // The levers, the key and the switches stay as they were left; but
+    // a driver for whom the helper worked the clutch (the automatic
+    // gearbox, or the automatic clutch at all times) never learnt that
+    // a gear left in stalls the engine, so for them the lever is put in
+    // neutral first (handoff VT1c).
     if *had != driven {
+        // A script that takes the controls over is not a driver leaving.
+        let helped = !at.scripted
+            && settings.as_ref().is_none_or(|settings| {
+                settings.controls.automatic_gearbox || settings.controls.automatic_clutch_always
+            });
         if let Some((_, mut controls, mut auto, mut cab, ..)) =
             had.and_then(|vehicle| vehicles.get_mut(vehicle).ok())
         {
+            if helped {
+                controls.gear = Gear::Neutral;
+            }
             controls.throttle = 0.0;
             controls.steer = 0.0;
             controls.brake = 0.0;
@@ -142,8 +197,17 @@ pub(super) fn drive(
         }
         *had = driven;
     }
-    let Some((kind, mut controls, mut auto, mut cab, state, gear, panels, (place, turning))) =
-        driven.and_then(|vehicle| vehicles.get_mut(vehicle).ok())
+    let Some((
+        kind,
+        mut controls,
+        mut auto,
+        mut cab,
+        state,
+        gear,
+        panels,
+        (place, turning),
+        fitted,
+    )) = driven.and_then(|vehicle| vehicles.get_mut(vehicle).ok())
     else {
         return;
     };
@@ -264,6 +328,14 @@ pub(super) fn drive(
         );
     }
     next.horn = keys.horn;
+    // Why it has not started, while the key is held.
+    let hint = fitted
+        .filter(|_| keys.key && !state.running && !data.ignition.requires_key && blocked.is_none())
+        .and_then(|fitted| start_hint(def, chassis, (&next, state), fitted));
+    match hint {
+        Some(text) => cab.hint(text, now),
+        None => cab.unhint(),
+    }
 
     // What a press moves.
     let pressed = [

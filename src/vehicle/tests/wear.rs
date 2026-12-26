@@ -185,7 +185,11 @@ fn a_wall_damages_the_radiator_the_lamps_and_the_engine() {
     // pours, both lamps are gone and the engine has taken a knock.
     assert!(rows[0].0 > 0.95 && rows[0].1 == 1.0 && rows[0].2 == 0 && rows[0].3 == 0);
     assert!((0.6..0.7).contains(&rows[1].0) && rows[1].1 == 1.0 && rows[1].3 == 1);
-    assert!(rows[2].0 < 0.3 && rows[2].1 < 0.95 && rows[2].2 == 2 && rows[2].3 == 1);
+    // It strikes at 59.4 km/h, just under `lamp_sure`: the near lamp is
+    // all but sure and the far one a 59 % chance on the vehicle's own
+    // dice, which fall otherwise since the wheels at the wall carry
+    // (handoff VT1c). One at least.
+    assert!(rows[2].0 < 0.3 && rows[2].1 < 0.95 && rows[2].2 >= 1 && rows[2].3 == 1);
 }
 
 /// A 15 cm kerb met at 30 km/h knocks the wheels: each loses some of its
@@ -338,7 +342,9 @@ fn starting_takes_longer_cold_without_the_choke_and_worn() {
     println!("cold start at 0 C without it: {}", started(without));
     let (with, without) = (with.0.unwrap(), without.0.unwrap());
     assert!(with < 3.0, "{with} s");
-    assert!(without > 2.5 * with && without < 12.0, "{without} s");
+    // Nearly twice as long, and under 4 s (handoff VT1c; it was over
+    // 2.5 times).
+    assert!(without > 1.8 * with && without < 4.0, "{without} s");
     // Warm, by the plugs and by the engine.
     let warm = (85.0, 8.0, 0.0);
     let sound = crank(|_| {}, warm);

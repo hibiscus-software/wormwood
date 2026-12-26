@@ -56,6 +56,14 @@ pub const WAY_IN: f32 = 0.5;
 const ABOARD_EYE: f32 = 0.8;
 const ABOARD_REACH: f32 = 4.0;
 
+/// Somebody is at a door when their eyes are within this of where it is
+/// stood at, metres on the ground.
+const AT_DOOR: f32 = 1.2;
+
+/// Two seats whose middles are this near the same distance off a look's
+/// line are both on it, metres.
+const SAME_LINE: f32 = 0.03;
+
 /// A look, in the vehicle's frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Look {
@@ -107,6 +115,20 @@ fn way_in(def: &VehicleDef, panels: &Panels, seat: usize, from: Vec3) -> bool {
         })
 }
 
+/// Whether eyes at `from` are where one of a seat's open doors is stood
+/// at.
+fn at_door(def: &VehicleDef, panels: &Panels, seat: usize, from: Vec3) -> bool {
+    let seat = &def.access.seats[seat];
+    seat.doors
+        .iter()
+        .zip(&seat.kinds)
+        .any(|(&(panel, stand), kind)| {
+            kind.floor.is_none()
+                && panels.fraction(panel) >= WAY_IN
+                && from.xz().distance(stand) < AT_DOOR
+        })
+}
+
 /// The interaction a look rests on and how far off it is: the nearest of
 /// those in reach and in sight that offer anything.
 ///
@@ -135,52 +157,94 @@ pub fn resolve(vehicle: &Found, look: &Look) -> Option<(usize, f32)> {
     // The best so far, and its rank: what is under an open lid first,
     // then what the look goes through before what it only passes within
     // the slack of (a fuel cap above a wheel does not take the look
-    // that is on the wheel), then the nearest.
+    // that is on the wheel), then the nearest. From a seat the spheres
+    // are small things close together and close to the eye (switches,
+    // the seat beside): there the one nearest the line of the look is
+    // the nearest, not the one nearest the eye (handoff VT1c). Two
+    // seats are told apart that way from outside too: the far seat of a
+    // bench is looked at past the near one.
     let mut found: Option<(usize, f32)> = None;
     let mut best = (true, true, f32::INFINITY);
+    // How far the best's centre is off the line, when it is a seat.
+    let mut best_seat: Option<f32> = None;
     for (at, (target, actions)) in def.access.interactions.iter().enumerate() {
         let inside = look.seat.is_none() && bared(actions);
         let mut grazed = false;
+        let mut off_line = None;
+        let mut seat_off = None;
         let distance = match *target {
             TargetRig::Shape(shape) => match look.shape {
                 Some((hit, distance)) if hit == shape => distance,
                 _ => continue,
             },
-            TargetRig::Sphere(node, radius, exact) => {
-                let centre = pose.to_root(def, node).translation;
+            TargetRig::Sphere(node, radius, exact, offset) => {
+                let centre = pose.to_root(def, node).transform_point(offset);
                 let slack = if exact { 0.0 } else { look.slack };
                 let Some(distance) = enters(look.origin, look.direction, centre, radius + slack)
                 else {
                     continue;
                 };
                 grazed = enters(look.origin, look.direction, centre, radius).is_none();
-                // From a seat everything inside is in sight; the body's
-                // hulls wrap the cab and would hide it all.
-                if look.seat.is_none() && !inside && distance > look.blocked_at + look.slack {
-                    continue;
+                let to = centre - look.origin;
+                let along = to.dot(look.direction);
+                let off = (to.length_squared() - along * along).max(0.0).sqrt();
+                if look.seat.is_some() {
+                    off_line = Some(off);
+                } else if actions
+                    .iter()
+                    .any(|action| matches!(action, ActionRig::Sit(_)))
+                {
+                    seat_off = Some(off);
                 }
                 // A seat is not reached through a shut door.
                 let seats = actions.iter().filter_map(|action| match action {
                     ActionRig::Sit(seat) => Some(*seat),
                     _ => None,
                 });
+                let is_seat = seats.clone().next().is_some();
                 if look.seat.is_none()
-                    && seats.clone().next().is_some()
+                    && is_seat
                     && !seats
                         .clone()
                         .any(|seat| way_in(def, panels, seat, look.origin))
                 {
                     continue;
                 }
+                // From a seat everything inside is in sight; the body's
+                // hulls wrap the cab and would hide it all. They hide a
+                // seat behind its open door as well, from eyes that are
+                // lower than a truck's cab floor: to somebody standing
+                // at a seat's open door the seat is in sight past the
+                // vehicle's own shapes, though not past anything else
+                // (handoff VT1c).
+                let past_own = look.shape.is_some()
+                    && seats
+                        .clone()
+                        .any(|seat| at_door(def, panels, seat, look.origin));
+                if look.seat.is_none()
+                    && !inside
+                    && !past_own
+                    && distance > look.blocked_at + look.slack
+                {
+                    continue;
+                }
                 distance
             }
         };
-        let rank = (!inside, grazed, distance);
-        if distance > look.reach || rank >= best || offered(vehicle, at, look.seat).is_empty() {
+        let rank = (!inside, grazed, off_line.unwrap_or(distance));
+        // Two seats as good as on the line are told apart by the eye.
+        let worse = match (seat_off, best_seat) {
+            (Some(off), Some(best_off)) if (off - best_off).abs() > SAME_LINE => {
+                (rank.0, rank.1, off) >= (best.0, best.1, best_off)
+            }
+            _ => rank >= best,
+        };
+        if distance > look.reach || worse || offered(vehicle, at, look.seat).is_empty() {
             continue;
         }
         found = Some((at, distance));
         best = rank;
+        best_seat = seat_off;
     }
     found
 }
@@ -258,7 +322,8 @@ pub fn offered(vehicle: &Found, interaction: usize, seat: Option<usize>) -> Vec<
     if !met {
         return Vec::new();
     }
-    data.actions
+    let mut lines: Vec<Offered> = data
+        .actions
         .iter()
         .zip(&def.access.interactions[interaction].1)
         .flat_map(|(action, rig)| match (action, *rig) {
@@ -300,7 +365,68 @@ pub fn offered(vehicle: &Found, interaction: usize, seat: Option<usize>) -> Vec<
             }
             _ => one(action, rig, vehicle, seat).into_iter().collect(),
         })
-        .collect()
+        .collect();
+    // A lid that stands open over what is offered here can be shut from
+    // here: what lies under it never hides the way to close it (handoff
+    // VT1c).
+    if !lines.is_empty() {
+        for rig in &def.access.interactions[interaction].1 {
+            let panel = match *rig {
+                ActionRig::Slot(slot) => def.rig.fittings.slots[slot].panel,
+                ActionRig::Fill(_, panel) => panel,
+                _ => None,
+            };
+            let Some(panel) = panel.filter(|&panel| panels.0[panel].is_open()) else {
+                continue;
+            };
+            if lines.iter().any(|line| line.deed == Deed::Toggle(panel)) {
+                continue;
+            }
+            lines.extend(lid(vehicle, panel, seat));
+        }
+    }
+    lines
+}
+
+/// The line that moves `panel`, as the first interaction that toggles
+/// it and is offered to someone in `seat` has it, named for what it
+/// moves: "Close: battery box".
+fn lid(vehicle: &Found, panel: usize, seat: Option<usize>) -> Option<Offered> {
+    let def = vehicle.def;
+    def.interactions
+        .iter()
+        .zip(&def.access.interactions)
+        .filter(|(data, _)| {
+            data.when.iter().all(|condition| match condition {
+                Condition::Outside => seat.is_none(),
+                Condition::Inside => seat.is_some(),
+                Condition::Seats(seats) => {
+                    seat.is_some_and(|seat| seats.contains(&def.seats[seat].id))
+                }
+            })
+        })
+        .find_map(|(data, (_, rigs))| {
+            let (action, rig) = data
+                .actions
+                .iter()
+                .zip(rigs)
+                .find(|(_, rig)| **rig == ActionRig::Toggle(panel))?;
+            let mut line = one(action, rig, vehicle, seat)?;
+            let name = lower_first(&data.name);
+            if !line.verb.to_lowercase().contains(&name.to_lowercase()) {
+                line.verb = format!("{}: {name}", line.verb);
+            }
+            Some(line)
+        })
+}
+
+/// A name as it reads after a colon: "Driver's seat" as "driver's seat".
+pub(super) fn lower_first(name: &str) -> String {
+    let mut letters = name.chars();
+    match letters.next() {
+        Some(first) => first.to_lowercase().chain(letters).collect(),
+        None => String::new(),
+    }
 }
 
 /// What an action that is one line offers.
@@ -330,14 +456,18 @@ fn one(
                 blocked: panels.barred(def, panel, way, occupants).map(str::to_owned),
             })
         }
+        // Each says which seat: a door may lead to two (handoff VT1c).
         (ActionDef::Sit { .. }, ActionRig::Sit(to)) => occupants.is_free(to).then(|| Offered {
             deed: Deed::Sit(to),
-            verb: if seat.is_some() {
-                "Move here"
-            } else {
-                "Get in"
-            }
-            .to_owned(),
+            verb: format!(
+                "{}: {}",
+                if seat.is_some() {
+                    "Move here"
+                } else {
+                    "Get in"
+                },
+                lower_first(&def.seats[to].name)
+            ),
             blocked: panels.seat_refusal(def, to).map(str::to_owned),
         }),
         (ActionDef::Use { verbs, .. }, ActionRig::Use(control)) => {
@@ -578,13 +708,19 @@ mod tests {
             );
             assert_eq!(offers[0].verb, "Open");
             assert_eq!(offers[1].deed, Deed::Sit(jeep.def.seat(seat).unwrap()));
-            assert_eq!(offers[1].verb, "Get in");
+            assert!(offers[1].verb.starts_with("Get in: "), "{}", offers[1].verb);
         }
         jeep.open("door_fl");
-        assert_eq!(jeep.verbs("door_fl", None), ["Close", "Get in"]);
+        assert_eq!(
+            jeep.verbs("door_fl", None),
+            ["Close", "Get in: driver's seat"]
+        );
         // From the passenger's seat the driver's door offers the move.
         let passenger = jeep.def.seat("passenger");
-        assert_eq!(jeep.verbs("door_fl", passenger), ["Close", "Move here"]);
+        assert_eq!(
+            jeep.verbs("door_fl", passenger),
+            ["Close", "Move here: driver's seat"]
+        );
         // Somebody in the driver's seat: the door is only a door.
         let who = World::new().spawn_empty().id();
         jeep.seats.take(jeep.def.seat("driver").unwrap(), who, 80.0);

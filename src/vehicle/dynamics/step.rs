@@ -57,9 +57,15 @@ use super::{
     wheel_shares,
 };
 
-/// How far above the top of its travel a wheel's cast starts, metres: how
-/// deep a tyre can be found in the ground beyond its bump stop.
+/// How far past the top of its travel a wheel is taken to have risen at
+/// the most, metres: a tyre found deeper in the ground than this pushes
+/// as one this deep does.
 const HEADROOM: f32 = 0.15;
+/// A cast that meets something nearer than this began inside it, metres.
+const INSIDE: f32 = 1e-4;
+/// A wheel that found nothing is looked for under the terrain from this
+/// far above its cast, metres.
+const OVERHEAD: f32 = 3.0;
 /// Density of air, kg/m³.
 const AIR: f32 = 1.225;
 /// A hit whose normal leans further than this from the body's vertical is
@@ -290,12 +296,48 @@ pub(super) fn step(
                 } else {
                     0.0
                 };
-                let top = suspension.travel_up + HEADROOM;
+                // The cast starts a wheel's radius above where the wheel
+                // rests, so that a wheel must be buried past its top to
+                // begin inside the ground (handoff VT1c: it began 0.23 m
+                // up on the trucks, and a wheel pushed deeper than that
+                // found nothing, carried nothing and stayed down).
+                let most = suspension.travel_up + HEADROOM;
+                let top = most.max(radius);
                 let reach =
                     top + suspension.travel_down + short + wheel.sink.max(0.0) + flat + 0.01;
                 let steered = turn * Quat::from_rotation_y(wheel.steer);
                 let axis = steered * Vec3::X;
                 let origin = at + turn * (centres[at_wheel] + Vec3::Y * top);
+                // A wheel that is in the ground past its top is pushed by
+                // the body's own up as one at the top of its spring's
+                // travel is, short of the bump stop: about twice its
+                // share of the weight on the jeep and three to four
+                // times on the trucks, so that the body rises out. Past
+                // the stop it was thrown (a jeep put down half a metre
+                // deep went over onto its side); with a fifth of the
+                // travel it stayed where it was.
+                let deepest = suspension.travel_up - suspension.bump_stop_length;
+                let buried = |entity: Entity| {
+                    let risen = deepest;
+                    let centre = at + turn * (centres[at_wheel] + Vec3::Y * risen);
+                    Some(Landing {
+                        entity,
+                        travel: risen,
+                        centre,
+                        point: centre - up * (radius - short),
+                        normal: up,
+                    })
+                };
+                // Under the terrain, which is a surface and not a solid:
+                // nothing is met from below it.
+                let under_terrain = || {
+                    let above = origin + up * OVERHEAD;
+                    spatial
+                        .cast_ray_predicate(above, down, OVERHEAD, true, &filter, &|entity| {
+                            ground.terrain.contains(entity)
+                        })
+                        .map(|hit| hit.entity)
+                };
                 let hit = spatial.cast_shape(
                     shape,
                     origin,
@@ -304,7 +346,39 @@ pub(super) fn step(
                     down,
                     &ShapeCastConfig::from_max_distance(reach),
                     &filter,
-                )?;
+                );
+                let Some(hit) = hit else {
+                    return under_terrain().and_then(buried);
+                };
+                if hit.distance <= INSIDE {
+                    // The cast began inside something. If that is the
+                    // ground the wheel stands in, the ground is found
+                    // down the wheel's middle; a wall beside the tyre is
+                    // not ground and is passed by.
+                    let tread = radius - short;
+                    let below = spatial.cast_ray(origin, down, reach + tread, true, &filter);
+                    return match below {
+                        None => under_terrain().and_then(buried),
+                        Some(found) if found.distance <= INSIDE => buried(found.entity),
+                        Some(found) => {
+                            let normal = found.normal.try_normalize()?;
+                            if normal.dot(up) < GROUND_LEAN {
+                                return None;
+                            }
+                            let fallen = found.distance - tread;
+                            let centre = origin - up * fallen;
+                            Some(Landing {
+                                entity: found.entity,
+                                // No harder than a buried wheel: past
+                                // its stop it would throw the body.
+                                travel: (top - fallen - wheel.sink - flat).min(deepest),
+                                centre,
+                                point: centre - up * tread,
+                                normal,
+                            })
+                        }
+                    };
+                }
                 let normal = hit.normal1.try_normalize()?;
                 if normal.dot(up) < GROUND_LEAN {
                     return None;
@@ -320,7 +394,7 @@ pub(super) fn step(
                 let point = centre - spoke * (radius - short);
                 Some(Landing {
                     entity: hit.entity,
-                    travel: top - hit.distance - wheel.sink - flat,
+                    travel: (top - hit.distance - wheel.sink - flat).min(most),
                     centre,
                     point,
                     normal,
@@ -557,6 +631,18 @@ pub(super) fn step(
                 wheel.slip_angle = 0.0;
                 wheel.sink = 0.0;
             }
+            // A fitted wheel that has nothing under it while the terrain
+            // is above it: for the debug panel, which says so in red
+            // (handoff VT1c).
+            let lost = tread.is_none() && wheel.fitted && {
+                let above = wheel.centre + up * OVERHEAD;
+                spatial
+                    .cast_ray_predicate(above, down, OVERHEAD, true, &filter, &|entity| {
+                        ground.terrain.contains(entity)
+                    })
+                    .is_some()
+            };
+            wheel.under_ground = if lost { wheel.under_ground + dt } else { 0.0 };
             treads.push(tread);
         }
         // Water round the wheels: each is dragged by the part of it
