@@ -17,6 +17,15 @@
 // trace's rays and its limits are the same every frame for a still view
 // (`march.wesl`), so a still view keeps its history everywhere.
 //
+// Pixels of different kinds do not mix. The trace has hard edges where the
+// march limit jumps: at the horizon above all, where the last climbing row
+// is marched as sky and the first falling row ends at whatever stands
+// there. So the variance box is built only from neighbours whose limit is
+// this pixel's, and the history is read only from texels whose limit is
+// this pixel's. (Without that, a view that tilted carried the sky's row
+// into the row below it on every near surface: a pale line across the
+// screen at the horizon, `docs/decisions/0057-horizon-line.md`.)
+//
 // Output 0: resolved light and transmittance.
 // Output 1: resolved cloud distance and this frame's march limit, m.
 
@@ -122,30 +131,63 @@ fn fragment(in: FullscreenVertexOutput) -> ResolveOutput {
     if (any(previous_uv < vec2(0.0)) || any(previous_uv > vec2(1.0))) {
         return out;
     }
-    let previous_pixel = clamp(vec2<i32>(previous_uv * cloud_view.trace_size), vec2(0), size - 1);
-    let previous_depth = textureLoad(history_depth, previous_pixel, 0).xy;
-    if (abs(previous_depth.y - current_depth.y) > LIMIT_TOLERANCE * current_depth.y) {
+    // The four history texels round that place, and which of them are of
+    // this pixel's kind.
+    let tolerance = LIMIT_TOLERANCE * current_depth.y;
+    let corner = previous_uv * cloud_view.trace_size - 0.5;
+    let base = vec2<i32>(floor(corner));
+    let f = corner - floor(corner);
+    var alike = 0;
+    var alike_weight = 0.0;
+    var alike_light = vec4(0.0);
+    var alike_distance = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let offset = vec2(i & 1, i >> 1u);
+        let q = clamp(base + offset, vec2(0), size - 1);
+        let depth = textureLoad(history_depth, q, 0).xy;
+        if (abs(depth.y - current_depth.y) > tolerance) {
+            continue;
+        }
+        // Never quite nothing, so that a texel the place lies exactly on
+        // the far side of still counts when it is the only one alike.
+        let w = max(select(1.0 - f.x, f.x, offset.x == 1) * select(1.0 - f.y, f.y, offset.y == 1), 1e-4);
+        alike += 1;
+        alike_weight += w;
+        alike_light += textureLoad(history_light, q, 0) * w;
+        alike_distance += depth.x * w;
+    }
+    if (alike == 0) {
         return out;
     }
+    let previous_distance = alike_distance / alike_weight;
+    var previous_light = alike_light / alike_weight;
+    if (alike == 4) {
+        previous_light = sample_history(previous_uv, cloud_view.trace_size);
+    }
 
-    // Variance box of this frame's neighbourhood.
+    // Variance box of this frame's neighbours of the same kind.
     var mean = vec4(0.0);
     var square = vec4(0.0);
+    var count = 0.0;
     for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
             let q = clamp(pixel + vec2(dx, dy), vec2(0), size - 1);
+            if (abs(textureLoad(trace_depth, q, 0).y - current_depth.y) > tolerance) {
+                continue;
+            }
             let c = to_ycocg(textureLoad(trace_light, q, 0));
             mean += c;
             square += c * c;
+            count += 1.0;
         }
     }
-    mean /= 9.0;
-    let sigma = sqrt(max(square / 9.0 - mean * mean, vec4(0.0)));
-    let history = to_ycocg(sample_history(previous_uv, cloud_view.trace_size));
+    mean /= count;
+    let sigma = sqrt(max(square / count - mean * mean, vec4(0.0)));
+    let history = to_ycocg(previous_light);
     let clipped = clip_to_box(mean - CLIP_GAMMA * sigma, mean + CLIP_GAMMA * sigma, history);
 
     let resolved = from_ycocg(mix(clipped, to_ycocg(current), clouds.history_blend));
     out.light = vec4(max(resolved.rgb, vec3(0.0)), clamp(resolved.a, 0.0, 1.0));
-    out.depth = vec2(mix(previous_depth.x, current_depth.x, clouds.history_blend), current_depth.y);
+    out.depth = vec2(mix(previous_distance, current_depth.x, clouds.history_blend), current_depth.y);
     return out;
 }

@@ -18,8 +18,9 @@
 //! the clock, so screenshots show an exact hour. Player input is ignored
 //! during a capture; `WORMWOOD_CAPTURE_VIEW=<azimuth>,<pitch>` (degrees,
 //! azimuth clockwise from north) fixes the view direction, and
-//! `WORMWOOD_CAPTURE_PAN=<degrees per second>` turns it steadily (to show
-//! ghosting in the screenshot).
+//! `WORMWOOD_CAPTURE_PAN=<degrees per second>[,<pitch per second>]` turns
+//! it steadily (to show ghosting in the screenshot); the second number
+//! tilts it as well, upwards if positive.
 //!
 //! `WORMWOOD_CAPTURE_MENU=pause` (or `settings`, `settings/graphics`,
 //! `settings/audio`, `settings/controls`, `settings/interface`) opens that
@@ -416,8 +417,8 @@ struct CaptureRun {
     weather_panel: bool,
     /// Azimuth and pitch in degrees.
     view: Option<(f32, f32)>,
-    /// Azimuth turn, degrees per real second.
-    pan: f32,
+    /// Azimuth turn and upward tilt, degrees per real second.
+    pan: Vec2,
     /// Free-fly camera at world X, Z and height above the terrain.
     position: Option<Vec3>,
     /// A walk the camera makes while the frames are measured, when it
@@ -561,10 +562,16 @@ pub(super) fn build(app: &mut App) {
             _ => panic!("{WIND_ENV_VAR} must be <m/s>[,<gustiness>], got {wind:?}"),
         }
     });
-    let pan = std::env::var(PAN_ENV_VAR).map_or(0.0, |pan| {
-        pan.trim()
-            .parse::<f32>()
-            .unwrap_or_else(|_| panic!("{PAN_ENV_VAR} must be degrees per second, got {pan:?}"))
+    let pan = std::env::var(PAN_ENV_VAR).map_or(Vec2::ZERO, |pan| {
+        let rate = |part: &str| {
+            part.trim().parse::<f32>().unwrap_or_else(|_| {
+                panic!("{PAN_ENV_VAR} must be degrees per second[,<pitch>], got {pan:?}")
+            })
+        };
+        match pan.split_once(',') {
+            Some((turn, tilt)) => Vec2::new(rate(turn), rate(tilt)),
+            None => Vec2::new(rate(&pan), 0.0),
+        }
     });
     let menu = std::env::var(MENU_ENV_VAR)
         .ok()
@@ -941,10 +948,10 @@ fn hold_input(
     // Opens the weather panel once (frame 0 here, the run counts in Last).
     actions.toggle_debug_panel = run.weather_panel && run.frame == 1;
     if let Some((azimuth, pitch)) = run.view {
-        let azimuth = azimuth + run.pan * time.elapsed_secs();
+        let azimuth = azimuth + run.pan.x * time.elapsed_secs();
         // Yaw turns -Z (north) towards -X (west); azimuth turns it east.
         look.yaw = (-azimuth).to_radians();
-        look.pitch = pitch.to_radians();
+        look.pitch = (pitch + run.pan.y * time.elapsed_secs()).to_radians();
     }
 }
 
