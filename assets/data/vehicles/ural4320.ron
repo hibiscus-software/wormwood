@@ -1801,9 +1801,11 @@
                 // lenses, their glow from far off and the fog lamps'
                 // beams in thick air all follow these two (handoff
                 // VT1b). VT1 found no switch for either on this
-                // dashboard, so they stay dark: `Lights` would light
-                // them with the headlamps, `Bright` with the main beam.
-                fog: Nothing,
+                // dashboard. The fog lamps come on with the headlamps
+                // (handoff V8, the coordinator's default: Cody may
+                // change it; `Bright` would light them with the main
+                // beam). Nothing switches the spot lamps yet.
+                fog: Lights,
                 spot: Nothing,
             ),
             indicators: (

@@ -24,7 +24,7 @@ use crate::vehicle::{
     dynamics::RunningGear,
     effects::{
         Air, EffectsState, EyeAt, Forced, Kind, Switches, Tuning, VehicleEffects, exhaust, glass,
-        lamps, wet, wheels,
+        lamps, panes, wet, wheels,
     },
     parts::{PourStarted, work::Job},
     powertrain::{Backfire, EngineStarted, EngineState},
@@ -404,8 +404,8 @@ fn every_lens_of_a_truck_glows_in_its_turn() {
         assert_eq!(flares(&mut rig).len(), 1, "{id}: indicator, from in front");
     }
 
-    // What lights the fog and spot lamps is the data's: nothing yet, so
-    // they are dark whatever the lights do; and each of the others.
+    // What lights the fog and spot lamps is the data's; and each of
+    // the others.
     let mut cab = Cab::default();
     cab.lamp_share = 1.0;
     cab.head = 2;
@@ -425,14 +425,63 @@ fn every_lens_of_a_truck_glows_in_its_turn() {
     let mut flat = cab;
     flat.lamp_share = 0.0;
     assert!(!flat.lit_by(LitBy::Lights), "nothing without the battery");
+    // The three-axle truck's fog lamps come on with its headlamps
+    // (handoff V8); nothing switches a spot lamp or a searchlight yet.
     for id in TRUCKS {
         let lamps = &def_of(id).chassis.as_ref().unwrap().controls.lamps;
-        assert_eq!((lamps.fog, lamps.spot), (LitBy::Nothing, LitBy::Nothing));
+        let fog = if id == DIESEL {
+            LitBy::Lights
+        } else {
+            LitBy::Nothing
+        };
+        assert_eq!((lamps.fog, lamps.spot), (fog, LitBy::Nothing), "{id}");
         assert!(
             lamps.more.iter().any(|group| group.by == LitBy::Spot),
             "{id}"
         );
     }
+}
+
+/// The three-axle truck's fog lamps come on with its headlamps, by the
+/// cab's own rule (handoff V8): lights on, their lenses are lit, they
+/// glow and they throw their beams; lights off, none of the three.
+#[test]
+fn the_fog_lamps_come_on_with_the_headlamps() {
+    let lamps_of = &def_of(DIESEL).chassis.as_ref().unwrap().controls.lamps;
+    let block = block_of(DIESEL);
+    for (head, lit) in [(0, false), (1, true), (2, true), (0, false)] {
+        let mut cab = Cab::default();
+        cab.lamp_share = 1.0;
+        cab.head = head;
+        cab.light_the_rest(lamps_of.fog, lamps_of.spot);
+        assert_eq!((cab.fog, cab.spot), (lit, false), "head {head}");
+        // The lenses of the group the data lights `by: Fog`.
+        assert_eq!(cab.lit_by(LitBy::Fog), lit, "the lenses, head {head}");
+        let seen = lamps::Lit {
+            head,
+            fog: cab.fog,
+            spot: cab.spot,
+            ..default()
+        };
+        assert_eq!(
+            lamps::glow_of(&block.glow, LampKind::Fog, &seen).is_some(),
+            lit,
+            "the glow, head {head}"
+        );
+        // A lamp throws its beam while it glows.
+        let glows = lamps::glow_of(&block.glow, LampKind::Fog, &seen).is_some();
+        assert_eq!(
+            glows && lamps::beam_of(&block.beam, LampKind::Fog, &seen).is_some(),
+            lit,
+            "the beam, head {head}"
+        );
+        assert!(lamps::glow_of(&block.glow, LampKind::Spot, &seen).is_none());
+    }
+    // A flat battery lights nothing.
+    let mut flat = Cab::default();
+    flat.head = 1;
+    flat.light_the_rest(lamps_of.fog, lamps_of.spot);
+    assert!(!flat.fog);
 }
 
 /// The fog lamps throw beams of their own in thick air, shorter, wider
@@ -857,6 +906,52 @@ fn rain_stays_out_of_the_cabs_and_from_under_the_cover() {
         for dry in ["Interior", "Glass", "LampHead", "LampTail", "Markings"] {
             assert_eq!(wet::role(wet, dry), (None, false), "{id}: {dry}");
         }
+    }
+
+    // Under the glass (handoff V8): each pane's outline is drawn into
+    // the rain's view (`panes`), so the strip under a windshield is
+    // dry on all three vehicles. Points a centimetre inside each
+    // windshield pane, across it and up it, and the dashboard 0.3 m
+    // below each: all under cover with the panes, and some of them
+    // under nothing but the glass.
+    for id in ["uaz469", "gaz66", "ural4320"] {
+        let def = def_of(id);
+        let hull = cover(def, &[]);
+        let mut with_glass = hull.clone();
+        for pane in &block_of(id).glass.panes {
+            let [a, b, c, d] = panes::corners(pane);
+            with_glass.extend([[a, b, c], [a, c, d]]);
+        }
+        let (mut points, mut were_wet) = (0, 0);
+        for pane in block_of(id).glass.panes.iter().filter(|pane| pane.wiped) {
+            let normal = pane.right().cross(pane.up());
+            let inward = if normal.dot(pane.out()) > 0.0 {
+                -normal
+            } else {
+                normal
+            };
+            for across in -2..=2 {
+                for up in -2..=2 {
+                    let on_glass = pane.at()
+                        + pane.right() * (pane.half.0 * 0.4 * across as f32)
+                        + pane.up() * (pane.half.1 * 0.4 * up as f32)
+                        + inward * 0.01;
+                    for point in [on_glass, on_glass - Vec3::Y * 0.3] {
+                        points += 1;
+                        were_wet += usize::from(!covered(&hull, point));
+                        assert!(
+                            covered(&with_glass, point),
+                            "{id}: rain through the windshield at {point}"
+                        );
+                    }
+                }
+            }
+        }
+        println!(
+            "{id}: {points} points under the windshield are dry; {were_wet} of them were \
+             rained on before the glass was cover"
+        );
+        assert!(were_wet > 0, "{id}: the glass is the only cover somewhere");
     }
 }
 

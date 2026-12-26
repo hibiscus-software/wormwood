@@ -30,6 +30,7 @@ pub mod draw;
 pub mod exhaust;
 pub mod glass;
 pub mod lamps;
+pub mod panes;
 pub mod sheet;
 pub mod steam;
 #[cfg(test)]
@@ -989,7 +990,11 @@ pub(super) fn build(app: &mut App) {
     .add_systems(Startup, draw::setup)
     .add_systems(
         Update,
-        (wet::mark, draw::flash)
+        (
+            wet::mark,
+            draw::flash,
+            (panes::spawn, panes::follow).chain(),
+        )
             .after(VehicleEffectSystems)
             .run_if(resource_exists::<Definitions>),
     )

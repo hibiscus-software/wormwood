@@ -153,6 +153,14 @@ impl Cab {
                 LitBy::Nothing => false,
             }
     }
+
+    /// Lights the fog and the spot lamps by what the data names for
+    /// each. After the other lamps: they may be lit by any of them.
+    pub fn light_the_rest(&mut self, fog: LitBy, spot: LitBy) {
+        (self.fog, self.spot) = (false, false);
+        self.fog = self.lit_by(fog);
+        self.spot = self.lit_by(spot);
+    }
 }
 
 /// The share of their brightness the lamps have from the battery.
@@ -227,10 +235,7 @@ pub(super) fn run(
             u8::from(controls.lights)
         };
         cab.reverse = alive && state.ignition && state.gear == Gear::Reverse;
-        // After the others: they may be lit by any of them.
-        (cab.fog, cab.spot) = (false, false);
-        cab.fog = cab.lit_by(data.lamps.fog);
-        cab.spot = cab.lit_by(data.lamps.spot);
+        cab.light_the_rest(data.lamps.fog, data.lamps.spot);
 
         // The indicators: cancelled by the wheel, flashing with the key
         // on; the hazard switch flashes both without it.
