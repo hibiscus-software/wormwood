@@ -31,6 +31,7 @@ use crate::{
     weapon::{
         action::{Bolt, Hammer},
         debug::TabDrawn,
+        faults::ChamberLooked,
         fire::{self, Ask, Triggers, WorkAction},
     },
 };
@@ -265,7 +266,11 @@ fn draw(
     open: Res<OpenPanel>,
     (mut items, defs, triggers): (ResMut<Items>, Res<Definitions>, Res<Triggers>),
     (bullets, trails): (Res<Bullets>, Res<Trails>),
-    (mut range, mut work): (ResMut<Range>, MessageWriter<WorkAction>),
+    (mut range, mut work, mut looked): (
+        ResMut<Range>,
+        MessageWriter<WorkAction>,
+        MessageWriter<ChamberLooked>,
+    ),
     mut checks: Local<Vec<ItemId>>,
     holder: Single<&Holder, With<Player>>,
     camera: Query<&GlobalTransform, With<PlayerCamera>>,
@@ -273,6 +278,8 @@ fn draw(
     let weapon = items.raised(**holder).map(|(weapon, _)| weapon);
     // What was asked to be looked into last frame.
     for weapon in checks.drain(..) {
+        // Whoever looks sees what has stopped it too.
+        looked.write(ChamberLooked { weapon });
         let count = fire::magazine(&items, &defs, weapon)
             .and_then(|magazine| Some((magazine, items.get(magazine)?.rounds.len() as u16)));
         if let Some((magazine, rounds)) = count {

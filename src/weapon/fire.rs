@@ -19,7 +19,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{
     WeaponPartMoved,
-    action::{self, Action, Bolt, Did, Hammer},
+    action::{self, Action, Bolt, Did, Hammer, Malfunction, Step},
     aim::SightLine,
     ballistics::{
         Rules,
@@ -27,9 +27,10 @@ use super::{
         flight,
         world::{Bullets, BulletsFly, Launch},
     },
+    faults::{Draw, Odds, StoppageCleared, WeaponStopped, WeaponUnfit},
     held::HeldRifle,
     muzzle::Bore,
-    wear::{self, Kept, WearSystems, WearTuning, Wearing},
+    wear::{self, Fitted, Kept, WearSystems, WearTuning, Wearing},
 };
 use crate::inventory::{
     Definitions, Items, ammo,
@@ -41,7 +42,7 @@ use crate::inventory::{
 use crate::weather::WeatherState;
 
 /// The contact point the cases leave by (`items/weapons.ron`).
-const PORT: &str = "ejection_port";
+pub const PORT: &str = "ejection_port";
 
 /// A hand does something to the action of a weapon. Only a weapon that
 /// is up in somebody's hands is worked.
@@ -108,9 +109,13 @@ pub struct BoltReleased {
 struct Held {
     trigger: bool,
     since: f32,
+    /// What has stopped it, and the rounds a double feed wedged.
+    stopped: Option<Malfunction>,
+    jam: [Option<DefId>; 2],
 }
 
-/// The trigger and the clock of every weapon that has been worked.
+/// The trigger, the clock and the stoppage of every weapon that has
+/// been worked.
 #[derive(Resource, Default, Debug)]
 pub struct Triggers(HashMap<ItemId, Held>);
 
@@ -119,6 +124,11 @@ impl Triggers {
     #[cfg(test)]
     pub fn held(&self, weapon: ItemId) -> bool {
         self.0.get(&weapon).is_some_and(|held| held.trigger)
+    }
+
+    /// What has stopped a weapon.
+    pub fn stopped(&self, weapon: ItemId) -> Option<Malfunction> {
+        self.0.get(&weapon).and_then(|held| held.stopped)
     }
 
     /// Lets go of what no longer exists.
@@ -215,6 +225,8 @@ pub fn read(
         mode: fitting::fire_mode(items, defs, weapon).unwrap_or(FireMode::Safe),
         trigger: held.is_some_and(|held| held.trigger),
         since: held.map_or(rest.since, |held| held.since),
+        stopped: held.and_then(|held| held.stopped),
+        jam: held.map_or(rest.jam, |held| held.jam),
     })
 }
 
@@ -242,6 +254,8 @@ fn write(
         Held {
             trigger: action.trigger,
             since: action.since,
+            stopped: action.stopped,
+            jam: action.jam,
         },
     );
 }
@@ -252,7 +266,11 @@ fn seen(items: &mut Items, weapon: ItemId, did: &[Did]) {
     let looked = did.iter().any(|did| {
         matches!(
             did,
-            Did::Chambered { .. } | Did::Ejected { .. } | Did::LockedBack | Did::Released
+            Did::Chambered { .. }
+                | Did::Ejected { .. }
+                | Did::Dud { .. }
+                | Did::LockedBack
+                | Did::Released
         )
     });
     if looked {
@@ -274,8 +292,9 @@ fn shots(did: &[Did]) -> u16 {
 }
 
 /// What an action did leaves behind it in the weapon: the heat, the
-/// wear and the fouling of its shots (`wear::fired`), and the wear of
-/// the magazine a round was taken from.
+/// wear and the fouling of its shots (`wear::fired`), the wear of the
+/// magazine a round was taken from, and what is remembered of its
+/// stoppages.
 fn after<'a>(
     items: &mut Items,
     defs: &Definitions,
@@ -285,8 +304,13 @@ fn after<'a>(
 ) {
     for did in did {
         match did {
-            Did::Fired { load } => wear::fired(items, defs, worn, weapon, *load),
+            Did::Fired { load } => {
+                wear::fired(items, defs, worn, weapon, *load);
+                worn.kept.of(weapon, worn.air.temperature).shots += 1;
+            }
             Did::Chambered { .. } => wear::fed(items, defs, worn.tuning, weapon),
+            Did::Faulted(_, kind) => worn.kept.of(weapon, worn.air.temperature).stopped(*kind),
+            Did::Cleared(_) => worn.kept.of(weapon, worn.air.temperature).cleared(),
             _ => {}
         }
     }
@@ -299,11 +323,105 @@ pub fn unfit(
     tuning: &WearTuning,
     weapon: ItemId,
 ) -> Option<wear::Role> {
-    wear::unfit(
+    wear::unfit(items, tuning, &Fitted::of(items, defs, tuning, weapon))
+}
+
+/// The chances of each stoppage on a weapon's next shot, as it stands
+/// (`faults::FaultTuning::odds`).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the Weapon tab's readout is the next commit")
+)]
+pub fn odds(
+    items: &Items,
+    defs: &Definitions,
+    tuning: &WearTuning,
+    kept: &Kept,
+    weapon: ItemId,
+) -> Odds {
+    let fitted = Fitted::of(items, defs, tuning, weapon);
+    let chamber = items.get(weapon).map(|item| item.chamber);
+    odds_of(items, defs, tuning, kept, (weapon, &fitted), chamber)
+}
+
+fn odds_of(
+    items: &Items,
+    defs: &Definitions,
+    tuning: &WearTuning,
+    kept: &Kept,
+    (weapon, fitted): (ItemId, &Fitted),
+    chamber: Option<Chamber>,
+) -> Odds {
+    let mut state = wear::state(items, kept, fitted, weapon);
+    if let Some(Chamber::Live(load)) = chamber {
+        state.load = tuning.load_stoppage(defs, load);
+    }
+    tuning.faults.odds(&state)
+}
+
+/// How an action is to be worked.
+enum Way {
+    Ask(Ask),
+    /// Time passes.
+    Tick(f32),
+    /// The chambered round fires by itself.
+    CookOff,
+}
+
+/// Works an action with the magazine in the well as its feed and the
+/// weapon's own chances as its faults (`faults::Draw`), and says what
+/// it did, each with the seconds into the step at which it happened.
+fn act(
+    items: &mut Items,
+    defs: &Definitions,
+    worn: &mut Wearing,
+    (weapon, parts, fitted): (ItemId, &Parts, &Fitted),
+    action: &mut Action,
+    way: Way,
+) -> Vec<(f32, Did)> {
+    let tuning = worn.tuning;
+    let odds = odds_of(
         items,
+        defs,
         tuning,
-        &wear::Fitted::of(items, defs, tuning, weapon),
-    )
+        worn.kept,
+        (weapon, fitted),
+        Some(action.chamber),
+    );
+    let dud = |load: DefId| tuning.dud(defs, load);
+    let dependable = worn.kept.dependable;
+    let kept = worn.kept.of(weapon, worn.air.temperature);
+    let mut draw = Draw {
+        odds: &odds,
+        dice: &mut kept.dice,
+        force: &mut kept.force,
+        retried: &mut kept.retried,
+        // A hand on the handle brings on nothing new.
+        firing: matches!(way, Way::Ask(Ask::Press) | Way::Tick(_) | Way::CookOff),
+        dependable,
+        dud: &dud,
+    };
+    let mut faults = |step: Step, action: &Action| draw.ask(step, action);
+    let rate = parts.def.rate_rpm;
+    let at_once = |did: Vec<Did>| did.into_iter().map(|did| (0.0, did)).collect();
+    let mut act = |feed: action::Feed| match way {
+        Way::Ask(Ask::Press) => at_once(action.press(feed, rate, &mut faults)),
+        Way::Ask(Ask::Release) => {
+            action.release();
+            Vec::new()
+        }
+        Way::Ask(Ask::Charge) => at_once(action.charge(feed, &mut faults)),
+        Way::Ask(Ask::PullBack) => at_once(action.pull_back(feed, &mut faults)),
+        Way::Ask(Ask::LetGo) => at_once(action.let_go(feed, &mut faults)),
+        Way::Ask(Ask::BoltRelease) => at_once(action.bolt_release(feed, &mut faults)),
+        Way::Tick(seconds) => action.tick(seconds, feed, rate, &mut faults),
+        Way::CookOff => at_once(action.cook_off(feed, &mut faults)),
+    };
+    match parts.magazine {
+        Some(magazine) => items.feed(magazine, |rounds| act(Some(rounds))),
+        None => None,
+    }
+    .unwrap_or_else(|| act(None))
 }
 
 /// Does one thing to a weapon's action and says what came of it.
@@ -322,27 +440,22 @@ pub fn work(
     ) else {
         return Vec::new();
     };
+    let fitted = Fitted::of(items, defs, worn.tuning, weapon);
     // With a barrel or an upper that is worn out the trigger is dead.
-    if ask == Ask::Press && unfit(items, defs, worn.tuning, weapon).is_some() {
+    if ask == Ask::Press && wear::unfit(items, worn.tuning, &fitted).is_some() {
         return Vec::new();
     }
-    let rate = parts.def.rate_rpm;
-    let mut act = |feed: action::Feed| match ask {
-        Ask::Press => action.press(feed, rate, &mut action::none),
-        Ask::Release => {
-            action.release();
-            Vec::new()
-        }
-        Ask::Charge => action.charge(feed, &mut action::none),
-        Ask::PullBack => action.pull_back(&mut action::none),
-        Ask::LetGo => action.let_go(feed, &mut action::none),
-        Ask::BoltRelease => action.bolt_release(feed, &mut action::none),
-    };
-    let did = match parts.magazine {
-        Some(magazine) => items.feed(magazine, |rounds| act(Some(rounds))),
-        None => None,
-    }
-    .unwrap_or_else(|| act(None));
+    let did: Vec<Did> = act(
+        items,
+        defs,
+        worn,
+        (weapon, &parts, &fitted),
+        &mut action,
+        Way::Ask(ask),
+    )
+    .into_iter()
+    .map(|(_, did)| did)
+    .collect();
     write(items, triggers, weapon, &parts, &action);
     if !matches!(ask, Ask::Press | Ask::Release) {
         seen(items, weapon, &did);
@@ -368,21 +481,22 @@ pub fn tick(
     ) else {
         return Vec::new();
     };
+    let fitted = Fitted::of(items, defs, worn.tuning, weapon);
     // Worn out, it does not fire; only its clock runs.
-    if unfit(items, defs, worn.tuning, weapon).is_some() {
+    if wear::unfit(items, worn.tuning, &fitted).is_some() {
         if let Some(held) = triggers.0.get_mut(&weapon) {
             held.since = (held.since + seconds).min(action::IDLE);
         }
         return Vec::new();
     }
-    let rate = parts.def.rate_rpm;
-    let before = action;
-    let mut act = |feed: action::Feed| action.tick(seconds, feed, rate, &mut action::none);
-    let did = match parts.magazine {
-        Some(magazine) if before.trigger => items.feed(magazine, |rounds| act(Some(rounds))),
-        _ => None,
-    }
-    .unwrap_or_else(|| act(None));
+    let did = act(
+        items,
+        defs,
+        worn,
+        (weapon, &parts, &fitted),
+        &mut action,
+        Way::Tick(seconds),
+    );
     // A step in which nothing happened changes nothing but the clock.
     if did.is_empty() {
         if let Some(held) = triggers.0.get_mut(&weapon) {
@@ -399,7 +513,8 @@ pub fn tick(
 
 /// Lets a round chambered in a hot barrel fire by itself, by the chance
 /// of it in `seconds` (handoff W6). It fires through the action, so the
-/// next round is chambered behind it, in a barrel that is hotter still.
+/// next round is chambered behind it, in a barrel that is hotter still,
+/// and it may stop the rifle as any shot may.
 pub fn cook(
     items: &mut Items,
     defs: &Definitions,
@@ -414,7 +529,10 @@ pub fn cook(
     ) else {
         return Vec::new();
     };
-    if action.bolt != Bolt::Forward || !matches!(action.chamber, Chamber::Live(_)) {
+    if action.stopped.is_some()
+        || action.bolt != Bolt::Forward
+        || !matches!(action.chamber, Chamber::Live(_))
+    {
         return Vec::new();
     }
     let air = worn.air.temperature;
@@ -423,12 +541,18 @@ pub fn cook(
     if chance <= 0.0 || state.dice.roll() >= chance {
         return Vec::new();
     }
-    let mut act = |feed: action::Feed| action.cook_off(feed, &mut action::none);
-    let did = match parts.magazine {
-        Some(magazine) => items.feed(magazine, |rounds| act(Some(rounds))),
-        None => None,
-    }
-    .unwrap_or_else(|| act(None));
+    let fitted = Fitted::of(items, defs, worn.tuning, weapon);
+    let did: Vec<Did> = act(
+        items,
+        defs,
+        worn,
+        (weapon, &parts, &fitted),
+        &mut action,
+        Way::CookOff,
+    )
+    .into_iter()
+    .map(|(_, did)| did)
+    .collect();
     write(items, triggers, weapon, &parts, &action);
     items.forget(weapon, shots(&did));
     after(items, defs, worn, weapon, did.iter());
@@ -456,6 +580,9 @@ pub struct Told<'w> {
     cycle: MessageWriter<'w, PlayCycle>,
     stroke: MessageWriter<'w, PlayStroke>,
     moved: MessageWriter<'w, WeaponPartMoved>,
+    stopped: MessageWriter<'w, WeaponStopped>,
+    cleared: MessageWriter<'w, StoppageCleared>,
+    unfit: MessageWriter<'w, WeaponUnfit>,
 }
 
 /// The way a bullet of this speed leaves a weapon so that it crosses
@@ -564,6 +691,18 @@ fn run(
                 });
             }
         }
+        // A press on a weapon that will not fire says why.
+        if ask == Ask::Press && !triggers.0.get(&weapon).is_some_and(|held| held.trigger) {
+            if let Some(part) = unfit(store, &defs, &wear, weapon) {
+                told.unfit.write(WeaponUnfit { weapon, part });
+            } else if let Some(kind) = triggers.stopped(weapon) {
+                told.stopped.write(WeaponStopped {
+                    weapon,
+                    kind,
+                    again: true,
+                });
+            }
+        }
         let did = work(store, &defs, &mut triggers, &mut worn, weapon, ask);
         changed = true;
         done.extend(did.into_iter().map(|did| (weapon, holder, 0.0, did)));
@@ -599,6 +738,11 @@ fn run(
             .iter()
             .find(|(held, ..)| held.weapon.is_some_and(|(shown, _)| shown == weapon));
         let shooter = shooters.iter().find(|(_, who, _)| **who == holder);
+        // A dud leaves the port as a case does: it is no round any more.
+        let did = match did {
+            Did::Dud { load } => Did::Ejected { load, live: false },
+            did => did,
+        };
         match did {
             Did::Fired { load } => {
                 let figures = figures(store, &defs, weapon);
@@ -713,8 +857,24 @@ fn run(
             Did::Released => {
                 told.released.write(BoltReleased { weapon });
             }
-            // W6 tells of these.
-            Did::Faulted(..) => {}
+            Did::Faulted(_, kind) => {
+                told.stopped.write(WeaponStopped {
+                    weapon,
+                    kind,
+                    again: false,
+                });
+            }
+            Did::Stuck(kind) => {
+                told.stopped.write(WeaponStopped {
+                    weapon,
+                    kind,
+                    again: true,
+                });
+            }
+            Did::Cleared(kind) => {
+                told.cleared.write(StoppageCleared { weapon, kind });
+            }
+            Did::Dud { .. } => {}
         }
     }
     if changed {
@@ -745,7 +905,7 @@ mod tests {
             fitting::{Builds, assemble},
             instance::{Chamber, Location},
         },
-        weapon::{heat::Air, wear::Fitted},
+        weapon::heat::Air,
     };
 
     /// The air the bench is in, degrees C.
@@ -785,7 +945,7 @@ mod tests {
                 defs,
                 triggers: Triggers::default(),
                 wear: WearTuning::from_repository(),
-                kept: Kept::default(),
+                kept: Kept::dependable(),
                 rifle,
                 magazine,
                 ball,
@@ -1130,6 +1290,89 @@ mod tests {
         assert_eq!(Bench::fired(&bench.ask(Ask::Press)), 1);
     }
 
+    /// A stoppage on the weapon itself: forced, it is kept between
+    /// calls and through the parts (the bolt's state is back for a
+    /// stovepipe, which the model then shows part open), the trigger is
+    /// dead, the handle clears it, it is remembered, and nothing of the
+    /// kind happens to a rifle that is only charged by hand.
+    #[test]
+    fn a_stoppage_stays_on_the_weapon_until_it_is_cleared() {
+        use crate::weapon::{faults, stuck};
+        let mut bench = Bench::new();
+        bench.selector(1);
+        bench.ask(Ask::Charge);
+        let left = bench.left();
+        let kind = Malfunction::Stovepipe;
+        bench.kept.of(bench.rifle, AIR).force = Some(kind);
+        // Forced, not drawn: a charge by hand does not set it off.
+        assert!(
+            !bench
+                .ask(Ask::Charge)
+                .iter()
+                .any(|did| matches!(did, Did::Faulted(..)))
+        );
+        let did = bench.ask(Ask::Press);
+        assert_eq!(did.last(), Some(&Did::Faulted(Step::Eject, kind)));
+        bench.ask(Ask::Release);
+        assert_eq!(bench.triggers.stopped(bench.rifle), Some(kind));
+        assert_eq!(bench.kept.get(bench.rifle).unwrap().force, None);
+        assert_eq!((bench.state("bolt"), bench.state("bolt_catch")), (1, 0));
+        assert_eq!(bench.chamber(), Chamber::Spent(bench.tracer));
+        let action = read(&bench.items, &bench.defs, &bench.triggers, bench.rifle).unwrap();
+        assert_eq!(action.stopped, Some(kind));
+        let shows = faults::shown(&bench.wear.faults, &action);
+        assert_eq!(shows.case, Some(bench.tracer));
+        // The bolt's nodes are held that share of its travel back.
+        let (_, held) = stuck::held_bolt(
+            &bench.items,
+            &bench.defs,
+            &bench.triggers,
+            &bench.wear.faults,
+            bench.rifle,
+        )
+        .unwrap();
+        assert_eq!(held.len(), 2, "the carrier and the handle");
+        // Time and the trigger do nothing for it.
+        for _ in 0..64 {
+            assert!(bench.tick(1.0 / 64.0).is_empty());
+        }
+        assert!(bench.ask(Ask::Press).is_empty());
+        bench.ask(Ask::Release);
+        assert_eq!(bench.left(), left - 1, "only the second charge took one");
+        // The handle throws the case clear and takes the next round in.
+        let did = bench.ask(Ask::Charge);
+        assert!(did.contains(&Did::Cleared(kind)));
+        assert!(matches!(did.last(), Some(Did::Chambered { .. })));
+        assert_eq!(bench.triggers.stopped(bench.rifle), None);
+        assert_eq!(bench.state("bolt"), 0);
+        assert!(
+            stuck::held_bolt(
+                &bench.items,
+                &bench.defs,
+                &bench.triggers,
+                &bench.wear.faults,
+                bench.rifle
+            )
+            .is_none()
+        );
+        let worn = bench.kept.get(bench.rifle).unwrap();
+        assert_eq!(worn.recent.iter().copied().collect::<Vec<_>>(), [(kind, 1)]);
+        assert_eq!(Bench::fired(&bench.ask(Ask::Press)), 1);
+        // A double feed's two rounds are kept out of the magazine until
+        // it is cleared, with the magazine out.
+        bench.ask(Ask::Release);
+        bench.tick(0.5);
+        let left = bench.left();
+        bench.kept.of(bench.rifle, AIR).force = Some(Malfunction::DoubleFeed);
+        bench.ask(Ask::Press);
+        bench.ask(Ask::Release);
+        assert_eq!(bench.left(), left - 2);
+        assert_eq!(
+            bench.ask(Ask::Charge),
+            [Did::Stuck(Malfunction::DoubleFeed)]
+        );
+    }
+
     /// The shot that takes the barrel to 700 degrees ruins it.
     #[test]
     fn a_barrel_at_700_degrees_is_ruined() {
@@ -1195,8 +1438,11 @@ mod tests {
         .insert_resource(bench.defs)
         .insert_resource(bench.items)
         .insert_resource(bench.wear)
-        .init_resource::<Kept>()
+        .insert_resource(Kept::dependable())
         .add_message::<PlayCycle>()
+        .add_message::<WeaponStopped>()
+        .add_message::<StoppageCleared>()
+        .add_message::<WeaponUnfit>()
         .add_message::<PlayStroke>()
         .add_message::<WeaponPartMoved>();
         ballistics::world::build(&mut app);

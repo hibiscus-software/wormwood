@@ -45,6 +45,7 @@
 //! its hands asks for (`weapon::aim::holds`).
 
 pub mod state;
+pub mod stoppage;
 
 use bevy::{math::Affine3A, prelude::*};
 

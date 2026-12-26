@@ -22,7 +22,7 @@ use crate::{
 const BRASS: &str = "models/weapons/ammo_556/AMMO_556X45_CASE_SPENT_LOD1.gltf#Scene0";
 const NICKEL: &str = "models/weapons/ammo_556/AMMO_556X45_CASE_SPENT_NICKEL_LOD1.gltf#Scene0";
 
-fn scene(case: Case) -> &'static str {
+pub fn scene(case: Case) -> &'static str {
     match case {
         Case::Brass => BRASS,
         Case::Nickel => NICKEL,

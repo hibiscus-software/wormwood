@@ -225,6 +225,10 @@ impl Plugin for PlayerPlugin {
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
+                Update,
+                weapon::stoppage::say.run_if(in_state(AppState::InGame)),
+            )
+            .add_systems(
                 PostUpdate,
                 locomotion::state::footsteps
                     .after(AnimationStages::Drive)

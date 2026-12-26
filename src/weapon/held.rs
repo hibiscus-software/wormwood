@@ -38,11 +38,14 @@ use super::{
     Corrections,
     aim::{AimTuning, AimView, SightLine, aimed, brought},
     carry::{CarryTuning, Torso, on_the_way},
+    fire::Triggers,
     grip::LeftReach,
     muzzle::{Bore, HeldFree, MuzzleBlock, cleared},
     reach::{Bring, ReachTuning, ToHand, bring, brought as brought_to_hand},
     recoil::{Kick, kicked},
+    stuck,
     sway::{SwayTuning, Unsteady, unsteadied},
+    wear::WearTuning,
 };
 use crate::{
     character::{
@@ -384,7 +387,8 @@ pub fn step_up(up: f32, raised: bool, dt: f32, tuning: &CarryTuning) -> f32 {
 fn carry(
     motion: Res<RifleMotion>,
     handling: Res<Handling>,
-    defs: Res<Definitions>,
+    (defs, items): (Res<Definitions>, Res<Items>),
+    (triggers, wear): (Res<Triggers>, Res<WearTuning>),
     layers: Query<&RifleLayer>,
     rifles: Query<(&HeldRifle, Option<&Children>)>,
     mut models: Query<&mut PartModel>,
@@ -393,6 +397,10 @@ fn carry(
         let Ok(layer) = layers.get(held.holder) else {
             continue;
         };
+        // A stoppage holds the bolt part open, in the hands or slung.
+        let stopped = held.weapon.and_then(|(weapon, _)| {
+            stuck::held_bolt(&items, &defs, &triggers, &wear.faults, weapon)
+        });
         // In its slot its parts are its own.
         let parts = if held.up > 0.0 {
             handling.parts(&motion, &layer.shares)
@@ -406,7 +414,7 @@ fn carry(
             let Some(rig) = defs.rig_of(defs.get(model.def())) else {
                 continue;
             };
-            let held: Vec<HeldNode> = parts
+            let mut held: Vec<HeldNode> = parts
                 .iter()
                 .filter_map(|(name, node)| {
                     Some(HeldNode {
@@ -415,6 +423,11 @@ fn carry(
                     })
                 })
                 .collect();
+            if let Some((part, bolt)) = &stopped
+                && *part == model.def()
+            {
+                held.extend(bolt.iter().copied());
+            }
             model.bypass_change_detection().hold(held);
         }
     }
@@ -866,6 +879,7 @@ pub fn check_systems(world: &mut World) {
     super::muzzle::check_systems(world);
     super::aim::check_systems(world);
     super::wear::check_systems(world);
+    super::stuck::check_systems(world);
     super::recoil::check_systems(world);
     super::effects::check_systems(world);
 }

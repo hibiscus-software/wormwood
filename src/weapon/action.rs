@@ -11,8 +11,11 @@
 //! by calls and says what it did. [`super::fire`] reads it from a weapon
 //! instance and writes it back.
 //!
-//! Every transition asks [`Faults`] first, which may refuse it
-//! ([`Malfunction`]). Nothing refuses anything yet: that is W6's.
+//! Every step that can go wrong asks [`Faults`] first, which may refuse
+//! it ([`Malfunction`], handoff W6). The action then stops as that kind
+//! of stoppage leaves a rifle, does nothing for the trigger, and is
+//! cleared by that kind's own steps and no others. Whether a step is
+//! refused is not the action's to say: [`super::faults`] draws for it.
 
 use crate::inventory::{
     defs::{DefId, FireMode},
@@ -25,8 +28,8 @@ pub enum Bolt {
     /// Closed on the chamber.
     #[default]
     Forward,
-    /// Drawn back and held there by a hand, or stopped there by a
-    /// fault.
+    /// Drawn back and held there by a hand, or stopped short of
+    /// closing by a stoppage.
     Back,
     /// Held back by the bolt catch.
     Locked,
@@ -48,32 +51,63 @@ pub enum Step {
     Extract,
     /// And thrown out of the port.
     Eject,
-    /// The bolt rides over the hammer.
-    Cock,
     /// The top round of the magazine goes into the chamber.
     Feed,
     /// The catch holds the bolt back on an empty magazine.
     Lock,
-    /// The bolt closes.
-    Close,
 }
 
-/// Why a step did not happen. W6 adds the kinds; W4 has none that ever
-/// occurs.
+/// A stoppage (handoff W6): the step that did not happen, what is then
+/// found, and what clears it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Malfunction {
-    /// The step is refused and the action stops where it is.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "W6 gives the action its faults")
-    )]
-    Refused,
+    /// `Fire`: the hammer fell and the round did not go off. The hammer
+    /// is down on a round that is still in the chamber. Charging throws
+    /// the dud out and takes the next round in.
+    Misfire,
+    /// `Extract`: the fired case stayed in the chamber and the bolt
+    /// closed on it again. The trigger clicks. Charging draws it out,
+    /// though it may take a second pull.
+    FailureToExtract,
+    /// `Eject`: the case was drawn out and caught in the port by the
+    /// closing bolt, which it holds part open. Charging throws it clear.
+    Stovepipe,
+    /// `Feed`: the top round stopped on its way in and the bolt on it,
+    /// part open. Charging throws that round out and takes the next in.
+    FailureToFeed,
+    /// `Feed`: two rounds left the magazine at once and are wedged
+    /// under the bolt. Nothing moves until the magazine is out; then
+    /// the handle is worked twice, a round falling clear each time, and
+    /// the magazine goes back in and the rifle is charged.
+    DoubleFeed,
+    /// `Lock`: the catch did not hold the bolt on the last round, and
+    /// it closed on an empty chamber. The trigger clicks. A magazine
+    /// and the charging handle put it right.
+    NoLockBack,
 }
 
-/// Asked before every step, with the action as it then stands.
+impl Malfunction {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the Weapon tab's readout is the next commit")
+    )]
+    pub const ALL: [Self; 6] = [
+        Self::Misfire,
+        Self::FailureToExtract,
+        Self::Stovepipe,
+        Self::FailureToFeed,
+        Self::DoubleFeed,
+        Self::NoLockBack,
+    ];
+}
+
+/// Asked before each step that can go wrong, with the action as it then
+/// stands. Which kind a refused step makes is the step's; only at
+/// `Feed` does the answer choose, between one round and two.
 pub type Faults<'a> = &'a mut dyn FnMut(Step, &Action) -> Option<Malfunction>;
 
 /// The faults of a weapon that never fails.
+#[cfg(test)]
 pub fn none(_: Step, _: &Action) -> Option<Malfunction> {
     None
 }
@@ -103,7 +137,17 @@ pub enum Did {
     LockedBack,
     /// The bolt went forward off the catch.
     Released,
+    /// The action stopped at this step, in this way.
     Faulted(Step, Malfunction),
+    /// A round that did not go off left the port: it is no round any
+    /// more.
+    Dud {
+        load: DefId,
+    },
+    /// The handle was worked and the stoppage is still there.
+    Stuck(Malfunction),
+    /// The stoppage is cleared.
+    Cleared(Malfunction),
 }
 
 /// The action as it stands.
@@ -117,6 +161,11 @@ pub struct Action {
     pub trigger: bool,
     /// Seconds since the last shot left.
     pub since: f32,
+    /// What has stopped it, until it is cleared.
+    pub stopped: Option<Malfunction>,
+    /// The two rounds of a double feed, out of the magazine and not in
+    /// the chamber.
+    pub jam: [Option<DefId>; 2],
 }
 
 /// `since` is not counted past this: long enough for any rate.
@@ -131,6 +180,8 @@ impl Default for Action {
             mode: FireMode::Safe,
             trigger: false,
             since: IDLE,
+            stopped: None,
+            jam: [None; 2],
         }
     }
 }
@@ -151,64 +202,127 @@ impl Action {
         matches!(self.mode, FireMode::Auto | FireMode::Burst)
     }
 
+    /// The stoppage is over.
+    fn clear(&mut self, out: &mut Vec<Did>) {
+        if let Some(kind) = self.stopped.take() {
+            out.push(Did::Cleared(kind));
+        }
+    }
+
     /// The bolt comes back: what is in the chamber is drawn out and
-    /// thrown clear, and the hammer is cocked.
-    fn open(&mut self, faults: Faults, out: &mut Vec<Did>) -> bool {
+    /// thrown clear, and the hammer is cocked. Says whether it came all
+    /// the way and may now go forward. Under a hand this is what clears
+    /// a stoppage, or does not.
+    fn open(&mut self, feed: &mut Feed, faults: Faults, out: &mut Vec<Did>) -> bool {
+        match self.stopped {
+            // Two rounds wedged: with the magazine in, nothing moves;
+            // with it out, one falls clear at each pull.
+            Some(kind @ Malfunction::DoubleFeed) => {
+                if feed.is_some() {
+                    out.push(Did::Stuck(kind));
+                    return false;
+                }
+                self.bolt = Bolt::Back;
+                if let Some(load) = self.jam[1].take().or_else(|| self.jam[0].take()) {
+                    out.push(Did::Ejected { load, live: true });
+                }
+                if self.jam.iter().any(Option::is_some) {
+                    out.push(Did::Stuck(kind));
+                    return false;
+                }
+                self.clear(out);
+                return true;
+            }
+            // The round that stopped the bolt is thrown out.
+            Some(Malfunction::FailureToFeed) => {
+                self.bolt = Bolt::Back;
+                if let Some(load) = feed.as_deref_mut().and_then(Vec::pop) {
+                    out.push(Did::Ejected { load, live: true });
+                }
+                self.clear(out);
+                return true;
+            }
+            _ => {}
+        }
         self.bolt = Bolt::Back;
         if let Chamber::Live(load) | Chamber::Spent(load) = self.chamber {
-            for step in [Step::Extract, Step::Eject] {
-                if let Some(fault) = faults(step, self) {
-                    out.push(Did::Faulted(step, fault));
+            // A case in the port is out of the chamber already.
+            if self.stopped != Some(Malfunction::Stovepipe) {
+                if faults(Step::Extract, self).is_some() {
+                    // The bolt goes home over it, and the hammer with it.
+                    self.bolt = Bolt::Forward;
+                    self.hammer = Hammer::Cocked;
+                    let kind = Malfunction::FailureToExtract;
+                    if self.stopped == Some(kind) {
+                        out.push(Did::Stuck(kind));
+                    } else {
+                        self.stopped = Some(kind);
+                        out.push(Did::Faulted(Step::Extract, kind));
+                    }
+                    return false;
+                }
+                if self.stopped.is_none() && faults(Step::Eject, self).is_some() {
+                    self.hammer = Hammer::Cocked;
+                    self.stopped = Some(Malfunction::Stovepipe);
+                    out.push(Did::Faulted(Step::Eject, Malfunction::Stovepipe));
                     return false;
                 }
             }
             let live = matches!(self.chamber, Chamber::Live(_));
             self.chamber = Chamber::Empty;
-            out.push(Did::Ejected { load, live });
-        }
-        if let Some(fault) = faults(Step::Cock, self) {
-            out.push(Did::Faulted(Step::Cock, fault));
-            return false;
+            out.push(if live && self.stopped == Some(Malfunction::Misfire) {
+                Did::Dud { load }
+            } else {
+                Did::Ejected { load, live }
+            });
         }
         self.hammer = Hammer::Cocked;
+        self.clear(out);
         true
     }
 
     /// The bolt goes forward: it takes the top round with it, or is
-    /// caught on an empty magazine, or closes on nothing.
+    /// caught on an empty magazine, or closes on what is there.
     fn shut(&mut self, feed: &mut Feed, faults: Faults, out: &mut Vec<Did>) {
+        let empty = self.chamber == Chamber::Empty;
         let step = match feed.as_deref() {
-            Some(rounds) if !rounds.is_empty() => Step::Feed,
-            Some(_) if self.chamber == Chamber::Empty => Step::Lock,
-            _ => Step::Close,
+            Some(rounds) if empty && !rounds.is_empty() => Some(Step::Feed),
+            Some(_) if empty => Some(Step::Lock),
+            _ => None,
         };
-        if let Some(fault) = faults(step, self) {
-            out.push(Did::Faulted(step, fault));
-            // A catch that fails lets the bolt close on nothing.
-            if step == Step::Lock {
-                self.bolt = Bolt::Forward;
-            }
+        if let Some(step) = step
+            && let Some(asked) = faults(step, self)
+        {
+            let kind = match (step, feed.as_deref_mut()) {
+                // A catch that fails lets the bolt close on nothing.
+                (Step::Lock, _) => {
+                    self.bolt = Bolt::Forward;
+                    Malfunction::NoLockBack
+                }
+                // Two at once, if there are two.
+                (_, Some(rounds)) if asked == Malfunction::DoubleFeed && rounds.len() >= 2 => {
+                    self.jam = [rounds.pop(), rounds.pop()];
+                    Malfunction::DoubleFeed
+                }
+                _ => Malfunction::FailureToFeed,
+            };
+            self.stopped = Some(kind);
+            out.push(Did::Faulted(step, kind));
             return;
         }
         match step {
-            Step::Feed if self.chamber == Chamber::Empty => {
+            Some(Step::Lock) => {
+                self.bolt = Bolt::Locked;
+                out.push(Did::LockedBack);
+                return;
+            }
+            Some(_) => {
                 if let Some(load) = feed.as_deref_mut().and_then(Vec::pop) {
                     self.chamber = Chamber::Live(load);
                     out.push(Did::Chambered { load });
                 }
             }
-            Step::Lock => {
-                self.bolt = Bolt::Locked;
-                out.push(Did::LockedBack);
-                return;
-            }
-            _ => {}
-        }
-        if step == Step::Feed
-            && let Some(fault) = faults(Step::Close, self)
-        {
-            out.push(Did::Faulted(Step::Close, fault));
-            return;
+            None => {}
         }
         self.bolt = Bolt::Forward;
     }
@@ -221,8 +335,9 @@ impl Action {
             out.push(Did::DryFire);
             return false;
         };
-        if let Some(fault) = faults(Step::Fire, self) {
-            out.push(Did::Faulted(Step::Fire, fault));
+        if faults(Step::Fire, self).is_some() {
+            self.stopped = Some(Malfunction::Misfire);
+            out.push(Did::Faulted(Step::Fire, Malfunction::Misfire));
             return false;
         }
         self.go_off(load, feed, faults, out);
@@ -234,17 +349,18 @@ impl Action {
         self.chamber = Chamber::Spent(load);
         self.since = 0.0;
         out.push(Did::Fired { load });
-        if self.open(faults, out) {
+        if self.open(feed, faults, out) {
             self.shut(feed, faults, out);
         }
     }
 
     /// The round in the chamber of a closed bolt fires by itself, from
     /// the heat of the barrel (handoff W6): no hammer falls, and the
-    /// action cycles as for any shot.
+    /// action cycles as for any shot. A round that misfired is dead.
     pub fn cook_off(&mut self, mut feed: Feed, faults: Faults) -> Vec<Did> {
         let mut out = Vec::new();
-        if self.bolt == Bolt::Forward
+        if self.stopped.is_none()
+            && self.bolt == Bolt::Forward
             && let Chamber::Live(load) = self.chamber
         {
             self.go_off(load, &mut feed, faults, &mut out);
@@ -304,16 +420,17 @@ impl Action {
 
     /// The charging handle is pulled all the way and held: whatever is
     /// in the chamber comes out, a live round included.
-    pub fn pull_back(&mut self, faults: Faults) -> Vec<Did> {
+    pub fn pull_back(&mut self, mut feed: Feed, faults: Faults) -> Vec<Did> {
         let mut out = Vec::new();
-        self.open(faults, &mut out);
+        self.open(&mut feed, faults, &mut out);
         out
     }
 
-    /// The handle is let go: the bolt takes the top round forward.
+    /// The handle is let go: the bolt takes the top round forward. A
+    /// bolt that a stoppage holds stays where it is.
     pub fn let_go(&mut self, mut feed: Feed, faults: Faults) -> Vec<Did> {
         let mut out = Vec::new();
-        if self.bolt == Bolt::Back {
+        if self.bolt == Bolt::Back && self.stopped.is_none() {
             self.shut(&mut feed, faults, &mut out);
         }
         out
@@ -323,7 +440,7 @@ impl Action {
     pub fn charge(&mut self, mut feed: Feed, faults: Faults) -> Vec<Did> {
         let was = self.bolt;
         let mut out = Vec::new();
-        if self.open(faults, &mut out) {
+        if self.open(&mut feed, faults, &mut out) {
             self.shut(&mut feed, faults, &mut out);
         }
         if was == Bolt::Locked && self.bolt == Bolt::Forward {
@@ -621,7 +738,7 @@ mod tests {
         assert_eq!(action.bolt_release(None, &mut none), [Did::Released]);
         // In two halves, as the take has it.
         let mut action = loaded(FireMode::Semi);
-        let did = action.pull_back(&mut none);
+        let did = action.pull_back(None, &mut none);
         assert_eq!(did.len(), 1);
         assert_eq!((action.bolt, action.chamber), (Bolt::Back, Chamber::Empty));
         assert!(action.press(None, RATE, &mut none).is_empty(), "bolt back");
@@ -653,53 +770,75 @@ mod tests {
         assert!(empty.cook_off(Some(&mut magazine), &mut none).is_empty());
     }
 
-    /// Every step can be refused, and the action then stops there: the
-    /// hook W6 hangs its malfunctions on.
+    /// Each step that can go wrong is asked for, in order, and a step
+    /// that is refused stops the action as its kind leaves a rifle.
+    /// (`faults` has each kind found and cleared.)
     #[test]
     fn a_fault_stops_the_action_where_it_is() {
-        let refuse = |wanted: Step| {
-            move |step: Step, _: &Action| (step == wanted).then_some(Malfunction::Refused)
+        let refuse = |wanted: Step, kind: Malfunction| {
+            move |step: Step, _: &Action| (step == wanted).then_some(kind)
         };
-        let run = |wanted: Step| {
+        let run = |wanted: Step, kind: Malfunction| {
             let mut action = loaded(FireMode::Semi);
-            let mut magazine = vec![TRACER];
-            let did = action.press(Some(&mut magazine), RATE, &mut refuse(wanted));
+            let mut magazine = vec![BALL, TRACER];
+            let did = action.press(Some(&mut magazine), RATE, &mut refuse(wanted, kind));
+            assert_eq!(did.last(), Some(&Did::Faulted(wanted, kind)));
+            assert_eq!(action.stopped, Some(kind));
             (action, magazine.len(), did)
         };
-        // A misfire: the hammer is down on a round that is still live.
-        let (action, left, did) = run(Step::Fire);
-        assert_eq!(did, [Did::Faulted(Step::Fire, Malfunction::Refused)]);
+        // A misfire: the hammer is down on a round that is still there.
+        let (action, left, did) = run(Step::Fire, Malfunction::Misfire);
+        assert_eq!(did.len(), 1);
         assert_eq!(
-            (action.chamber, action.hammer, left),
-            (Chamber::Live(BALL), Hammer::Down, 1)
+            (action.chamber, action.bolt, action.hammer, left),
+            (Chamber::Live(BALL), Bolt::Forward, Hammer::Down, 2)
         );
-        // The case stays in: bolt back, nothing fed.
-        for step in [Step::Extract, Step::Eject] {
-            let (action, left, did) = run(step);
-            assert_eq!(did.len(), 2);
-            assert_eq!(
-                (action.chamber, action.bolt, left),
-                (Chamber::Spent(BALL), Bolt::Back, 1)
-            );
-        }
-        let (action, left, _) = run(Step::Feed);
+        // The case stays in, and the bolt closes on it.
+        let (action, left, _) = run(Step::Extract, Malfunction::FailureToExtract);
         assert_eq!(
             (action.chamber, action.bolt, left),
-            (Chamber::Empty, Bolt::Back, 1)
+            (Chamber::Spent(BALL), Bolt::Forward, 2)
         );
-        let (action, left, _) = run(Step::Close);
+        // It is caught in the port: nothing fed.
+        let (action, left, _) = run(Step::Eject, Malfunction::Stovepipe);
         assert_eq!(
             (action.chamber, action.bolt, left),
-            (Chamber::Live(TRACER), Bolt::Back, 0)
+            (Chamber::Spent(BALL), Bolt::Back, 2)
+        );
+        let (action, left, _) = run(Step::Feed, Malfunction::FailureToFeed);
+        assert_eq!(
+            (action.chamber, action.bolt, left, action.jam),
+            (Chamber::Empty, Bolt::Back, 2, [None; 2])
+        );
+        let (action, left, _) = run(Step::Feed, Malfunction::DoubleFeed);
+        assert_eq!(
+            (action.chamber, action.bolt, left, action.jam),
+            (Chamber::Empty, Bolt::Back, 0, [Some(TRACER), Some(BALL)])
+        );
+        // Two at once with one round left is one round that stops.
+        let mut action = loaded(FireMode::Semi);
+        let mut one = vec![TRACER];
+        let two = refuse(Step::Feed, Malfunction::DoubleFeed);
+        action.press(Some(&mut one), RATE, &mut { two });
+        assert_eq!(
+            (action.stopped, one.len()),
+            (Some(Malfunction::FailureToFeed), 1)
         );
         // A catch that fails: the bolt closes on an empty chamber.
         let mut action = loaded(FireMode::Semi);
         let mut empty: Vec<DefId> = Vec::new();
-        action.press(Some(&mut empty), RATE, &mut refuse(Step::Lock));
+        let lock = refuse(Step::Lock, Malfunction::NoLockBack);
+        action.press(Some(&mut empty), RATE, &mut { lock });
         assert_eq!(
-            (action.chamber, action.bolt),
-            (Chamber::Empty, Bolt::Forward)
+            (action.chamber, action.bolt, action.stopped),
+            (Chamber::Empty, Bolt::Forward, Some(Malfunction::NoLockBack))
         );
+        // Stopped, nothing cooks off, and a bolt that is held stays.
+        let (mut action, ..) = run(Step::Fire, Malfunction::Misfire);
+        assert!(action.cook_off(None, &mut none).is_empty());
+        let (mut action, ..) = run(Step::Feed, Malfunction::FailureToFeed);
+        assert!(action.let_go(None, &mut none).is_empty());
+        assert_eq!(action.bolt, Bolt::Back);
         // Asked for every step of a shot, in order.
         let mut asked = Vec::new();
         let mut magazine = vec![TRACER];
@@ -707,7 +846,12 @@ mod tests {
             asked.push(step);
             None
         });
-        use Step::{Close, Cock, Eject, Extract, Feed, Fire};
-        assert_eq!(asked, [Fire, Extract, Eject, Cock, Feed, Close]);
+        use Step::{Eject, Extract, Feed, Fire, Lock};
+        assert_eq!(asked, [Fire, Extract, Eject, Feed]);
+        loaded(FireMode::Semi).press(Some(&mut magazine), RATE, &mut |step, _| {
+            asked.push(step);
+            None
+        });
+        assert_eq!(asked[4..], [Fire, Extract, Eject, Lock]);
     }
 }

@@ -73,8 +73,11 @@
         "MAG_MAGPUL_PMAG_30_AR_M4_GEN_M3_BLK": (role: Magazine, wear: 0.002),
     },
     // By the load: the heat a shot of it leaves in the barrel, where it
-    // is not `shot_heat_j`, and what it multiplies the wear by, where
-    // that is not 1.
+    // is not `shot_heat_j`; what it multiplies the wear by, where that
+    // is not 1; and, for stoppages, what it multiplies their chance by
+    // (`stoppage`, 1 for all of them so far) and the chance that a
+    // round of it does not go off (`dud`), where that is not the `dud`
+    // of `faults`.
     loads: {
         "AMMO_556X45_M193": (heat_j: Some(1750.0)),
         "AMMO_556X45_M855A1": (wear: 1.3),
@@ -91,4 +94,32 @@
     // A weapon whose barrel or upper is under this condition does not
     // fire.
     unfit_below: 5.0,
+    // Stoppages. `base` is the chance that a shot from a clean rifle in
+    // perfect condition stops it: one in 5,000. The tables multiply it,
+    // each a list of (value, times), read along a line from row to row:
+    // by the upper's condition, by the fouling, by the barrel's heat in
+    // degrees C, and (the feed only) by the condition of the magazine.
+    // So condition 60 with fouling 0.5 is 5 x 2.5 = 12.5 times, one in
+    // 400; condition 25 with fouling 0.9 is 25 x 5 = 125 times, one in
+    // 40.
+    faults: (
+        base: 0.0002,
+        condition: [(5.0, 60.0), (25.0, 25.0), (60.0, 5.0), (100.0, 1.0)],
+        fouling: [(0.0, 1.0), (0.5, 2.5), (0.9, 5.0), (1.0, 6.0)],
+        heat: [(300.0, 1.0), (500.0, 2.5)],
+        magazine: [(5.0, 40.0), (25.0, 12.0), (60.0, 3.0), (100.0, 1.0)],
+        // How the chance is shared among the steps of a shot: the case
+        // stays in, it is caught in the port, the next round does not
+        // go in (`double_feed` of those are two rounds at once). `lock`
+        // is the catch's on the last round, when there is no feed.
+        shares: (extract: 0.25, eject: 0.35, feed: 0.40, double_feed: 0.25, lock: 0.40),
+        // The chance that a case that stayed in stays in once more when
+        // the handle is pulled. It never does a third time.
+        extract_again: 0.25,
+        // The chance that a round does not go off: one in 3,000.
+        dud: 0.000333,
+        // How far back a stoppage holds the bolt, as a share of its
+        // travel.
+        bolt: (stovepipe: 0.45, feed: 0.35, double_feed: 0.6),
+    ),
 )

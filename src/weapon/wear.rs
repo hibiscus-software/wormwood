@@ -16,14 +16,15 @@
 //! barrel, its handguard, what is on its muzzle) is said here by item
 //! id, and checked against the item data when the game starts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use bevy::prelude::*;
 use serde::Deserialize;
 
 use super::{
-    action::Bolt,
+    action::{Bolt, Malfunction},
     effects::{Rgb, Wisp, pool::Dice},
+    faults::{self, FaultTuning},
     fire::{self, Triggers},
     heat::{Air, Device, Heat, HeatTuning, Masses},
 };
@@ -76,6 +77,13 @@ pub struct LoadWear {
     /// What it multiplies the wear of a shot by.
     #[serde(default = "one")]
     pub wear: f32,
+    /// What it multiplies the chance of a stoppage by.
+    #[serde(default = "one")]
+    pub stoppage: f32,
+    /// The chance that a round of it does not go off, where that is
+    /// not the `dud` of `faults`.
+    #[serde(default)]
+    pub dud: Option<f32>,
 }
 
 fn one() -> f32 {
@@ -129,6 +137,8 @@ pub struct WearTuning {
     /// A weapon whose barrel or upper is under this condition does not
     /// fire.
     pub unfit_below: f32,
+    /// Stoppages.
+    pub faults: FaultTuning,
 }
 
 impl WearTuning {
@@ -150,6 +160,10 @@ impl WearTuning {
                 && tuning.barrel.group >= 1.0
                 && (0.0..1.0).contains(&tuning.barrel.speed_loss),
             "{WEAR_FILE}: a worn barrel shoots wider and slower, not otherwise"
+        );
+        assert!(
+            tuning.faults.sound(),
+            "{WEAR_FILE}: the stoppage tables rise and the chances are chances"
         );
         tuning
     }
@@ -185,6 +199,21 @@ impl WearTuning {
         self.loads
             .get(defs.get(load).id.as_str())
             .map_or(1.0, |load| load.wear)
+    }
+
+    /// What a round of this load multiplies the chance of a stoppage by.
+    pub fn load_stoppage(&self, defs: &Definitions, load: DefId) -> f32 {
+        self.loads
+            .get(defs.get(load).id.as_str())
+            .map_or(1.0, |load| load.stoppage)
+    }
+
+    /// The chance that a round of this load does not go off.
+    pub fn dud(&self, defs: &Definitions, load: DefId) -> f32 {
+        self.loads
+            .get(defs.get(load).id.as_str())
+            .and_then(|load| load.dud)
+            .unwrap_or(self.faults.dud)
     }
 
     /// What a shot of this load leaves in the barrel, joules.
@@ -265,7 +294,23 @@ pub struct Worn {
     /// The weapon's own sequence of chances, seeded by its instance so
     /// that what happens to it can be repeated.
     pub dice: Dice,
+    /// The case that stayed in has stayed in once more already.
+    pub retried: bool,
+    /// The stoppage that is to happen at its next step, whatever the
+    /// chances (the Weapon tab's).
+    pub force: Option<Malfunction>,
+    /// Whoever holds it has looked into the chamber since it stopped,
+    /// and knows what stopped it.
+    pub looked: bool,
+    /// Shots fired since it was first worked.
+    pub shots: u32,
+    /// Its last stoppages, the newest last: the kind, and the shot it
+    /// came at.
+    pub recent: VecDeque<(Malfunction, u32)>,
 }
+
+/// How many stoppages of a weapon are remembered.
+pub const REMEMBERED: usize = 10;
 
 impl Worn {
     pub fn new(weapon: ItemId, air: f32) -> Self {
@@ -273,24 +318,55 @@ impl Worn {
             heat: Heat::at(air),
             fouling: 0.0,
             dice: Dice::new(u64::from(weapon.0) ^ 0x57_36),
+            retried: false,
+            force: None,
+            looked: false,
+            shots: 0,
+            recent: VecDeque::new(),
         }
+    }
+
+    /// It stopped.
+    pub fn stopped(&mut self, kind: Malfunction) {
+        self.looked = false;
+        self.retried = false;
+        if self.recent.len() == REMEMBERED {
+            self.recent.pop_front();
+        }
+        self.recent.push_back((kind, self.shots));
+    }
+
+    /// And was cleared.
+    pub fn cleared(&mut self) {
+        self.looked = false;
+        self.retried = false;
     }
 }
 
-/// The heat and the fouling of every weapon that has been fired, by
-/// its instance.
+/// The heat, the fouling and the chances of every weapon that has been
+/// worked, by its instance.
 #[derive(Resource, Default, Debug)]
-pub struct Kept(HashMap<ItemId, Worn>);
+pub struct Kept {
+    weapons: HashMap<ItemId, Worn>,
+    /// No stoppage is drawn for: weapons stop only when made to (the
+    /// Weapon tab's switch, and the benches of tests that are not about
+    /// stoppages).
+    pub dependable: bool,
+}
 
 impl Kept {
     pub fn get(&self, weapon: ItemId) -> Option<&Worn> {
-        self.0.get(&weapon)
+        self.weapons.get(&weapon)
+    }
+
+    pub fn get_mut(&mut self, weapon: ItemId) -> Option<&mut Worn> {
+        self.weapons.get_mut(&weapon)
     }
 
     /// What is kept of a weapon, begun at the air's temperature if
     /// nothing was.
     pub fn of(&mut self, weapon: ItemId, air: f32) -> &mut Worn {
-        self.0
+        self.weapons
             .entry(weapon)
             .or_insert_with(|| Worn::new(weapon, air))
     }
@@ -298,7 +374,7 @@ impl Kept {
     /// The weapons whose barrels are at least this hot.
     pub fn hot(&self, from: f32) -> Vec<ItemId> {
         let mut hot: Vec<ItemId> = self
-            .0
+            .weapons
             .iter()
             .filter(|(_, worn)| worn.heat.barrel >= from)
             .map(|(weapon, _)| *weapon)
@@ -309,7 +385,32 @@ impl Kept {
 
     /// Lets go of what no longer exists.
     pub fn keep(&mut self, items: &Items) {
-        self.0.retain(|weapon, _| items.get(*weapon).is_some());
+        self.weapons
+            .retain(|weapon, _| items.get(*weapon).is_some());
+    }
+}
+
+#[cfg(test)]
+impl Kept {
+    /// For a bench whose weapons never stop of themselves.
+    pub fn dependable() -> Self {
+        Self {
+            dependable: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// What a weapon's chances of stopping come from, as it stands.
+pub fn state(items: &Items, kept: &Kept, fitted: &Fitted, weapon: ItemId) -> faults::State {
+    let condition = |part: Option<ItemId>| part.and_then(|part| Some(items.get(part)?.condition));
+    let worn = kept.get(weapon);
+    faults::State {
+        upper: condition(fitted.upper).unwrap_or(100.0),
+        fouling: worn.map_or(0.0, |worn| worn.fouling),
+        barrel_c: worn.map_or(0.0, |worn| worn.heat.barrel),
+        magazine: condition(fitted.magazine),
+        load: 1.0,
     }
 }
 
@@ -467,13 +568,13 @@ fn cool(
     (items, defs, triggers): (Res<Items>, Res<Definitions>, Res<Triggers>),
     mut kept: ResMut<Kept>,
 ) {
-    if kept.0.is_empty() {
+    if kept.weapons.is_empty() {
         return;
     }
     let dt = time.delta_secs();
     let air = air(weather.as_deref());
     let kept = kept.bypass_change_detection();
-    for (weapon, worn) in kept.0.iter_mut() {
+    for (weapon, worn) in kept.weapons.iter_mut() {
         // What is as cold as the air stays with the air.
         if worn.heat.cold(air.temperature, COLD) {
             let device = worn.heat.device.is_some();
