@@ -1,0 +1,46 @@
+// How a held rifle moves with the body (`src/weapon/sway.rs`, handoff
+// W5): breathing, the step, the turn of the view and the sprint. All of
+// it is laid on the rifle after it has been placed, the hands follow,
+// and the bullet leaves along the bore as it then is. Starting values
+// for Cody to judge in play.
+(
+    // Breathing, while aiming: a slow figure of eight, as wide either
+    // way as this many degrees by the stance (half as tall), once round
+    // in `period_s`. With stamina at nothing it is `tired` times as wide.
+    breath: (
+        standing_deg: 0.12,
+        crouched_deg: 0.08,
+        prone_deg: 0.03,
+        period_s: 4.5,
+        tired: 3.0,
+    ),
+    // The step: the rifle rides up and down `lift_m` twice a stride and
+    // turns `turn_deg` to each side once, at `full_speed_ms` and over,
+    // and less as the body goes slower. A stride (two steps) is
+    // `stride_m` long. Aiming it is `aimed` of that; at a sprint
+    // `sprint` times it.
+    bob: (
+        lift_m: 0.006,
+        turn_deg: 0.4,
+        aimed: 0.3333,
+        sprint: 2.5,
+        stride_m: 1.5,
+        full_speed_ms: 1.4,
+    ),
+    // The turn of the view: the rifle trails it by up to so many
+    // degrees, not aiming and aiming, and has caught up (within a
+    // twentieth) `catch_up_s` after the view stops.
+    lag: (
+        ready_deg: 1.5,
+        aimed_deg: 0.4,
+        catch_up_s: 0.15,
+    ),
+    // The sprint: the rifle pulled in and across the body. A placement
+    // from the view, as the low ready is (`weapon_aim.ron`), used until
+    // handoff 12c has a `SprintHold` take; the rifle goes to it and
+    // comes back in `blend_s`.
+    sprint_offset: (
+        hold: (at: (0.10, -0.27, 0.12), pitch: -22.0, yaw: 32.0, roll: 12.0),
+        blend_s: 0.25,
+    ),
+)
