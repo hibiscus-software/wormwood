@@ -58,6 +58,8 @@ standing in for the Tysna bridge until the real one is built. See
 | V                 | In a seat: the view from the eyes, or round the vehicle (the mouse turns the camera about it). Nothing on foot |
 | 2 / 3             | Bring up the weapon on the sling / on the back, or put it away if it is the one in the hands (Settings, Controls, Weapons rebinds them). Carrying something, picking up, using an item, working on a vehicle and sitting in a seat sling it; it comes up again afterwards |
 | Right mouse       | Aim the weapon in the hands: held, or a toggle (Settings, Controls, Mouse and lean). Settings, Controls, Weapons rebinds it to a key or another mouse button. Sprinting and being off the ground lower it |
+| Left mouse        | The trigger of the weapon in the hands (rebindable on the same page). Aiming or not: not aiming, the rifle comes up to a point-fire hold for the shot. Not while a screen is open, the left hand is off the rifle, the handle is being worked or at a sprint |
+| T                 | Work the charging handle of the weapon in the hands (rebindable) |
 | B                 | Fire selector of the weapon in the hands: Safe, Semi, Auto and round again |
 | J / K             | Fold or unfold the stock / draw it out or push it in |
 | Tab               | Open or close the Gear screen; Esc also closes it. The world keeps running |

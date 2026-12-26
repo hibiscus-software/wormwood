@@ -181,7 +181,7 @@ impl SettingsTab {
             }
             Self::MouseLean => "How the mouse, the lean keys and the aim button answer.",
             Self::Weapons => {
-                "The keys of a weapon, on foot. Aiming is the right mouse button and is not rebound."
+                "The keys of a weapon, on foot. Aim and Fire take a key or a mouse button."
             }
             Self::Assists => "What the game does for the driver.",
             Self::Interface => {
@@ -289,18 +289,24 @@ impl SettingsTab {
             ],
             Self::Weapons => [
                 (
-                    "Carry, aim and selector",
+                    "Carry, aim and fire",
                     keys(&[
                         BindAction::WeaponSling,
                         BindAction::WeaponBack,
                         BindAction::Aim,
+                        BindAction::Fire,
                         BindAction::FireMode,
                     ]),
                 ),
-                (
-                    "Stock",
-                    keys(&[BindAction::FoldStock, BindAction::StockLength]),
-                ),
+                ("Action, stock and view", {
+                    let mut rows: Vec<Row> = keys(&[
+                        BindAction::Charge,
+                        BindAction::FoldStock,
+                        BindAction::StockLength,
+                    ]);
+                    rows.push(Row::Option(C::ViewKick));
+                    rows
+                }),
             ],
             Self::Driving => {
                 let right: Vec<Row> = keys(&[
@@ -388,6 +394,7 @@ impl SettingsTab {
                 settings.controls.aim_toggle = fresh.aim_toggle;
             }
             Self::Weapons => {
+                settings.controls.view_kick = ControlSettings::default().view_kick;
                 settings.controls.weapon_keys = ControlSettings::default().weapon_keys;
             }
             Self::Interface => settings.interface = InterfaceSettings::default(),

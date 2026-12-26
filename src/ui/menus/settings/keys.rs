@@ -64,12 +64,14 @@ pub enum BindAction {
     FireMode,
     FoldStock,
     StockLength,
+    Charge,
     /// A key or a mouse button.
     Aim,
+    Fire,
 }
 
 impl BindAction {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 38] = [
         Self::Forward,
         Self::Back,
         Self::Left,
@@ -105,7 +107,9 @@ impl BindAction {
         Self::FireMode,
         Self::FoldStock,
         Self::StockLength,
+        Self::Charge,
         Self::Aim,
+        Self::Fire,
     ];
 
     /// A key of the driving seat: it is live only there, where the keys
@@ -132,7 +136,7 @@ impl BindAction {
 
     /// It may be bound to a mouse button as well as to a key.
     pub fn takes_mouse(self) -> bool {
-        matches!(self, Self::Aim)
+        matches!(self, Self::Aim | Self::Fire)
     }
 
     pub fn label(self) -> &'static str {
@@ -172,7 +176,9 @@ impl BindAction {
             Self::FireMode => "Fire selector",
             Self::FoldStock => "Fold stock",
             Self::StockLength => "Stock length",
+            Self::Charge => "Charging handle",
             Self::Aim => "Aim",
+            Self::Fire => "Fire",
         }
     }
 
@@ -214,6 +220,8 @@ impl BindAction {
             Self::Aim => {
                 "Brings the weapon in the hands to the eye. A key or a mouse button; Esc cancels."
             }
+            Self::Fire => "The trigger. A key or a mouse button; Esc cancels.",
+            Self::Charge => "Pulls the charging handle back and lets it go.",
             _ => "Choose, then press the new key. Esc cancels.",
         }
     }
@@ -222,6 +230,7 @@ impl BindAction {
     pub fn bound(self, controls: &ControlSettings) -> Bind {
         match self {
             Self::Aim => controls.weapon_keys.aim,
+            Self::Fire => controls.weapon_keys.fire,
             _ => Bind::Key(self.key(controls)),
         }
     }
@@ -231,7 +240,8 @@ impl BindAction {
         let (keys, vehicle) = (&controls.keys, &controls.vehicle_keys);
         let weapon = &controls.weapon_keys;
         match self {
-            Self::Aim => unreachable!("aim is answered by `bound`"),
+            Self::Aim | Self::Fire => unreachable!("answered by `bound`"),
+            Self::Charge => weapon.charge,
             Self::Forward => keys.forward,
             Self::Back => keys.back,
             Self::Left => keys.left,
@@ -279,6 +289,7 @@ impl BindAction {
     fn set(self, controls: &mut ControlSettings, to: Bind) {
         match (self, to) {
             (Self::Aim, to) => controls.weapon_keys.aim = to,
+            (Self::Fire, to) => controls.weapon_keys.fire = to,
             (_, Bind::Key(key)) => *self.key_mut(controls) = key,
             (_, Bind::Mouse(_)) => {}
         }
@@ -288,7 +299,8 @@ impl BindAction {
         let weapon = &mut controls.weapon_keys;
         let (keys, vehicle) = (&mut controls.keys, &mut controls.vehicle_keys);
         match self {
-            Self::Aim => unreachable!("aim is set by `set`"),
+            Self::Aim | Self::Fire => unreachable!("set by `set`"),
+            Self::Charge => &mut weapon.charge,
             Self::Forward => &mut keys.forward,
             Self::Back => &mut keys.back,
             Self::Left => &mut keys.left,

@@ -217,6 +217,30 @@ pub const THUMB_POSE: &str = "HP_ThumbSafety";
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct SelectorThumb(pub f32);
 
+/// A character whose trigger finger is off the receiver, in a hold
+/// (handoff W5): how much it is on the trigger, and how much of that
+/// pressed (`weapon::trigger::fingers`).
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct TriggerFinger {
+    pub on_trigger: f32,
+    pub pressed: f32,
+}
+
+/// The finger poses of the right hand on the grip in a hold, by name,
+/// with the share each has: the trigger finger where `finger` has it,
+/// the thumb `thumb` of the way to the selector.
+pub fn hold_fingers(finger: Option<&TriggerFinger>, thumb: f32) -> Vec<(&'static str, f32)> {
+    let thumb = thumb.clamp(0.0, 1.0);
+    let (on_trigger, pressed) =
+        finger.map_or((0.0, 0.0), |finger| (finger.on_trigger, finger.pressed));
+    super::trigger::fingers(on_trigger, pressed)
+        .into_iter()
+        .map(|(name, share)| (name, share * (1.0 - thumb)))
+        .chain([(THUMB_POSE, thumb)])
+        .filter(|(_, share)| *share > 0.0)
+        .collect()
+}
+
 /// A character whose left hand is off its grip to work a part of the
 /// rifle (a sight, the stock; handoff W3), by whoever owns the
 /// character: the palm goes to `at`, a contact frame in the rifle's own
@@ -386,6 +410,7 @@ type Holding<'a> = (
     Option<&'a LeftReach>,
     Option<&'a SelectorThumb>,
     Option<&'a MuzzleBlock>,
+    Option<&'a TriggerFinger>,
 );
 
 /// Fills the hand targets of every character with a rifle, and gives
@@ -398,7 +423,7 @@ fn fill(
     mut holders: Query<Holding>,
     mut commands: Commands,
 ) {
-    for (holder, layer, grip, hands, reached, view, reach, thumb, block) in &mut holders {
+    for (holder, layer, grip, hands, reached, view, reach, thumb, block, finger) in &mut holders {
         let rifle = held::in_hands(holder, rifles.iter().map(|(rifle, held, _)| (rifle, held)))
             .map(|(rifle, held)| {
                 let shift = rifles
@@ -505,16 +530,20 @@ fn fill(
             // the rifle.
             left.weight = left.weight.max(reach.share * held.clamp(0.0, 1.0));
         }
-        // In a hold the thumb goes to the selector and back over the
-        // grip's own fingers.
+        // In a hold the thumb goes to the selector and back, and the
+        // trigger finger to the trigger, over the grip's own fingers.
         let thumb = thumb.map_or(0.0, |thumb| thumb.0.clamp(0.0, 1.0));
-        if thumb > 0.0
+        if (thumb > 0.0 || finger.is_some())
             && motion.get(share.take).is_hold()
             && let Some(right) = wanted.right.as_mut()
         {
             let index = |name: &str| poses.poses.iter().position(|pose| pose.name == name);
-            if let (Some(grip), Some(on_lever)) = (index(HOLD_POSE), index(THUMB_POSE)) {
-                right.fingers = vec![(grip, 1.0 - thumb), (on_lever, thumb)];
+            let fingers: Option<Vec<(usize, f32)>> = hold_fingers(finger, thumb)
+                .into_iter()
+                .map(|(name, share)| Some((index(name)?, share)))
+                .collect();
+            if let Some(fingers) = fingers {
+                right.fingers = fingers;
             }
         }
         if *hands != wanted {
@@ -583,6 +612,36 @@ pub(super) fn build(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In a hold the right hand's fingers are the trigger finger's pose
+    /// (handoff W5) with the thumb's share of the way to the selector
+    /// taken out of it.
+    #[test]
+    fn the_trigger_finger_and_the_thumb_share_the_hand() {
+        use crate::weapon::trigger::{INDEXED, ON_TRIGGER, PRESSED};
+        assert_eq!(HOLD_POSE, INDEXED);
+        assert_eq!(hold_fingers(None, 0.0), [(INDEXED, 1.0)]);
+        let on = TriggerFinger {
+            on_trigger: 1.0,
+            pressed: 0.0,
+        };
+        assert_eq!(hold_fingers(Some(&on), 0.0), [(ON_TRIGGER, 1.0)]);
+        let pressed = TriggerFinger {
+            on_trigger: 1.0,
+            pressed: 1.0,
+        };
+        assert_eq!(hold_fingers(Some(&pressed), 0.0), [(PRESSED, 1.0)]);
+        // Half way to the selector the grip's pose has the other half.
+        assert_eq!(
+            hold_fingers(Some(&on), 0.5),
+            [(ON_TRIGGER, 0.5), (THUMB_POSE, 0.5)]
+        );
+        // Every pose it names is one of the hand's.
+        let poses = HandPoses::from_repository();
+        for name in [INDEXED, ON_TRIGGER, PRESSED, THUMB_POSE] {
+            assert!(poses.poses.iter().any(|pose| pose.name == name), "{name}");
+        }
+    }
 
     /// In the hands the weights are the ones a held rifle always had;
     /// in the slot the hands are not on it; on the way the right hand

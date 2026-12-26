@@ -77,6 +77,10 @@ pub struct Eye {
     /// The share of the field of view setting the view has (a weapon's
     /// sights narrow it, `player::weapon`).
     pub narrow: f32,
+    /// The camera's own kick from a shot (`player::weapon::recoil`):
+    /// radians up, and rolled to the right. The view is turned by it
+    /// and nothing else is: not the rifle, not the look.
+    pub kick: Vec2,
     /// The steady eye in the body's own space, as it has settled.
     steady: Option<Vec3>,
 }
@@ -87,6 +91,7 @@ impl Default for Eye {
             point: Vec3::ZERO,
             turn: Quat::IDENTITY,
             narrow: 1.0,
+            kick: Vec2::ZERO,
             steady: None,
         }
     }
@@ -236,6 +241,12 @@ pub(in crate::player) fn find_eye(
     eye.turn = turn;
 }
 
+/// How a kick (radians up, and rolled to the right) turns the camera,
+/// which looks down its own -Z.
+pub fn kick_turn(kick: Vec2) -> Quat {
+    Quat::from_rotation_x(kick.x) * Quat::from_rotation_z(-kick.y)
+}
+
 /// In first person, keeps the camera at the eye.
 pub(in crate::player) fn place_eye(
     mode: Res<CameraMode>,
@@ -244,7 +255,7 @@ pub(in crate::player) fn place_eye(
 ) {
     if *mode == CameraMode::FirstPerson {
         camera.translation = eye.point;
-        camera.rotation = eye.turn;
+        camera.rotation = eye.turn * kick_turn(eye.kick);
     }
 }
 

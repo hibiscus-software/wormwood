@@ -49,8 +49,9 @@ pub mod state;
 use bevy::{math::Affine3A, prelude::*};
 
 use super::{
-    CharacterState, Eye, Locomotion, Movement, Player, Posture, Stance, body::PlayerBody,
-    camera::CameraMode, carry::Carrying, interact::Interact, movement::SightBase, seat::Seated,
+    CharacterState, Eye, Locomotion, LocomotionState, Movement, Player, PlayerLook, Posture,
+    Stance, body::PlayerBody, camera::CameraMode, carry::Carrying, interact::Interact,
+    movement::SightBase, seat::Seated, vitals::VitalsRules, vitals::needs::Vitals,
     vitals::using::UseSaid, vitals::using::Using,
 };
 use crate::{
@@ -60,30 +61,43 @@ use crate::{
         model::{Character, CharacterLibrary},
     },
     core::Settings,
-    input::Actions,
+    input::{Actions, PointerFree},
     inventory::{
         Definitions, Items,
-        defs::weapon::PartKey,
+        defs::weapon::{FireMode, PartKey},
         fitting,
         instance::{Holder, ItemId, WeaponSlot},
         model::{Assembly, contact_of},
         placement::Reject,
         storage::Ground,
     },
+    weapon::Corrections,
+    weapon::sway::{Sway, SwayTuning, Unsteady},
     weapon::{
         AimEnded, AimStarted, FireModeChanged, WeaponRaised, WeaponSlung,
         aim::{AimBlend, AimTuning, AimView, SightLine, holds},
         carry::{CarryTuning, ease},
-        grip::{LeftReach, SelectorThumb},
+        fire::{self, Ask, Triggers, WorkAction},
+        grip::{LeftReach, SelectorThumb, TriggerFinger},
         held::{Bearer, HeldRifle},
         muzzle::MuzzleBlock,
         reach::ToHand,
+        recoil::{Hold, Kicked},
+        trigger::{Free, Pull, TriggerHand},
     },
 };
 
 /// What the player's hands are to do with the weapons, between frames.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
-#[require(AimBlend, PartHands, SelectorHands, state::WeaponState)]
+#[require(
+    AimBlend,
+    PartHands,
+    SelectorHands,
+    ChargeHands,
+    TriggerHand,
+    Sway,
+    state::WeaponState
+)]
 pub struct WeaponHands {
     /// The slot whose weapon was slung for something else the hands had
     /// to do: it comes up again when they are free.
@@ -683,6 +697,337 @@ pub(super) fn select(
     }
 }
 
+/// The take of the charging handle, and its events at which the bolt
+/// is all the way back and at which it is let go
+/// (`player_motion.ron`).
+const CYCLE: &str = "Cycle";
+const REAR_EVENT: &str = "rear";
+const FORWARD_EVENT: &str = "bolt_forward";
+
+/// The charging handle of the weapon in the hands being pulled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChargeWork {
+    pub weapon: ItemId,
+    /// Seconds since the hand set off, the seconds at which the bolt is
+    /// back and at which it is let go, and the second the take ends.
+    pub seconds: f32,
+    pub back_at: f32,
+    pub forward_at: f32,
+    pub ends_at: f32,
+    /// What of it has been asked of the action.
+    pub pulled: bool,
+    pub let_go: bool,
+}
+
+impl ChargeWork {
+    /// A pull of the handle of `weapon` by the take's own moments.
+    pub fn new(motion: &RifleMotion, weapon: ItemId) -> Option<Self> {
+        let take = motion.get(motion.find(CYCLE)?);
+        let at = |name: &str, share: f32| {
+            take.events
+                .iter()
+                .find(|event| event.name == name)
+                .map_or(take.duration * share, |event| event.time)
+        };
+        Some(Self {
+            weapon,
+            seconds: 0.0,
+            back_at: at(REAR_EVENT, 0.49),
+            forward_at: at(FORWARD_EVENT, 0.6),
+            ends_at: take.duration,
+            pulled: false,
+            let_go: false,
+        })
+    }
+
+    /// Moves it on by `dt` seconds: what is asked of the action, and
+    /// whether the take is over.
+    pub fn step(&mut self, dt: f32) -> (Vec<Ask>, bool) {
+        self.seconds += dt;
+        let mut asked = Vec::new();
+        if !self.pulled && self.seconds >= self.back_at {
+            self.pulled = true;
+            asked.push(Ask::PullBack);
+        }
+        if !self.let_go && self.seconds >= self.forward_at {
+            self.let_go = true;
+            asked.push(Ask::LetGo);
+        }
+        (asked, self.seconds >= self.ends_at)
+    }
+}
+
+/// What the player's left hand is doing to the charging handle.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct ChargeHands(pub Option<ChargeWork>);
+
+type Charging<'a> = (
+    &'a Holder,
+    &'a WeaponHands,
+    &'a mut ChargeHands,
+    &'a PartHands,
+    &'a SelectorHands,
+    &'a Locomotion,
+);
+
+/// Reads the charging handle's key and plays the `Cycle` take, whose
+/// events work the action.
+pub(super) fn charge(
+    (time, actions, motion, defs): (Res<Time>, Res<Actions>, Res<RifleMotion>, Res<Definitions>),
+    (mut items, mut triggers): (ResMut<Items>, ResMut<Triggers>),
+    mut player: Single<Charging, With<Player>>,
+    mut body: Query<&mut RifleDrive, With<PlayerBody>>,
+    mut work: MessageWriter<WorkAction>,
+) {
+    let (holder, hands, charge, parts, selector, locomotion) = &mut *player;
+    let weapon = items
+        .raised(**holder)
+        .map(|(id, _)| id)
+        .filter(|_| hands.settle <= 0.0);
+    // Put away with the handle back: it is let go, so that no bolt is
+    // left half way.
+    if let Some(now) = charge.0
+        && Some(now.weapon) != weapon
+    {
+        if now.pulled && !now.let_go {
+            fire::work(
+                items.bypass_change_detection(),
+                &defs,
+                &mut triggers,
+                now.weapon,
+                Ask::LetGo,
+            );
+            items.set_changed();
+        }
+        charge.0 = None;
+    }
+    let Some(weapon) = weapon else {
+        return;
+    };
+    let hands_free = parts.0.is_none() && selector.0.is_none() && !locomotion.sprinting;
+    if actions.weapon.charge
+        && charge.0.is_none()
+        && hands_free
+        && let Some(mut drive) = body.iter_mut().next()
+        && let Some(next) = ChargeWork::new(&motion, weapon)
+    {
+        drive.play = motion.find(CYCLE);
+        charge.0 = Some(next);
+    }
+    let Some(mut now) = charge.0 else {
+        return;
+    };
+    let (asked, over) = now.step(time.delta_secs());
+    for ask in asked {
+        work.write(WorkAction { weapon, ask });
+    }
+    charge.0 = (!over).then_some(now);
+}
+
+type Firing<'a> = (
+    &'a Holder,
+    &'a WeaponHands,
+    &'a AimBlend,
+    &'a Locomotion,
+    &'a PartHands,
+    &'a ChargeHands,
+    &'a mut TriggerHand,
+);
+
+/// The player's body as the trigger needs it.
+type Fingered<'a> = (Entity, Option<&'a AimView>, Option<&'a TriggerFinger>);
+
+/// Reads the fire button: the press goes to the trigger of the weapon
+/// that is up once the rifle is where it is fired from
+/// (`weapon::trigger`), and the trigger finger shows it.
+pub(super) fn trigger(
+    mut commands: Commands,
+    (time, actions, pointer): (Res<Time>, Res<Actions>, Res<PointerFree>),
+    (tuning, defs, items): (Res<AimTuning>, Res<Definitions>, Res<Items>),
+    mut player: Single<Firing, With<Player>>,
+    body: Query<Fingered, With<PlayerBody>>,
+    rifles: Query<&HeldRifle>,
+    mut work: MessageWriter<WorkAction>,
+) {
+    let (holder, hands, aim, locomotion, parts, charge, hand) = &mut *player;
+    let Some((body, view, finger)) = body.iter().next() else {
+        return;
+    };
+    let weapon = items.raised(**holder).map(|(id, _)| id);
+    let all_the_way = weapon.is_some_and(|weapon| {
+        rifles.iter().any(|held| {
+            held.holder == body && held.up >= 1.0 && held.weapon.is_some_and(|(id, _)| id == weapon)
+        })
+    });
+    let free = Free {
+        up: all_the_way && hands.settle <= 0.0,
+        screens_closed: !pointer.0,
+        left_on: parts.0.is_none(),
+        not_charging: charge.0.is_none(),
+        not_sprinting: !locomotion.sprinting,
+    };
+    let pull = Pull {
+        down: actions.weapon.fire,
+        pressed: actions.weapon.fire_pressed,
+        free: free.all(),
+        safe: weapon
+            .and_then(|weapon| fitting::fire_mode(&items, &defs, weapon))
+            .is_none_or(|mode| mode == FireMode::Safe),
+        aim_on: aim.on,
+        aim: aim.progress,
+        placed: view.is_some_and(|view| view.low > 0.0),
+    };
+    if !(pull.down || pull.pressed || pull.aim_on) && hand.idle() {
+        if finger.is_some() {
+            commands.entity(body).remove::<TriggerFinger>();
+        }
+        return;
+    }
+    let mut next = **hand;
+    let asked = next.step(pull, &tuning.point_fire, tuning.finger_s, time.delta_secs());
+    if **hand != next {
+        **hand = next;
+    }
+    if let Some(weapon) = weapon {
+        for ask in asked {
+            work.write(WorkAction { weapon, ask });
+        }
+    }
+    let shown = TriggerFinger {
+        on_trigger: next.on_trigger,
+        pressed: next.pressed,
+    };
+    if shown.on_trigger <= 0.0 {
+        if finger.is_some() {
+            commands.entity(body).remove::<TriggerFinger>();
+        }
+    } else if finger != Some(&shown) {
+        commands.entity(body).insert(shown);
+    }
+}
+
+/// A body going faster than this over the ground is moving, for the
+/// recoil's hold, metres a second.
+const MOVING: f32 = 0.5;
+
+/// The player and what of it holds the weapon steady.
+type Steadying<'a> = (
+    &'a mut Eye,
+    &'a AimBlend,
+    &'a Stance,
+    &'a Posture,
+    &'a PartHands,
+    &'a ChargeHands,
+    &'a LocomotionState,
+);
+
+/// The player's body as the recoil has it.
+type Steadied<'a> = (Entity, Option<&'a Kicked>, Option<&'a Hold>);
+
+/// The camera's own kick and roll from a shot, by the `view_kick`
+/// setting. It goes to the camera alone (`Eye::kick`): the view a
+/// weapon is placed from (`AimView`) does not have it, so it turns no
+/// bullet.
+pub fn camera_kick(kicked: &Kicked, setting: f32, on: bool) -> Vec2 {
+    let share = if on { setting.clamp(0.0, 1.0) } else { 0.0 };
+    Vec2::new(kicked.view, kicked.roll) * share
+}
+
+/// Tells the recoil how the weapon is held, and takes what a shot does
+/// to the view (handoff W5): the part of the rise and the turn that
+/// stays goes into the look, and the camera has a kick and a roll of
+/// its own by the `view_kick` setting.
+pub(super) fn recoil(
+    mut commands: Commands,
+    (settings, corrections): (Res<Settings>, Res<Corrections>),
+    mut look: ResMut<PlayerLook>,
+    mut player: Single<Steadying, With<Player>>,
+    body: Query<Steadied, With<PlayerBody>>,
+) {
+    let (eye, aim, stance, posture, parts, charge, moving) = &mut *player;
+    let Some((body, kicked, hold)) = body.iter().next() else {
+        return;
+    };
+    let now = Hold {
+        crouch: stance.height,
+        prone: posture.lying(),
+        moving: moving.speed > MOVING,
+        aim: aim.blend(),
+        left_on: parts.0.is_none() && charge.0.is_none(),
+    };
+    if hold != Some(&now) {
+        commands.entity(body).insert(now);
+    }
+    let kicked = kicked.copied().unwrap_or_default();
+    if kicked.look != Vec2::ZERO {
+        // The look's yaw is to the left; its pitch is kept in its range
+        // by the mouse look.
+        look.pitch += kicked.look.x;
+        look.yaw = (look.yaw - kicked.look.y).rem_euclid(std::f32::consts::TAU);
+    }
+    let kick = camera_kick(&kicked, settings.controls.view_kick, corrections.view_kick);
+    if eye.kick != kick {
+        eye.kick = kick;
+    }
+}
+
+/// The player and what of it moves a held weapon.
+type Swaying<'a> = (
+    &'a mut Sway,
+    &'a AimBlend,
+    &'a Stance,
+    &'a Posture,
+    &'a Locomotion,
+    &'a LocomotionState,
+    &'a Vitals,
+);
+
+/// The player's body as the sway has it.
+type Swayed<'a> = (Entity, Option<&'a Kicked>, Option<&'a Unsteady>);
+
+/// Moves the weapon in the hands with the body (handoff W5): the
+/// breath, the step and the turn of the view, and the sprint's hold. It
+/// runs on the game's clock, so nothing moves while that is stopped.
+/// What a shot did to the look this frame is not a turn of the view.
+pub(super) fn sway(
+    mut commands: Commands,
+    time: Res<Time>,
+    (tuning, rules): (Res<SwayTuning>, Res<VitalsRules>),
+    look: Res<PlayerLook>,
+    mut player: Single<Swaying, With<Player>>,
+    body: Query<Swayed, With<PlayerBody>>,
+    mut looked: Local<Option<(f32, f32)>>,
+) {
+    let (sway, aim, stance, posture, locomotion, moving, vitals) = &mut *player;
+    let Some((body, kicked, unsteady)) = body.iter().next() else {
+        return;
+    };
+    let (pitch, yaw) = looked
+        .replace((look.pitch, look.yaw))
+        .unwrap_or((look.pitch, look.yaw));
+    let around = std::f32::consts::PI;
+    // The look's yaw is to the left, and wraps.
+    let right = -((look.yaw - yaw + around).rem_euclid(2.0 * around) - around);
+    let turned = Vec2::new(look.pitch - pitch, right) - kicked.map_or(Vec2::ZERO, |k| k.look);
+    let most = rules.stamina.most.max(1e-3);
+    let now = sway.step(
+        &tuning,
+        crate::weapon::sway::Body {
+            aim: aim.blend(),
+            crouch: stance.height,
+            prone: posture.lying(),
+            tired: 1.0 - (vitals.stamina / most).clamp(0.0, 1.0),
+            speed: moving.speed,
+            sprinting: locomotion.sprinting,
+            turned,
+        },
+        time.delta_secs(),
+    );
+    if unsteady != Some(&now) {
+        commands.entity(body).insert(now);
+    }
+}
+
 /// Whether the aim is on. `latched` is the toggle, kept between
 /// frames; `button` the aim button, down and pressed this frame; `up`
 /// whether a weapon is up and the hands have finished with bringing
@@ -720,6 +1065,7 @@ type Aimer<'a> = (
     &'a CharacterState,
     &'a Posture,
     &'a PartHands,
+    &'a ChargeHands,
 );
 
 /// Reads the aim button and moves the aim on.
@@ -732,7 +1078,7 @@ pub(super) fn aim(
     mut latched: Local<bool>,
     (mut started, mut ended): (MessageWriter<AimStarted>, MessageWriter<AimEnded>),
 ) {
-    let (holder, hands, blend, locomotion, state, posture, parts) = &mut *player;
+    let (holder, hands, blend, locomotion, state, posture, parts, charge) = &mut *player;
     let weapon = items.raised(**holder).map(|(id, _)| id);
     let up = weapon.is_some() && hands.settle <= 0.0;
     // The rifle has come, or is to come, to the left hand: not at the
@@ -748,7 +1094,9 @@ pub(super) fn aim(
         && !locomotion.sprinting
         && **posture != Posture::Airborne
         && !blocked
-        && !at_hand;
+        && !at_hand
+        // The charging handle is worked from the ready (handoff W5).
+        && charge.0.is_none();
     let on = aim_on(
         &mut latched,
         settings.controls.aim_toggle,
@@ -883,11 +1231,11 @@ pub(super) fn view(
     mut commands: Commands,
     tuning: Res<AimTuning>,
     mode: Res<CameraMode>,
-    mut player: Single<(&mut Eye, &AimBlend, &Stance, &Posture), With<Player>>,
+    mut player: Single<(&mut Eye, &AimBlend, &Stance, &Posture, &TriggerHand), With<Player>>,
     mut body: Query<Viewed, With<PlayerBody>>,
     rifles: Query<(&HeldRifle, Option<&SightLine>)>,
 ) {
-    let (eye, aim, stance, posture) = &mut *player;
+    let (eye, aim, stance, posture, trigger) = &mut *player;
     let Some((entity, placed, view)) = body.iter_mut().next() else {
         return;
     };
@@ -918,6 +1266,7 @@ pub(super) fn view(
             0.0
         },
         crouch: stance.height,
+        point: ease(trigger.point),
     };
     match view {
         Some(mut view) => {
@@ -1015,6 +1364,120 @@ mod tests {
         assert!(!aim_on(&mut latched, true, (false, false), true, true));
     }
 
+    /// The charging handle (handoff W5): the take's own events say when
+    /// the bolt is back and when it is let go, each is asked of the
+    /// action once at any frame rate, and a round is in the chamber
+    /// after it.
+    /// The view's kick is the camera's alone: at any setting the look
+    /// takes the same from a shot and the rifle is placed from the same
+    /// view, so the bullets of a burst go the same way; at nothing the
+    /// camera does not move at all.
+    #[test]
+    fn the_view_kick_turns_no_bullet() {
+        use crate::player::camera::kick_turn;
+        use crate::weapon::recoil::{Recoil, RecoilTuning, Shot};
+        let tuning = RecoilTuning::from_repository();
+        let shot = Shot {
+            impulse: 4.85,
+            kick_ms: 1.3,
+            climb: 1.0,
+        };
+        // The way each bullet leaves, degrees up and to the right: the
+        // look and the rifle's own rise on it.
+        let burst = |setting: f32| {
+            let mut recoil = Recoil::new(7);
+            let mut look = Vec2::ZERO;
+            let (mut left, mut camera) = (Vec::new(), 0.0_f32);
+            let dt = 1.0 / 60.0;
+            let mut until = 0.0;
+            for _ in 0..240 {
+                until -= dt;
+                if until <= 0.0 && left.len() < 30 {
+                    let offset = recoil.offset();
+                    left.push(look + Vec2::new(offset.rise, offset.turn));
+                    recoil.shot(&tuning, shot);
+                    until += 60.0 / 700.0;
+                }
+                look += recoil.advance(&tuning, dt);
+                let (view, roll) = recoil.view();
+                let kicked = Kicked {
+                    look: Vec2::ZERO,
+                    view: view.to_radians(),
+                    roll: roll.to_radians(),
+                };
+                let kick = camera_kick(&kicked, setting, true);
+                camera = camera.max(kick_turn(kick).angle_between(Quat::IDENTITY));
+            }
+            (left, look, camera)
+        };
+        let (whole, whole_look, whole_camera) = burst(1.0);
+        let (none, none_look, none_camera) = burst(0.0);
+        assert_eq!(whole.len(), 30);
+        assert_eq!((whole, whole_look), (none, none_look));
+        assert!(whole_camera.to_degrees() > 0.1, "{whole_camera}");
+        assert_eq!(none_camera, 0.0);
+        let kicked = Kicked {
+            look: Vec2::ZERO,
+            view: 0.01,
+            roll: 0.005,
+        };
+        assert_eq!(camera_kick(&kicked, 1.0, false), Vec2::ZERO);
+        assert_eq!(camera_kick(&kicked, 0.5, true), Vec2::new(0.005, 0.0025));
+    }
+
+    #[test]
+    fn the_charge_take_works_the_action() {
+        use crate::{
+            inventory::instance::Chamber,
+            weapon::fire::{self, Ask, Triggers},
+        };
+        let motion = RifleMotion::from_repository();
+        let take = motion.get(motion.find(CYCLE).unwrap());
+        let at = |name: &str| {
+            take.events
+                .iter()
+                .find(|event| event.name == name)
+                .unwrap()
+                .time
+        };
+        let mut bench = Bench::new();
+        let rifle = bench.rifle(WeaponSlot::Sling);
+        let magazine = fire::magazine(&bench.items, &bench.defs, rifle).unwrap();
+        let ball = bench.defs.find("AMMO_556X45_M855").unwrap();
+        bench.items.fill_magazine(magazine, ball, 30);
+        let work = ChargeWork::new(&motion, rifle).unwrap();
+        assert_eq!(
+            (work.back_at, work.forward_at, work.ends_at),
+            (at(REAR_EVENT), at(FORWARD_EVENT), take.duration)
+        );
+        assert!(work.back_at < work.forward_at && work.forward_at < work.ends_at);
+        let mut triggers = Triggers::default();
+        for hz in [20.0_f32, 60.0, 144.0] {
+            let mut work = ChargeWork::new(&motion, rifle).unwrap();
+            let mut asked = Vec::new();
+            let mut frames = 0;
+            loop {
+                let (now, over) = work.step(1.0 / hz);
+                asked.extend(now.iter().map(|ask| (*ask, work.seconds)));
+                frames += 1;
+                if over {
+                    break;
+                }
+            }
+            assert!((frames as f32 / hz - take.duration).abs() <= 1.0 / hz + 1e-4);
+            let asks: Vec<Ask> = asked.iter().map(|(ask, _)| *ask).collect();
+            assert_eq!(asks, [Ask::PullBack, Ask::LetGo], "{hz}");
+            assert!(asked[0].1 - work.back_at < 1.0 / hz + 1e-4);
+            assert!(asked[1].1 - work.forward_at < 1.0 / hz + 1e-4);
+            let before = bench.items.get(magazine).unwrap().rounds.len();
+            for ask in asks {
+                fire::work(&mut bench.items, &bench.defs, &mut triggers, rifle, ask);
+            }
+            assert_eq!(bench.items.get(rifle).unwrap().chamber, Chamber::Live(ball));
+            assert_eq!(bench.items.get(magazine).unwrap().rounds.len(), before - 1);
+        }
+    }
+
     /// The key steps Safe, Semi, Auto and round again; a new weapon is
     /// on Safe. The thumb is on the lever as it turns and back at the
     /// end, and a take plays the hand itself.
@@ -1088,6 +1551,10 @@ mod tests {
         check!(
             handle,
             aim,
+            charge,
+            trigger,
+            recoil,
+            sway,
             work_parts,
             select,
             show,
@@ -1118,6 +1585,7 @@ mod tests {
             blend: 1.0,
             low: 0.0,
             crouch: 0.0,
+            point: 0.0,
         };
         for raised in [1, 0] {
             let mut spec = Spec::of(&bench.items, &bench.defs, rifle);

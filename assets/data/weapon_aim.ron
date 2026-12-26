@@ -4,7 +4,7 @@
 // far in front of the eye its rear sight is held (`eye_relief_m`).
 (
     // From the eye back to the ready.
-    back_s: 0.2,
+    back_s: 0.25,
     // The field of view through raised sights, as a share of the
     // setting's. Along the rail, with a sight folded or missing, the
     // view is not narrowed.
@@ -29,6 +29,22 @@
         standing: (at: (0.12, -0.24, 0.18), pitch: -12.0, yaw: 14.0, roll: 8.0),
         crouched: (at: (0.12, -0.24, 0.18), pitch: -12.0, yaw: 14.0, roll: 8.0),
     ),
+    // Firing without aiming (handoff W5). The low ready points at the
+    // ground, so a press of the trigger first brings the rifle here:
+    // its origin `at` from the eye (right, up, forward), level, turned
+    // so that the bore crosses the middle of the view `meet_m` out. It
+    // is there in `raise_s`, the shot leaves then, and it goes back to
+    // the low ready `hold_s` after the last shot, in `lower_s`.
+    point_fire: (
+        at: (0.05, -0.28, 0.18),
+        meet_m: 25.0,
+        raise_s: 0.12,
+        hold_s: 0.6,
+        lower_s: 0.25,
+    ),
+    // Seconds the trigger finger takes between its poses: along the
+    // receiver, on the trigger, pressed.
+    finger_s: 0.08,
     // Seconds the sight line takes to go from the sights to the rail and
     // back when a sight is folded or raised.
     line_s: 0.15,

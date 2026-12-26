@@ -17,6 +17,7 @@ pub mod aim;
 pub mod ballistics;
 pub mod carry;
 mod debug;
+pub mod effects;
 pub mod fire;
 pub mod grip;
 pub mod held;
@@ -26,6 +27,9 @@ pub mod modding;
 pub mod muzzle;
 pub mod reach;
 mod readout;
+pub mod recoil;
+pub mod sway;
+pub mod trigger;
 
 use bevy::prelude::*;
 
@@ -128,6 +132,22 @@ pub struct Corrections {
     pub reach: bool,
     /// In first person the ready hold is low and to the right.
     pub ready: bool,
+    /// A shot kicks the rifle and climbs the look (handoff W5).
+    pub recoil: bool,
+    /// The camera has its own kick and roll.
+    pub view_kick: bool,
+    /// The rifle moves with the breath while it is aimed.
+    pub sway: bool,
+    /// The rifle rides the step.
+    pub bob: bool,
+    /// The rifle trails a view that turns.
+    pub lag: bool,
+    /// A shot has its flash and the light of it.
+    pub flash: bool,
+    /// A shot leaves smoke.
+    pub smoke: bool,
+    /// A strike throws dust and bits and leaves its hole.
+    pub impacts: bool,
 }
 
 impl Default for Corrections {
@@ -140,6 +160,14 @@ impl Default for Corrections {
             muzzle: true,
             reach: true,
             ready: true,
+            recoil: true,
+            view_kick: true,
+            sway: true,
+            bob: true,
+            lag: true,
+            flash: true,
+            smoke: true,
+            impacts: true,
         }
     }
 }
@@ -171,6 +199,7 @@ impl Plugin for WeaponPlugin {
             .add_message::<RoundUnloaded>()
             .init_resource::<Corrections>()
             .insert_resource(carry::CarryTuning::load())
+            .insert_resource(sway::SwayTuning::load())
             .add_systems(
                 Update,
                 (stand_sights, tell)
@@ -183,6 +212,8 @@ impl Plugin for WeaponPlugin {
         fire::build(app);
         aim::build(app);
         held::build(app);
+        recoil::build(app);
+        effects::build(app);
         muzzle::build(app);
         grip::build(app);
         debug::build(app);

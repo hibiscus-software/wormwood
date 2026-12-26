@@ -233,7 +233,9 @@ stage and take precedence over any tool default.
   the weapon on the sling and the weapon on the back
   (`Settings.controls.weapon_keys`, rebindable on the Weapons page).
 - With a weapon in the hands (the same keys, rebindable): B the fire
-  selector, J and K the stock's hinge and length. The folding sights
+  selector, J and K the stock's hinge and length, T the charging handle
+  (T is the range lever only in the driving seat), the left mouse
+  button the trigger. The folding sights
   have no keys: they stand while no optic is fitted (`weapon::sights`). The right mouse button aims (held, or a toggle by
   `Settings.controls.aim_toggle`); it is rebindable on the Weapons
   page, to a key or a mouse button (`core::Bind`).

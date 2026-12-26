@@ -41,6 +41,8 @@ use super::{
     grip::LeftReach,
     muzzle::{Bore, HeldFree, MuzzleBlock, cleared},
     reach::{Bring, ReachTuning, ToHand, bring, brought as brought_to_hand},
+    recoil::{Kick, kicked},
+    sway::{SwayTuning, Unsteady, unsteadied},
 };
 use crate::{
     character::{
@@ -446,6 +448,7 @@ type PlacedOn<'a> = (
     Option<&'a AimView>,
     Option<&'a MuzzleBlock>,
     Option<&'a LeftReach>,
+    Option<&'a Unsteady>,
 );
 
 type Placed<'a> = (
@@ -455,6 +458,7 @@ type Placed<'a> = (
     Option<&'a Bore>,
     &'a mut HeldFree,
     &'a mut ToHand,
+    Option<&'a Kick>,
 );
 
 /// What a reach of the left hand for a part asks of a rifle at
@@ -488,14 +492,15 @@ pub fn to_hand(
 /// space: in the hands, in its slot or between the two.
 fn place(
     (motion, handling, tuning, defs, items): Placing,
-    (aim, corrections): (Res<AimTuning>, Res<Corrections>),
+    (aim, sway, corrections): (Res<AimTuning>, Res<SwayTuning>, Res<Corrections>),
     bodies: Query<PlacedOn>,
     mut rifles: Query<Placed>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&'static mut Transform>,
 ) {
-    for (rifle, held, line, bore, mut free, mut to_hand_now) in &mut rifles {
-        let Ok((skeleton, layer, bearer, view, block, reach)) = bodies.get(held.holder) else {
+    for (rifle, held, line, bore, mut free, mut to_hand_now, kick) in &mut rifles {
+        let Ok((skeleton, layer, bearer, view, block, reach, unsteady)) = bodies.get(held.holder)
+        else {
             continue;
         };
         let Some(joints) = BodyJoints::new(held.holder, skeleton, &parents, &mut transforms) else {
@@ -508,11 +513,24 @@ fn place(
         // In first person the ready hold is where the view has it, low
         // and to the right, not where the take's hand does.
         let in_hands = match view.filter(|view| view.low > 0.0 && corrections.ready) {
-            Some(view) => brought(
-                taken,
-                aim.ready_offset.at(view.crouch).place(view),
-                view.low,
-            ),
+            Some(view) => {
+                let ready = aim.ready_offset.at(view.crouch).place(view);
+                // A shot that is not aimed is fired from higher up, the
+                // bore on the view's middle.
+                let ready = if view.point > 0.0 {
+                    brought(ready, aim.point_fire.place(view, bore), view.point)
+                } else {
+                    ready
+                };
+                // At a sprint it is pulled in and across the body.
+                let ready = match unsteady.filter(|unsteady| unsteady.sprint > 0.0) {
+                    Some(unsteady) => {
+                        brought(ready, sway.sprint_offset.hold.place(view), unsteady.sprint)
+                    }
+                    None => ready,
+                };
+                brought(taken, ready, view.low)
+            }
             None => taken,
         };
         // At the eye the rifle is where the view has it, not where the
@@ -553,6 +571,23 @@ fn place(
         let in_hands = match (block, bore) {
             (Some(block), Some(bore)) if held.up >= 1.0 && corrections.muzzle => {
                 cleared(in_hands, bore.pivot, block.back, block.tip)
+            }
+            _ => in_hands,
+        };
+        // The breath, the step and the turn of the view move it about
+        // the butt, and the hands follow.
+        let in_hands = match (unsteady, bore) {
+            (Some(unsteady), Some(bore)) if held.up >= 1.0 => {
+                unsteadied(in_hands, bore.butt, unsteady, &corrections)
+            }
+            _ => in_hands,
+        };
+        // The kick of a shot is laid on last, about the butt, where the
+        // shoulder holds the rifle: the hands follow, and the next
+        // bullet leaves along the bore as it then is.
+        let in_hands = match (kick, bore) {
+            (Some(kick), Some(bore)) if held.up >= 1.0 && corrections.recoil => {
+                kicked(in_hands, bore.butt, kick.back, kick.rise, kick.turn)
             }
             _ => in_hands,
         };
@@ -830,4 +865,6 @@ pub fn check_systems(world: &mut World) {
     super::grip::check_systems(world);
     super::muzzle::check_systems(world);
     super::aim::check_systems(world);
+    super::recoil::check_systems(world);
+    super::effects::check_systems(world);
 }

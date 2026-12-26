@@ -31,6 +31,8 @@ use crate::{
     render::{MainCamera, OWN_HEAD_LAYER},
 };
 pub use eye::Eye;
+#[cfg(test)]
+pub use eye::kick_turn;
 pub(super) use eye::{find_eye, place_eye, posed_eyes, posed_point, steady_eye};
 
 /// The near plane, metres: near enough that the body's own hands and

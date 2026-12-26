@@ -37,7 +37,12 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use super::{carry::ease, held::HeldRifle, muzzle::MuzzleTuning, reach::ReachTuning};
+use super::{
+    carry::ease,
+    held::HeldRifle,
+    muzzle::{Bore, MuzzleTuning},
+    reach::ReachTuning,
+};
 use crate::{
     core::tiered_textures::on_disk,
     inventory::{
@@ -71,6 +76,10 @@ pub struct AimTuning {
     pub fov: f32,
     /// Where the rifle is held ready in first person.
     pub ready_offset: ReadyTuning,
+    /// Where the rifle is fired from without aiming (handoff W5).
+    pub point_fire: PointFire,
+    /// Seconds the trigger finger takes from one pose to the next.
+    pub finger_s: f32,
     /// Seconds the sight line takes to change when a sight is folded
     /// or raised.
     pub line_s: f32,
@@ -101,6 +110,14 @@ impl AimTuning {
                 && tuning.part_reach_s > 0.0
                 && tuning.part_hold_s >= 0.0,
             "{AIM_FILE}: lowering a weapon and changing its sight line take time"
+        );
+        assert!(
+            tuning.point_fire.raise_s > 0.0
+                && tuning.point_fire.lower_s > 0.0
+                && tuning.point_fire.hold_s >= 0.0
+                && tuning.point_fire.meet_m > 1.0
+                && tuning.finger_s > 0.0,
+            "{AIM_FILE}: point_fire's times and finger_s are above zero, meet_m over a metre"
         );
         tuning.muzzle.check(AIM_FILE);
         tuning.reach.check(AIM_FILE);
@@ -144,6 +161,50 @@ impl ReadyAt {
             * Quat::from_rotation_z(self.roll.to_radians());
         Transform {
             translation: view.eye + view.turn * Vec3::new(self.at.x, self.at.y, -self.at.z),
+            rotation: (view.turn * turn).normalize(),
+            scale: Vec3::ONE,
+        }
+    }
+}
+
+/// Where a rifle is fired from when it is not aimed (`point_fire` in
+/// `weapon_aim.ron`, handoff W5): the low ready points at the ground, so
+/// a press of the trigger brings the rifle here first, level, its bore
+/// on the view's middle some way out.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointFire {
+    /// Where the rifle's own origin is from the eye: metres to the
+    /// right, up and forward, in the view's frame.
+    pub at: Vec3,
+    /// How far out the bore meets the middle of the view, metres.
+    pub meet_m: f32,
+    /// Seconds from the low ready to here, here after the last shot, and
+    /// back down.
+    pub raise_s: f32,
+    pub hold_s: f32,
+    pub lower_s: f32,
+}
+
+impl PointFire {
+    /// The rifle held so from a view, in the space the view is in: its
+    /// bore through the point `meet_m` along the view's middle. Without
+    /// a bore it is level along the view.
+    pub fn place(&self, view: &AimView, bore: Option<&Bore>) -> Transform {
+        let at = Vec3::new(self.at.x, self.at.y, -self.at.z);
+        let meet = Vec3::NEG_Z * self.meet_m;
+        let mut turn = Quat::IDENTITY;
+        if let Some(bore) = bore {
+            let along = (bore.muzzle - bore.pivot).normalize_or(Vec3::NEG_Z);
+            // The bore is beside the origin, so the turn moves it: a few
+            // rounds settle it.
+            for _ in 0..4 {
+                let to = (meet - (at + turn * bore.pivot)).normalize_or(Vec3::NEG_Z);
+                turn = Quat::from_rotation_arc(along, to);
+            }
+        }
+        Transform {
+            translation: view.eye + view.turn * at,
             rotation: (view.turn * turn).normalize(),
             scale: Vec3::ONE,
         }
@@ -295,6 +356,9 @@ pub struct AimView {
     pub low: f32,
     /// The crouch height: 0 standing, 1 the lowest crouch.
     pub crouch: f32,
+    /// How much of the way from the low ready to where it is fired from
+    /// without aiming the rifle is (`point_fire`), eased.
+    pub point: f32,
 }
 
 /// Where a rifle that is in the hands at `in_hands` is at the eye: its
@@ -444,7 +508,7 @@ mod tests {
     #[test]
     fn the_blend_takes_its_time() {
         let tuning = AimTuning::from_repository();
-        assert_eq!(tuning.back_s, 0.2);
+        assert_eq!(tuning.back_s, 0.25);
         let mut aim = AimBlend::default();
         let dt = 1.0 / 240.0;
         let mut last = 0.0;
@@ -464,7 +528,7 @@ mod tests {
             assert!(aim.blend() <= last && last - aim.blend() < 0.04);
             last = aim.blend();
         }
-        assert!((took - 0.2).abs() < 0.01, "{took}");
+        assert!((took - 0.25).abs() < 0.01, "{took}");
         // Turned round half way, it goes on from where it is.
         aim.step(true, 0.25, tuning.back_s, 0.125);
         let half = aim.blend();

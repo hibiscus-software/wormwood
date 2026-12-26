@@ -82,6 +82,7 @@ pub enum Choice {
     InvertY,
     LeanToggle,
     AimToggle,
+    ViewKick,
     HudStatus,
     HudCompass,
     HudMinimap,
@@ -187,6 +188,7 @@ impl Choice {
             Self::InvertY => "Invert Y",
             Self::LeanToggle => "Lean toggle",
             Self::AimToggle => "Aim toggle",
+            Self::ViewKick => "View kick",
             Self::HudStatus => "Weather and clock",
             Self::HudCompass => "Compass",
             Self::HudMinimap => "Minimap",
@@ -244,6 +246,9 @@ impl Choice {
             Self::Sensitivity => "How fast the view turns with the mouse.",
             Self::InvertY => "Moving the mouse up looks down.",
             Self::LeanToggle => "A lean key leans until it is pressed again, not while held.",
+            Self::ViewKick => {
+                "How much a shot kicks and rolls the view. The rifle kicks the same at 0%."
+            }
             Self::AimToggle => {
                 "The right mouse button aims until it is pressed again, not while held."
             }
@@ -333,6 +338,7 @@ impl Choice {
             Self::RenderScale => slider(RENDER_SCALE),
             Self::Brightness => slider(BRIGHTNESS),
             Self::HeadMotion
+            | Self::ViewKick
             | Self::MasterVolume
             | Self::AmbienceVolume
             | Self::WeatherVolume
@@ -400,6 +406,7 @@ impl Choice {
             Self::VehicleCondition => s.interface.vehicle_condition.label().into(),
             Self::AmmoReadout => s.interface.ammo_readout.label().into(),
             Self::HeadMotion
+            | Self::ViewKick
             | Self::RenderScale
             | Self::MasterVolume
             | Self::AmbienceVolume
@@ -444,6 +451,7 @@ impl Choice {
         Some(match self {
             Self::Fov => &mut s.video.fov_degrees,
             Self::HeadMotion => &mut s.video.head_motion,
+            Self::ViewKick => &mut s.controls.view_kick,
             Self::RenderScale => &mut s.graphics.render_scale,
             Self::Brightness => &mut s.graphics.brightness,
             Self::MasterVolume => &mut s.audio.master,

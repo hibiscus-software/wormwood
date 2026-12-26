@@ -133,9 +133,7 @@ pub enum Ask {
     /// The charging handle, pulled and let go.
     Charge,
     /// The same in two halves, as a take has them.
-    #[expect(dead_code, reason = "worked by the reload takes (handoff W4, step 4)")]
     PullBack,
-    #[expect(dead_code, reason = "worked by the reload takes (handoff W4, step 4)")]
     LetGo,
     /// The bolt catch.
     BoltRelease,

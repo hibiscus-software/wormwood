@@ -208,6 +208,11 @@ pub struct WeaponActions {
     /// The aim button is down, and was pressed this frame.
     pub aim: bool,
     pub aim_pressed: bool,
+    /// The trigger is down, and was pressed this frame.
+    pub fire: bool,
+    pub fire_pressed: bool,
+    /// The charging handle's key was pressed this frame.
+    pub charge: bool,
     /// Pressed this frame.
     pub fire_mode: bool,
     pub fold_stock: bool,
@@ -397,7 +402,7 @@ pub(super) fn collect_actions(
     time: Res<Time>,
     play: Play,
     mut actions: ResMut<Actions>,
-    (mut crouch_scrolled, mut chord): (Local<bool>, Local<bool>),
+    (mut crouch_scrolled, mut chord, mut was_grabbed): (Local<bool>, Local<bool>, Local<bool>),
 ) {
     // The pause menu owns the keyboard and mouse while it is open, and
     // nothing is played before the loading screen lifts. A text field of
@@ -409,6 +414,7 @@ pub(super) fn collect_actions(
         };
         *crouch_scrolled = true;
         *chord = false;
+        *was_grabbed = false;
         return;
     }
     let axis = |positive: KeyCode, negative: KeyCode| {
@@ -520,11 +526,18 @@ pub(super) fn collect_actions(
     let weapon = &bindings.weapon;
     let hands = on_foot && !pointer.0;
     let tapped = |key: KeyCode| hands && keys.just_pressed(key);
+    // The click that takes the pointer back for the view is not a press
+    // of the trigger.
+    let fires = hands && grab.0 && *was_grabbed;
+    *was_grabbed = grab.0;
     actions.weapon = WeaponActions {
         sling: tapped(weapon.sling),
         back: tapped(weapon.back),
         aim: hands && grab.0 && weapon.aim.pressed(&keys, &buttons),
         aim_pressed: hands && grab.0 && weapon.aim.just_pressed(&keys, &buttons),
+        fire: fires && weapon.fire.pressed(&keys, &buttons),
+        fire_pressed: fires && weapon.fire.just_pressed(&keys, &buttons),
+        charge: tapped(weapon.charge),
         fire_mode: tapped(weapon.fire_mode),
         fold_stock: tapped(weapon.fold_stock),
         stock_length: tapped(weapon.stock_length),

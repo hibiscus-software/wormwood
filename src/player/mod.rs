@@ -194,6 +194,16 @@ impl Plugin for PlayerPlugin {
                     .chain()
                     .run_if(in_state(AppState::InGame)),
             )
+            // What a shot does to the look and the camera, once the
+            // recoil has been worked out for the frame.
+            .add_systems(
+                Update,
+                (weapon::recoil, weapon::sway)
+                    .chain()
+                    .after(crate::weapon::recoil::RecoilSystems)
+                    .after(weapon::state::tell)
+                    .run_if(in_state(AppState::InGame)),
+            )
             // The weapons' keys, after what else the hands are at this
             // frame is known.
             .add_systems(
@@ -201,6 +211,8 @@ impl Plugin for PlayerPlugin {
                 (
                     weapon::handle,
                     weapon::aim,
+                    weapon::charge,
+                    weapon::trigger,
                     weapon::work_parts,
                     weapon::select,
                     weapon::show,

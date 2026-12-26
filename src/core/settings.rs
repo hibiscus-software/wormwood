@@ -342,6 +342,12 @@ pub struct WeaponKeys {
     pub fire_mode: KeyCode,
     /// Aims the weapon in the hands: a key or a mouse button.
     pub aim: Bind,
+    /// The trigger of the weapon in the hands: a key or a mouse button
+    /// (handoff W5).
+    pub fire: Bind,
+    /// Pulls the charging handle of the weapon in the hands and lets it
+    /// go.
+    pub charge: KeyCode,
     /// Fold or unfold the stock, and draw it out or push it in.
     pub fold_stock: KeyCode,
     pub stock_length: KeyCode,
@@ -356,6 +362,8 @@ impl Default for WeaponKeys {
             back: KeyCode::Digit3,
             fire_mode: KeyCode::KeyB,
             aim: Bind::Mouse(MouseButton::Right),
+            fire: Bind::Mouse(MouseButton::Left),
+            charge: KeyCode::KeyT,
             fold_stock: KeyCode::KeyJ,
             stock_length: KeyCode::KeyK,
         }
@@ -395,6 +403,10 @@ pub struct ControlSettings {
     pub lean_toggle: bool,
     /// The aim button switches aiming on and off; off, it aims while held.
     pub aim_toggle: bool,
+    /// How much of the camera's own kick and roll a shot gives the view,
+    /// 0 to 1 (handoff W5). It moves no bullet: the rifle kicks all the
+    /// same.
+    pub view_kick: f32,
 }
 
 impl Default for ControlSettings {
@@ -411,6 +423,7 @@ impl Default for ControlSettings {
             shifter_sensitivity: 1.0,
             lean_toggle: false,
             aim_toggle: false,
+            view_kick: 1.0,
         }
     }
 }

@@ -1515,6 +1515,7 @@ fn the_sights_are_on_the_view_at_the_eye() {
                                 turn,
                                 blend: 1.0,
                                 low: 0.0,
+                                point: 0.0,
                                 crouch: 0.0,
                             };
                             from_base = from_base.max((view.eye - base).length());
@@ -1823,6 +1824,7 @@ fn the_ready_rifle_is_under_the_view() {
                         blend: 0.0,
                         low: 1.0,
                         crouch,
+                        point: 0.0,
                     };
                     let hand = pose.placed(Bone::Hand(Side::Right)).unwrap();
                     let taken = in_hands_at(hand, Transform::from_matrix(in_hand.into()));
@@ -1897,6 +1899,246 @@ fn the_ready_rifle_is_under_the_view() {
                 assert!(
                     right < 0.01 && left < 0.01,
                     "{which}, {name} {what}: right {right} m, left {left} m short"
+                );
+            }
+        }
+    }
+}
+
+/// Handoff W5, step 1. Fired without aiming, the rifle is at the
+/// `point_fire` placement: on both bodies, standing, half way down and
+/// crouched, level and leaning, its bore crosses the middle of the view
+/// 25 m out, it is level, the muzzle is in the picture under the view's
+/// middle, and both hands reach their grips. Run with `--nocapture` for
+/// what the arms have left.
+#[test]
+fn the_point_fire_rifle_shoots_where_the_view_looks() {
+    use crate::{
+        character::{ik::hands::place_hand, procedural::aim::look, skeleton::Joints},
+        weapon::{
+            aim::{AimTuning, AimView},
+            grip::GripShift,
+            held::in_hands_at,
+            muzzle::Bore,
+        },
+    };
+
+    let Some(stand) = Stand::new() else {
+        eprintln!("skipped: the bodies, clips or takes are not on disk (git lfs pull)");
+        return;
+    };
+    let defs = Definitions::from_repository();
+    let builds = Builds::from_repository(&defs);
+    let movement = crate::player::Movement::from_repository();
+    let tuning = AimTuning::from_repository();
+    let point = tuning.point_fire;
+    let made_on =
+        spec_of_takes(&stand.motion, stand.grips.build.as_deref(), &defs, &builds).unwrap();
+    let take = stand.motion.find("Ready").unwrap();
+    for (which, build) in [
+        ("default", "BRN-180 default"),
+        ("suppressed", "BRN-180 full"),
+    ] {
+        let spec = built(&defs, &builds, build, true);
+        let shift = GripShift::between(&made_on, &spec, &defs, stand.grips.reach);
+        let bore = Bore::of(&spec, &defs).unwrap();
+        for (name, body) in &stand.bodies {
+            for (what, crouch) in [("standing", 0.0), ("half way down", 0.5), ("crouched", 1.0)] {
+                let (mut left, mut right) = (0.0_f32, 0.0_f32);
+                for lean in [0.0_f32, 22.0, -22.0] {
+                    let (mut pose, in_hand, posed) = stand.pose(
+                        body,
+                        Standing {
+                            legs: "idle",
+                            crouch,
+                            take,
+                            seconds: 0.0,
+                            stride: 0.0,
+                            lean,
+                            pitch: 0.0,
+                            sighted: false,
+                        },
+                    );
+                    let steady = stand
+                        .clips
+                        .set
+                        .still_eye(body.measurements.eye.y, crouch, 0.0);
+                    let turn = look(0.0, 0.0)
+                        * Quat::from_rotation_y(PI)
+                        * Quat::from_rotation_z(-lean.to_radians() * movement.lean.view_roll);
+                    let view = AimView {
+                        eye: posed.first_person_eye(steady, &stand.tuning.aim.eye, 0.0, 0.0),
+                        turn,
+                        blend: 0.0,
+                        low: 1.0,
+                        crouch,
+                        point: 1.0,
+                    };
+                    let hand = pose.placed(Bone::Hand(Side::Right)).unwrap();
+                    let taken = in_hands_at(hand, Transform::from_matrix(in_hand.into()));
+                    let rifle = crate::weapon::aim::brought(
+                        taken,
+                        point.place(&view, Some(&bore)),
+                        view.low,
+                    );
+                    // In the view's frame: right, up, and -Z ahead.
+                    let seen = |on_rifle: Vec3| {
+                        turn.inverse() * (rifle.transform_point(on_rifle) - view.eye)
+                    };
+                    // The bore's line, 25 m out, against the view's.
+                    let (from, muzzle) = (seen(bore.pivot), seen(bore.muzzle));
+                    let along = (muzzle - from).normalize();
+                    let out = (-point.meet_m - from.z) / along.z;
+                    let off = (from + along * out).truncate().length();
+                    assert!(
+                        off < 0.005,
+                        "{which}, {name} {what}, lean {lean}: the bore is {off} m off the \
+                         view's middle at {} m",
+                        point.meet_m
+                    );
+                    // Level: within half a degree of the view line, its
+                    // top up.
+                    let tipped = along.angle_between(Vec3::NEG_Z).to_degrees();
+                    let top = turn.inverse() * (rifle.rotation * Vec3::Y);
+                    assert!(tipped < 0.5 && top.y > 0.999, "{tipped} deg, top {top}");
+                    // The muzzle is ahead, under the middle of the view
+                    // and inside the picture.
+                    let under = (-muzzle.y).atan2(-muzzle.z).to_degrees();
+                    assert!(
+                        muzzle.z < 0.0 && under > 2.0 && under < 30.0,
+                        "{which}, {name} {what}: the muzzle {under} deg under the view's middle"
+                    );
+                    for (side, worst) in [(Side::Right, &mut right), (Side::Left, &mut left)] {
+                        let wrist = stand.grips.wrist(&stand.motion, take, side, 0.0);
+                        let (_, to_turn, to) = (rifle.compute_affine()
+                            * shift.moved(side, wrist).compute_affine())
+                        .to_scale_rotation_translation();
+                        place_hand(&mut pose, side, (to, to_turn), 1.0).unwrap();
+                        let short = pose.position(Bone::Hand(side)).unwrap().distance(to);
+                        *worst = worst.max(short);
+                    }
+                }
+                println!(
+                    "point fire, {which}, {name} {what}: right hand at most {:.0} mm short, \
+                     left {:.0} mm",
+                    right * 1000.0,
+                    left * 1000.0
+                );
+                assert!(
+                    right < 0.01 && left < 0.01,
+                    "{which}, {name} {what}: right {right} m, left {left} m short"
+                );
+            }
+        }
+    }
+}
+
+/// A tool, not a check: how far short of their grips the hands are at
+/// the worst (either hand, both bodies, both builds, every stance and
+/// lean) for `point_fire.at` values round the one in the data. Run with
+/// `--ignored --nocapture` when the placement is to be moved.
+#[test]
+#[ignore = "prints a table for choosing point_fire.at"]
+fn point_fire_placements_the_arms_reach() {
+    use crate::{
+        character::{ik::hands::place_hand, procedural::aim::look, skeleton::Joints},
+        weapon::{
+            aim::{AimTuning, AimView, PointFire},
+            grip::GripShift,
+            held::in_hands_at,
+            muzzle::Bore,
+        },
+    };
+
+    let Some(stand) = Stand::new() else {
+        return;
+    };
+    let defs = Definitions::from_repository();
+    let builds = Builds::from_repository(&defs);
+    let movement = crate::player::Movement::from_repository();
+    let tuning = AimTuning::from_repository();
+    let made_on =
+        spec_of_takes(&stand.motion, stand.grips.build.as_deref(), &defs, &builds).unwrap();
+    let take = stand.motion.find("Ready").unwrap();
+    let worst = |point: &PointFire| {
+        let mut worst = (0.0_f32, 0.0_f32);
+        for build in ["BRN-180 default", "BRN-180 full"] {
+            let spec = built(&defs, &builds, build, true);
+            let shift = GripShift::between(&made_on, &spec, &defs, stand.grips.reach);
+            let bore = Bore::of(&spec, &defs).unwrap();
+            for (_, body) in &stand.bodies {
+                for crouch in [0.0, 0.5, 1.0] {
+                    for lean in [0.0_f32, 22.0, -22.0] {
+                        let (mut pose, in_hand, posed) = stand.pose(
+                            body,
+                            Standing {
+                                legs: "idle",
+                                crouch,
+                                take,
+                                seconds: 0.0,
+                                stride: 0.0,
+                                lean,
+                                pitch: 0.0,
+                                sighted: false,
+                            },
+                        );
+                        let steady =
+                            stand
+                                .clips
+                                .set
+                                .still_eye(body.measurements.eye.y, crouch, 0.0);
+                        let turn = look(0.0, 0.0)
+                            * Quat::from_rotation_y(PI)
+                            * Quat::from_rotation_z(-lean.to_radians() * movement.lean.view_roll);
+                        let view = AimView {
+                            eye: posed.first_person_eye(steady, &stand.tuning.aim.eye, 0.0, 0.0),
+                            turn,
+                            blend: 0.0,
+                            low: 1.0,
+                            crouch,
+                            point: 1.0,
+                        };
+                        let hand = pose.placed(Bone::Hand(Side::Right)).unwrap();
+                        let taken = in_hands_at(hand, Transform::from_matrix(in_hand.into()));
+                        let rifle = crate::weapon::aim::brought(
+                            taken,
+                            point.place(&view, Some(&bore)),
+                            1.0,
+                        );
+                        for (side, worst) in
+                            [(Side::Right, &mut worst.0), (Side::Left, &mut worst.1)]
+                        {
+                            let wrist = stand.grips.wrist(&stand.motion, take, side, 0.0);
+                            let (_, to_turn, to) = (rifle.compute_affine()
+                                * shift.moved(side, wrist).compute_affine())
+                            .to_scale_rotation_translation();
+                            place_hand(&mut pose, side, (to, to_turn), 1.0).unwrap();
+                            let short = pose.position(Bone::Hand(side)).unwrap().distance(to);
+                            *worst = worst.max(short);
+                        }
+                    }
+                }
+            }
+        }
+        worst
+    };
+    println!("right, down, forward (cm): right hand, left hand short (mm)");
+    for right in [0.02_f32, 0.05, 0.08] {
+        for down in [0.16_f32, 0.20, 0.24, 0.28] {
+            for forward in [0.18_f32, 0.20, 0.22, 0.25] {
+                let point = PointFire {
+                    at: Vec3::new(right, -down, forward),
+                    ..tuning.point_fire
+                };
+                let (r, l) = worst(&point);
+                println!(
+                    "{:>3.0} {:>3.0} {:>3.0}: {:>4.0} {:>4.0}{}",
+                    right * 100.0,
+                    down * 100.0,
+                    forward * 100.0,
+                    r * 1000.0,
+                    l * 1000.0,
+                    if r < 0.01 && l < 0.01 { "  ok" } else { "" }
                 );
             }
         }
@@ -2078,6 +2320,7 @@ fn the_hold_costs_little() {
             blend: 1.0,
             low: 0.0,
             crouch: 0.0,
+            point: 0.0,
         };
         let frames = 2000;
         let began = std::time::Instant::now();
