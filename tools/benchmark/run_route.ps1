@@ -22,6 +22,8 @@
 # -Storm    17:00 under the thunderstorm preset (the second standard run).
 # -Detail   the second run: GPU time by pass, counts at the end of each leg.
 # -Load     the fixed load beside the town leg.
+# -Build    the build to run: release (default) or profiling, the quick
+#           link (cargo build --profile profiling).
 # -Memory   not a timed run: every 10 s the process's memory and the
 #           card's are noted in <Name>-memory.csv.
 
@@ -32,7 +34,8 @@ param(
     [switch]$Detail,
     [switch]$Load,
     [switch]$Memory,
-    [string]$Out = "target\route"
+    [string]$Out = "target\route",
+    [string]$Build = "release"
 )
 
 $ErrorActionPreference = "Stop"
@@ -44,9 +47,9 @@ if ($busy) {
     Write-Error ("not started: running already: " + (($busy | ForEach-Object { $_.Name } | Sort-Object -Unique) -join ", "))
     exit 1
 }
-$exe = Join-Path $root "target\release\wormwood.exe"
+$exe = Join-Path $root "target\$Build\wormwood.exe"
 if (-not (Test-Path $exe)) {
-    Write-Error "not started: $exe is not built (cargo build --release)"
+    Write-Error "not started: $exe is not built"
     exit 1
 }
 $folder = Join-Path $root $Out
