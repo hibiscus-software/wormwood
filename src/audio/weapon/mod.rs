@@ -16,6 +16,9 @@
 //!   under a long burst, and the delay of all of it.
 //! - [`bullets`]: the crack of a bullet going by, the sound of what it
 //!   strikes, and a spent case landing.
+//! - [`handling`]: every hand action on the weapon and its ammunition,
+//!   and the stoppages.
+//! - [`heat`]: hot metal ticking.
 //! - [`book`]: what has been asked for and what of it plays: the delay,
 //!   the takes, and who gives way when there are too many.
 //! - [`voices`]: the book's orders played through bevy_seedling.
@@ -29,6 +32,8 @@
 pub mod book;
 pub mod bullets;
 pub mod data;
+pub mod handling;
+pub mod heat;
 pub mod shot;
 pub mod voices;
 
@@ -124,6 +129,10 @@ pub(super) fn build_asks(app: &mut App) {
                 bullets::passes,
                 bullets::strikes,
                 bullets::cases,
+                handling::said,
+                handling::rounds,
+                handling::parts,
+                heat::tick,
             )
                 .chain()
                 .in_set(WeaponSoundSystems),
