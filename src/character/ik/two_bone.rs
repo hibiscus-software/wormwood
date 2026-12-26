@@ -19,9 +19,11 @@
 //!   out.
 //! - The limb is never stretched or scaled. A target further than it
 //!   reaches is not reached: the limb points at it, short of straight by
-//!   a little so that it does not snap in and out of full extension. A
-//!   target nearer than the middle joint can fold to is not reached
-//!   either.
+//!   a little so that it does not snap in and out of full extension. An
+//!   arm comes to its full length softly (handoff 12c): over the last of
+//!   its reach the hand falls behind the target by more and more, so the
+//!   elbow never locks with a jolt. A target nearer than the middle
+//!   joint can fold to is not reached either.
 //! - A weight blends from the pose it was given (0) to the solved one
 //!   (1), by moving the target back toward where the end already is.
 
@@ -46,6 +48,11 @@ pub struct Bend {
     /// The longest the limb is held, as a share of its full length:
     /// just under 1.
     pub straightest: f32,
+    /// The share of its full length from which it gives way: past it
+    /// the end falls behind the target and nears `straightest` without
+    /// a corner. The same as `straightest` for a limb that goes
+    /// straight hard.
+    pub soft: f32,
     /// The furthest the middle joint folds from straight, radians.
     pub most: f32,
 }
@@ -54,11 +61,13 @@ impl Bend {
     /// An elbow: 0 to 145 degrees.
     pub const ELBOW: Self = Self {
         straightest: 0.995,
+        soft: 0.96,
         most: 145.0 * std::f32::consts::PI / 180.0,
     };
     /// A knee: 0 to 150 degrees.
     pub const KNEE: Self = Self {
         straightest: 0.995,
+        soft: 0.995,
         most: 150.0 * std::f32::consts::PI / 180.0,
     };
 }
@@ -105,16 +114,22 @@ pub fn solve(limb: Limb, target: Vec3, pole: Vec3, bend: Bend, weight: f32) -> S
         return still;
     };
     // As long as it may be held, and as short as it folds.
-    let longest = (upper_length + lower_length) * bend.straightest.clamp(0.0, 1.0);
+    let whole = upper_length + lower_length;
+    let longest = whole * bend.straightest.clamp(0.0, 1.0);
+    let soft = whole * bend.soft.clamp(0.0, bend.straightest);
     let folded = std::f32::consts::PI - bend.most;
     let shortest = (upper_length * upper_length + lower_length * lower_length
         - 2.0 * upper_length * lower_length * folded.cos())
     .max(0.0)
     .sqrt();
-    let distance = limb
-        .root
-        .distance(asked)
-        .clamp(shortest.min(longest), longest);
+    let mut distance = limb.root.distance(asked);
+    if distance > soft && longest - soft > 1e-6 {
+        // Past where it gives way the length goes on to the longest
+        // with a slope that starts at one and dies away.
+        let room = longest - soft;
+        distance = soft + room * (1.0 - (-(distance - soft) / room).exp());
+    }
+    let distance = distance.clamp(shortest.min(longest), longest);
     let tip = limb.root + along * distance;
 
     // The side the middle joint is on: the pole's, as far as the weight;
@@ -277,6 +292,49 @@ mod tests {
                 );
                 assert!(solved.short > 0.01);
             }
+        }
+    }
+
+    /// Handoff 12c. An arm gives way before it is straight: a target
+    /// drawn away from the shoulder is followed exactly while the arm
+    /// is bent, then by less and less, with no step in how fast the
+    /// hand goes, and never past the longest the arm is held.
+    #[test]
+    fn an_arm_comes_to_its_length_softly() {
+        for (name, upper, lower) in &LIMBS[2..] {
+            let limb = hanging(*upper, *lower);
+            let whole = upper + lower;
+            let out = Vec3::new(0.2, -0.3, 1.0).normalize();
+            let length = |share: f32| {
+                let solved = solve(
+                    limb,
+                    limb.root + out * whole * share,
+                    Vec3::NEG_Y,
+                    Bend::ELBOW,
+                    1.0,
+                );
+                (solved.tip.distance(limb.root), solved.short)
+            };
+            let (mut last, _) = length(0.8);
+            let mut last_step = 0.005 * whole;
+            for step in 1..=80 {
+                let share = 0.8 + 0.005 * step as f32;
+                let (now, short) = length(share);
+                let moved = now - last;
+                if share <= Bend::ELBOW.soft {
+                    assert!(short < 1e-5, "{name} at {share}: {short} short");
+                }
+                assert!(now <= whole * Bend::ELBOW.straightest + 1e-5, "{name}");
+                // Always further, and by no more than the step before:
+                // the hand slows, it does not stop.
+                assert!(moved > 0.0 || share > 1.1, "{name} at {share}");
+                assert!(moved <= last_step + 1e-5, "{name} at {share}: a jolt");
+                (last, last_step) = (now, moved.max(0.0));
+            }
+            // At 99% of the arm's length the hand is a few millimetres
+            // behind, not at the stop.
+            let (_, short) = length(0.99);
+            assert!(short > 0.002 && short < 0.012, "{name}: {short}");
         }
     }
 

@@ -27,6 +27,16 @@
 //! measured in `weapon::measure`; the weapons series places a sighted
 //! rifle from the camera.
 //!
+//! Where the take has the butt of a rifle in the shoulder (handoff 12c)
+//! the chest goes with a look up or down, as a body does behind a rifle:
+//! the rifle turns about the eye, so the shoulder has to go round the
+//! eye with it. Once the body is under the eye, the back is leant and
+//! the chest pitched, within [`BACK_FOLLOW`] and [`CHEST_FOLLOW`], and
+//! the hips moved, to where the pocket of the shoulder is nearest the
+//! butt; the neck gives the turns back so the head looks where it did
+//! ([`shoulder`]). The share tables of `held` are what the spine makes
+//! before that, and all it makes lying down.
+//!
 //! What the look still carries the head over the ground, the hips take
 //! back a share of, as a body does to stay standing, and the feet are
 //! put back where they were by the foot placement (`character::ik`).
@@ -38,7 +48,7 @@ use serde::Deserialize;
 
 use super::{eyes, steady::Steady};
 use crate::character::{
-    ik::hands::place_hand,
+    ik::{hands::place_hand, two_bone::Bend},
     skeleton::{Bone, Joints, NECK_JOINTS, SPINE_JOINTS, Side},
 };
 
@@ -184,6 +194,185 @@ impl EyeReach {
         let flat = Vec2::new(shift.x, shift.z).clamp_length_max(self.aside);
         Vec3::new(flat.x, shift.y.clamp(-self.up, self.up), flat.y)
     }
+}
+
+/// The most the chest is pitched after a rifle in the shoulder, on top
+/// of the spine's shares, radians.
+pub const CHEST_FOLLOW: f32 = 30.0 * std::f32::consts::PI / 180.0;
+/// The most the back is leant for it, radians.
+pub const BACK_FOLLOW: f32 = 25.0 * std::f32::consts::PI / 180.0;
+/// What a head off the view counts for against a butt off the
+/// shoulder, as a share of the two.
+const HEAD_SHARE: f32 = 0.3;
+/// What a radian of bent spine counts for against a metre of butt off
+/// the shoulder.
+const BENT_COST: f32 = 0.06;
+/// The furthest the hips go for it, metres.
+const FOLLOW_REACH: f32 = 0.25;
+/// How far the hips may take the head from the eye the view goes by to
+/// put the shoulder behind the butt, metres. The first-person view does
+/// not go with it.
+pub const HEAD_SLACK: f32 = 0.07;
+
+/// How far up the hips can go before a leg is as long as it is held,
+/// with the hips `moved` over the ground and the feet where the clips
+/// had them, metres; less than nothing where a leg does not reach its
+/// foot as it is, and the hips are to come down.
+fn leg_room(joints: &impl Joints, feet: [Vec3; 2], moved: Vec3) -> Option<f32> {
+    let mut room = f32::MAX;
+    for (side, foot) in Side::BOTH.into_iter().zip(feet) {
+        let hip = joints.position(Bone::Thigh(side))?;
+        let knee = joints.position(Bone::Calf(side))?;
+        let ankle = joints.position(Bone::Foot(side))?;
+        let longest = (hip.distance(knee) + knee.distance(ankle)) * Bend::KNEE.straightest;
+        let to = foot - (hip + moved);
+        let across = to.xz().length();
+        let reach = (longest * longest - across * across).max(0.0).sqrt();
+        room = room.min(reach + to.y);
+    }
+    Some(room)
+}
+
+/// Pitches some joints of the spine, by equal parts, to `to` radians
+/// up from where they were `made`, with the head left looking as `head`
+/// has it.
+fn pitch_spine(
+    joints: &mut impl Joints,
+    (axis, head): (Vec3, Quat),
+    bones: &[Bone],
+    made: &mut f32,
+    to: f32,
+) -> Option<()> {
+    let step = to - *made;
+    if step == 0.0 {
+        return Some(());
+    }
+    let part = Quat::from_axis_angle(axis, -step / bones.len() as f32);
+    for bone in bones {
+        joints.turn(*bone, part)?;
+    }
+    *made = to;
+    for n in 1..=NECK_JOINTS {
+        let back = (head * joints.rotation(Bone::Head)?.inverse()).normalize();
+        let part = 1.0 / f32::from(NECK_JOINTS - n + 1);
+        joints.turn(Bone::Neck(n), Quat::IDENTITY.slerp(back, part))?;
+    }
+    joints.face(Bone::Head, head)
+}
+
+/// The lowest place of `miss` between `from` and `to`, taken to have
+/// one, in `goes` goes.
+fn lowest(
+    (mut from, mut to): (f32, f32),
+    goes: usize,
+    mut miss: impl FnMut(f32) -> Option<f32>,
+) -> Option<f32> {
+    const GOLD: f32 = 0.618_034;
+    let mut inner = [to - (to - from) * GOLD, from + (to - from) * GOLD];
+    let mut at = [miss(inner[0])?, miss(inner[1])?];
+    for _ in 0..goes {
+        if at[0] < at[1] {
+            to = inner[1];
+            inner = [to - (to - from) * GOLD, inner[0]];
+            at = [miss(inner[0])?, at[0]];
+        } else {
+            from = inner[0];
+            inner = [inner[1], from + (to - from) * GOLD];
+            at = [at[1], miss(inner[1])?];
+        }
+    }
+    Some((from + to) * 0.5)
+}
+
+/// The body behind a rifle in the shoulder (handoff 12c). `pocket`:
+/// the pocket of the right shoulder in the collar bone's space; `butt`:
+/// where the butt of the rifle is, in the character's own space;
+/// `view`: the eye the view goes by.
+///
+/// A rifle placed from the view turns about the eye, and the shoulder
+/// has to go round the eye with it: back and down under a look up,
+/// forward and up under a look down. The back leans for it (the three
+/// low joints of the spine, within [`BACK_FOLLOW`]), the chest pitches
+/// (the two high ones, within [`CHEST_FOLLOW`]), both about the line
+/// across the way the body looks (`yaw`) and by `weight` of their
+/// limits, and the hips move, so that the pocket is as near the butt
+/// as they can bring it. The neck gives the turns back, so the head
+/// looks where it did. The hips take the head no further from the view
+/// than [`HEAD_SLACK`], and no higher than the legs (over `feet`, where
+/// the clips had them) are long: a head a little off the view is not
+/// seen, a butt off the shoulder is. The arms, `held` to the chest,
+/// turn back by as much as it was pitched, and what is in the hands
+/// goes on pointing where it did.
+pub fn shoulder<J: Joints>(
+    joints: &mut J,
+    (pocket, butt): (Vec3, Vec3),
+    (view, yaw): (Vec3, f32),
+    feet: [Vec3; 2],
+    (weight, held): (f32, f32),
+) -> Option<()> {
+    const BACK: [Bone; 3] = [Bone::Spine(1), Bone::Spine(2), Bone::Spine(3)];
+    const CHEST: [Bone; 2] = [Bone::Spine(SPINE_JOINTS - 1), Bone::Spine(SPINE_JOINTS)];
+    let weight = weight.clamp(0.0, 1.0);
+    if weight <= 0.0 {
+        return Some(());
+    }
+    let most = [BACK_FOLLOW * weight, CHEST_FOLLOW * weight];
+    let about = (
+        Quat::from_rotation_y(yaw) * Vec3::X,
+        joints.rotation(Bone::Head)?,
+    );
+    let mut made = [0.0_f32; 2];
+    // Leans the back and pitches the chest to two angles, and tells
+    // how far the pocket then is from the butt and how the hips are to
+    // go for it.
+    let mut set = |joints: &mut J, [back, chest]: [f32; 2]| -> Option<(f32, Vec3)> {
+        pitch_spine(joints, about, &BACK, &mut made[0], back)?;
+        pitch_spine(joints, about, &CHEST, &mut made[1], chest)?;
+        let eye = eyes(joints)?;
+        let at = joints
+            .placed(Bone::Clavicle(Side::Right))?
+            .transform_point3(pocket);
+        // The hips go where the pocket is at the butt and the eyes at
+        // the view, as nearly as one move does both, the butt counting
+        // for more; then down to where the legs reach.
+        let (to_butt, to_view) = (butt - at, view - eye);
+        let mut hips = to_butt.lerp(to_view, HEAD_SHARE);
+        hips = view + (eye + hips - view).clamp_length_max(HEAD_SLACK) - eye;
+        let over = Vec3::new(hips.x, 0.0, hips.z).clamp_length_max(FOLLOW_REACH);
+        hips = Vec3::new(over.x, hips.y.max(-FOLLOW_REACH), over.z);
+        hips.y = hips.y.min(leg_room(joints, feet, over)?);
+        // A bent spine is counted against it a little, so that of two
+        // ways to the butt the straighter is taken.
+        let bent = (back.abs() + chest.abs()) * BENT_COST;
+        let miss =
+            (to_butt - hips).length() * (1.0 - HEAD_SHARE) + (to_view - hips).length() * HEAD_SHARE;
+        Some((miss + bent, hips))
+    };
+    // One angle at a time, twice over.
+    let mut best = [0.0_f32; 2];
+    for go in 0..4 {
+        let which = go % 2;
+        let mut now = best;
+        let found = lowest((-most[which], most[which]), 7, |angle| {
+            now[which] = angle;
+            Some(set(joints, now)?.0)
+        })?;
+        let was = set(joints, best)?.0;
+        now[which] = found;
+        if set(joints, now)?.0 < was {
+            best = now;
+        }
+    }
+    let (_, hips) = set(joints, best)?;
+    joints.shift(Bone::Pelvis, hips * weight)?;
+    let pitched = best[0] + best[1];
+    if held > 0.0 && pitched != 0.0 {
+        let back = Quat::from_axis_angle(about.0, pitched * held.clamp(0.0, 1.0));
+        for side in Side::BOTH {
+            joints.turn(Bone::UpperArm(side), back)?;
+        }
+    }
+    Some(())
 }
 
 /// The joints that make the look, from the lowest up.

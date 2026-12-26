@@ -832,6 +832,7 @@ fn the_sight_line_after_a_look_and_a_lean() {
             let hold = Hold {
                 held: 1.0,
                 sight: Some((eye, 1.0)),
+                shoulder: None,
             };
             let steady = clips.set.still_eye(body.measurements.eye.y, *crouch, 0.0);
             for pitch in [0.0_f32, 60.0, -60.0] {
@@ -1007,7 +1008,7 @@ impl Stand {
         &self,
         body: &'a crate::character::bench::Body,
         how: Standing,
-        _shoulder: Option<()>,
+        shoulder: Option<crate::character::procedural::Shouldered>,
     ) -> (
         crate::character::bench::Pose<'a>,
         Affine3A,
@@ -1059,6 +1060,7 @@ impl Stand {
                 .view(how.take, how.seconds)
                 .filter(|_| how.sighted)
                 .map(|(eye, _)| (eye, 1.0)),
+            shoulder,
         };
         let posed = lay_layers(&mut pose, &self.tuning, &upper, hold, Default::default()).unwrap();
         let mut footing = Footing::default();

@@ -665,7 +665,7 @@ pub(super) fn build(app: &mut App) {
                 .in_set(HeldPlaced)
                 .in_set(AnimationStages::Ik)
                 .after(IkSystems::Feet)
-                .before(IkSystems::Hands),
+                .before(IkSystems::Shoulder),
         );
 }
 
@@ -919,6 +919,7 @@ pub fn check_systems(world: &mut World) {
     IntoSystem::into_system(carry).initialize(world);
     IntoSystem::into_system(place).initialize(world);
     super::grip::check_systems(world);
+    super::shoulder::check_systems(world);
     super::muzzle::check_systems(world);
     super::aim::check_systems(world);
     super::wear::check_systems(world);

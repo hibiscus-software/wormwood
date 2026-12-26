@@ -170,6 +170,7 @@ fn the_eye_is_steady_over_the_whole_pitch_range() {
                 let hold = Hold {
                     held: if take.is_some() { 1.0 } else { 0.0 },
                     sight,
+                    shoulder: None,
                 };
                 let sighted = if sight.is_some() { 1.0 } else { 0.0 };
                 // The body as the player's is told to hold itself.

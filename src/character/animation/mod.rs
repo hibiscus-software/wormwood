@@ -196,6 +196,7 @@ pub(super) fn build(app: &mut App) {
             PostUpdate,
             (
                 ik::feet::plant.in_set(ik::IkSystems::Feet),
+                ik::shoulder::seat_shoulders.in_set(ik::IkSystems::Shoulder),
                 ik::hands::reach_hands.in_set(ik::IkSystems::Hands),
             )
                 .chain()

@@ -46,7 +46,7 @@ pub use lean::LeanPose;
 
 use super::{
     animation::{AnimationRig, rifle::RifleLayer},
-    ik::FootTuning,
+    ik::{FootTuning, shoulder::ShoulderTarget},
     skeleton::{BodyJoints, Bone, CharacterSkeleton, Joints, Side},
 };
 
@@ -194,11 +194,29 @@ pub struct Hold {
     /// The eye of the takes that are down the sights, in the head
     /// joint's space, and the share of the view that is theirs.
     pub sight: Option<(Vec3, f32)>,
+    /// The shoulder a rifle's butt is in (handoff 12c).
+    pub shoulder: Option<Shouldered>,
+}
+
+/// A rifle held to the right shoulder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shouldered {
+    /// The pocket of the shoulder, in the collar bone's space.
+    pub pocket: Vec3,
+    /// How much of the pose has the butt in it, 0 to 1.
+    pub weight: f32,
+    /// Where the butt is from the eye the view goes by, in the view's
+    /// own frame with its roll taken out, and that roll: what whoever
+    /// places the rifle from the view saw the frame before.
+    pub butt: (Vec3, Quat),
 }
 
 impl From<f32> for Hold {
     fn from(held: f32) -> Self {
-        Self { held, sight: None }
+        Self {
+            held,
+            ..Self::default()
+        }
     }
 }
 
@@ -210,6 +228,7 @@ impl From<Option<&RifleLayer>> for Hold {
         Self {
             held: (rifle.upper + rifle.full).clamp(0.0, 1.0),
             sight: (rifle.sighted > 0.0).then(|| (rifle.eye, rifle.sighted.min(1.0))),
+            shoulder: None,
         }
     }
 }
@@ -305,6 +324,26 @@ pub fn pose_after(
         settled + tuning.aim.eye.cap(aim_shift) - aim_shift,
         upright,
     )?;
+    // And the chest after a rifle that is in the shoulder.
+    if let (true, Some(shoulder), [Some(left), Some(right)]) =
+        (upper.layers.aim, hold.shoulder, feet)
+    {
+        // The eye the view goes by, as `Posed::first_person_eye` has
+        // it; with no owner to say, where the body's eyes are.
+        let view = match upper.eye {
+            Some(eye) => eye + (leaned - before) + tuning.aim.eye.cap(aim_shift),
+            None => eyes(joints)?,
+        };
+        let (from_eye, roll) = shoulder.butt;
+        let butt = view + aim::look(upper.pitch, upper.yaw) * roll * from_eye;
+        aim::shoulder(
+            joints,
+            (shoulder.pocket, butt),
+            (view, upper.yaw),
+            [left, right],
+            (shoulder.weight * upright, held),
+        )?;
+    }
     let aimed = eyes(joints)?;
     // Not over a rifle take: the takes breathe themselves.
     if upper.layers.breathing {
@@ -334,6 +373,7 @@ type Posing<'a> = (
     &'a UpperBody,
     &'a mut Posed,
     Option<&'a RifleLayer>,
+    Option<&'a ShoulderTarget>,
 );
 
 pub(in crate::character) fn lay(
@@ -347,15 +387,25 @@ pub(in crate::character) fn lay(
     let Some(tuning) = tuning else {
         return;
     };
-    for (body, skeleton, upper, mut posed, rifle) in &mut rigs {
+    for (body, skeleton, upper, mut posed, rifle, target) in &mut rigs {
         let Some(mut joints) = BodyJoints::new(body, skeleton, &parents, &mut transforms) else {
             continue;
         };
         let mut breath = posed.breath;
         breath.advance(&tuning.breathing, upper.breath_rate, time.delta_secs());
         let after = Some((posed.settled, time.delta_secs()));
-        let Some(done) = pose_after(&mut joints, &tuning, upper, rifle.into(), breath, after)
-        else {
+        let mut hold = Hold::from(rifle);
+        // A rifle placed from the view: the body goes behind it.
+        hold.shoulder = target
+            .filter(|target| target.weight > 0.0)
+            .and_then(|target| {
+                Some(Shouldered {
+                    pocket: target.pocket,
+                    weight: target.weight,
+                    butt: target.from_view?,
+                })
+            });
+        let Some(done) = pose_after(&mut joints, &tuning, upper, hold, breath, after) else {
             continue;
         };
         if *posed != done {

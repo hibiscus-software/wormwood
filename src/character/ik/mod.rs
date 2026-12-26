@@ -12,7 +12,9 @@
 //!
 //! - [`two_bone`]: the solver for an arm or a leg.
 //! - [`feet`]: the feet on the ground, and the hips over them.
-//! - [`hands`]: the hands on what they hold, after the feet.
+//! - [`shoulder`]: the right shoulder on the butt of what is held to it,
+//!   after the feet (handoff 12c).
+//! - [`hands`]: the hands on what they hold, after those.
 //!
 //! No crate is used: a two-bone limb has a closed answer in a few lines,
 //! and the solver must lay turns on the game's own joints, in the
@@ -22,20 +24,23 @@
 
 pub mod feet;
 pub mod hands;
+pub mod shoulder;
 pub mod two_bone;
 
 use bevy::prelude::*;
 
 pub use feet::{FootPlacement, FootTuning, Footing};
 
-/// The two steps of [`AnimationStages::Ik`], in order. What a hand
-/// holds is put in its place between them (`weapon::held`): after the
-/// feet have moved the body, before the arms are bent to it.
+/// The steps of [`AnimationStages::Ik`], in order. What a hand holds is
+/// put in its place after the first (`weapon::held`): after the feet
+/// have moved the body, before the shoulder is brought to it and the
+/// arms are bent to it.
 ///
 /// [`AnimationStages::Ik`]: super::animation::AnimationStages::Ik
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IkSystems {
     Feet,
+    Shoulder,
     Hands,
 }
 

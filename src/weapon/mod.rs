@@ -30,6 +30,7 @@ pub mod muzzle;
 pub mod reach;
 mod readout;
 pub mod recoil;
+pub mod shoulder;
 pub mod stuck;
 pub mod sway;
 pub mod trigger;
@@ -224,6 +225,7 @@ impl Plugin for WeaponPlugin {
         effects::build(app);
         muzzle::build(app);
         grip::build(app);
+        shoulder::build(app);
         debug::build(app);
         readout::build(app);
         wear_debug::build(app);
