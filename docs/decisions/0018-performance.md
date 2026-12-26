@@ -518,3 +518,33 @@ package::shaders::clouds::medium` (or `clouds::storm`,
 To take the baseline properly: nobody else in the tree, the game's window
 left in front and the machine untouched for the four minutes of each run,
 and a first leg under 16.6 ms as the sign that the run is free.
+
+## 08f
+
+Two faults Cody saw in play on 2026-12-26: a trunk standing off the ground
+beside a road, and tree shadows that appeared as he walked. Not measured:
+no game run was made for it, and the figures below come from the tests.
+
+### Trunks
+
+A plant's model starts as a flat ring at its own height 0, and the plant
+stood at the ground's height under its middle, so on a slope the downhill
+side of the ring hung in the air. `placement/foot.rs` gives the height of
+a plant's foot instead: the lowest of the ground under its middle and
+under eight places round its ring, less 2 cm, and at most 0.6 m under the
+middle. The stood plant, its far card and the tests all ask it; the trunk
+collider is a child of the root and goes with it.
+
+The ring is wider than `Placed::trunk`, which is the species' radius
+without the root flare (`trunk.flare` in the species files: 0.45 for oak,
+so a grown oak's ring is 0.52 to 0.70 m, not 0.36 to 0.48 m). The game now
+reads the flare and the number of stems (`Species::foot_radius`); a plant
+of many stems has them 2.5 radii from the middle, and its ring is the
+circle round them all. `Placed::trunk` is as it was, so the colliders and
+the plan are unchanged, and nothing was grown or baked again.
+
+On the slice (97,588 plants): 372 go down more than 0.1 m, the deepest
+0.40 m, and none reaches the 0.6 m cap, so there is nothing for
+`Land::allows` to refuse. Were there any, the plan's log would list them
+("would stand more than 0.6 m under the ground"). The oak nearest HUD
+x 1527, y 0571 has a ring of 0.57 m and goes down 0.13 m.
