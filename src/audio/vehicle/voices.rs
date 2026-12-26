@@ -24,7 +24,7 @@ use bevy::prelude::*;
 use bevy_seedling::prelude::*;
 
 use crate::{
-    audio::engine::{Sound, SoundBank, Take, VehicleVoices, amplitude, spatial_node},
+    audio::engine::{Sound, SoundBank, Take, VehicleVoices, amplitude, effect_mut, spatial_node},
     vehicle::{Definitions, definition::audio::Variation},
 };
 
@@ -73,6 +73,11 @@ pub struct Samples {
     /// One-shots that wait for their moment: seconds to go, what, which
     /// take.
     waiting: Vec<(f32, OneShot, usize)>,
+    /// The voice spawned for each loop: a loop never has a second one,
+    /// whatever becomes of the first (handoff VT1c).
+    spawned: HashMap<(Entity, Layer), Entity>,
+    /// A voice that [`play`] could not work was said once.
+    said_deaf: bool,
     rng: u64,
 }
 
@@ -193,6 +198,7 @@ fn play(
     mut desk: ResMut<Desk>,
     places: Query<&GlobalTransform>,
     mut voices: Query<Voices>,
+    alive: Query<(), With<Voice>>,
     mut riders: Query<(&Riding, &mut Transform), Without<Voice>>,
     mut volumes: Query<&mut VolumeNode>,
     mut filters: Query<&mut FastLowpassNode<2>>,
@@ -221,7 +227,7 @@ fn play(
         let Some(wanted) = wanted else {
             // Faded, then given back.
             if voice.unasked == 0.0
-                && let Ok(mut node) = volumes.get_effect_mut(effects)
+                && let Some(mut node) = effect_mut(&mut volumes, effects)
             {
                 node.smooth_seconds = voice.fade_out.max(LEAST_FADE);
                 node.volume = Volume::SILENT;
@@ -235,7 +241,9 @@ fn play(
         voice.unasked = 0.0;
         voice.fade_out = wanted.fade_out;
         transform.translation = wanted.at;
-        if let Ok(mut node) = volumes.get_effect_mut(effects) {
+        // Not `get_effect_mut`: see `audio::engine::effect_mut`. With it
+        // no loop of a vehicle was ever faded up (handoff VT1c).
+        if let Some(mut node) = effect_mut(&mut volumes, effects) {
             let volume = amplitude(level(&desk, wanted.sound, wanted.gain));
             let fade = wanted.fade_in.max(LEAST_FADE);
             if node.smooth_seconds != fade {
@@ -245,7 +253,7 @@ fn play(
                 node.volume = volume;
             }
         }
-        if let Ok(mut node) = filters.get_effect_mut(effects)
+        if let Some(mut node) = effect_mut(&mut filters, effects)
             && (node.cutoff_hz / wanted.cutoff_hz - 1.0).abs() > CUTOFF_STEP
         {
             node.cutoff_hz = wanted.cutoff_hz;
@@ -260,14 +268,28 @@ fn play(
         }
     }
     // A voice for each loop that has none: silent now, faded up from the
-    // next frame.
+    // next frame. A loop whose voice is there but was not found above
+    // has lost something `play` needs (the library gives every sample
+    // player its `AudioEvents`): it is said once and no second voice is
+    // spawned on top of it, which would fill the pool with silent ones.
+    samples.spawned.retain(|_, voice| alive.contains(*voice));
     for wanted in asked.into_values() {
         let Some(sample) = samples.loops.get(&wanted.sound) else {
             continue;
         };
+        let key = (wanted.vehicle, wanted.layer);
+        if samples.spawned.contains_key(&key) {
+            if !std::mem::replace(&mut samples.said_deaf, true) {
+                error!(
+                    "audio: the voice of {} ({:?}) cannot be worked: it stays as it is",
+                    wanted.sound.id, wanted.layer
+                );
+            }
+            continue;
+        }
         playing += 1;
         let from = chance(&mut samples.rng) * START_WITHIN;
-        commands.spawn((
+        let voice = commands.spawn((
             Voice {
                 vehicle: wanted.vehicle,
                 layer: wanted.layer,
@@ -294,6 +316,7 @@ fn play(
                 spatial(wanted.reference)
             ],
         ));
+        samples.spawned.insert(key, voice.id());
     }
 
     // The one-shots: a take for each, and its moment.
@@ -365,7 +388,190 @@ fn play(
 
 #[cfg(test)]
 mod tests {
+    use std::{num::NonZeroU32, time::Duration};
+
+    use bevy_seedling::pool::Sampler;
+
     use super::*;
+    use crate::vehicle::definition::audio::{Class, Held};
+
+    /// Three seconds of a 110 Hz tone on two channels: a loop to play
+    /// where the real one is not built.
+    fn tone() -> AudioSample {
+        let frames = 3 * 48_000;
+        let channel: Vec<f32> = (0..frames)
+            .map(|at| 0.2 * (at as f32 * 110.0 * std::f32::consts::TAU / 48_000.0).sin())
+            .collect();
+        AudioSample::new(
+            vec![channel.clone(), channel],
+            NonZeroU32::new(48_000).unwrap(),
+        )
+    }
+
+    /// The real `play` on the library's graph with no sound card (handoff
+    /// VT1c; Cody heard no loop of any vehicle). The jeep's engine, a
+    /// tyre loop, the starter and the horn are asked for every frame for
+    /// three seconds, their pitch moving as an engine's does: each has
+    /// one voice and only one, the voice has what `play` works it by,
+    /// its volume is up, and its sampler is turning the loop.
+    #[test]
+    fn every_loop_asked_for_has_one_voice_that_plays() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin));
+        crate::audio::engine::build_mock(&mut app);
+        app.init_resource::<Mix>()
+            .init_resource::<Desk>()
+            .insert_resource(Samples {
+                rng: 0x2545_f491_4f6c_dd1d,
+                ..default()
+            })
+            .add_systems(Update, play);
+        app.finish();
+        app.cleanup();
+        app.update();
+
+        let defs = Definitions::load();
+        let def = defs.get(defs.find("uaz469").expect("uaz469 is defined"));
+        let audio = def.audio.as_ref().expect("the jeep sounds");
+        let tyres = audio
+            .rolling
+            .surfaces
+            .values()
+            .next()
+            .expect("a surface")
+            .sound
+            .as_str();
+        let horn = audio.held.get(&Held::Horn).expect("a horn").sound.as_str();
+        let vehicle = app.world_mut().spawn_empty().id();
+        let asked = [
+            (Layer::Engine(0), audio.engine.layers[0].sound.as_str()),
+            (
+                Layer::Tyre {
+                    axle: 0,
+                    sound: "tyres",
+                },
+                tyres,
+            ),
+            (Layer::StarterStrong, audio.starter.strong.as_str()),
+            (Layer::Held(Held::Horn), horn),
+        ]
+        .map(|(layer, id)| (layer, Sound::named(&audio.folder, id)));
+        // The real loop where it is built, a tone where it is not.
+        let mut real = 0;
+        for (_, sound) in asked {
+            let world = app.world_mut();
+            let built = {
+                let bank = world.resource::<SoundBank>();
+                bank.looped(world.resource::<AssetServer>(), sound)
+            };
+            real += usize::from(built.is_some());
+            let sample =
+                built.unwrap_or_else(|| world.resource_mut::<Assets<AudioSample>>().add(tone()));
+            world.resource_mut::<Samples>().loops.insert(sound, sample);
+        }
+        for _ in 0..2_000 {
+            let world = app.world();
+            let assets = world.resource::<Assets<AudioSample>>();
+            let samples = world.resource::<Samples>();
+            if samples
+                .loops
+                .values()
+                .all(|loaded| assets.get(loaded).is_some())
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            app.update();
+        }
+
+        let mut most = 0;
+        let frames = 180;
+        for frame in 0..frames {
+            let pitch = 1.0 + 0.2 * (frame as f32 * 0.1).sin();
+            let loops = asked
+                .iter()
+                .map(|&(layer, sound)| Loop {
+                    vehicle,
+                    layer,
+                    sound,
+                    class: Class::Engine,
+                    at: Vec3::new(0.0, 0.0, -3.0),
+                    reference: 3.0,
+                    gain: 0.5,
+                    pitch,
+                    cutoff_hz: 8_000.0,
+                    fade_in: 0.1,
+                    fade_out: 0.3,
+                })
+                .collect();
+            app.world_mut().resource_mut::<Mix>().loops = loops;
+            std::thread::sleep(Duration::from_millis(16));
+            app.update();
+            let world = app.world_mut();
+            most = most.max(world.query::<&Voice>().iter(world).count());
+        }
+
+        let world = app.world_mut();
+        let mut found = world.query::<(
+            &Voice,
+            Has<AudioEvents>,
+            &SampleEffects,
+            Option<&Sampler>,
+            &PlaybackSettings,
+        )>();
+        let voices: Vec<_> = found
+            .iter(world)
+            .map(|(voice, events, effects, sampler, settings)| {
+                (
+                    *voice,
+                    events,
+                    effects.iter().collect::<Vec<Entity>>(),
+                    sampler.map(|sampler| {
+                        (
+                            sampler.is_playing(),
+                            sampler.try_playhead_seconds().map(|at| at.0),
+                        )
+                    }),
+                    settings.speed,
+                )
+            })
+            .collect();
+        let mut volumes = world.query::<&VolumeNode>();
+        println!(
+            "voices: {} of {} asked ({real} real loops), {most} at the most, desk {}",
+            voices.len(),
+            asked.len(),
+            world.resource::<Desk>().voices
+        );
+        for (voice, events, effects, sampler, speed) in &voices {
+            let volume = effects
+                .iter()
+                .find_map(|&effect| volumes.get(world, effect).ok())
+                .map(|node| node.volume.amp());
+            println!(
+                "  {:?} {}: events {events}, volume {volume:?}, sampler {sampler:?}, speed {speed:.3}",
+                voice.layer, voice.sound.id
+            );
+        }
+        assert_eq!(voices.len(), asked.len(), "one voice for each loop");
+        assert_eq!(most, asked.len(), "never a second voice for a loop");
+        for (voice, events, effects, sampler, _) in &voices {
+            let id = voice.sound.id;
+            assert!(*events, "{id}: no AudioEvents");
+            let volume = effects
+                .iter()
+                .find_map(|&effect| volumes.get(world, effect).ok())
+                .map_or(0.0, |node| node.volume.amp());
+            assert!(volume > 0.1, "{id}: its volume is {volume}");
+            let (playing, playhead) = sampler.unwrap_or_else(|| panic!("{id}: no sampler"));
+            assert!(playing, "{id}: its sampler does not play");
+            assert!(
+                playhead.is_some_and(|at| at > 0.5),
+                "{id}: its playhead is at {playhead:?}"
+            );
+        }
+        assert_eq!(world.resource::<Desk>().voices, asked.len());
+    }
 
     /// With two or three takes the same one is never played twice
     /// running, and every take gets played.

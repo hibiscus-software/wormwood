@@ -45,7 +45,7 @@
 pub mod bank;
 pub mod crossfade;
 
-use bevy::prelude::*;
+use bevy::{ecs::component::Mutable, prelude::*};
 use bevy_seedling::{
     firewheel::{
         dsp::distance_attenuation::DistanceAttenuation,
@@ -187,10 +187,25 @@ pub fn amplitude(amp: f32) -> Volume {
     Volume::Linear(amp.max(0.0).sqrt())
 }
 
+/// The effect of a sample that a query of one kind of node matches.
+///
+/// Use this and not bevy_seedling 0.9.0's `get_effect_mut`, which fails
+/// with `MatchedMultiple` for every sample that has more than one effect
+/// of any kind: it counts the sample's effects, not those the query
+/// matches (Bevy 0.20's `iter_many_unique` yields every entity it is
+/// given). A voice with a volume, a low-pass and a spatial node was
+/// therefore never given its volume (handoff VT1c).
+pub fn effect_mut<'a, T: Component<Mutability = Mutable>>(
+    nodes: &'a mut Query<&mut T>,
+    effects: &SampleEffects,
+) -> Option<Mut<'a, T>> {
+    nodes.iter_many_unique_mut(effects.iter()).matched().next()
+}
+
 /// Sets a sample's volume effect, leaving it untouched (and unmarked)
 /// when the change is inaudible. The node smooths the step.
 pub fn set_volume(volumes: &mut Query<&mut VolumeNode>, effects: &SampleEffects, volume: Volume) {
-    if let Ok(mut node) = volumes.get_effect_mut(effects)
+    if let Some(mut node) = effect_mut(volumes, effects)
         && (node.volume.amp() - volume.amp()).abs() > 1e-5
     {
         node.volume = volume;
@@ -302,17 +317,36 @@ fn spawn_buses(mut commands: Commands, settings: Res<Settings>) {
             sample_effects![VolumeNode::default(), spatial_node()],
         ))
         .connect(EffectsBus);
-    commands
-        .spawn((
-            SamplerPool(VehicleVoices),
-            PoolSize(8..=VEHICLE_VOICES),
-            sample_effects![
-                VolumeNode::default(),
-                FastLowpassNode::<2>::default(),
-                spatial_node()
-            ],
-        ))
-        .connect(EffectsBus);
+    commands.spawn(vehicle_pool()).connect(EffectsBus);
+}
+
+/// The vehicles' pool: every voice through a volume, a low-pass and a
+/// place of its own.
+fn vehicle_pool() -> impl Bundle {
+    (
+        SamplerPool(VehicleVoices),
+        PoolSize(8..=VEHICLE_VOICES),
+        sample_effects![
+            VolumeNode::default(),
+            FastLowpassNode::<2>::default(),
+            spatial_node()
+        ],
+    )
+}
+
+/// The engine with no sound card and no buses: the library's graph on
+/// its mock backend and the vehicles' pool on the main bus, for the
+/// tests that play what the vehicles ask for.
+#[cfg(test)]
+pub(crate) fn build_mock(app: &mut App) {
+    app.add_plugins((
+        bevy_seedling::SeedlingCorePlugin,
+        bevy_seedling::platform::mock::MockBackendPlugin,
+    ))
+    .insert_resource(SoundBank::load())
+    .add_systems(Startup, |mut commands: Commands| {
+        commands.spawn(vehicle_pool());
+    });
 }
 
 /// Hears the world from the main camera.

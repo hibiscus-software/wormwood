@@ -106,6 +106,18 @@ pub(super) fn body(
         );
     }
     end_table(ui);
+    // A wheel that has gone through the ground (handoff VT1c).
+    for (wheel, state) in def.wheels.nodes.iter().zip(&gear.wheels) {
+        if state.under_ground >= 2.0 {
+            ui.text_colored(
+                [1.0, 0.25, 0.2, 1.0],
+                format!(
+                    "{}: wheel under ground for {:.0} s",
+                    wheel.node, state.under_ground
+                ),
+            );
+        }
+    }
     // What the step cost, averaged since it was last shown.
     if cost.steps > 0 {
         ui.text(format!(
@@ -127,6 +139,7 @@ pub(super) fn powertrain(
     drivetrain: &Drivetrain,
     state: &EngineState,
     auto: bool,
+    batteries: &[(String, Option<f32>)],
 ) {
     const COLUMNS: usize = 46;
     let motor = &chassis.powertrain.engine;
@@ -212,6 +225,41 @@ pub(super) fn powertrain(
         state.oil_pressure,
         state.battery * 100.0,
         state.amps,
+    ));
+    // The start (handoff VT1c): the key, what the starter has, how fast
+    // it turns against the speed it fires at, and how long it has turned
+    // against how long it must.
+    let starting = drivetrain.starting;
+    ui.text(format!(
+        "Start: key {}  starter {:.2}{}  {:.0} rpm of {:.0} to fire  turned {:.1} s of {:.1}  bowl {:.0} ml",
+        match (state.ignition, drivetrain.cranking) {
+            (false, _) => "off",
+            (true, false) => "on",
+            (true, true) => "starting",
+        },
+        starting.starter,
+        if state.ignition && state.battery <= 0.0 {
+            " (no battery, or one of them missing)"
+        } else {
+            ""
+        },
+        state.rpm,
+        motor.catch_rpm,
+        starting.turned,
+        starting.needed,
+        drivetrain.bowl * 1000.0,
+    ));
+    let batteries: Vec<String> = batteries
+        .iter()
+        .map(|(name, condition)| match condition {
+            Some(condition) => format!("{name} fitted ({condition:.0})"),
+            None => format!("{name} OUT"),
+        })
+        .collect();
+    ui.text(format!(
+        "  batteries: {}  charge {:.0} %",
+        batteries.join(", "),
+        state.battery * 100.0
     ));
 }
 

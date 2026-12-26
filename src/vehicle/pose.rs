@@ -66,7 +66,28 @@ impl VehiclePose {
         if def.parts[part].slides {
             return Quat::IDENTITY;
         }
-        Quat::from_axis_angle(def.parts[part].axis.vector(), self.parts[part].to_radians())
+        let axis = def.parts[part]
+            .pivot
+            .and_then(|pivot| Vec3::from(pivot.axis).try_normalize())
+            .unwrap_or_else(|| def.parts[part].axis.vector());
+        Quat::from_axis_angle(axis, self.parts[part].to_radians())
+    }
+
+    /// How far a node is moved, in its own frame, by its parts turning
+    /// about a line that does not pass through its origin: what keeps
+    /// the point on that line where it was.
+    fn node_swing(&self, def: &VehicleDef, part: usize, turn: Quat) -> Vec3 {
+        let node = def.rig.parts[part];
+        def.rig
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|&(_, &at)| at == node)
+            .find_map(|(other, _)| def.parts[other].pivot)
+            .map_or(Vec3::ZERO, |pivot| {
+                let at = Vec3::from(pivot.at);
+                at - turn * at
+            })
     }
 
     /// How far the node part `part` is on has slid from rest, in its own
@@ -121,9 +142,11 @@ impl VehiclePose {
     pub fn local(&self, def: &VehicleDef, node: usize, rest: &Transform) -> Transform {
         let rig = &def.rig;
         let turn = if let Some(part) = rig.parts.iter().position(|&at| at == node) {
+            let turn = self.node_turn(def, part);
+            let moved = self.node_slide(def, part) + self.node_swing(def, part, turn);
             return Transform {
-                translation: rest.translation + rest.rotation * self.node_slide(def, part),
-                rotation: rest.rotation * self.node_turn(def, part),
+                translation: rest.translation + rest.rotation * moved,
+                rotation: rest.rotation * turn,
                 scale: rest.scale,
             };
         } else if let Some(wheel) = rig.wheels.iter().position(|&(at, _)| at == node) {

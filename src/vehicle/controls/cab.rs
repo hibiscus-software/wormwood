@@ -91,13 +91,35 @@ pub struct Cab {
     pub tail: u8,
     /// The last refusal.
     pub refused: Option<Refused>,
+    /// The refusal is a hint that is said while it holds.
+    hinting: bool,
     /// Where each switch, the stalk and the wiper arms are shown.
     shown: Vec<f32>,
 }
 
 impl Cab {
+    /// Says something for as long as it is said again every frame, and
+    /// a moment longer: why the engine has not started yet.
+    pub fn hint(&mut self, text: String, now: f32) {
+        if !text.is_empty() {
+            self.refused = Some(Refused {
+                text,
+                until: now + 0.3,
+            });
+            self.hinting = true;
+        }
+    }
+
+    /// Ends what [`Cab::hint`] was saying.
+    pub fn unhint(&mut self) {
+        if std::mem::take(&mut self.hinting) {
+            self.refused = None;
+        }
+    }
+
     pub fn refuse(&mut self, text: String, now: f32) {
         if !text.is_empty() {
+            self.hinting = false;
             self.refused = Some(Refused {
                 text,
                 until: now + 2.0,

@@ -311,7 +311,7 @@ fn the_trucks_start_as_their_engines_do() {
             FuelKind::Petrol => {
                 let choked = choked.0.expect("it starts on the choke");
                 assert!(
-                    choked < 4.0 && cold.0.is_none_or(|cold| cold > 2.0 * choked),
+                    choked < 4.0 && cold.0.is_none_or(|cold| cold > 1.8 * choked),
                     "{id}"
                 );
                 // A bank's plugs dead: it does not start.

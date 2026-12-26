@@ -475,7 +475,9 @@ fn the_choke_helps_a_cold_engine_and_fouls_a_warm_one() {
     );
     assert_eq!(
         (without.start, without.power, without.miss),
-        (4.0, 0.7, 0.25)
+        // 2.1 since handoff VT1c (it was 4.0): cold and without the
+        // choke it still fires within 4 s of the key being held.
+        (2.1, 0.7, 0.25)
     );
     // Ten minutes on the road with it left out.
     let mut bench = Bench::warm();

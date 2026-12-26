@@ -168,6 +168,11 @@ pub enum TargetDef {
         radius: f32,
         #[serde(default)]
         exact: bool,
+        /// Where the sphere's centre is from the node's origin, in the
+        /// node's own frame: it moves with the node (a lid's middle,
+        /// from its hinge).
+        #[serde(default)]
+        offset: (f32, f32, f32),
     },
 }
 
@@ -337,9 +342,9 @@ pub struct SeatRig {
 pub enum TargetRig {
     /// Index into the definition's `collision`.
     Shape(usize),
-    /// A node of the model, a radius, and whether the look must meet it
-    /// exactly.
-    Sphere(usize, f32, bool),
+    /// A node of the model, a radius, whether the look must meet it
+    /// exactly, and the centre in the node's frame.
+    Sphere(usize, f32, bool, Vec3),
 }
 
 /// What an action works on.
@@ -508,6 +513,7 @@ impl VehicleDef {
                     node,
                     radius,
                     exact,
+                    offset,
                 } => {
                     let at = self
                         .model
@@ -516,7 +522,7 @@ impl VehicleDef {
                     if *radius <= 0.0 {
                         return Err(format!("{by} needs a radius above zero"));
                     }
-                    TargetRig::Sphere(at, *radius, *exact)
+                    TargetRig::Sphere(at, *radius, *exact, Vec3::from(*offset))
                 }
             };
             let mut actions = Vec::new();

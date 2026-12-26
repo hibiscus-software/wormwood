@@ -262,7 +262,7 @@ pub struct PanelClosed {
 }
 
 /// The pose with a panel's parts where `fraction` puts them.
-fn posed(def: &VehicleDef, pose: &mut VehiclePose, panel: usize, fraction: f32) {
+pub(crate) fn posed(def: &VehicleDef, pose: &mut VehiclePose, panel: usize, fraction: f32) {
     for &(part, closed, open) in &def.access.panels[panel].parts {
         pose.set_part(def, part, closed + (open - closed) * fraction);
     }

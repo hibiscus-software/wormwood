@@ -99,7 +99,12 @@
         (node: "battery_lid", axis: Z, range: (-99.0, 0.0)),
         // The column stands nearly upright: the wheel turns about its
         // own Y.
-        (node: "steering_wheel", axis: Y, range: (-480.0, 480.0)),
+        // The rim leans 1.8 degrees from the node's Y: it turns about
+        // its own normal, as measured from the mesh (handoff VT1c).
+        (
+            node: "steering_wheel", axis: Y, range: (-480.0, 480.0),
+            pivot: (at: (0.0006, 0.0, 0.0013), axis: (0.0, 0.9995, 0.0316)),
+        ),
         // The archive gives no sweep for these needles: they stay at
         // rest until the dials have been read in game (0050).
         (node: "needle_speed", axis: Z, range: (-270.0, 270.0)),
@@ -470,6 +475,16 @@
             ],
             when: [Outside],
         ),
+        // The lid itself, wherever it stands: a flap 0.54 by 0.55 m
+        // hinged along its top, which no shape follows.
+        (
+            id: "battery_lid",
+            kind: "locker",
+            name: "Battery locker",
+            target: Sphere(node: "battery_lid", radius: 0.25, offset: (-0.02, -0.27, 0.02)),
+            actions: [Toggle(panel: "battery_lid", open: "Open", close: "Close")],
+            when: [Outside],
+        ),
         (
             id: "fuelcap_l",
             kind: "fuel cap",
@@ -558,6 +573,22 @@
             actions: [Slot(slot: "wheel_rr"), Jack(wheel: 3)],
             when: [Outside],
         ),
+        // The cab's seats, each chosen by looking at it: from the ground
+        // through an open door, or from the other seat.
+        (
+            id: "seat_driver",
+            kind: "seat",
+            name: "Driver's seat",
+            target: Sphere(node: "socket_driver", radius: 0.30),
+            actions: [Sit(seat: "driver")],
+        ),
+        (
+            id: "seat_passenger",
+            kind: "seat",
+            name: "Passenger seat",
+            target: Sphere(node: "socket_passenger", radius: 0.30),
+            actions: [Sit(seat: "passenger")],
+        ),
         (
             id: "seat_bench_1",
             kind: "seat",
@@ -618,7 +649,7 @@
             id: "ctrl_ignition",
             kind: "switch",
             name: "Ignition",
-            target: Sphere(node: "ctrl_ignition", radius: 0.025, exact: true),
+            target: Sphere(node: "ctrl_ignition", radius: 0.04),
             actions: [Use(control: Ignition, verbs: ["Ignition on", "Ignition off"])],
             when: [Seats(["driver"])],
         ),
@@ -852,7 +883,9 @@
         ),
         choke: (
             stumble_s: 60.0,
-            lean_start: 3.0,
+            // Cold and without the choke it fires within 4 s of the key
+            // being held; with it, in half that (handoff VT1c).
+            lean_start: 1.1,
             lean_power: 0.3,
             lean_miss: 0.25,
             rich_fuel: 0.5,
@@ -935,7 +968,9 @@
         hip_offset: (0.0, 0.0, 0.0),
         first_person: (
             yaw: 150.0,
-            pitch: (-60.0, 70.0),
+            // Down far enough for the key, which is 55 degrees under the
+            // driver's eyes (handoff VT1c).
+            pitch: (-70.0, 70.0),
             fov_scale: 1.0,
         ),
         // Further out and higher than the jeep's, for the size of it.
@@ -960,7 +995,9 @@
             damping_bump: 0.3,
             damping_rebound: 0.45,
             bump_stop_length: 0.02,
-            bump_stop_rate: 10.0,
+            // By itself three times the corner's weight at the end of
+            // its length (handoff VT1c; it was 10: 2.1 times).
+            bump_stop_rate: 15.0,
             bump_stop_return: 0.15,
             leaf_friction: 0.06,
         ),

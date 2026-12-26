@@ -35,8 +35,8 @@ use crate::{
     character::skeleton::{Bone, CharacterSkeleton},
     core::Settings,
     vehicle::{
-        AtTheWheel, Cab, Definitions, EngineState, Occupants, Panels, Vehicle, VehicleDef,
-        access::seat_frame,
+        AtTheWheel, Cab, Definitions, EngineState, Occupants, Panels, Vehicle, VehicleControls,
+        VehicleDef, access::seat_frame,
     },
 };
 
@@ -577,12 +577,15 @@ pub(super) fn advance(
 /// rides in (handoff V5). In any other seat, and while getting in or
 /// out, it drives nothing. What the controls of the vehicle the keys
 /// drive refuse is passed on to the prompt.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn at_the_wheel(
     time: Res<Time>,
     defs: Res<Definitions>,
     tuning: Res<InteractTuning>,
     mut at: ResMut<AtTheWheel>,
+    settings: Option<Res<Settings>>,
     vehicles: Query<(&Vehicle, &Cab)>,
+    engines: Query<(&VehicleControls, &EngineState)>,
     mut players: Query<(Option<&Seated>, &mut interact::Interact), With<Player>>,
     mut told_until: Local<f32>,
 ) {
@@ -598,6 +601,31 @@ pub(super) fn at_the_wheel(
         (def.chassis.is_some() && def.driving_seat() == Some(seated.seat)).then_some(seated.vehicle)
     });
     if at.seated != driving {
+        // Sitting down at the wheel of an engine that is off, the driver
+        // is told which key starts it; getting out with the handbrake
+        // off, that it is off (handoff VT1c).
+        let hints = |vehicle: Entity| {
+            let (kind, _) = vehicles.get(vehicle).ok()?;
+            let chassis = defs.get(kind.def).chassis.as_ref()?;
+            let (controls, state) = engines.get(vehicle).ok()?;
+            Some((&chassis.controls.ignition.hints, controls, state))
+        };
+        if let Some((hints, _, state)) = driving.and_then(hints)
+            && !state.running
+        {
+            let key = settings.as_ref().map_or(KeyCode::KeyI, |settings| {
+                settings.controls.vehicle_keys.ignition
+            });
+            let text = hints
+                .hold_to_start
+                .replace("{key}", &crate::ui::menus::settings::key_name(key));
+            prompt.refuse(text, time.elapsed_secs(), &tuning);
+        } else if let Some((hints, controls, _)) = at.seated.and_then(hints)
+            && driving.is_none()
+            && !controls.handbrake
+        {
+            prompt.refuse(hints.handbrake_off.clone(), time.elapsed_secs(), &tuning);
+        }
         at.seated = driving;
     }
     let refused = at

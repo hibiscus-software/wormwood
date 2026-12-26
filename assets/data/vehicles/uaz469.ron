@@ -822,7 +822,9 @@
         ),
         choke: (
             stumble_s: 60.0,
-            lean_start: 3.0,
+            // Cold and without the choke it fires within 4 s of the key
+            // being held; with it, in half that (handoff VT1c).
+            lean_start: 1.1,
             lean_power: 0.3,
             lean_miss: 0.25,
             rich_fuel: 0.5,

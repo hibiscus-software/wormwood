@@ -131,6 +131,9 @@ pub struct WheelState {
     pub surface: Option<Surface>,
     /// 0 (dry) to 1 (soaked).
     pub wetness: f32,
+    /// Seconds it has found nothing to stand on with the terrain above
+    /// it: a wheel that has gone through the ground.
+    pub under_ground: f32,
     /// Where the tyre is holding the ground, while it holds.
     anchor: Option<Vec3>,
     /// Standing with the tyre holding the ground: the force it was held
@@ -163,6 +166,7 @@ impl Default for WheelState {
             force: Vec3::ZERO,
             surface: None,
             wetness: 0.0,
+            under_ground: 0.0,
             anchor: None,
             stood: None,
             last_travel: None,

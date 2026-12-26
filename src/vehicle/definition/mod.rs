@@ -193,6 +193,20 @@ pub struct Part {
     pub range: (f32, f32),
     #[serde(default)]
     pub slides: bool,
+    /// The line it turns about, where that is not the axis through the
+    /// node's origin: a steering wheel modelled off its column (handoff
+    /// VT1c). Left out, it turns about `axis` through the origin.
+    #[serde(default, deserialize_with = "present")]
+    pub pivot: Option<Pivot>,
+}
+
+/// A line in a part's own frame: a point on it, metres, and its
+/// direction (any length).
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Pivot {
+    pub at: (f32, f32, f32),
+    pub axis: (f32, f32, f32),
 }
 
 /// Something a vehicle is spawned with or without (handoff VT1): a bed
