@@ -146,6 +146,16 @@ pub struct WeatherThunder;
 #[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
 pub struct EffectsSpatial;
 
+/// What a vehicle plays (handoff V9): each voice through its own volume,
+/// low-pass (the cab between it and the listener, the engine's load) and
+/// place.
+#[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct VehicleVoices;
+
+/// The most voices the vehicles have at once: five jeeps running close
+/// by are about sixty.
+const VEHICLE_VOICES: usize = 96;
+
 /// Which bus a volume setting drives.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 enum Bus {
@@ -290,6 +300,17 @@ fn spawn_buses(mut commands: Commands, settings: Res<Settings>) {
         .spawn((
             SamplerPool(EffectsSpatial),
             sample_effects![VolumeNode::default(), spatial_node()],
+        ))
+        .connect(EffectsBus);
+    commands
+        .spawn((
+            SamplerPool(VehicleVoices),
+            PoolSize(8..=VEHICLE_VOICES),
+            sample_effects![
+                VolumeNode::default(),
+                FastLowpassNode::<2>::default(),
+                spatial_node()
+            ],
         ))
         .connect(EffectsBus);
 }

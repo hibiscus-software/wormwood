@@ -23,6 +23,9 @@
 //!    fade-out when their last 100 ms is above -60 dBFS. Loop takes whose
 //!    start and end levels differ by more than 6 dB are skipped; one-shots
 //!    of a `single_onset` ID with more than one event are set aside.
+//!    A sound with a `cut` makes a take of each window of each take (one
+//!    tick out of a take of a relay ticking); a loop that keeps its `own_length`
+//!    is never skipped for its edges, which are only reported.
 //! 4. Loop takes are normalised one by one to -28 LUFS, one-shots as a group
 //!    so the loudest take peaks at -1 dBTP; a gain never pushes a true peak
 //!    above -1 dBTP. Nothing is limited or clipped.
@@ -39,6 +42,7 @@
 //! cargo run -p prep_audio --release -- W01 W02    # some IDs
 //! cargo run -p prep_audio --release -- --stage 5  # IDs a stage uses
 //! cargo run -p prep_audio --release -- --dry-run  # report only
+//! cargo run -p prep_audio --release -- --onsets   # and where events begin
 //! ```
 
 use std::{
@@ -51,7 +55,9 @@ use std::{
 
 use audio_common::{
     AUDIO_DIR, ELEVENLABS_DIR, MANIFEST, PREPARED_DIR, SAMPLE_RATE,
-    analysis::{count_onsets, edge_levels, loudness, low_share, rms_db, stereo_correlation},
+    analysis::{
+        count_onsets, edge_levels, loudness, low_share, onset_times, rms_db, stereo_correlation,
+    },
     dsp::{fade_in, fade_out, highpass_12db},
     manifest::{Delivery, Kind, Manifest, Sound},
     wav::{self, Audio},
@@ -78,11 +84,17 @@ const TAIL_THRESHOLD_DB: f64 = -60.0;
 const FADE_OUT_SECONDS: (f64, f64) = (0.3, 1.0);
 /// Two events are separate when the level between them is this far below.
 const ONSET_SEPARATION_DB: f64 = 12.0;
+/// A cut begins this long before the first sample of its window that is
+/// within [`CUT_SOUND_DB`] of the window's loudest, seconds.
+const CUT_LEAD_SECONDS: f64 = 0.003;
+const CUT_SOUND_DB: f64 = -20.0;
 
 struct Args {
     ids: Vec<String>,
     stage: Option<u32>,
     dry_run: bool,
+    /// Print where each take's events begin, for choosing a `cut`.
+    onsets: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -90,6 +102,7 @@ fn parse_args() -> Result<Args, String> {
         ids: Vec::new(),
         stage: None,
         dry_run: false,
+        onsets: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -99,6 +112,7 @@ fn parse_args() -> Result<Args, String> {
                 args.stage = Some(value.parse().map_err(|_| format!("bad stage {value}"))?);
             }
             "--dry-run" => args.dry_run = true,
+            "--onsets" => args.onsets = true,
             id if !id.starts_with('-') => args.ids.push(id.to_owned()),
             other => return Err(format!("unknown argument {other}")),
         }
@@ -107,6 +121,7 @@ fn parse_args() -> Result<Args, String> {
 }
 
 /// One delivered take.
+#[derive(Clone)]
 struct Take {
     /// `First` or `Second` delivery, 1-based number in file-name order.
     delivery: Delivery,
@@ -137,6 +152,8 @@ struct Plan {
     mono: bool,
     highpass: bool,
     fade_out: Option<f64>,
+    /// Where its events begin as delivered, seconds.
+    onsets: Vec<f64>,
     /// Why the take is not used.
     dropped: Option<String>,
     /// New name, once numbered.
@@ -197,7 +214,19 @@ fn run(args: Args) -> Result<(), String> {
     let mut failed = false;
     for (id, result) in &results {
         match result {
-            Ok((sound, plans)) => print_sound(sound, plans, &mut csv),
+            Ok((sound, plans)) => {
+                print_sound(sound, plans, &mut csv);
+                if args.onsets {
+                    for plan in plans {
+                        let times: Vec<String> = plan
+                            .onsets
+                            .iter()
+                            .map(|seconds| format!("{seconds:.2}"))
+                            .collect();
+                        println!("    events of {} at {} s", plan.name, times.join(", "));
+                    }
+                }
+            }
             Err(e) => {
                 failed = true;
                 eprintln!("{id}: {e}");
@@ -274,8 +303,18 @@ fn measure(audio: &Audio) -> Result<Measured, String> {
 
 fn prepare(sound: &Sound, dry_run: bool) -> Result<(Sound, Vec<Plan>), String> {
     let mut plans = Vec::new();
+    let mut delivered = Vec::new();
     for take in takes(sound)? {
         let audio = wav::read(&take.path)?;
+        if sound.cut.is_empty() {
+            delivered.push((take, audio));
+        } else {
+            for &window in &sound.cut {
+                delivered.push((take.clone(), cut_out(&audio, window)));
+            }
+        }
+    }
+    for (take, audio) in delivered {
         if audio.rate != SAMPLE_RATE {
             return Err(format!(
                 "{}: {} Hz, expected {SAMPLE_RATE}",
@@ -289,21 +328,24 @@ fn prepare(sound: &Sound, dry_run: bool) -> Result<(Sound, Vec<Plan>), String> {
         let one_shot = sound.kind == Kind::OneShot;
         let fade_out = (one_shot && measured.tail_db > TAIL_THRESHOLD_DB)
             .then(|| (0.1 * measured.seconds).clamp(FADE_OUT_SECONDS.0, FADE_OUT_SECONDS.1));
-        let dropped =
-            if !one_shot && (measured.start_db - measured.end_db).abs() > EDGE_TOLERANCE_DB {
-                Some(format!(
-                    "skipped: start and end differ by {:.1} dB",
-                    (measured.start_db - measured.end_db).abs()
-                ))
-            } else if one_shot
-                && sound.single_onset
-                && measured.onsets > 1
-                && !sound.approved.contains(&(take.delivery, take.number))
-            {
-                Some(format!("set aside: {} events", measured.onsets))
-            } else {
-                None
-            };
+        let dropped = if !one_shot
+            && !sound.own_length
+            && (measured.start_db - measured.end_db).abs() > EDGE_TOLERANCE_DB
+        {
+            Some(format!(
+                "skipped: start and end differ by {:.1} dB",
+                (measured.start_db - measured.end_db).abs()
+            ))
+        } else if one_shot
+            && sound.single_onset
+            && measured.onsets > 1
+            && !sound.approved.contains(&(take.delivery, take.number))
+        {
+            Some(format!("set aside: {} events", measured.onsets))
+        } else {
+            None
+        };
+        let onsets = onset_times(&audio, ONSET_SEPARATION_DB);
         plans.push(Plan {
             take,
             measured,
@@ -311,6 +353,7 @@ fn prepare(sound: &Sound, dry_run: bool) -> Result<(Sound, Vec<Plan>), String> {
             mono,
             highpass,
             fade_out,
+            onsets,
             dropped,
             name: String::new(),
             gain_db: 0.0,
@@ -364,6 +407,32 @@ fn prepare(sound: &Sound, dry_run: bool) -> Result<(Sound, Vec<Plan>), String> {
         write(sound, &plans)?;
     }
     Ok((sound.clone(), plans))
+}
+
+/// The part of a take between two of its seconds, from where the sound
+/// in it begins.
+fn cut_out(audio: &Audio, (from, to): (f64, f64)) -> Audio {
+    let frame = |seconds: f64| ((seconds * f64::from(audio.rate)) as usize).min(audio.frames());
+    let (from, to) = (frame(from), frame(to));
+    let level = |at: usize| {
+        audio
+            .channels
+            .iter()
+            .fold(0.0f32, |most, channel| most.max(channel[at].abs()))
+    };
+    let loudest = (from..to).map(level).fold(0.0, f32::max);
+    let sounds = loudest * 10f32.powf(CUT_SOUND_DB as f32 / 20.0);
+    let begins = (from..to).find(|&at| level(at) >= sounds).unwrap_or(from);
+    let lead = (CUT_LEAD_SECONDS * f64::from(audio.rate)) as usize;
+    let from = begins.saturating_sub(lead).max(from);
+    Audio::new(
+        audio.rate,
+        audio
+            .channels
+            .iter()
+            .map(|channel| channel[from..to].to_vec())
+            .collect(),
+    )
 }
 
 fn one_shot_dir(sound: &Sound) -> PathBuf {

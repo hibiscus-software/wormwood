@@ -934,6 +934,226 @@
             fov_scale: 1.0,
         ),
     )),
+    // What it sounds like (handoff V9, `src/audio/vehicle`; see
+    // `docs/decisions/0050-vehicle-audio.md`). Sounds are named by their
+    // ID in `assets/audio/manifest.ron`; each one's playback gain is in
+    // `assets/data/audio_levels.ron`, and a `gain_db` here is added to it
+    // for that use. Places are nodes of the model or points in the
+    // vehicle's frame (x right, y up, z back).
+    audio: Some((
+        folder: "vehicle/uaz469",
+        // The soft top cannot be taken off yet.
+        soft_top: true,
+        // How far each class of sound carries: the distance it is at its
+        // own level at, and the distance beyond which it is not played.
+        reach: {
+            Engine: (reference: 3.0, cut_off: 400.0),
+            Rolling: (reference: 2.0, cut_off: 150.0),
+            Body: (reference: 2.0, cut_off: 120.0),
+            Cab: (reference: 0.8, cut_off: 25.0),
+            Work: (reference: 1.0, cut_off: 60.0),
+            Horn: (reference: 5.0, cut_off: 800.0),
+        },
+        // One-shots have one to three takes: each play is a take other
+        // than the last, with its pitch and gain a little off.
+        variation: (pitch: 0.04, gain_db: 1.5),
+        // The engine: four loops under throttle and one for a closed
+        // throttle in gear. `home_rpm` is the speed each loop's firing
+        // was measured at (0050).
+        engine: (
+            layers: [
+                (sound: "V05", home_rpm: 560.0),
+                (sound: "V06", home_rpm: 1310.0),
+                (sound: "V07", home_rpm: 2890.0),
+                (sound: "V08", home_rpm: 3650.0),
+            ],
+            overrun: (sound: "V09", home_rpm: 2500.0),
+            pitch_range: (0.75, 1.25),
+            at: Node("socket_plug_1"),
+            // The tailpipe, under the rear on the left.
+            exhaust: At(-0.45, 0.35, 1.85),
+            exhaust_share: 0.4,
+            overrun_throttle: (0.03, 0.25),
+            overrun_rpm: (1000.0, 1500.0),
+            load_gain_db: (-4.0, 3.0),
+            load_cutoff_hz: (3000.0, 14000.0),
+            wobble_pitch: 0.06,
+            wobble_gain: 0.35,
+            wobble_hz: 3.0,
+            misfire_gain: 0.35,
+            misfire_s: 0.04,
+            catch_delay_s: 0.5,
+            catch_s: 1.2,
+            stop_s: 0.5,
+            stall_s: 0.25,
+            smooth_s: 0.08,
+        ),
+        // The starter: a tired battery turns it slower (`starter_speed`
+        // falls from 1 to the 0.55 it only clicks below), and the weak
+        // loop takes over.
+        starter: (
+            strong: "V01",
+            weak: "V02",
+            at: Node("socket_plug_1"),
+            weak_between: (0.6, 0.85),
+            slowest: 0.55,
+            slowest_pitch: 0.8,
+            fade_s: 0.06,
+        ),
+        rolling: (
+            surfaces: {
+                "Tarmac": (sound: "V23", hard: true),
+                "Gravel": (sound: "V24", rough: 0.6),
+                "Grass": (sound: "V25", rough: 0.8),
+                "Mud": (sound: "V26", rough: 1.0),
+                "Sand": (sound: "V24", gain_db: -4.0, rough: 0.5),
+                "Snow": (sound: "V25", gain_db: -3.0, rough: 0.4),
+                "Water": (sound: "V26", rough: 0.6),
+            },
+            unknown: "Tarmac",
+            speed: (0.3, 16.7),
+            speed_power: 0.7,
+            pitch: (0.8, 1.25),
+            pitch_speed: 27.8,
+            loose_boost: 0.8,
+            skid: "V27",
+            slip: (1.0, 2.5),
+            slide_speed: (0.5, 3.0),
+            flat_pitch: 0.8,
+            flat_gain: 1.5,
+            squeal: "V19",
+            squeal_kmh: (1.0, 15.0),
+            squeal_brake: 0.6,
+            rattle: "V21",
+            rattle_at: At(0.0, 0.9, 0.3),
+            rattle_travel: (0.05, 0.6),
+            rattle_speed: 20.0,
+            canvas: "V22",
+            canvas_at: At(0.0, 1.8, 0.6),
+            canvas_kmh: (40.0, 90.0),
+            canvas_wind: 0.7,
+            bump_load: (2.2, 4.5),
+            bump_gain_db: -14.0,
+            bump_every_s: 0.3,
+        ),
+        // The cab: a listener in this box is inside. With the doors
+        // shut and the top on, the engine and tyres reach them duller
+        // and quieter, and the cab's own sounds are close.
+        cabin: (
+            min: (-0.80, 0.55, -0.75),
+            max: (0.80, 1.95, 1.75),
+            ease_s: 0.3,
+            openings: [
+                ("door_fl", 0.5), ("door_fr", 0.5),
+                ("door_rl", 0.4), ("door_rr", 0.4),
+                ("windshield", 0.6), ("tailgate", 0.3),
+            ],
+            top_off: 0.9,
+            outside_heard_inside: (gain_db: -4.0, cutoff_hz: 2200.0),
+            inside_heard_outside: (gain_db: -14.0, cutoff_hz: 1800.0),
+            close_gain_db: 4.0,
+        ),
+        // Which one-shot each message plays.
+        cues: {
+            StarterClick: (sound: "V03", at: Node("socket_battery"), class: Engine),
+            EngineStarted: (sound: "V04", at: Node("socket_plug_1"), class: Engine),
+            EngineStopped: (sound: "V10", at: Node("socket_plug_1"), class: Engine),
+            EngineStalled: (sound: "V11", at: Node("socket_plug_1"), class: Engine),
+            Backfire: (sound: "V13", at: At(-0.45, 0.35, 1.85), class: Engine),
+            Misfire: (sound: "V13", at: At(-0.45, 0.35, 1.85), class: Engine, gain_db: -12.0, pitch: 1.15),
+            GearChanged: (sound: "V14", at: Node("lever_gear"), class: Cab),
+            GearGrind: (sound: "V15", at: Node("lever_gear"), class: Cab),
+            TransferShifted: (sound: "V16", at: Node("lever_transfer_a"), class: Cab),
+            HandbrakeSet: (sound: "V17", at: Node("lever_handbrake"), class: Cab),
+            HandbrakeReleased: (sound: "V18", at: Node("lever_handbrake"), class: Cab),
+            Bump: (sound: "V20", at: Wheel, class: Body),
+            Impact: (sound: "V28", at: At(0.0, 0.9, 0.0), class: Body),
+            SwitchClicked: (sound: "V37", at: Node("ctrl_lights"), class: Cab),
+            IndicatorOn: (sound: "V36", at: Node("indicator_stalk"), class: Cab),
+            IndicatorOff: (sound: "V36", at: Node("indicator_stalk"), class: Cab, gain_db: -3.0, pitch: 0.9),
+            WiperSweep: (sound: "V38", at: Node("wiper_l"), class: Cab),
+            KeyTurned: (sound: "V39", at: Node("ctrl_ignition"), class: Cab),
+            SeatTaken: (sound: "V41", at: Seat, class: Cab),
+            WheelOnHub: (sound: "V48", at: Wheel, class: Work),
+            // No burst in the set: a quiet knock.
+            TyreBurst: (sound: "V28", at: Wheel, class: Body, gain_db: -10.0, pitch: 1.3),
+        },
+        impact_kmh: (5.0, 50.0),
+        impact_gain_db: -18.0,
+        misfire_every_s: 0.25,
+        // `Start`: as the panel begins to move. `Lands`: so that the
+        // take's loudest moment (the slam) meets the end of its travel.
+        // The spare carrier and the windshield have no sounds of their
+        // own in the set and borrow the tailgate's and the hood's.
+        panels: [
+            (
+                panel: "door_fl",
+                open: Some(((sound: "V29", at: Panel, class: Body), Start)),
+                close: Some(((sound: "V30", at: Panel, class: Body), Lands)),
+            ),
+            (
+                panel: "door_fr",
+                open: Some(((sound: "V29", at: Panel, class: Body), Start)),
+                close: Some(((sound: "V30", at: Panel, class: Body), Lands)),
+            ),
+            (
+                panel: "door_rl",
+                open: Some(((sound: "V29", at: Panel, class: Body), Start)),
+                close: Some(((sound: "V30", at: Panel, class: Body), Lands)),
+            ),
+            (
+                panel: "door_rr",
+                open: Some(((sound: "V29", at: Panel, class: Body), Start)),
+                close: Some(((sound: "V30", at: Panel, class: Body), Lands)),
+            ),
+            (
+                panel: "hood",
+                open: Some(((sound: "V31", at: Panel, class: Body), Start)),
+                close: Some(((sound: "V32", at: Panel, class: Body), Lands)),
+            ),
+            (
+                panel: "tailgate",
+                open: Some(((sound: "V33", at: Panel, class: Body), Lands)),
+                close: Some(((sound: "V34", at: Panel, class: Body), Lands)),
+            ),
+            (
+                panel: "spare_carrier",
+                open: Some(((sound: "V34", at: Panel, class: Body, gain_db: -4.0), Start)),
+                close: Some(((sound: "V33", at: Panel, class: Body, gain_db: -4.0), Lands)),
+            ),
+            (
+                panel: "windshield",
+                open: Some(((sound: "V31", at: Panel, class: Body, gain_db: -4.0), Start)),
+                close: Some(((sound: "V32", at: Panel, class: Body, gain_db: -6.0), Lands)),
+            ),
+            (
+                panel: "fuelcap_l",
+                open: Some(((sound: "V40", at: Node("fuelcap_l"), class: Body), Start)),
+                close: Some(((sound: "V40", at: Node("fuelcap_l"), class: Body), Start)),
+            ),
+            (
+                panel: "fuelcap_r",
+                open: Some(((sound: "V40", at: Node("fuelcap_r"), class: Body), Start)),
+                close: Some(((sound: "V40", at: Node("fuelcap_r"), class: Body), Start)),
+            ),
+        ],
+        // A part going into its slot or coming out.
+        fitted: [
+            (slot: "battery", shot: (sound: "V47", at: Slot, class: Work)),
+            (slot: "radiator", shot: (sound: "V47", at: Slot, class: Work)),
+        ],
+        // Loops that play while something goes on.
+        held: {
+            Horn: (sound: "V35", at: At(0.0, 0.85, -1.75), class: Horn, fade: (0.03, 0.06)),
+            Steam: (sound: "V12", at: Node("socket_radiator"), class: Engine, fade: (0.8, 1.5)),
+            Wrench: (sound: "V42", at: Slot, class: Work, fade: (0.1, 0.2)),
+            WheelNuts: (sound: "V43", at: Slot, class: Work, fade: (0.1, 0.2)),
+            Jack: (sound: "V44", at: Wheel, class: Work, fade: (0.1, 0.2)),
+            PourFuel: (sound: "V45", at: Reservoir, class: Work, fade: (0.15, 0.3)),
+            PourWater: (sound: "V46", at: Reservoir, class: Work, fade: (0.15, 0.3)),
+            Siphon: (sound: "V45", at: Reservoir, class: Work, gain_db: -8.0, fade: (0.3, 0.3)),
+        },
+    )),
     // The running gear (handoff V2, `src/vehicle/dynamics`) and what turns
     // it (handoff V3, `src/vehicle/powertrain`). One rigid body on four
     // cast wheels; every number below but the torque curve can be changed

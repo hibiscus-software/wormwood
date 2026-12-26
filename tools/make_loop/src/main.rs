@@ -16,6 +16,14 @@
 //! of the takes, cut at changing places, are appended (each with its own
 //! crossfade) until it is long enough, so no part repeats back to back.
 //!
+//! A sound the manifest marks `own_length` is not chained: its first take
+//! is closed on itself at nearly its own length, trimmed by up to a
+//! quarter of a second to where its end carries on into its start best,
+//! with a crossfade that keeps the level: half a second, or a shorter
+//! one where the ends are then alike (a steady tone). Its report gives
+//! the sound's strongest low tones (an engine's firing) and the step in
+//! level and in colour across the join against the steps elsewhere.
+//!
 //! The loop is written as 24-bit PCM to `assets/audio/<category>/<ID>.wav`,
 //! with a report of the level in one-second windows across every seam.
 //!
@@ -36,8 +44,8 @@ use std::{
 
 use audio_common::{
     AUDIO_DIR, MANIFEST, PREPARED_DIR,
-    analysis::{loudness, rms_db},
-    dsp::{append_crossfaded, close_loop},
+    analysis::{band_levels, bands, loudness, rms_db, strongest_tones},
+    dsp::{append_crossfaded, close_loop, close_own_loop},
     manifest::{Kind, Manifest, Sound},
     wav::{self, Audio},
 };
@@ -54,6 +62,24 @@ const MAX_TRIM_SECONDS: f64 = 3.0;
 const TRIM_STEP_SECONDS: f64 = 0.25;
 /// Where pieces are cut, as a share of the room in the take, round by round.
 const PIECE_PLACES: [f64; 5] = [0.5, 0.2, 0.8, 0.35, 0.65];
+/// An own-length loop: the crossfades tried, seconds, longest first, and
+/// the most one is as a share of the take; a shorter one is used where it
+/// makes the ends this alike; the most trimmed off the end, seconds.
+const OWN_CROSSFADES: [f64; 4] = [0.5, 0.2, 0.08, 0.03];
+const OWN_CROSSFADE_SHARE: f64 = 0.1;
+const OWN_ALIKE: f64 = 0.8;
+const OWN_MAX_TRIM: f64 = 0.25;
+/// The windows the join of an own-length loop is measured in, seconds.
+const SEAM_WINDOW: f64 = 0.1;
+/// A join is to be checked by ear when its step is above these (dB of
+/// level, dB of one band against the rest) and above nearly every step
+/// elsewhere in the loop.
+const SEAM_LEVEL_DB: f64 = 1.5;
+const SEAM_COLOUR_DB: f64 = 3.0;
+/// Where an own-length loop's strongest tones are looked for, Hz, and
+/// how many are given.
+const TONES_HZ: (f64, f64) = (12.0, 320.0);
+const TONES: usize = 8;
 
 struct Args {
     ids: Vec<String>,
@@ -112,7 +138,11 @@ fn run(args: Args) -> Result<(), String> {
             }
             continue;
         }
-        stitch(sound, &takes, &args)?;
+        if sound.own_length {
+            close_own(sound, &takes[0])?;
+        } else {
+            stitch(sound, &takes, &args)?;
+        }
         done += 1;
     }
     println!("{done} loops written");
@@ -245,6 +275,121 @@ fn stitch(sound: &Sound, paths: &[PathBuf], args: &Args) -> Result<(), String> {
     );
     print_seams(&audio, &seams, overlap);
     Ok(())
+}
+
+/// Closes one take on itself at nearly its own length.
+fn close_own(sound: &Sound, path: &Path) -> Result<(), String> {
+    let take = wav::read(path)?;
+    let rate = f64::from(take.rate);
+    let max_trim = (OWN_MAX_TRIM * rate) as usize;
+    let frames = |seconds: f64| (seconds.min(OWN_CROSSFADE_SHARE * take.seconds()) * rate) as usize;
+    let close = |overlap: usize| {
+        let mut channels = take.channels.clone();
+        let (trim, likeness) = close_own_loop(&mut channels, overlap, max_trim);
+        (channels, overlap, trim, likeness)
+    };
+    let (channels, overlap, trim, likeness) = OWN_CROSSFADES[1..]
+        .iter()
+        .map(|&seconds| close(frames(seconds)))
+        .find(|closed| closed.3 >= OWN_ALIKE)
+        .unwrap_or_else(|| close(frames(OWN_CROSSFADES[0])));
+    let audio = Audio::new(take.rate, channels);
+    let (lufs, peak) = loudness(&audio)?;
+    let out = Path::new(AUDIO_DIR)
+        .join(&sound.category)
+        .join(format!("{}.wav", sound.id));
+    wav::write_i24(&out, &audio)?;
+    println!(
+        "{} {}: own length, {} {:.2} s -> {:.2} s ({:.0} ms off the end, {:.0} ms crossfade, \
+         ends alike {likeness:.2}), {}, {lufs:.1} LUFS, {peak:.1} dBTP -> {}",
+        sound.id,
+        sound.name,
+        path.file_stem()
+            .map_or(String::new(), |n| n.to_string_lossy().into_owned()),
+        take.seconds(),
+        audio.seconds(),
+        trim as f64 / rate * 1_000.0,
+        overlap as f64 / rate * 1_000.0,
+        if audio.channels.len() >= 2 {
+            "stereo"
+        } else {
+            "mono"
+        },
+        out.display()
+    );
+    let tones: Vec<String> = strongest_tones(&audio, TONES_HZ.0, TONES_HZ.1, TONES)
+        .iter()
+        .map(|(hz, db)| format!("{hz:.1} Hz ({db:.0} dB)"))
+        .collect();
+    println!("    strongest tones: {}", tones.join(", "));
+    print_own_seam(&audio, overlap);
+    Ok(())
+}
+
+/// The step in level and in colour from each tenth of a second of a loop
+/// to the next: the largest across the join (from the last window to the
+/// end of the crossfade) against those of the rest.
+fn print_own_seam(audio: &Audio, overlap: usize) {
+    let window = (SEAM_WINDOW * f64::from(audio.rate)) as usize;
+    let n = audio.frames();
+    let count = n / window.max(1);
+    if count < 4 {
+        return;
+    }
+    let bands = bands(audio);
+    // Each window's level, and each band's against it.
+    let measured: Vec<(f64, [f64; 4])> = (0..count)
+        .map(|at| {
+            // The last window ends where the loop does.
+            let start = if at + 1 == count {
+                n - window
+            } else {
+                at * window
+            };
+            let levels = band_levels(&bands, start, window);
+            let whole = 10.0
+                * levels
+                    .iter()
+                    .map(|db| 10f64.powf(db / 10.0))
+                    .sum::<f64>()
+                    .log10();
+            (whole, levels.map(|db| db - whole))
+        })
+        .collect();
+    let step = |a: usize, b: usize| {
+        let (from, to) = (&measured[a], &measured[b]);
+        let colour = (0..4)
+            // A band with next to nothing in it has no colour to change.
+            .filter(|&band| from.1[band] > -30.0 || to.1[band] > -30.0)
+            .map(|band| (to.1[band] - from.1[band]).abs())
+            .fold(0.0, f64::max);
+        ((to.0 - from.0).abs(), colour)
+    };
+    // The join's steps: into the first window and through the crossfade.
+    let across = overlap.div_ceil(window) + 1;
+    let (mut seam, mut rest) = ((0.0f64, 0.0f64), Vec::new());
+    for at in 0..count {
+        let (level, colour) = step(at, (at + 1) % count);
+        if at + 1 == count || at < across {
+            seam = (seam.0.max(level), seam.1.max(colour));
+        } else {
+            rest.push((level, colour));
+        }
+    }
+    let nearly_all = |pick: fn(&(f64, f64)) -> f64| {
+        let mut sorted: Vec<f64> = rest.iter().map(pick).collect();
+        sorted.sort_by(f64::total_cmp);
+        sorted.get(sorted.len() * 95 / 100).copied().unwrap_or(0.0)
+    };
+    let (level, colour) = (nearly_all(|step| step.0), nearly_all(|step| step.1));
+    let check = seam.0 > level.max(SEAM_LEVEL_DB) || seam.1 > colour.max(SEAM_COLOUR_DB);
+    println!(
+        "    join: level step {:.1} dB, colour step {:.1} dB \
+         (elsewhere, 95th percentile: {level:.1} dB, {colour:.1} dB){}",
+        seam.0,
+        seam.1,
+        if check { "  CHECK" } else { "" }
+    );
 }
 
 /// The pieces with their ends trimmed so that, at every seam (including

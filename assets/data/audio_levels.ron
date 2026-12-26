@@ -74,5 +74,71 @@
         "T05": -2.0,
         "T06": 5.0,
         "T07": -14.0,
+        // The UAZ-469 (handoff V9). First values, set by the numbers and
+        // not yet by ear: Cody listens and these move. The loops are all
+        // at -28 LUFS and the one-shots peak at -1 dBTP, so each figure
+        // is where its sound sits against the others at its reference
+        // distance (the vehicle's `audio.reach`).
+        // Starter (strong, weak), solenoid click, the catch.
+        "V01": -4.0,
+        "V02": -4.0,
+        "V03": -14.0,
+        "V04": -6.0,
+        // The engine's layers by rising speed, and the overrun. Load
+        // adds -4 to +3 dB on top (`engine.load_gain_db`).
+        "V05": -8.0,
+        "V06": -5.0,
+        "V07": -3.0,
+        "V08": -1.0,
+        "V09": -7.0,
+        // Run-down, stall, steam, backfire. V10 and V13 are flagged in
+        // the set's manifest for a listen.
+        "V10": -8.0,
+        "V11": -8.0,
+        "V12": -8.0,
+        "V13": -4.0,
+        // Gear lever, grind, transfer lever, handbrake on and off.
+        "V14": -16.0,
+        "V15": -10.0,
+        "V16": -16.0,
+        "V17": -16.0,
+        "V18": -16.0,
+        // Brake squeal (flagged), bump, rattle, canvas.
+        "V19": -18.0,
+        "V20": -10.0,
+        "V21": -10.0,
+        "V22": -9.0,
+        // Tyres: tarmac, gravel, grass, mud; the skid (flagged).
+        "V23": -10.0,
+        "V24": -6.0,
+        "V25": -10.0,
+        "V26": -7.0,
+        "V27": -6.0,
+        // Impact; doors, hood, tailgate, open and shut.
+        "V28": -3.0,
+        "V29": -8.0,
+        "V30": -8.0,
+        "V31": -8.0,
+        "V32": -8.0,
+        "V33": -8.0,
+        "V34": -8.0,
+        // Horn; relay tick and wiper sweep (both flagged), switch, key.
+        "V35": 4.0,
+        "V36": -22.0,
+        "V37": -22.0,
+        "V38": -18.0,
+        "V39": -20.0,
+        // Fuel cap, seat.
+        "V40": -16.0,
+        "V41": -18.0,
+        // Work: wrench and wheel nuts (both flagged), jack, the pours,
+        // a part going in, a wheel onto its hub.
+        "V42": -12.0,
+        "V43": -12.0,
+        "V44": -12.0,
+        "V45": -14.0,
+        "V46": -14.0,
+        "V47": -14.0,
+        "V48": -10.0,
     },
 )

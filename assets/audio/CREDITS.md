@@ -76,6 +76,63 @@ in the repository; `tools/fetch_audio`, `tools/prep_audio` and
 | S01 | Snowfall, still air | 9 | 48 kHz / 24-bit WAV loop, stitched from 16-bit takes |
 | S02 | Blizzard | 9 | 48 kHz / 24-bit WAV loop, stitched from 16-bit takes |
 | S03 | Thaw: meltwater dripping | 9 | 48 kHz / 24-bit WAV loop, stitched from 16-bit takes |
+| V01 | UAZ-469: starter cranking | V9 | 48 kHz / 24-bit WAV loop, 4.4 s, closed on its own length from a 16-bit take |
+| V02 | UAZ-469: weak battery crank | V9 | 48 kHz / 24-bit WAV loop, 4.4 s, closed on its own length from a 16-bit take |
+| V03 | UAZ-469: dead battery click | V9 | 48 kHz / 24-bit WAV, 2 takes |
+| V04 | UAZ-469: engine catches | V9 | 48 kHz / 24-bit WAV, 1 take |
+| V05 | UAZ-469: engine idle | V9 | 48 kHz / 24-bit WAV loop, 9.3 s, closed on its own length from a 16-bit take |
+| V06 | UAZ-469: engine low revs | V9 | 48 kHz / 24-bit WAV loop, 9.3 s, closed on its own length from a 16-bit take |
+| V07 | UAZ-469: engine mid revs | V9 | 48 kHz / 24-bit WAV loop, 9.4 s, closed on its own length from a 16-bit take |
+| V08 | UAZ-469: engine high revs | V9 | 48 kHz / 24-bit WAV loop, 9.5 s, closed on its own length from a 16-bit take |
+| V09 | UAZ-469: engine overrun | V9 | 48 kHz / 24-bit WAV loop, 9.4 s, closed on its own length from a 16-bit take |
+| V10 | UAZ-469: engine shut down | V9 | 48 kHz / 24-bit WAV, 2 takes |
+| V11 | UAZ-469: engine stall | V9 | 48 kHz / 24-bit WAV, 1 take |
+| V12 | UAZ-469: overheating | V9 | 48 kHz / 24-bit WAV loop, 9.3 s, closed on its own length from a 16-bit take |
+| V13 | UAZ-469: backfire | V9 | 48 kHz / 24-bit WAV, 2 takes |
+| V14 | UAZ-469: gear change | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V15 | UAZ-469: gear grind | V9 | 48 kHz / 24-bit WAV, 2 takes |
+| V16 | UAZ-469: transfer lever | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V17 | UAZ-469: handbrake on | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V18 | UAZ-469: handbrake release | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V19 | UAZ-469: drum brake squeal | V9 | 48 kHz / 24-bit WAV loop, 4.3 s, closed on its own length from a 16-bit take |
+| V20 | UAZ-469: suspension bump | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V21 | UAZ-469: body rattle | V9 | 48 kHz / 24-bit WAV loop, 14.4 s, closed on its own length from a 16-bit take |
+| V22 | UAZ-469: canvas flap | V9 | 48 kHz / 24-bit WAV loop, 14.5 s, closed on its own length from a 16-bit take |
+| V23 | UAZ-469: tyres on tarmac | V9 | 48 kHz / 24-bit WAV loop, 9.4 s, closed on its own length from a 16-bit take |
+| V24 | UAZ-469: tyres on gravel | V9 | 48 kHz / 24-bit WAV loop, 14.5 s, closed on its own length from a 16-bit take |
+| V25 | UAZ-469: tyres on grass | V9 | 48 kHz / 24-bit WAV loop, 14.4 s, closed on its own length from a 16-bit take |
+| V26 | UAZ-469: tyres in mud | V9 | 48 kHz / 24-bit WAV loop, 14.3 s, closed on its own length from a 16-bit take |
+| V27 | UAZ-469: tyre skid | V9 | 48 kHz / 24-bit WAV loop, 4.3 s, closed on its own length from a 16-bit take |
+| V28 | UAZ-469: vehicle impact | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V29 | UAZ-469: door open | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V30 | UAZ-469: door close | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V31 | UAZ-469: hood open | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V32 | UAZ-469: hood close | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V33 | UAZ-469: tailgate drop | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V34 | UAZ-469: tailgate lift | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V35 | UAZ-469: horn | V9 | 48 kHz / 24-bit WAV loop, 2.9 s, closed on its own length from a 16-bit take |
+| V36 | UAZ-469: indicator relay tick | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V37 | UAZ-469: dashboard switch | V9 | 48 kHz / 24-bit WAV, 2 takes |
+| V38 | UAZ-469: wiper sweep | V9 | 48 kHz / 24-bit WAV, 4 takes |
+| V39 | UAZ-469: ignition key | V9 | 48 kHz / 24-bit WAV, 2 takes |
+| V40 | UAZ-469: fuel cap | V9 | 48 kHz / 24-bit WAV, 2 takes |
+| V41 | UAZ-469: getting in seat | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V42 | UAZ-469: wrench work | V9 | 48 kHz / 24-bit WAV loop, 9.3 s, closed on its own length from a 16-bit take |
+| V43 | UAZ-469: wheel nuts | V9 | 48 kHz / 24-bit WAV loop, 9.4 s, closed on its own length from a 16-bit take |
+| V44 | UAZ-469: jack | V9 | 48 kHz / 24-bit WAV loop, 4.5 s, closed on its own length from a 16-bit take |
+| V45 | UAZ-469: fuel pour | V9 | 48 kHz / 24-bit WAV loop, 9.3 s, closed on its own length from a 16-bit take |
+| V46 | UAZ-469: coolant pour | V9 | 48 kHz / 24-bit WAV loop, 9.4 s, closed on its own length from a 16-bit take |
+| V47 | UAZ-469: battery fitting | V9 | 48 kHz / 24-bit WAV, 3 takes |
+| V48 | UAZ-469: wheel onto hub | V9 | 48 kHz / 24-bit WAV, 3 takes |
+
+The UAZ-469 set (V01 to V48, handoff V9) is also **AI-generated** by Cody
+with ElevenLabs sound effects. It was delivered as MP3 and converted to
+48 kHz / 16-bit WAV before it came here, so nothing above about 16 kHz is
+in it. Its loops are single takes of 3 to 15 seconds, each closed on its own
+length by `tools/make_loop` (`own_length`), and its one-shots have one to
+three takes, which the game varies each time it plays one. The relay tick
+(V36) and the wiper sweeps (V38) are cut from one take each. See
+`docs/decisions/0050-vehicle-audio.md`.
 
 ## Sonniss GDC Game Audio Bundles
 

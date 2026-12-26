@@ -15,6 +15,9 @@
 //!   folder) and the regenerated set in `<dir>/REDO/<ID>/`. Copied to
 //!   `assets/source/audio/elevenlabs/first/<ID>/` and `…/second/<ID>/`, with
 //!   their delivered names; `prep_audio` renames them.
+//! - `--takes <dir>`: a delivery that is one folder of takes named
+//!   `<ID>_<NN>.wav` (the vehicle set). Copied to
+//!   `assets/source/audio/elevenlabs/first/<ID>/`.
 //! - `--sonniss <dir>`: the folder holding the extracted Sonniss GDC
 //!   bundles. Each `sonniss` manifest entry is looked up by file name and
 //!   copied to `assets/source/audio/sonniss/<year>/<file>`.
@@ -40,6 +43,7 @@ const REDO_FOLDER: &str = "REDO";
 
 struct Args {
     elevenlabs: Option<PathBuf>,
+    takes: Option<PathBuf>,
     sonniss: Option<PathBuf>,
     list: bool,
 }
@@ -47,6 +51,7 @@ struct Args {
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         elevenlabs: None,
+        takes: None,
         sonniss: None,
         list: false,
     };
@@ -54,13 +59,14 @@ fn parse_args() -> Result<Args, String> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--elevenlabs" => args.elevenlabs = it.next().map(PathBuf::from),
+            "--takes" => args.takes = it.next().map(PathBuf::from),
             "--sonniss" => args.sonniss = it.next().map(PathBuf::from),
             "--list" => args.list = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    if args.elevenlabs.is_none() && args.sonniss.is_none() {
-        return Err("give --elevenlabs <dir> and/or --sonniss <dir>".into());
+    if args.elevenlabs.is_none() && args.takes.is_none() && args.sonniss.is_none() {
+        return Err("give --elevenlabs <dir>, --takes <dir> and/or --sonniss <dir>".into());
     }
     Ok(args)
 }
@@ -71,6 +77,9 @@ fn main() -> ExitCode {
         let mut copies = Vec::new();
         if let Some(dir) = &args.elevenlabs {
             copies.extend(elevenlabs(&manifest, dir)?);
+        }
+        if let Some(dir) = &args.takes {
+            copies.extend(flat_takes(&manifest, dir)?);
         }
         if let Some(dir) = &args.sonniss {
             copies.extend(sonniss(&manifest, dir)?);
@@ -143,6 +152,24 @@ fn elevenlabs(manifest: &Manifest, dir: &Path) -> Result<Vec<(PathBuf, PathBuf)>
         }
         if !any {
             println!("  missing  {} ({})", sound.id, sound.name);
+        }
+    }
+    Ok(copies)
+}
+
+/// The takes of a delivery that is one folder: `<ID>_<NN>.wav` of every
+/// ID the manifest has.
+fn flat_takes(manifest: &Manifest, dir: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let mut copies = Vec::new();
+    for file in wavs(dir)? {
+        let name = file.file_name().expect("listed file has a name");
+        let id = name.to_string_lossy();
+        let Some((id, _)) = id.split_once('_') else {
+            continue;
+        };
+        if manifest.sound(id).is_some() {
+            let to = Path::new(ELEVENLABS_DIR).join("first").join(id).join(name);
+            copies.push((file.clone(), to));
         }
     }
     Ok(copies)
