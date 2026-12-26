@@ -289,6 +289,9 @@ pub struct PartModel {
     moving: Vec<Moving>,
     /// Clips being played once over the states, each with its time.
     playing: Vec<(String, f32)>,
+    /// Strokes of its slides, out and back: the state, the seconds it
+    /// has gone and the seconds it takes.
+    strokes: Vec<(u8, f32, f32)>,
     pose: Vec<Transform>,
     hidden: Vec<usize>,
     /// Its nodes are to be put where its pose says.
@@ -332,7 +335,9 @@ impl PartModel {
 
     /// Whether anything on it is still moving.
     pub fn busy(&self) -> bool {
-        !self.playing.is_empty() || self.moving.iter().any(|moving| moving.active)
+        !self.playing.is_empty()
+            || !self.strokes.is_empty()
+            || self.moving.iter().any(|moving| moving.active)
     }
 
     /// Whether its scene is there and its nodes are where they are to
@@ -351,6 +356,16 @@ pub struct PlayCycle {
 }
 
 /// The bundle that shows `spec` at `at` under its parent.
+/// Throws a slide of an instance (a state whose motion is a `Slide`) out
+/// to its far end and back in `seconds`, on every model that shows it,
+/// without its value changing: the bolt of a shot.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct PlayStroke {
+    pub item: ItemId,
+    pub state: u8,
+    pub seconds: f32,
+}
+
 pub fn assembly(spec: Spec, follow: Option<ItemId>, at: Transform) -> impl Bundle {
     (Assembly { spec, follow }, at, Visibility::default())
 }
@@ -361,6 +376,7 @@ pub struct ModelSystems;
 
 pub(super) fn build(app: &mut App) {
     app.add_message::<PlayCycle>()
+        .add_message::<PlayStroke>()
         .add_systems(Update, systems());
 }
 
@@ -375,6 +391,7 @@ fn systems() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::Schedule
         follow.run_if(resource_changed::<Items>),
         rebuild,
         start_cycles,
+        start_strokes,
         map_nodes,
         animate,
     )
@@ -461,6 +478,7 @@ fn rebuild(
                 mapped: false,
                 moving: part.states.iter().map(|value| Moving::at(*value)).collect(),
                 playing: Vec::new(),
+                strokes: Vec::new(),
                 pose: rig.map(Rig::rest).unwrap_or_default(),
                 hidden: hidden[index].clone(),
                 dirty: true,
@@ -511,6 +529,27 @@ fn start_cycles(
                 .map(|cycle| cycle.clip.clone());
             if let (true, Some(clip)) = (shows, clip) {
                 play(&mut model, clip);
+            }
+        }
+    }
+}
+
+fn start_strokes(
+    mut strokes: MessageReader<PlayStroke>,
+    assemblies: Query<&Assembly>,
+    mut models: Query<(&mut PartModel, &ChildOf)>,
+) {
+    for stroke in strokes.read() {
+        for (mut model, parent) in &mut models {
+            let shows = assemblies
+                .get(parent.parent())
+                .ok()
+                .and_then(|assembly| assembly.spec.parts.get(model.index))
+                .is_some_and(|part| part.item == Some(stroke.item));
+            if shows && stroke.seconds > 0.0 {
+                model.strokes.retain(|(state, ..)| *state != stroke.state);
+                model.strokes.push((stroke.state, 0.0, stroke.seconds));
+                model.dirty = true;
             }
         }
     }
@@ -587,6 +626,10 @@ fn animate(
                     *seconds += step;
                     rig.clip(clip).is_some_and(|clip| *seconds < clip.duration)
                 });
+                model.strokes.retain_mut(|(_, seconds, takes)| {
+                    *seconds += step;
+                    *seconds < *takes
+                });
                 model.dirty = true;
             }
             if model.dirty {
@@ -597,6 +640,15 @@ fn animate(
                 for (clip, seconds) in &model.playing {
                     if let Some(clip) = rig.clip(clip) {
                         clip.apply(*seconds, &mut pose);
+                    }
+                }
+                for (state, seconds, takes) in &model.strokes {
+                    let at = usize::from(*state);
+                    if let (Some(moving), Some(state)) =
+                        (model.moving.get(at), def.states().get(at))
+                    {
+                        let share = (std::f32::consts::PI * seconds / takes).sin();
+                        moving.apply_stroke(rig, state, share, &mut pose);
                     }
                 }
                 for held in &model.held {

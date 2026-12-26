@@ -12,9 +12,12 @@
 //! rifle takes have it ([`held`]); aiming and firing come with W3 and
 //! W4.
 
+pub mod action;
 pub mod aim;
+pub mod ballistics;
 pub mod carry;
 mod debug;
+pub mod fire;
 pub mod grip;
 pub mod held;
 #[cfg(test)]
@@ -176,6 +179,8 @@ impl Plugin for WeaponPlugin {
                     .before(ModelSystems),
             );
         modding::build(app);
+        ballistics::build(app);
+        fire::build(app);
         aim::build(app);
         held::build(app);
         muzzle::build(app);

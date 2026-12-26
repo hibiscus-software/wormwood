@@ -57,6 +57,20 @@
             // How far in front of the eye the rear sight is held, metres
             // (handoff W3a): with the iron sights, on every body.
             eye_relief_m: 0.09,
+            // The action (handoff W4, `src/weapon/action.rs`): 700 rounds
+            // a minute held on Auto, and the states of the tree that
+            // stand for its hammer, trigger, bolt catch and bolt.
+            action: Some((
+                rate_rpm: 700.0,
+                hammer: "hammer",
+                trigger: "trigger",
+                bolt_catch: "bolt_catch",
+                bolt: "bolt",
+                magazine: "magazine",
+                charge: "charge",
+                stroke_seconds: 0.07,
+                zero_m: 50.0,
+            )),
             states: [
                 (
                     id: "selector",
@@ -193,6 +207,10 @@
             anchor: (position: (-0.011, 0.01, -0.134)),
             placement: OnRoot((0.00107052, 0.0715863, -0.26152281)),
             extends: (columns: 1),
+            // Handoff W4: what the barrel gives a bullet. A load's speed
+            // is listed from 508 mm; 353 mm leaves it 0.895 of that.
+            accuracy_moa: Some(2.2),
+            velocity_factor: Some(0.895),
         )),
         slots: [
             (
@@ -273,6 +291,7 @@
             fits: "pws_frc_mount",
             anchor: (position: (-0.02, 0.02, -0.02)),
             placement: OnRoot((0.00107053, 0.06639501, -0.54120977)),
+            suppressor: true,
             contacts: [
                 (name: "muzzle", hand: Either, position: (0.0000, 0.0200, -0.0790), rotation: (180.0, 0.0, 180.0)),
             ],

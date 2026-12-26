@@ -8,11 +8,13 @@
 
 mod debug_render;
 mod layers;
+mod material;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
 pub use layers::GameLayer;
+pub use material::{LayerHas, MadeOf, Material};
 
 /// Standard gravity in m/s².
 pub const GRAVITY: f32 = 9.81;

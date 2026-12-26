@@ -148,6 +148,18 @@ impl Moving {
         }
     }
 
+    /// Puts the nodes of a slide at least `share` of the way out, over
+    /// where the state has them: a stroke out and back that changes no
+    /// value (the bolt of a shot).
+    pub fn apply_stroke(&self, rig: &Rig, state: &StateDef, share: f32, pose: &mut [Transform]) {
+        if let Motion::Slide { nodes, travel, .. } = &state.motion {
+            let by = Vec3::from(*travel) * self.scalar(state).max(share);
+            for node in nodes.iter().filter_map(|name| rig.node(name)) {
+                pose[node].translation = rig.nodes[node].rest.translation + by;
+            }
+        }
+    }
+
     /// Puts the nodes the state moves where it has them now.
     pub fn apply(&self, rig: &Rig, state: &StateDef, pose: &mut [Transform]) {
         match &state.motion {

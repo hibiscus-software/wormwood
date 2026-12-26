@@ -181,6 +181,20 @@ pub fn stow(
     count - left
 }
 
+/// Lets loose rounds of a load fall to the ground in front of a holder
+/// as one stack: what a hand does not catch (a live round thrown out of
+/// a chamber).
+pub fn let_fall(items: &mut Items, defs: &Definitions, holder: Holder, load: DefId, count: u16) {
+    let Some(most) = defs.get(load).ammo.as_ref().map(|ammo| ammo.stack) else {
+        return;
+    };
+    let id = items.create(defs, load, 0, Location::World);
+    if let Some(stack) = items.get_mut(id) {
+        stack.count = count.clamp(1, most);
+    }
+    items.drops.push((id, holder));
+}
+
 /// Opens a carton. Says whether it was one that was shut.
 pub fn open(items: &mut Items, defs: &Definitions, carton: ItemId) -> bool {
     match items.get_mut(carton) {
@@ -800,7 +814,6 @@ mod tests {
         assert_eq!((bench.rounds(magazine).len(), bench.count(stack)), (4, 8));
         assert!((job.progress() - (4.0 + 0.2 / 0.45) / 12.0).abs() < 0.02);
         // Left there: what went in stays, and the rest is where it was.
-        drop(job);
         assert_eq!(bench.census(), [(m855, 12)]);
 
         // From a carton of thirty, on clips: 0.2 s a round, and it opens.

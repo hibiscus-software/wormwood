@@ -1,0 +1,105 @@
+// What a bullet does once it has left the muzzle (handoff W4, step 5;
+// `src/weapon/ballistics/`). Metres, seconds, kilograms unless a name
+// says otherwise. The loads themselves are in `items/ammo.ron`, the
+// barrel's share of their speed and its accuracy in `items/weapons.ron`.
+(
+    // The air it flies through: the standard atmosphere at sea level.
+    // No wind (W5 or later).
+    air: (density: 1.225, sound_ms: 340.3, gravity: 9.80665),
+    // The flight is worked out in slices no longer than this, whatever
+    // the length of a physics step.
+    slice_s: 0.004,
+    // A bullet lives this long, or flies this far, and no further.
+    max_seconds: 5.0,
+    max_metres: 3000.0,
+    // Slower than this it is spent: it does nothing more.
+    spent_ms: 40.0,
+    // The shooter's own body is not struck until the bullet is this far
+    // from the muzzle (a ricochet can come back).
+    clear_of_shooter_m: 2.0,
+    // An accuracy figure in minutes of angle is the width of the group
+    // this share of the shots falls in.
+    group_share: 0.95,
+    // A bullet that strikes at more than this speed may break up in
+    // flesh (the load's `fragment_chance`), and then does this many
+    // times its damage.
+    fragment_above_ms: 760.0,
+    fragment_damage: 1.5,
+    // A hit of this much damage or more bleeds heavily; any hit bleeds.
+    heavy_bleed_damage: 40.0,
+    // A bullet that passes this near somebody who was not hit is told
+    // to them (the crack overhead is W7's).
+    passed_within_m: 4.0,
+    // The G7 standard projectile's drag coefficient by Mach number.
+    g7: [
+        (0.00, 0.1198), (0.05, 0.1197), (0.10, 0.1196), (0.15, 0.1194),
+        (0.20, 0.1193), (0.25, 0.1194), (0.30, 0.1194), (0.35, 0.1194),
+        (0.40, 0.1193), (0.45, 0.1193), (0.50, 0.1194), (0.55, 0.1193),
+        (0.60, 0.1194), (0.65, 0.1197), (0.70, 0.1202), (0.725, 0.1207),
+        (0.75, 0.1215), (0.775, 0.1226), (0.80, 0.1242), (0.825, 0.1266),
+        (0.85, 0.1306), (0.875, 0.1368), (0.90, 0.1464), (0.925, 0.1660),
+        (0.95, 0.2054), (0.975, 0.2993), (1.00, 0.3803), (1.025, 0.4015),
+        (1.05, 0.4043), (1.075, 0.4034), (1.10, 0.4014), (1.125, 0.3987),
+        (1.15, 0.3955), (1.20, 0.3884), (1.25, 0.3810), (1.30, 0.3732),
+        (1.35, 0.3657), (1.40, 0.3580), (1.50, 0.3440), (1.55, 0.3376),
+        (1.60, 0.3315), (1.65, 0.3260), (1.70, 0.3209), (1.75, 0.3160),
+        (1.80, 0.3117), (1.85, 0.3078), (1.90, 0.3042), (1.95, 0.3010),
+        (2.00, 0.2980), (2.05, 0.2951), (2.10, 0.2922), (2.15, 0.2892),
+        (2.20, 0.2864), (2.25, 0.2835), (2.30, 0.2807), (2.35, 0.2779),
+        (2.40, 0.2752), (2.45, 0.2725), (2.50, 0.2697), (2.55, 0.2670),
+        (2.60, 0.2643), (2.65, 0.2615), (2.70, 0.2588), (2.75, 0.2561),
+        (2.80, 0.2533), (2.85, 0.2506), (2.90, 0.2479), (2.95, 0.2451),
+        (3.00, 0.2424), (3.10, 0.2368), (3.20, 0.2313), (3.30, 0.2258),
+        (3.40, 0.2205), (3.50, 0.2154), (3.60, 0.2106), (3.70, 0.2060),
+        (3.80, 0.2017), (3.90, 0.1975), (4.00, 0.1935), (4.20, 0.1861),
+        (4.40, 0.1793), (4.60, 0.1730), (4.80, 0.1672), (5.00, 0.1618),
+    ],
+    // What each material does to a bullet.
+    //
+    // A load's `penetration` is what it has to spend at the speed it is
+    // listed at; slower, it has less, as the square of its speed. A
+    // material takes `per_cm` of it for each centimetre the bullet goes
+    // through (measured along its path, so a slanted wall is thicker).
+    // With enough, the bullet comes out the far side with what is left;
+    // without, it stops.
+    //
+    // `depth`: `Measured` is the thickness of the thing itself along
+    // the path; `Shell(m)` is a skin of that thickness on the way in
+    // and another on the way out, with nothing between; `AtMost(m)` is
+    // measured but never more than that (a body is thinner than the
+    // capsule that stands for it); `Endless` has no far side.
+    //
+    // A bullet that meets the surface at less than `ricochet_deg` off
+    // it may glance away: `ricochet_chance` at the flattest, falling to
+    // nothing at that angle. It keeps `ricochet_keeps` of its speed.
+    materials: [
+        (kind: SoftWood, per_cm: 0.6, depth: Measured, ricochet_deg: 6.0, ricochet_chance: 0.2, ricochet_keeps: 0.5),
+        (kind: ThickWood, per_cm: 0.9, depth: Measured, ricochet_deg: 6.0, ricochet_chance: 0.2, ricochet_keeps: 0.5),
+        (kind: Brick, per_cm: 4.0, depth: Measured, ricochet_deg: 10.0, ricochet_chance: 0.4, ricochet_keeps: 0.55),
+        (kind: Concrete, per_cm: 6.0, depth: Measured, ricochet_deg: 12.0, ricochet_chance: 0.5, ricochet_keeps: 0.6),
+        (kind: SteelSheet, per_cm: 35.0, depth: Shell(0.0012), ricochet_deg: 15.0, ricochet_chance: 0.5, ricochet_keeps: 0.65),
+        (kind: ThickSteel, per_cm: 35.0, depth: Measured, ricochet_deg: 20.0, ricochet_chance: 0.6, ricochet_keeps: 0.7),
+        (kind: Glass, per_cm: 2.0, depth: Shell(0.005), ricochet_deg: 8.0, ricochet_chance: 0.3, ricochet_keeps: 0.6),
+        (kind: Soil, per_cm: 0.7, depth: Endless, ricochet_deg: 8.0, ricochet_chance: 0.3, ricochet_keeps: 0.45),
+        (kind: Flesh, per_cm: 0.5, depth: AtMost(0.25), ricochet_deg: 0.0, ricochet_chance: 0.0, ricochet_keeps: 0.0),
+    ],
+    // Spent cases: thrown out of the port at about `speed_ms` (out,
+    // up and back as shares of it), spinning; at most `most` of them
+    // lie about, and each is taken away after `seconds`.
+    cases: (
+        most: 64,
+        seconds: 20.0,
+        speed_ms: 3.4,
+        out: 1.0,
+        up: 0.35,
+        back: 0.45,
+        scatter: 0.2,
+        spin_rad_s: 40.0,
+        radius_m: 0.0048,
+        length_m: 0.0447,
+        mass_kg: 0.0062,
+    ),
+    // A tracer's light: a streak as long as the bullet goes in
+    // `streak_s`, `radius_m` thick, `brightness` times its colour.
+    tracer: (streak_s: 0.012, radius_m: 0.02, brightness: 60.0),
+)

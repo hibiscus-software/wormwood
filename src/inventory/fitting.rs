@@ -454,6 +454,39 @@ pub fn name(items: &Items, defs: &Definitions, id: ItemId) -> String {
     }
 }
 
+/// The first state of that id in a tree: the part it is on, its place
+/// among the part's states and its value now.
+pub fn find_state(
+    items: &Items,
+    defs: &Definitions,
+    root: ItemId,
+    state: &str,
+) -> Option<(ItemId, u8, u8)> {
+    parts(items, defs, root).into_iter().find_map(|part| {
+        let item = items.get(part)?;
+        let index = defs.get(item.def).state(state)?;
+        Some((part, index, *item.states.get(usize::from(index))?))
+    })
+}
+
+/// Puts a state of a part to a value and tells of it, asking nobody for
+/// room: for the states an action moves by itself (a hammer, a bolt),
+/// which change no footprint. Says whether anything changed.
+pub fn put_state(items: &mut Items, part: ItemId, state: u8, value: u8) -> bool {
+    let Some(now) = items
+        .get_mut(part)
+        .and_then(|item| item.states.get_mut(usize::from(state)))
+    else {
+        return false;
+    };
+    if *now == value {
+        return false;
+    }
+    *now = value;
+    items.moved.push((part, state, value));
+    true
+}
+
 /// Puts the first state of that id in a tree to a value, asking nobody
 /// for room: for what has only just been made and lies nowhere yet.
 pub fn preset(items: &mut Items, defs: &Definitions, root: ItemId, state: &str, value: u8) -> bool {

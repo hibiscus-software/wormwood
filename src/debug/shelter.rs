@@ -13,7 +13,9 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use crate::{
-    app::AppState, physics::GameLayer, weather::precipitation::occlusion::RainCover,
+    app::AppState,
+    physics::{GameLayer, MadeOf, Material},
+    weather::precipitation::occlusion::RainCover,
     world::terrain::Heightmap,
 };
 
@@ -67,6 +69,7 @@ fn spawn(
     });
     commands.spawn((
         Name::new("Test shelter roof"),
+        MadeOf(Material::SoftWood),
         RainCover,
         RigidBody::Static,
         Collider::cuboid(ROOF.x, ROOF.y, ROOF.z),
@@ -83,6 +86,7 @@ fn spawn(
         let height = roof_y - foot;
         commands.spawn((
             Name::new("Test shelter post"),
+            MadeOf(Material::SoftWood),
             RigidBody::Static,
             Collider::cuboid(POST, height, POST),
             GameLayer::terrain(),

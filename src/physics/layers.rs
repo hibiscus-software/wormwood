@@ -86,6 +86,11 @@ impl GameLayer {
         [Self::Terrain, Self::Player, Self::Dynamic, Self::Vehicle].into()
     }
 
+    /// What a bullet can strike: everything but what lies loose.
+    pub fn bullet_query_mask() -> LayerMask {
+        [Self::Terrain, Self::Player, Self::Dynamic, Self::Vehicle].into()
+    }
+
     /// What the player's movement queries collide with.
     pub fn player_query_mask() -> LayerMask {
         [Self::Terrain, Self::Dynamic, Self::Vehicle].into()

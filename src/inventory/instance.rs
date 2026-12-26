@@ -126,7 +126,6 @@ pub struct Instance {
 
 /// What is in a weapon's chamber.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[expect(dead_code, reason = "filled by the action (handoff W4, step 3)")]
 pub enum Chamber {
     #[default]
     Empty,
@@ -336,6 +335,42 @@ impl Items {
         if let Some(item) = self.items.get_mut(&id) {
             item.rounds = vec![load; usize::from(rounds)];
             item.known = Known::Counted { rounds, since: 0 };
+        }
+    }
+
+    /// Puts something in a weapon's chamber, or nothing.
+    pub fn set_chamber(&mut self, weapon: ItemId, chamber: Chamber) {
+        if let Some(item) = self.items.get_mut(&weapon) {
+            item.chamber = chamber;
+        }
+    }
+
+    /// Lets an action work on a magazine's rounds (the top one last).
+    /// Whoever counted the magazine has not counted what leaves it so:
+    /// each round that goes is one more they have lost count of.
+    pub fn feed<R>(
+        &mut self,
+        magazine: ItemId,
+        work: impl FnOnce(&mut Vec<DefId>) -> R,
+    ) -> Option<R> {
+        let item = self.items.get_mut(&magazine)?;
+        let before = item.rounds.len();
+        let done = work(&mut item.rounds);
+        let gone = before.saturating_sub(item.rounds.len()) as u16;
+        if let Known::Counted { rounds, since } = item.known {
+            item.known = Known::Counted {
+                rounds,
+                since: since.saturating_add(gone),
+            };
+        }
+        Some(done)
+    }
+
+    /// What its holder knows of what is in it (a magazine's rounds, a
+    /// weapon's chamber).
+    pub fn set_known(&mut self, id: ItemId, known: Known) {
+        if let Some(item) = self.items.get_mut(&id) {
+            item.known = known;
         }
     }
 

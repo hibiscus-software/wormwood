@@ -23,8 +23,8 @@ pub use ammo::{AmmoDef, CartonDef, MagazineDef};
 pub use bounds::Bounds;
 pub use rig::Rig;
 pub use weapon::{
-    Anchor, Contact, CycleDef, Detached, FireMode, Hand, Motion, PartDef, Placement, SlotDef,
-    StateDef, WeaponDef,
+    ActionDef, Anchor, Contact, CycleDef, Detached, FireMode, Hand, Motion, PartDef, Placement,
+    SlotDef, StateDef, WeaponDef,
 };
 
 /// The place of a definition in [`Definitions`].

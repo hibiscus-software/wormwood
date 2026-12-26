@@ -100,19 +100,13 @@ pub struct AmmoDef {
     pub penetration: f32,
     /// The chance that it breaks up in flesh, 0 to 1.
     #[serde(default)]
-    #[expect(dead_code, reason = "read by the ballistics (handoff W4, step 5)")]
     pub fragment_chance: f32,
     /// What the load adds to the barrel's spread, minutes of angle.
     #[serde(default)]
-    #[expect(dead_code, reason = "read by the ballistics (handoff W4, step 5)")]
     pub accuracy_moa: f32,
     #[serde(default)]
     pub tracer: Option<Tracer>,
     #[serde(default)]
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read when a case is thrown out (step 5)")
-    )]
     pub case: Case,
 }
 

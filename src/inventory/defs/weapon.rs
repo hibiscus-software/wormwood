@@ -240,6 +240,45 @@ pub struct WeaponDef {
     /// held at the eye, metres (handoff W3a): the same on every body.
     #[serde(default = "eye_relief_m")]
     pub eye_relief_m: f32,
+    /// How it loads and fires itself (handoff W4). A weapon without one
+    /// has no action: it is looked at and carried.
+    #[serde(default)]
+    pub action: Option<ActionDef>,
+}
+
+/// The action of a self-loading weapon: its rate, and which moving
+/// parts of the weapon's tree stand for what (`weapon::action`). Each
+/// state is named by its id and may be on the weapon or on any part
+/// fitted to it; its first value is the action at rest (hammer cocked,
+/// catch released, trigger forward, bolt forward).
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct ActionDef {
+    /// Rounds a minute while the trigger is held on a mode that repeats.
+    pub rate_rpm: f32,
+    pub hammer: String,
+    pub trigger: String,
+    pub bolt_catch: String,
+    pub bolt: String,
+    /// The slot of the weapon that takes the magazine, by id.
+    pub magazine: String,
+    /// The cycle, by id and anywhere in the tree, that is played when
+    /// it is charged.
+    pub charge: String,
+    /// Seconds the bolt takes to go back and forward again in a shot.
+    #[serde(default = "stroke_seconds")]
+    pub stroke_seconds: f32,
+    /// Metres at which its sights are zeroed: where the bullet crosses
+    /// the line of sight.
+    #[serde(default = "zero_m")]
+    pub zero_m: f32,
+}
+
+fn stroke_seconds() -> f32 {
+    0.07
+}
+
+fn zero_m() -> f32 {
+    50.0
 }
 
 fn aim_seconds() -> f32 {
@@ -409,4 +448,11 @@ pub struct PartDef {
     pub accuracy_moa: Option<f32>,
     #[serde(default)]
     pub velocity_ms: Option<f32>,
+    /// The share of a load's listed speed a bullet leaves it with: a
+    /// barrel shorter than the one loads are listed for (handoff W4).
+    #[serde(default)]
+    pub velocity_factor: Option<f32>,
+    /// It is a suppressor: a shot through it is told as suppressed.
+    #[serde(default)]
+    pub suppressor: bool,
 }
