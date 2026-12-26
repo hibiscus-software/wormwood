@@ -9,6 +9,7 @@
 //! particular vehicle is in code.
 
 pub mod access;
+pub mod audio;
 pub mod chassis;
 pub mod controls;
 mod load;
@@ -238,6 +239,10 @@ pub struct VehicleDef {
     /// nothing wears.
     #[serde(default)]
     pub wear: Option<wear::WearDef>,
+    /// What it sounds like (handoff V9, `audio::vehicle`). Without it
+    /// the vehicle is silent.
+    #[serde(default)]
+    pub audio: Option<audio::AudioDef>,
     /// The file this was read from, for writing tuned numbers back.
     #[serde(skip)]
     pub source: std::path::PathBuf,

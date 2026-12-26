@@ -32,8 +32,16 @@ pub struct Shelter {
     pub cover: f32,
 }
 
+/// The cover a vehicle's cab gives the listener sitting in it, 0 to 1
+/// (written by `audio::vehicle`). The rays above are cast against the
+/// ground and what stands on it, which a vehicle is not part of, so the
+/// cab says so itself.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct CabCover(pub f32);
+
 pub(super) fn probe(
     time: Res<Time>,
+    cab: Res<CabCover>,
     spatial: SpatialQuery,
     camera: Query<&GlobalTransform, With<MainCamera>>,
     mut shelter: ResMut<Shelter>,
@@ -61,7 +69,8 @@ pub(super) fn probe(
             }
         }
     }
-    let target = if total > 0.0 { stopped / total } else { 0.0 };
+    let open_sky = if total > 0.0 { stopped / total } else { 0.0 };
+    let target = open_sky.max(cab.0.clamp(0.0, 1.0));
     let cover =
         shelter.cover + (target - shelter.cover) * (1.0 - (-time.delta_secs() / SMOOTHING).exp());
     // Settle, so the resource is not marked changed for ever.

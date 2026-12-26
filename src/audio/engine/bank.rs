@@ -36,6 +36,27 @@ impl Sound {
         Self { id, category }
     }
 
+    /// A sound whose folder and ID come from data. The names are kept for
+    /// the life of the program, once each.
+    pub fn named(category: &str, id: &str) -> Self {
+        type Names = HashMap<&'static str, HashMap<&'static str, Sound>>;
+        static NAMES: std::sync::Mutex<Option<Names>> = std::sync::Mutex::new(None);
+        let mut names = NAMES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let names = names.get_or_insert_with(HashMap::new);
+        if let Some(sound) = names.get(category).and_then(|ids| ids.get(id)) {
+            return *sound;
+        }
+        let category: &'static str = match names.get_key_value(category) {
+            Some((known, _)) => known,
+            None => Box::leak(category.to_owned().into_boxed_str()),
+        };
+        let sound = Sound::new(category, Box::leak(id.to_owned().into_boxed_str()));
+        names.entry(category).or_default().insert(sound.id, sound);
+        sound
+    }
+
     /// Asset path of a loop.
     pub fn loop_path(self) -> String {
         format!("audio/{}/{}.wav", self.category, self.id)
@@ -112,7 +133,7 @@ impl SoundBank {
             .collect()
     }
 
-    fn present(&self, sound: Sound) -> bool {
+    pub fn present(&self, sound: Sound) -> bool {
         self.root.join(sound.loop_path()).is_file() || self.root.join(sound.takes_folder()).is_dir()
     }
 }

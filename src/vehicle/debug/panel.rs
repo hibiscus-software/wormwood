@@ -39,6 +39,10 @@ use bevy_mod_imgui::ImguiContext;
 use imgui::{Drag, TreeNodeFlags, Ui};
 
 use crate::{
+    audio::vehicle::{
+        Sounding,
+        debug::{Desk, page as sound_page},
+    },
     core::Settings,
     debug::panel::{self as shell, PanelSystems},
     input::OpenPanel,
@@ -242,6 +246,7 @@ type Target<'a> = (
         Option<(&'a Drivetrain, &'a EngineState, &'a AutoClutch)>,
         Option<&'a Cab>,
         Option<(&'a Panels, &'a Occupants)>,
+        Option<&'a Sounding>,
     ),
 );
 
@@ -264,6 +269,8 @@ struct Near<'a> {
     cab: Option<&'a Cab>,
     /// What is open and who is in.
     aboard: Option<(&'a Panels, &'a Occupants)>,
+    /// What it sounds like (the Sound page).
+    sounding: Option<&'a Sounding>,
 }
 
 /// What the tab sets besides the vehicle.
@@ -281,6 +288,7 @@ type Besides<'w> = (
     Res<'w, ToolsWaived>,
     Res<'w, WearClock>,
     ResMut<'w, StepCost>,
+    ResMut<'w, Desk>,
 );
 
 /// The Vehicle tab: a page for each of its jobs, all on the vehicle
@@ -294,7 +302,7 @@ fn draw(
     mut defs: ResMut<Definitions>,
     heightmap: Option<Res<Heightmap>>,
     (mut panel, mut worn, mut start, mut needles, mut settings): Set,
-    (said, waived, clock, mut cost): Besides,
+    (said, waived, clock, mut cost, mut desk): Besides,
     pieces: Query<Entity, With<CoursePiece>>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     cameras: Query<&GlobalTransform, With<MainCamera>>,
@@ -324,7 +332,7 @@ fn draw(
             let ((entity, vehicle, place, asleep), changed, shown) =
                 vehicles.get_mut(entity).ok()?;
             let (lod, pose, controls, gear, parts) = changed;
-            let (run, train, cab, aboard) = shown;
+            let (run, train, cab, aboard, sounding) = shown;
             tuned_of = Some((entity, vehicle.def));
             Some(Near {
                 entity,
@@ -342,6 +350,7 @@ fn draw(
                 train,
                 cab,
                 aboard,
+                sounding,
             })
         });
         shell::tab(&mut context, &open, OpenPanel::Vehicle, |ui| {
@@ -407,6 +416,12 @@ fn draw(
                         &said,
                     ),
                     Some(_) => ui.text_disabled("The nearest vehicle does not wear."),
+                    None => ui.text_disabled("No vehicle"),
+                }
+            }
+            if let Some(_page) = ui.tab_item("Sound") {
+                match &near {
+                    Some(near) => sound_page(ui, &mut desk, near.entity, near.def, near.sounding),
                     None => ui.text_disabled("No vehicle"),
                 }
             }

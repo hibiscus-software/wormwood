@@ -148,6 +148,8 @@ pub(super) fn check(def: &VehicleDef) -> Result<(), String> {
         .map_err(|reason| format!("{id}: {reason}"))?;
     def.fittings_rig()
         .map_err(|reason| format!("{id}: {reason}"))?;
+    def.check_audio()
+        .map_err(|reason| format!("{id}: {reason}"))?;
     match (def.body, &def.chassis) {
         (BodyKind::Dynamic, None) if !def.wheels.nodes.is_empty() => {
             return Err(format!("{id}: a dynamic body on wheels needs `chassis`"));

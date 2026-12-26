@@ -53,7 +53,7 @@ use crate::{
     },
 };
 
-pub use shelter::Shelter;
+pub use shelter::{CabCover, Shelter};
 
 const RAIN: &str = "weather/rain";
 
@@ -277,6 +277,7 @@ pub(super) fn build(app: &mut App) {
     used.0
         .extend([SOIL, PUDDLES, WASH, SHELTERED, DROP, DRIPPING, DRIP]);
     app.init_resource::<Shelter>()
+        .init_resource::<CabCover>()
         .add_systems(Startup, start_layers)
         .add_systems(
             Update,
