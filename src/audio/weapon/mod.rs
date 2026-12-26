@@ -22,6 +22,7 @@
 //! - [`book`]: what has been asked for and what of it plays: the delay,
 //!   the takes, and who gives way when there are too many.
 //! - [`voices`]: the book's orders played through bevy_seedling.
+//! - [`debug`]: the Weapon tab's Audio section.
 //!
 //! What the vehicles' sound had already is used as it is: the sound
 //! bank, the takes and their variation (`audio::engine`), and the cab
@@ -32,9 +33,12 @@
 pub mod book;
 pub mod bullets;
 pub mod data;
+mod debug;
 pub mod handling;
 pub mod heat;
 pub mod shot;
+#[cfg(test)]
+mod tests;
 pub mod voices;
 
 use bevy::{ecs::system::SystemParam, prelude::*};
@@ -107,6 +111,7 @@ impl Whereabouts<'_, '_> {
 pub(super) fn build(app: &mut App) {
     build_asks(app);
     voices::build(app);
+    debug::build(app);
 }
 
 /// What is asked for, without the playing of it: what the tests run.

@@ -39,6 +39,8 @@ mod wear_debug;
 
 use bevy::prelude::*;
 
+pub(crate) use debug::TabDrawn;
+
 use crate::inventory::{
     Definitions, Items,
     defs::{DefId, weapon::FireMode},

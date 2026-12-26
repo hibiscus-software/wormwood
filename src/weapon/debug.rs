@@ -87,7 +87,7 @@ struct Panel {
 
 /// The tab's own widgets; what else is drawn in the tab comes after.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct TabDrawn;
+pub(crate) struct TabDrawn;
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<Panel>()
