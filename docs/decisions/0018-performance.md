@@ -402,3 +402,119 @@ has been read gets its meshes when it has. The loading bar counts files by
 path, so its count is as before: 113 model files. Model bytes read at
 load: 2,622.0 MiB in 317 opens to 693.6 MiB in 113. Frame time is not
 changed by it (17.08 ms to 17.38 ms is run to run).
+
+## Slice baseline
+
+Handoff 08e: one fixed route across the slice, so that a change is measured
+before and after with the same camera and the same scene. The first figures
+are below; they are not yet a baseline to compare against.
+
+### The route
+
+`WORMWOOD_CAPTURE_SHOT=route` (`src/debug/route/`), from
+`assets/data/debug/benchmark_route.ron`: 1,538 m in 201.3 s. It is the
+capture's free camera on a path, a function of time alone; nothing is
+driven or simulated for it and the player stands at the spawn point.
+
+| leg | what | length | time |
+| --- | --- | --- | --- |
+| `turn_spawn` | 6 m north of the spawn point, once round | - | 10.0 s |
+| `town` | Plant Road and Bridge Street to the bridge, 12 m/s, 1.4 m | 492 m | 41.0 s |
+| `river` | over the bridge (1.4 m over the deck), then 214 m along the north bank looking back at Market Square | 300 m | 25.0 s |
+| `open` | the lodge's river path from the south bank through wet meadow and meadow to the pine forest's edge, 12 m/s | 594 m | 49.5 s |
+| `forest` | on along the path through the pines to the forester's lodge, 2.5 m/s, 1.65 m | 152 m | 60.8 s |
+| `turn_forest` | at the lodge, once round | - | 10.0 s |
+
+Where it differs from the handoff:
+
+- The turn at the spawn point comes first, so the route needs one cut and
+  not two. The cut is between `river` and `open`: no road joins the north
+  bank to a forest, and going back over the bridge made the route four and
+  a half minutes. After a cut the camera stands 5 s (`settle`) and those
+  frames belong to no leg.
+- `open` and `forest` are on a footpath (`lodge_river_path`), not a track:
+  the slice's one forest track (`lodge_track`) is reached only through 150 m
+  of forest, which would have put forest into the `open` figures.
+- The view counts and the GPU's time by pass both come from the second run
+  (`WORMWOOD_CAPTURE_ROUTE_DETAIL=1`), half a second before each leg ends:
+  counting walks every visible entity and would be a stall in the first.
+- Each frame also notes the entities in the world and the pipelines ready,
+  so a stall can be laid beside what arrived in the three frames to it.
+  Counting the entities walks their table: some tens of microseconds a
+  frame, the same in every run.
+
+Standard conditions, set by the shot unless the run says otherwise: High,
+1920 x 1080 borderless, vsync off, 13:00 with the clock stopped, clear, F3
+overlay off, weather seed 1986, 300 frames of warm-up. The second standard
+run is 17:00 under the `thunderstorm` preset. The fixed load
+(`WORMWOOD_CAPTURE_ROUTE_LOAD=1`) is three UAZ-469s parked at Bridge
+Street's east kerb and four characters walking on the spot on its west
+side.
+
+`tools/benchmark/run_route.ps1 -Name <name> [-Quality Ultra] [-Storm]
+[-Detail] [-Load] [-Memory] [-Build profiling]` makes one run and leaves
+its log, screenshot and `route-<date>-<commit>.csv` in `target/route/`. It
+will not start while the game or a compiler runs, and says DISTURBED if a
+compiler ran meanwhile.
+
+### Measured, 2026-12-25
+
+RTX 5070, i9-12900K. The `profiling` build (release without LTO; the
+release link took 17 to 20 minutes and another session's data changes
+outran it twice), commit 5244cfc with that session's uncommitted weapon
+work. High, standard conditions. Four runs in which no compiler ran; three
+more were disturbed by one and are left out. p50 / p95 / worst frame, ms:
+
+| leg | clear 2 | clear 3 | storm | clear, fixed load |
+| --- | --- | --- | --- | --- |
+| `turn_spawn` | 16.65 / 19.0 / 120 | 16.63 / 17.9 / 86 | 14.75 / 16.6 / 18 | 13.57 / 15.0 / 17 |
+| `town` | 16.66 / 18.2 / 83 | 16.67 / 17.9 / 82 | 14.02 / 16.7 / 51 | 13.11 / 14.3 / 73 |
+| `river` | 16.62 / 18.9 / 42 | 16.65 / 18.1 / 84 | 16.65 / 18.7 / 48 | 12.68 / 14.6 / 41 |
+| `open` | 16.66 / 18.7 / 69 | 16.64 / 18.1 / 83 | 16.64 / 19.1 / 74 | 12.79 / 14.4 / 66 |
+| `forest` | 16.67 / 18.6 / 82 | 16.63 / 19.2 / 55 | 18.51 / 20.0 / 76 | 15.28 / 16.6 / 111 |
+| `turn_forest` | 17.34 / 19.1 / 21 | 17.48 / 19.7 / 23 | 18.04 / 20.3 / 112 | 16.80 / 18.8 / 41 |
+| whole route | 16.68 / 18.7 / 120 | 16.67 / 18.8 / 86 | 16.71 / 19.6 / 112 | 13.51 / 16.4 / 111 |
+| frames over 25 ms | 43 | 65 | 29 | 29 |
+
+**The clear runs are not a baseline.** Wherever the game is faster than
+60 Hz they read 16.63 to 16.67 ms: the frames were held at the monitor's
+rate with vsync off. The hold comes and goes within a batch: the storm run
+began free (14.0 ms in `town`) and was held from the bridge on, and the
+run with the fixed load was free throughout, which is why it is faster
+with three vehicles and four characters in view than the runs without. A
+still view (`farbank`) taken before the batch gave 14.2 ms borderless and
+14.4 ms fullscreen. The likely cause is the game's window losing the focus
+to something else on the desktop (08c met the same in still views); it is
+not settled. So:
+
+- The run to run spread on p50 is not known. The two clear runs agree to
+  0.1%, but that is the monitor agreeing with itself.
+- The free run is the only one that shows the route's real times on High:
+  12.7 to 13.6 ms in the open and the town, 15.3 ms in the forest, 16.8 ms
+  turning at the lodge. It carries the fixed load, so the load's own cost
+  is not known either.
+- Ultra, the GPU's time by pass, the view counts and memory were not run.
+
+Stalls. No pipeline compiled in any stall of any run. The four runs do not
+list the same stalls: 24 to 48 bursts each, 25 to 120 ms, scattered over
+every leg at different places each time, most with no entity arriving.
+That pattern looks like the machine's (an editor, another session between
+compiles) more than the game's, but it has not been shown. What does
+repeat:
+
+- `town`, 13.7 to 14.0 s, at 300, -40 (just through the south gate): 39 to
+  82 ms in three of four runs, with 256 to 957 entities arriving in two of
+  them. A cell's plants standing.
+- `town`, 29.3 to 29.6 s, at 300, -225 to -230: 32 to 42 ms in three runs.
+- `open`, 110 to 115 s, at 837 to 847, -112 to -48: 30 to 44 ms with
+  1,155 to 1,332 entities arriving, in the two clear runs.
+- `forest`: several of 28 to 111 ms in every run between 131 and 186 s,
+  never at the same second.
+
+Every run but the first also logs once or more `module not found:
+package::shaders::clouds::medium` (or `clouds::storm`,
+`weather::rain_light`) as it starts. Not looked into.
+
+To take the baseline properly: nobody else in the tree, the game's window
+left in front and the machine untouched for the four minutes of each run,
+and a first leg under 16.6 ms as the sign that the run is free.
