@@ -59,18 +59,36 @@
         glow: (1.0, 0.10, 0.015),
         glow_most: 9.0,
     ),
-    // The parts that take heat and wear, by what they are.
+    // The parts that take heat and wear, by what they are, and the
+    // condition (of 100) a shot takes off each: 25,000 rounds to the
+    // end of a barrel. A magazine's is for each round it feeds. Times
+    // the load's `wear` and what the barrel's heat makes of it (a
+    // magazine's is neither).
     parts: {
-        "MOD_BARREL_BRN180_556_13P9IN": (role: Barrel),
-        "MOD_UPPER_BRN180_GEN3": (role: Upper),
+        "MOD_BARREL_BRN180_556_13P9IN": (role: Barrel, wear: 0.004),
+        "MOD_UPPER_BRN180_GEN3": (role: Upper, wear: 0.003),
         "MOD_HGUARD_BRN180_MED": (role: Handguard),
-        "MOD_MUZZLE_PWS_FRC_TRIAD": (role: Muzzle),
-        "MOD_SUPP_OCL_POLONIUM": (role: Suppressor),
-        "MAG_MAGPUL_PMAG_30_AR_M4_GEN_M3_BLK": (role: Magazine),
+        "MOD_MUZZLE_PWS_FRC_TRIAD": (role: Muzzle, wear: 0.001),
+        "MOD_SUPP_OCL_POLONIUM": (role: Suppressor, wear: 0.006),
+        "MAG_MAGPUL_PMAG_30_AR_M4_GEN_M3_BLK": (role: Magazine, wear: 0.002),
     },
     // By the load: the heat a shot of it leaves in the barrel, where it
-    // is not `shot_heat_j`.
+    // is not `shot_heat_j`, and what it multiplies the wear by, where
+    // that is not 1.
     loads: {
         "AMMO_556X45_M193": (heat_j: Some(1750.0)),
+        "AMMO_556X45_M855A1": (wear: 1.3),
+        "AMMO_556X45_M995": (wear: 1.6),
+        "AMMO_556X45_SSAAP": (wear: 1.6),
     },
+    // Fouling, 0 to 1: what a shot adds, and times as much with a
+    // suppressor fitted. Only cleaning takes it down.
+    fouling: (per_shot: 0.0012, suppressed: 2.0),
+    // A worn barrel: from condition 100 down to `worn_at` the group
+    // opens to `group` times and the bullet loses up to `speed_loss`
+    // of its speed.
+    barrel: (worn_at: 20.0, group: 3.0, speed_loss: 0.04),
+    // A weapon whose barrel or upper is under this condition does not
+    // fire.
+    unfit_below: 5.0,
 )

@@ -120,7 +120,7 @@ pub struct Action {
 }
 
 /// `since` is not counted past this: long enough for any rate.
-const IDLE: f32 = 10.0;
+pub const IDLE: f32 = 10.0;
 
 impl Default for Action {
     fn default() -> Self {

@@ -32,6 +32,7 @@ pub mod recoil;
 pub mod sway;
 pub mod trigger;
 pub mod wear;
+mod wear_debug;
 
 use bevy::prelude::*;
 
@@ -221,6 +222,7 @@ impl Plugin for WeaponPlugin {
         grip::build(app);
         debug::build(app);
         readout::build(app);
+        wear_debug::build(app);
     }
 }
 

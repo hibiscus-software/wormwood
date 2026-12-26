@@ -83,10 +83,6 @@ impl HeatTuning {
     }
 
     /// What a barrel this hot multiplies the wear of a shot by.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the wear of a shot comes with the next step")
-    )]
     pub fn wear(&self, barrel: f32) -> f32 {
         ramp(self.wear.0, self.wear.1, barrel).unwrap_or(1.0)
     }

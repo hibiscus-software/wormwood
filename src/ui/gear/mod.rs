@@ -907,10 +907,11 @@ fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
 fn paint(
     mut gear: ResMut<Gear>,
     mut canvas: ResMut<Canvas>,
-    (items, defs, recoil): (
+    (items, defs, recoil, wear): (
         Res<Items>,
         Res<Definitions>,
         Res<crate::weapon::recoil::RecoilTuning>,
+        Res<crate::weapon::wear::WearTuning>,
     ),
     (figures, status, bindings): (Res<Figures>, Res<HudStatus>, Res<KeyBindings>),
     (thumbs, assets, input): (Res<Thumbs>, Res<GearAssets>, Res<GearInput>),
@@ -994,7 +995,7 @@ fn paint(
             &mut window,
             &view,
             (&thumbs, &assets.icons),
-            &recoil,
+            (&recoil, &wear),
             picture,
             pointer,
         );

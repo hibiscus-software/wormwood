@@ -11,7 +11,10 @@
 
 use bevy::prelude::*;
 
-use crate::weapon::recoil::{self, RecoilTuning};
+use crate::weapon::{
+    recoil::{self, RecoilTuning},
+    wear::{self, WearTuning},
+};
 
 use super::{
     super::{
@@ -94,7 +97,7 @@ impl Modding {
         p: &mut Painter,
         view: &View,
         (thumbs, icons): (&Thumbs, &Icons),
-        recoil: &RecoilTuning,
+        tuning: (&RecoilTuning, &WearTuning),
         picture: Option<Handle<Image>>,
         pointer: Option<Vec2>,
     ) {
@@ -149,7 +152,7 @@ impl Modding {
             );
         }
 
-        self.paint_readouts(p, view, recoil, free);
+        self.paint_readouts(p, view, tuning, free);
         self.paint_view(p, view, thumbs, picture, free);
 
         // The footer.
@@ -185,7 +188,7 @@ impl Modding {
         &self,
         p: &mut Painter,
         view: &View,
-        recoil: &RecoilTuning,
+        (recoil, wear): (&RecoilTuning, &WearTuning),
         pointer: Option<Vec2>,
     ) {
         let Some(item) = view.items.get(self.root) else {
@@ -209,8 +212,19 @@ impl Modding {
         // it is.
         let preview = self.list.as_ref().and_then(|list| list.preview.as_ref());
         let shown = preview.map_or(view.items, |planned| &planned.items);
-        let now = modding::readout(view.items, view.defs, self.root);
-        let then = modding::readout(shown, view.defs, self.root);
+        // A worn barrel shoots wider and slower than its figures
+        // (handoff W6).
+        let read = |items: &Items| {
+            let read = modding::readout(items, view.defs, self.root);
+            let worn = wear::worn(items, view.defs, wear, self.root);
+            Readout {
+                accuracy_moa: read.accuracy_moa.map(|moa| moa * worn.group),
+                velocity_ms: read.velocity_ms.map(|speed| speed * worn.speed),
+                ..read
+            }
+        };
+        let now = read(view.items);
+        let then = read(shown);
 
         p.text(
             left,

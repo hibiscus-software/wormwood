@@ -273,8 +273,9 @@ fn shots(did: &[Did]) -> u16 {
         .count() as u16
 }
 
-/// What the shots among what an action did leave behind them in the
-/// weapon: their heat (`wear::fired`).
+/// What an action did leaves behind it in the weapon: the heat, the
+/// wear and the fouling of its shots (`wear::fired`), and the wear of
+/// the magazine a round was taken from.
 fn after<'a>(
     items: &mut Items,
     defs: &Definitions,
@@ -283,10 +284,26 @@ fn after<'a>(
     did: impl Iterator<Item = &'a Did>,
 ) {
     for did in did {
-        if let Did::Fired { load } = did {
-            wear::fired(items, defs, worn, weapon, *load);
+        match did {
+            Did::Fired { load } => wear::fired(items, defs, worn, weapon, *load),
+            Did::Chambered { .. } => wear::fed(items, defs, worn.tuning, weapon),
+            _ => {}
         }
     }
+}
+
+/// The part for which a weapon will not fire (`wear::unfit`).
+pub fn unfit(
+    items: &Items,
+    defs: &Definitions,
+    tuning: &WearTuning,
+    weapon: ItemId,
+) -> Option<wear::Role> {
+    wear::unfit(
+        items,
+        tuning,
+        &wear::Fitted::of(items, defs, tuning, weapon),
+    )
 }
 
 /// Does one thing to a weapon's action and says what came of it.
@@ -305,6 +322,10 @@ pub fn work(
     ) else {
         return Vec::new();
     };
+    // With a barrel or an upper that is worn out the trigger is dead.
+    if ask == Ask::Press && unfit(items, defs, worn.tuning, weapon).is_some() {
+        return Vec::new();
+    }
     let rate = parts.def.rate_rpm;
     let mut act = |feed: action::Feed| match ask {
         Ask::Press => action.press(feed, rate, &mut action::none),
@@ -347,6 +368,13 @@ pub fn tick(
     ) else {
         return Vec::new();
     };
+    // Worn out, it does not fire; only its clock runs.
+    if unfit(items, defs, worn.tuning, weapon).is_some() {
+        if let Some(held) = triggers.0.get_mut(&weapon) {
+            held.since = (held.since + seconds).min(action::IDLE);
+        }
+        return Vec::new();
+    }
     let rate = parts.def.rate_rpm;
     let before = action;
     let mut act = |feed: action::Feed| action.tick(seconds, feed, rate, &mut action::none);
@@ -577,8 +605,9 @@ fn run(
                 let Some(ammo) = defs.get(load).ammo.as_ref() else {
                     continue;
                 };
-                // What the weapon's heat makes of the shot.
-                let shoots = wear::shoots(&wear, worn.kept, weapon);
+                // What the weapon's heat and its barrel's wear make of
+                // the shot.
+                let shoots = wear::shoots(store, &defs, &wear, worn.kept, weapon);
                 let speed = ammo.velocity_ms * figures.velocity_factor * shoots.speed;
                 let Some((_, placed, _, Some(bore), line)) = shown else {
                     continue;
@@ -1058,6 +1087,49 @@ mod tests {
         assert_eq!(bench.kept.get(bench.rifle).unwrap().dice, dice);
     }
 
+    /// Firing wears the barrel, the upper and the magazine and fouls
+    /// the rifle; with the barrel worn out the trigger is dead, held or
+    /// pressed, and the round stays where it is.
+    #[test]
+    fn firing_wears_and_a_worn_out_barrel_does_not_fire() {
+        let mut bench = Bench::new();
+        bench.selector(2);
+        bench.ask(Ask::Charge);
+        let fitted = Fitted::of(&bench.items, &bench.defs, &bench.wear, bench.rifle);
+        let lost = |bench: &Bench, part: Option<ItemId>| {
+            100.0 - bench.items.get(part.unwrap()).unwrap().condition
+        };
+        let mut fired = Bench::fired(&bench.ask(Ask::Press));
+        for _ in 0..16 {
+            fired += Bench::fired(&bench.tick(1.0 / 64.0));
+        }
+        assert_eq!(fired, 3);
+        assert!((lost(&bench, fitted.barrel) - 3.0 * 0.004).abs() < 1e-4);
+        assert!((lost(&bench, fitted.upper) - 3.0 * 0.003).abs() < 1e-4);
+        // The round charged in and one behind each shot.
+        assert!((lost(&bench, fitted.magazine) - 4.0 * 0.002).abs() < 1e-4);
+        let fouling = bench.kept.get(bench.rifle).unwrap().fouling;
+        assert!((fouling - 3.0 * 0.0012).abs() < 1e-6);
+        // Worn out under a held trigger: it stops.
+        bench.items.set_condition(fitted.barrel.unwrap(), 4.0);
+        let left = bench.left();
+        for _ in 0..64 {
+            assert!(bench.tick(1.0 / 64.0).is_empty());
+        }
+        bench.ask(Ask::Release);
+        assert!(bench.ask(Ask::Press).is_empty());
+        bench.ask(Ask::Release);
+        assert_eq!(bench.left(), left);
+        assert!(matches!(bench.chamber(), Chamber::Live(_)));
+        assert_eq!(
+            unfit(&bench.items, &bench.defs, &bench.wear, bench.rifle),
+            Some(wear::Role::Barrel)
+        );
+        // Repaired, it fires.
+        bench.items.set_condition(fitted.barrel.unwrap(), 100.0);
+        assert_eq!(Bench::fired(&bench.ask(Ask::Press)), 1);
+    }
+
     /// The shot that takes the barrel to 700 degrees ruins it.
     #[test]
     fn a_barrel_at_700_degrees_is_ruined() {
@@ -1070,7 +1142,8 @@ mod tests {
         let condition = |bench: &Bench| bench.items.get(barrel).unwrap().condition;
         bench.kept.of(bench.rifle, AIR).heat.barrel = 690.5;
         assert_eq!(Bench::fired(&bench.ask(Ask::Press)), 1);
-        assert_eq!(condition(&bench), 100.0, "{}", bench.barrel());
+        // Worn by the one hot shot, and no more than that.
+        assert!(condition(&bench) > 99.9, "{}", bench.barrel());
         bench.ask(Ask::Release);
         bench.tick(0.5);
         assert_eq!(Bench::fired(&bench.ask(Ask::Press)), 1);
