@@ -152,8 +152,9 @@ fn to_segment(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
 }
 
 impl Roads {
-    /// Reads `roads.json` of a map covering `size` metres from `origin`.
-    pub fn load(path: &Path, origin: Vec2, size: f32) -> Result<Self, String> {
+    /// Reads `roads.json` of a map covering `size` metres from `origin`,
+    /// which stands `offset` metres from where its files say.
+    pub fn load(path: &Path, origin: Vec2, size: f32, offset: Vec2) -> Result<Self, String> {
         let text =
             std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
         let file: file::Roads =
@@ -176,7 +177,7 @@ impl Roads {
                         .points
                         .into_iter()
                         .map(|[x, y, z, gap]| RoadPoint {
-                            at: Vec3::new(x, y, z),
+                            at: Vec3::new(x + offset.x, y, z + offset.y),
                             gap: gap != 0.0,
                         })
                         .collect(),
@@ -692,7 +693,7 @@ pub(super) struct RoadSurfaceFile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::map::tests::slice01;
+    use crate::world::map::tests::{place, slice01};
 
     #[test]
     fn a_point_finds_the_roads_near_it() {
@@ -749,21 +750,18 @@ mod tests {
 
         // Bridge Street's middle: a main road's asphalt, 3.5 m inside
         // (the raster stops counting at 2 m).
-        let on = map.road_surface.at(Vec2::new(300.0, -200.0));
+        let on = map.road_surface.at(place(300.0, -200.0));
         assert_eq!(on.kind, RoadKind::AsphaltMain);
         assert!(on.inside > 1.9 && on.sealed());
         // Its edge is where the width says, to a few centimetres.
-        let edge = map.road_surface.at(Vec2::new(303.5, -200.0));
+        let edge = map.road_surface.at(place(303.5, -200.0));
         assert!(edge.inside.abs() < 0.05, "{edge:?}");
         // The shoulder beside it, and open ground beyond.
-        let beside = map.road_surface.at(Vec2::new(304.3, -200.0));
+        let beside = map.road_surface.at(place(304.3, -200.0));
         assert!(!beside.sealed() && beside.shoulder > 0.9, "{beside:?}");
-        assert_eq!(
-            map.road_surface.at(Vec2::new(312.0, -200.0)),
-            RoadAt::default()
-        );
+        assert_eq!(map.road_surface.at(place(312.0, -200.0)), RoadAt::default());
         // A side street is a street.
-        let street = map.road_surface.at(Vec2::new(130.0, -200.0));
+        let street = map.road_surface.at(place(130.0, -200.0));
         assert_eq!(street.kind, RoadKind::AsphaltStreet);
 
         // Where South Street crosses Bridge Street there is asphalt right
@@ -778,7 +776,7 @@ mod tests {
         let mut last = 0.0;
         for step in 0..=24 {
             let x = 300.0 + step as f32 * 0.5;
-            let mouth = map.road_surface.at(Vec2::new(x, -86.0));
+            let mouth = map.road_surface.at(place(x, -86.0));
             assert!(
                 mouth.sealed() && mouth.inside > 1.0 && mouth.shoulder == 0.0,
                 "{x}: {mouth:?}"
@@ -804,9 +802,15 @@ mod tests {
         for name in ["plant_road_south", "farm_track_south", "riverbank_path"] {
             let road = map.roads.named(name).unwrap();
             let last = road.points[road.points.len() - 1].at.xz();
-            assert!(last.max_element() == 1048.0, "{name} ends at {last}");
+            let edge = place(1048.0, 1048.0);
+            assert!(
+                last.x == edge.x || last.y == edge.y,
+                "{name} ends at {last}"
+            );
             for point in &road.points[road.points.len() - 12..] {
-                let at = map.road_surface.at(point.at.xz().min(Vec2::splat(1047.7)));
+                let at = map
+                    .road_surface
+                    .at(point.at.xz().min(place(1047.7, 1047.7)));
                 assert_ne!(at.kind, RoadKind::None, "{name} at {}", point.at);
                 assert_eq!(at.broken, 0.0, "{name} at {}", point.at);
             }
@@ -815,8 +819,8 @@ mod tests {
         // The two town lanes are tracks, joined to their streets with no
         // break-up at the join.
         for (name, join) in [
-            ("west_lane", Vec2::new(40.0, -267.0)),
-            ("garden_lane", Vec2::new(130.0, -176.0)),
+            ("west_lane", place(40.0, -267.0)),
+            ("garden_lane", place(130.0, -176.0)),
         ] {
             let lane = map.roads.named(name).unwrap();
             assert_eq!(lane.class, RoadClass::Track);

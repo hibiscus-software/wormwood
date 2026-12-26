@@ -45,7 +45,7 @@ const PIERS: usize = 4;
 const PIER_SIZE: Vec2 = Vec2::new(7.0, 1.2);
 const PIER_FOOT: f32 = -6.0;
 
-/// A deck of planks: the road it carries, about where (world XZ), and
+/// A deck of planks: the road it carries, about where (the map's XZ), and
 /// its width, metres.
 const DECKS: [(&str, Vec2, f32); 2] = [
     ("kalynivka_track", Vec2::new(-112.0, -265.0), 4.0),
@@ -142,7 +142,7 @@ pub fn plank_decks(map: &MapDef) -> Vec<Span> {
     DECKS
         .iter()
         .filter_map(|(name, near, width)| {
-            let (from, to) = gap_near(map.roads.named(name)?, *near)?;
+            let (from, to) = gap_near(map.roads.named(name)?, map.place(*near))?;
             let along = (to - from).with_y(0.0).normalize();
             let lift = Vec3::Y * DECK_LIFT;
             Some(Span {
@@ -235,18 +235,19 @@ mod tests {
     fn the_crossings_close_the_gaps_in_the_roads() {
         let (map, heightmap) = slice01();
         let slab = bridge_slab(map).unwrap();
+        let moved = Vec3::new(map.offset.x, 0.0, map.offset.y);
         assert!(
-            slab.from.distance(Vec3::new(300.0, 7.0, -571.0)) < 0.01,
+            slab.from.distance(Vec3::new(300.0, 7.0, -571.0) + moved) < 0.01,
             "{slab:?}"
         );
         assert!(
-            slab.to.distance(Vec3::new(300.0, 7.0, -489.0)) < 0.01,
+            slab.to.distance(Vec3::new(300.0, 7.0, -489.0) + moved) < 0.01,
             "{slab:?}"
         );
         assert!(
             slab.transform()
                 .translation
-                .distance(Vec3::new(300.0, 6.6, -530.0))
+                .distance(Vec3::new(300.0, 6.6, -530.0) + moved)
                 < 1e-3
         );
         // Its ends rest on the abutments, level with the road on them.

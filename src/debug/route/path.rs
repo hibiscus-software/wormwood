@@ -210,6 +210,32 @@ impl Route {
         Ok(route)
     }
 
+    /// Moves the whole route, and what stands beside it, by `offset`
+    /// metres: its file gives the map's own coordinates, and the map may
+    /// stand somewhere else (`WORMWOOD_WORLD_OFFSET`).
+    pub fn displace(&mut self, offset: Vec2) {
+        let moved = |at: &mut (f32, f32)| *at = (at.0 + offset.x, at.1 + offset.y);
+        for leg in &mut self.legs {
+            match leg {
+                Leg::Path { points, look, .. } => {
+                    points.iter_mut().for_each(moved);
+                    if let Look::At(x, z) = look {
+                        (*x, *z) = (*x + offset.x, *z + offset.y);
+                    }
+                }
+                Leg::Turn { at, .. } => moved(at),
+            }
+        }
+        self.load
+            .vehicles
+            .iter_mut()
+            .for_each(|parked| moved(&mut parked.at));
+        self.load
+            .characters
+            .iter_mut()
+            .for_each(|walker| moved(&mut walker.at));
+    }
+
     /// The names the figures are given by, in the order they are run.
     pub fn groups(&self) -> &[String] {
         &self.groups
@@ -480,8 +506,9 @@ mod tests {
 
     #[test]
     fn the_shipped_route_stays_on_the_slice_and_above_the_ground() {
-        let route = shipped();
         let (map, heightmap) = slice01();
+        let mut route = shipped();
+        route.displace(map.offset);
         let (low, high) = (
             heightmap.origin() + Vec2::splat(16.0),
             heightmap.origin() + Vec2::splat(heightmap.size() - 16.0),

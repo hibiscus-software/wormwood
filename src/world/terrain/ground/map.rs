@@ -968,7 +968,11 @@ pub(crate) mod tests {
         let cell = |at: Vec2| ground.cell_at(at.x, at.y);
         // Plant Road south of the town: its asphalt and its shoulder.
         for x in [297.0, 300.0, 303.0, 304.5] {
-            assert_eq!(cell(Vec2::new(x, -200.0)).coverage, 0.0, "x = {x}");
+            assert_eq!(
+                cell(map.place(Vec2::new(x, -200.0))).coverage,
+                0.0,
+                "x = {x}"
+            );
         }
         // Along the Kalynivka track.
         let track = map.roads.named("kalynivka_track").unwrap();

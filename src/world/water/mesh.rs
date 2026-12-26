@@ -368,7 +368,7 @@ pub fn brook_cells(
 mod tests {
     use super::*;
     use crate::world::{
-        map::tests::slice01,
+        map::tests::{place, slice01},
         water::data::{WaterBody, tests::slice01_water},
     };
 
@@ -433,7 +433,7 @@ mod tests {
         let (_, heightmap) = slice01();
         let river = slice01_water().river().unwrap();
         let none = Breaks::default();
-        let at = |x: f32, z: f32| river_vertex(river, heightmap, &none, Vec2::new(x, z));
+        let at = |x: f32, z: f32| river_vertex(river, heightmap, &none, place(x, z));
         assert!(at(-303.0, -484.0)[2] > 0.8, "{:?}", at(-303.0, -484.0));
         assert!(at(-0.6, -526.0)[2] < 0.05);
         assert!(at(299.2, -530.0)[2] < 0.05);
@@ -465,7 +465,7 @@ mod tests {
         assert!(broken(pier.at - Vec2::X * (pier.reach + 3.0)) < 0.05);
         assert!(broken(end + Vec2::X * 20.0) < 0.05);
         let mouth = breaks.mouth.unwrap();
-        assert!(mouth.distance(Vec2::new(-23.5, -474.0)) < 3.0, "{mouth}");
+        assert!(mouth.distance(place(-23.5, -474.0)) < 3.0, "{mouth}");
         assert!(broken(mouth) > 0.6);
     }
 
@@ -482,10 +482,11 @@ mod tests {
             (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
             |(low, high), p| (low.min(Vec3::from(*p)), high.max(Vec3::from(*p))),
         );
-        assert_eq!((low.x, high.x), (-2000.0, 2048.0));
+        let (west, east) = (place(-2000.0, 0.0).x, place(2048.0, 0.0).x);
+        assert_eq!((low.x, high.x), (west, east));
         assert_eq!((low.y, high.y), (0.0, 0.0));
         // As wide as the river and its margins, no wider than 120 m.
-        for x in [-2000.0, 2048.0] {
+        for x in [west, east] {
             let (z0, z1) = beyond
                 .positions
                 .iter()

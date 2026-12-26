@@ -6,6 +6,8 @@
 
 //! Headless simulations of the character controller on the real terrain.
 
+mod far;
+
 use std::time::Duration;
 
 use avian3d::prelude::*;
@@ -26,7 +28,7 @@ use crate::{
     input::Actions,
     physics::{FIXED_HZ, GRAVITY, GameLayer},
     world::{
-        map::tests::slice01,
+        map::tests::{place, slice01},
         terrain::{self, Heightmap, HillParams, TerrainCollider},
         water::{Water, tests::slice01_water},
     },
@@ -926,7 +928,10 @@ fn the_deep_river_takes_the_feet() {
     let river = water.river().unwrap();
     let points = river.line.points();
     let i = (1..points.len() - 1)
-        .min_by(|a, b| points[*a].x.abs().total_cmp(&points[*b].x.abs()))
+        .min_by(|a, b| {
+            let from_zero = |i: usize| (points[i].x - place(0.0, 0.0).x).abs();
+            from_zero(*a).total_cmp(&from_zero(*b))
+        })
         .unwrap();
     let (centre, across) = (
         points[i],
@@ -1007,6 +1012,7 @@ fn the_river_is_left_on_foot() {
         (Vec2::new(320.0, -530.0), Vec2::new(320.0, -600.0)),
         (Vec2::new(-600.0, -452.0), Vec2::new(-600.0, -380.0)),
     ] {
+        let (from, to) = (place(from.x, from.y), place(to.x, to.y));
         let mut sim = Sim::slice01(from);
         sim.run(3.0);
         assert!(sim.locomotion().treading, "not afloat at {from}");
@@ -1029,6 +1035,7 @@ fn a_steep_bank_is_walked_down() {
         (Vec2::new(304.0, -480.0), Vec2::new(330.0, -487.0)),
         (Vec2::new(296.0, -580.0), Vec2::new(262.0, -574.0)),
     ] {
+        let (from, to) = (place(from.x, from.y), place(to.x, to.y));
         let mut sim = Sim::slice01(from);
         sim.settle();
         let took = sim.walks_to(to, 60.0).expect("the foot of the bank");
@@ -1045,7 +1052,7 @@ fn a_steep_bank_is_walked_down() {
 fn a_plunge_goes_under_and_comes_up() {
     let water = slice01_water();
     let wading = Movement::from_repository().wading;
-    let at = Vec2::new(280.0, -530.0);
+    let at = place(280.0, -530.0);
     let river = water.at(at).unwrap();
     assert!(
         river.depth > 4.0,

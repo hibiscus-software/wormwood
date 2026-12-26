@@ -14,6 +14,7 @@
 //!
 //! The choice is `Settings::map`, overridden by `WORMWOOD_MAP`.
 
+mod offset;
 mod raster;
 mod roads;
 
@@ -25,6 +26,7 @@ use std::{
 use bevy::{asset::io::file::FileAssetReader, prelude::*};
 use serde::{Deserialize, Serialize};
 
+pub use offset::world_offset;
 pub use raster::{ForestDepth, LandClass, LandUse};
 #[cfg(test)]
 pub use roads::WHEEL_OFFSET;
@@ -132,6 +134,10 @@ pub struct BeltLine {
 pub struct MapDef {
     pub name: String,
     pub seed: u32,
+    /// How far the map stands from where its files say, metres: nothing
+    /// but for the debug switch `WORMWOOD_WORLD_OFFSET`. Everything below
+    /// is already displaced by it.
+    pub offset: Vec2,
     /// The town's and the village's rectangles: B6 plants those.
     pub town: MapRect,
     pub village: MapRect,
@@ -225,12 +231,13 @@ mod file {
     }
 }
 
-impl From<file::Rect> for MapRect {
-    fn from(rect: file::Rect) -> Self {
+impl MapRect {
+    /// A rectangle of the file, displaced by `offset`.
+    fn placed(rect: &file::Rect, offset: Vec2) -> Self {
         let [x0, z0, x1, z1] = rect.rect;
         Self {
-            min: Vec2::new(x0.min(x1), z0.min(z1)),
-            max: Vec2::new(x0.max(x1), z0.max(z1)),
+            min: Vec2::new(x0.min(x1), z0.min(z1)) + offset,
+            max: Vec2::new(x0.max(x1), z0.max(z1)) + offset,
         }
     }
 }
@@ -299,8 +306,14 @@ fn grey16(path: &Path, side: usize) -> Result<Vec<u16>, String> {
 
 impl MapDef {
     /// Reads a map's definition, its heights and the rasters kept on the
-    /// CPU from `assets/maps/<name>/`.
+    /// CPU from `assets/maps/<name>/`, displaced as the environment asks
+    /// (`WORMWOOD_WORLD_OFFSET`; not at all unless it is set).
     pub fn load(name: &str) -> Result<(Self, Heightmap), String> {
+        Self::load_at(name, world_offset())
+    }
+
+    /// The same, with everything the files place moved by `offset` metres.
+    pub fn load_at(name: &str, offset: Vec2) -> Result<(Self, Heightmap), String> {
         let folder = folder(name);
         let json = folder.join(format!("{name}.json"));
         let text = fs::read_to_string(&json).map_err(|err| format!("{}: {err}", json.display()))?;
@@ -310,7 +323,7 @@ impl MapDef {
         // The rasters start at `origin_xz` and run `side - 1` cells from
         // there. For slice01 that is 2048 m from -1000, to +1048: the grid
         // decides, and `size_m` only repeats it.
-        let origin = Vec2::from(map.origin_xz);
+        let origin = Vec2::from(map.origin_xz) + offset;
         let height = &map.height;
         let range = height.max_m - height.min_m;
         let heights = grey16(&folder.join(&height.file), height.side)?
@@ -332,7 +345,7 @@ impl MapDef {
             map.forest_depth.texel_m,
         );
 
-        let roads = Roads::load(&folder.join("roads.json"), origin, heightmap.size())?;
+        let roads = Roads::load(&folder.join("roads.json"), origin, heightmap.size(), offset)?;
         let road_surface = RoadSurface::new(
             &rgb8(&folder.join(&map.road_surface.file), map.road_surface.side)?,
             map.road_surface.side,
@@ -344,15 +357,16 @@ impl MapDef {
         let def = Self {
             name: map.name,
             seed: map.seed,
-            town: map.town.into(),
-            village: map.village.into(),
-            fields: map.fields.into(),
+            offset,
+            town: MapRect::placed(&map.town, offset),
+            village: MapRect::placed(&map.village, offset),
+            fields: MapRect::placed(&map.fields, offset),
             yards: map
                 .yards
                 .into_iter()
                 .map(|yard| Yard {
                     name: yard.name,
-                    centre: Vec2::new(yard.x, yard.z),
+                    centre: Vec2::new(yard.x, yard.z) + offset,
                     half: Vec2::new(yard.half_x, yard.half_z),
                     y: yard.y,
                 })
@@ -362,7 +376,7 @@ impl MapDef {
                 .into_iter()
                 .map(|poi| Poi {
                     name: poi.name,
-                    xz: Vec2::new(poi.x, poi.z),
+                    xz: Vec2::new(poi.x, poi.z) + offset,
                     y: poi.y,
                 })
                 .collect(),
@@ -370,13 +384,13 @@ impl MapDef {
                 .shelterbelts
                 .into_iter()
                 .map(|belt| BeltLine {
-                    from: Vec2::from(belt.from_xz),
-                    to: Vec2::from(belt.to_xz),
+                    from: Vec2::from(belt.from_xz) + offset,
+                    to: Vec2::from(belt.to_xz) + offset,
                 })
                 .collect(),
             spawn: Poi {
                 name: "spawn".to_owned(),
-                xz: Vec2::new(map.spawn.x, map.spawn.z),
+                xz: Vec2::new(map.spawn.x, map.spawn.z) + offset,
                 y: map.spawn.y,
             },
             land_use,
@@ -385,6 +399,12 @@ impl MapDef {
             road_surface,
         };
         Ok((def, heightmap))
+    }
+
+    /// A place given in the map's own coordinates (as its files give
+    /// them), where it stands in the world.
+    pub fn place(&self, xz: Vec2) -> Vec2 {
+        xz + self.offset
     }
 
     /// Where the player starts.
@@ -403,6 +423,13 @@ pub(crate) mod tests {
     pub fn slice01() -> &'static (MapDef, Heightmap) {
         static MAP: OnceLock<(MapDef, Heightmap)> = OnceLock::new();
         MAP.get_or_init(|| MapDef::load("slice01").expect("slice01 loads"))
+    }
+
+    /// A place of the first slice, given as its files give it, where it
+    /// stands in the world: the tests name places by the files' numbers,
+    /// and `WORMWOOD_WORLD_OFFSET` may have moved the slice.
+    pub fn place(x: f32, z: f32) -> Vec2 {
+        slice01().0.place(Vec2::new(x, z))
     }
 
     #[test]
@@ -428,7 +455,7 @@ pub(crate) mod tests {
         assert_eq!(heightmap.side(), 2049);
         // 2048 cells from -1000: the square runs to +1048.
         assert_eq!(heightmap.size(), 2048.0);
-        assert_eq!(heightmap.origin(), Vec2::splat(-1000.0));
+        assert_eq!(heightmap.origin(), place(-1000.0, -1000.0));
         assert!(map.pois.len() >= 12 && map.yards.len() == 4 && map.shelterbelts.len() == 3);
         for poi in map.pois.iter().chain([&map.spawn]) {
             let y = heightmap.height_at(poi.xz.x, poi.xz.y);
@@ -450,14 +477,14 @@ pub(crate) mod tests {
     #[test]
     fn slice01_land_use_matches_the_places() {
         let (map, _) = slice01();
-        let class = |x: f32, z: f32| map.land_use.class_at(Vec2::new(x, z));
+        let class = |x: f32, z: f32| map.land_use.class_at(place(x, z));
         // Under the bridge, in a yard, in the town.
         assert_eq!(class(300.0, -530.0), LandClass::River);
         assert_eq!(class(522.0, 392.0), LandClass::Yard);
         assert_eq!(class(300.0, -267.0), LandClass::Town);
-        assert!(map.town.contains(Vec2::new(300.0, -267.0)));
+        assert!(map.town.contains(place(300.0, -267.0)));
         assert!(!map.town.contains(map.spawn.xz));
         // Deep in a wood the depth is positive, in the river it is not.
-        assert!(map.forest_depth.at(Vec2::new(300.0, -530.0)) <= 0.0);
+        assert!(map.forest_depth.at(place(300.0, -530.0)) <= 0.0);
     }
 }

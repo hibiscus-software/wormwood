@@ -136,6 +136,10 @@ thread_local! {
     static MANUAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The next rigs' tyres: each wheel's condition, flat below nothing.
     static TYRES: std::cell::Cell<[f32; 4]> = const { std::cell::Cell::new([1.0; 4]) };
+    /// Where the next rig's plain and jeep stand, world XZ (handoff M5:
+    /// far from the origin). [`Sample::at`] is still from the plain's own
+    /// start.
+    static FAR: std::cell::Cell<Vec2> = const { std::cell::Cell::new(Vec2::ZERO) };
 }
 
 /// What the scripted driver holds.
@@ -196,6 +200,7 @@ impl Rig {
         crate::vehicle::parts::build(&mut app);
         crate::vehicle::access::build(&mut app);
         checks::build(&mut app);
+        let far = Vec3::new(FAR.get().x, 0.0, FAR.get().y);
         app.world_mut().spawn((
             RigidBody::Static,
             // No bigger: on a slab of several kilometres the wheels'
@@ -206,7 +211,7 @@ impl Rig {
             SurfaceTag(plain.surface),
             {
                 let tilt = Quat::from_rotation_x(SLOPE.get().to_radians());
-                Transform::from_translation(tilt * Vec3::new(0.0, -0.5, 150.0 - 0.5 * PLAIN))
+                Transform::from_translation(far + tilt * Vec3::new(0.0, -0.5, 150.0 - 0.5 * PLAIN))
                     .with_rotation(tilt)
             },
         ));
@@ -224,7 +229,8 @@ impl Rig {
         // Standing on the plain as it lies.
         let jeep = jeep(
             &mut app,
-            Transform::from_rotation(Quat::from_rotation_x(SLOPE.get().to_radians())),
+            Transform::from_translation(far)
+                .with_rotation(Quat::from_rotation_x(SLOPE.get().to_radians())),
         );
         app.update();
         let world = app.world_mut();
@@ -322,7 +328,7 @@ impl Rig {
                 0.0
             },
             side_g: gear.accel_g.x,
-            at: place.translation.xz(),
+            at: place.translation.xz() - FAR.get(),
             heading: (-forward.x).atan2(-forward.z),
             steer: gear.steer,
             throttle: controls.throttle,
@@ -1608,4 +1614,81 @@ fn a_held_key_turns_it_at_speed() {
         "{}",
         outcome.row()
     );
+}
+
+/// What a jeep did standing and at a steady 60 km/h on tarmac.
+#[derive(Debug)]
+struct FarRun {
+    /// The fastest it moved while standing on its springs, m/s.
+    standing: f32,
+    /// The spread of one wheel's load standing and at 60 km/h, as a share
+    /// of the load (standard deviation over mean, the worst wheel).
+    load_standing: f32,
+    load_at_60: f32,
+    /// The largest yaw rate at 60 km/h with the wheel straight, rad/s.
+    yaw: f32,
+    /// How far it drifted sideways in ten seconds at 60 km/h, metres.
+    drift: f32,
+}
+
+fn far_run(offset: Vec2) -> FarRun {
+    FAR.set(offset);
+    let mut rig = Rig::new(TARMAC, false, true);
+    FAR.set(Vec2::ZERO);
+    let spread = |log: &[Sample]| {
+        (0..4)
+            .map(|wheel| {
+                let loads = log
+                    .iter()
+                    .map(|sample| f64::from(sample.wheels[wheel].load));
+                let mean = loads.clone().sum::<f64>() / log.len() as f64;
+                let var = loads.map(|l| (l - mean).powi(2)).sum::<f64>() / log.len() as f64;
+                (var.sqrt() / mean) as f32
+            })
+            .fold(0.0, f32::max)
+    };
+    for _ in 0..(2.0 / DT) as usize {
+        rig.keys(false, false, 0.0);
+    }
+    let from = rig.log.len();
+    let mut standing = 0.0f32;
+    for _ in 0..(3.0 / DT) as usize {
+        rig.keys(false, false, 0.0);
+        let world = rig.app.world();
+        standing = standing.max(world.get::<LinearVelocity>(rig.jeep).unwrap().length());
+    }
+    let load_standing = spread(&rig.log[from..]);
+    rig.cruise(60.0);
+    let from = rig.log.len();
+    let x = rig.last().at.x;
+    for _ in 0..(10.0 / DT) as usize {
+        rig.keys(rig.feather(60.0), false, 0.0);
+    }
+    let run = &rig.log[from..];
+    FarRun {
+        standing,
+        load_standing,
+        load_at_60: spread(run),
+        yaw: run.iter().map(|s| s.yaw_rate.abs()).fold(0.0, f32::max),
+        drift: (rig.last().at.x - x).abs(),
+    }
+}
+
+/// Handoff M5: the jeep 5 km and 32 km from the origin against the jeep
+/// at it. Positions are 32-bit, so far out the wheels' casts land on a
+/// coarser grid. Prints the figures of decision 0048
+/// (`cargo test far_from_the_origin -- --nocapture`).
+#[test]
+fn far_from_the_origin_the_jeep_stands_and_drives() {
+    let near = far_run(Vec2::ZERO);
+    println!("offset 0: {near:?}");
+    for metres in [5000.0, 32000.0] {
+        let far = far_run(Vec2::splat(metres));
+        println!("offset {metres}: {far:?}");
+        if metres < 8000.0 {
+            assert!(far.standing < near.standing + 0.02, "{far:?}");
+            assert!(far.load_at_60 < near.load_at_60 + 0.05, "{far:?}");
+            assert!(far.drift < near.drift + 0.5, "{far:?}");
+        }
+    }
 }

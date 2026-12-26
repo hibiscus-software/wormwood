@@ -22,6 +22,10 @@ The ground map of a map is kept in the user cache folder between runs;
 `WORMWOOD_GROUND_CACHE=0` makes it afresh every time. See
 `docs/decisions/0040-slice-terrain.md`.
 
+`WORMWOOD_WORLD_OFFSET=5000,5000` (a debug switch) loads the map that many
+metres from the origin, to see what distance does to precision. See
+`docs/decisions/0049-big-map-groundwork.md`.
+
 Its roads, tracks and footpaths are on the ground, with a plain slab
 standing in for the Tysna bridge until the real one is built. See
 `docs/decisions/0041-roads.md`.

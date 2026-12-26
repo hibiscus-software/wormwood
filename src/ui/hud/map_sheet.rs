@@ -379,9 +379,11 @@ mod tests {
             )
         };
         // Upstream of the bridge: the river.
-        assert!(at(240.0, -530.0).distance(WATER) < 30.0);
+        let river = map.place(Vec2::new(240.0, -530.0));
+        assert!(at(river.x, river.y).distance(WATER) < 30.0);
         // The market square is neither water nor woods.
-        assert!(at(300.0, -267.0).distance(WATER) > 30.0);
+        let square = map.place(Vec2::new(300.0, -267.0));
+        assert!(at(square.x, square.y).distance(WATER) > 30.0);
         // Plant Road is a solid line, the bridge with it: every texel
         // along it is road, and the ground 20 m beside it is not.
         for name in ["plant_road_north", "tysna_bridge", "plant_road_south"] {

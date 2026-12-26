@@ -160,7 +160,7 @@ use crate::{
         wetness::DriedFor,
     },
     world::grass::render::stats::GrassReport,
-    world::map::MapChoice,
+    world::map::{MapChoice, MapDef},
     world::terrain::Heightmap,
 };
 
@@ -749,7 +749,7 @@ fn place_camera(
     mut commands: Commands,
     run: Res<CaptureRun>,
     time: Res<Time<Real>>,
-    heightmap: Option<Res<Heightmap>>,
+    (heightmap, map): (Option<Res<Heightmap>>, Option<Res<MapDef>>),
     weather: Res<WeatherState>,
     mut mode: ResMut<CameraMode>,
     camera: Single<(Entity, &mut Transform), With<PlayerCamera>>,
@@ -757,11 +757,13 @@ fn place_camera(
     let Some(heightmap) = heightmap else {
         return;
     };
+    // The views are given in the map's own coordinates.
+    let offset = map.map_or(Vec2::ZERO, |map| map.offset);
     // World height of the camera: over the terrain, or over the deck top
     // (deck heights are above the planet's surface, world y = 0).
     let translation = match (run.above_deck, run.position) {
         (Some(above), position) => {
-            let xz = position.map_or(Vec2::ZERO, |p| p.xz());
+            let xz = position.map_or(Vec2::ZERO, |p| p.xz()) + offset;
             Vec3::new(xz.x, weather.cloud_top + above, xz.y)
         }
         (None, Some(mut position)) => {
@@ -774,6 +776,7 @@ fn place_camera(
                     .lerp(walk.to, (gone / walk.seconds).clamp(0.0, 1.0));
                 (position.x, position.z) = (at.x, at.y);
             }
+            (position.x, position.z) = (position.x + offset.x, position.z + offset.y);
             let ground = heightmap.height_at(position.x, position.z);
             Vec3::new(position.x, ground + position.y, position.z)
         }

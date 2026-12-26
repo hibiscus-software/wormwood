@@ -118,8 +118,9 @@ impl RouteRun {
         let file = on_disk(ROUTE_FILE);
         let text = std::fs::read_to_string(&file)
             .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
-        let route =
+        let mut route =
             Route::parse(&text).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        route.displace(crate::world::map::world_offset());
         info!(
             "route: {} legs, {:.0} m, {:.1} s",
             route.groups().len(),

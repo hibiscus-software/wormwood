@@ -540,7 +540,8 @@ mod tests {
         let cards = far_cards(&plants, &table, &layers, heightmap, shortest);
         assert_eq!(cards.len(), tall.len());
         let origin = far_origin(land.min(), side, (cell.y * side + cell.x) as usize);
-        assert_eq!(origin, Vec3::new(-1000.0 + 128.0, 0.0, -1000.0 + 64.0));
+        let corner = land.min();
+        assert_eq!(origin, Vec3::new(corner.x + 128.0, 0.0, corner.y + 64.0));
         let (mesh, aabb) = far_mesh(&cards, origin).expect("a cell of forest has cards");
         let Some(VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)

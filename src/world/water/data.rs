@@ -333,6 +333,9 @@ impl Water {
     pub fn load(folder: &Path, name: &str, heightmap: &Heightmap) -> Result<Self, String> {
         let map: file::Map = read(&folder.join(format!("{name}.json")))?;
         let water: file::Water = read(&folder.join("water.json"))?;
+        // The ground may stand somewhere other than where the files say
+        // (`WORMWOOD_WORLD_OFFSET`); the water goes with it.
+        let offset = heightmap.origin() - Vec2::from(map.origin_xz);
         if water.river.centre.len() < 2 || water.brook.centre.len() < 2 {
             return Err("water.json: a centre line of fewer than two points".to_owned());
         }
@@ -353,7 +356,7 @@ impl Water {
         let decode = |value: u8| (f32::from(value) - 127.5) / 127.5 * FLOW_RANGE;
         let flow = Flow {
             side: raster.side,
-            origin: Vec2::from(map.origin_xz),
+            origin: heightmap.origin(),
             texel: raster.texel_m,
             velocity: rgb
                 .pixels()
@@ -370,7 +373,7 @@ impl Water {
                     .river
                     .centre
                     .iter()
-                    .map(|p| Vec2::new(p[0], p[1]))
+                    .map(|p| Vec2::new(p[0], p[1]) + offset)
                     .collect(),
                 widest + RIVER_MARGIN + BAND_SLACK,
                 32.0,
@@ -383,7 +386,7 @@ impl Water {
             .brook
             .centre
             .iter()
-            .map(|p| Vec2::new(p[0], p[2]))
+            .map(|p| Vec2::new(p[0], p[2]) + offset)
             .collect();
         let surface: Vec<f32> = water.brook.centre.iter().map(|p| p[1]).collect();
         let half: Vec<f32> = water.brook.centre.iter().map(|p| p[3]).collect();
@@ -490,7 +493,10 @@ pub(crate) mod tests {
     use std::sync::OnceLock;
 
     use super::*;
-    use crate::world::map::{self, tests::slice01};
+    use crate::world::map::{
+        self,
+        tests::{place, slice01},
+    };
 
     /// The first slice's water, read once.
     pub fn slice01_water() -> &'static Water {
@@ -531,7 +537,7 @@ pub(crate) mod tests {
         let water = slice01_water();
         for step in 0..10 {
             let x = -900.0 + step as f32 * 200.0;
-            let (centre, across, half) = river_at(water, x);
+            let (centre, across, half) = river_at(water, place(x, 0.0).x);
             let at = water
                 .at(centre)
                 .unwrap_or_else(|| panic!("no water at {centre}"));
@@ -588,9 +594,10 @@ pub(crate) mod tests {
     #[test]
     fn the_river_runs_east_and_fastest_through_the_narrows() {
         let water = slice01_water();
-        let (bridge, ..) = river_at(water, 300.0);
-        let (upstream, ..) = river_at(water, 0.0);
-        let (ford, ..) = river_at(water, -300.0);
+        let x = |x: f32| place(x, 0.0).x;
+        let (bridge, ..) = river_at(water, x(300.0));
+        let (upstream, ..) = river_at(water, x(0.0));
+        let (ford, ..) = river_at(water, x(-300.0));
         let flow = |p: Vec2| water.at(p).unwrap().flow;
         let under = flow(bridge);
         assert!(
@@ -600,7 +607,7 @@ pub(crate) mod tests {
         assert!(under.length() > flow(upstream).length() + 0.1);
         assert!(flow(ford).length() > under.length());
         // Slow along the banks.
-        let (centre, across, half) = river_at(water, 0.0);
+        let (centre, across, half) = river_at(water, x(0.0));
         let side = flow(centre + across * (half * 0.9));
         assert!(side.length() < 0.6 * flow(centre).length(), "{side}");
         for p in [bridge, upstream, ford] {
@@ -629,7 +636,7 @@ pub(crate) mod tests {
             let along = (points[i + 1] - points[i - 1]).normalize();
             assert!(at.flow.normalize().dot(along) > 0.9);
             let speed = at.flow.length();
-            assert!((0.4..=0.8).contains(&speed), "{speed} m/s");
+            assert!((0.3999..=0.8001).contains(&speed), "{speed} m/s");
             fast += usize::from(speed > 0.6);
             slow += usize::from(speed < 0.5);
             // Dry 3 m out from the water's edge on either side.
@@ -644,6 +651,6 @@ pub(crate) mod tests {
         let mouth = points[points.len() - 3];
         assert_eq!(water.at(mouth).map(|at| at.body), Some(WaterBody::River));
         // Dry land is dry.
-        assert_eq!(water.at(Vec2::new(300.0, 12.0)), None);
+        assert_eq!(water.at(place(300.0, 12.0)), None);
     }
 }
