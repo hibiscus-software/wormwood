@@ -210,6 +210,7 @@ impl Plugin for PlayerPlugin {
                 Update,
                 (
                     weapon::handle,
+                    weapon::play_way,
                     weapon::aim,
                     weapon::charge,
                     weapon::trigger,

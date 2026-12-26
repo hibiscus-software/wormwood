@@ -34,6 +34,14 @@
 //! take the sights off the view, so the weapon is lowered to the ready
 //! first and stays there until the hand is back.
 //!
+//! A weapon on its way to the hands and back from them has a take of
+//! the body with it ([`play_way`], handoff 12c): `Raise` and `Lower`
+//! for the one on the sling, `FromBack` and `ToBack` for the one on
+//! the back. The takes are started by the messages the change of
+//! weapons already writes; how long the weapon is on its way is still
+//! `bring_up_s` and `put_away_s`, and it goes between where it is worn
+//! and where the take has it in the hands.
+//!
 //! The fire mode key steps the selector of the weapon that is up
 //! ([`select`]): Safe, Semi, Auto and round again. From Safe to Semi the
 //! right hand plays the `SafeOff` take and the lever turns at the take's
@@ -546,6 +554,42 @@ pub(super) fn work_parts(
             at: now.at,
             share: part_share(now.seconds, tuning.part_reach_s, tuning.part_hold_s),
         });
+    }
+}
+
+/// The take of the body with a weapon on its way: to the hands or from
+/// them, by the slot it is worn in.
+pub fn way_take(slot: WeaponSlot, to_hands: bool) -> &'static str {
+    match (slot, to_hands) {
+        (WeaponSlot::Sling, true) => "Raise",
+        (WeaponSlot::Sling, false) => "Lower",
+        (WeaponSlot::Back, true) => "FromBack",
+        (WeaponSlot::Back, false) => "ToBack",
+    }
+}
+
+/// Starts the take of a weapon on its way, as the change of weapons
+/// tells of it (`WeaponRaised`, `WeaponSlung`). The last told wins: a
+/// weapon put away for another has the other's take.
+pub(super) fn play_way(
+    motion: Res<RifleMotion>,
+    player: Single<&Holder, With<Player>>,
+    mut raised: MessageReader<WeaponRaised>,
+    mut slung: MessageReader<WeaponSlung>,
+    mut body: Query<&mut RifleDrive, With<PlayerBody>>,
+) {
+    let mut take = None;
+    for told in slung.read().filter(|told| told.holder == **player) {
+        take = Some(way_take(told.slot, false));
+    }
+    for told in raised.read().filter(|told| told.holder == **player) {
+        take = Some(way_take(told.slot, true));
+    }
+    let (Some(take), Some(mut drive)) = (take, body.iter_mut().next()) else {
+        return;
+    };
+    if let Some(take) = motion.find(take) {
+        drive.play = Some(take);
     }
 }
 
@@ -1315,6 +1359,88 @@ mod tests {
     };
 
     const WHO: Holder = Holder(0);
+
+    /// Handoff 12c, step 9. A weapon on its way has a take: each slot
+    /// its own, each way; the takes are in the set, end in the low
+    /// ready and are not ones with the butt in the shoulder; and the
+    /// messages of the change of weapons start them, the one of the
+    /// weapon that comes up last where one is put away for another.
+    #[test]
+    fn a_weapon_on_its_way_has_a_take() {
+        let motion = RifleMotion::from_repository();
+        let ready = motion.find("Ready");
+        let mut seen = Vec::new();
+        for slot in WeaponSlot::ALL {
+            for to_hands in [true, false] {
+                let name = way_take(slot, to_hands);
+                let take = motion.get(motion.find(name).unwrap());
+                assert_eq!(
+                    take.over.as_deref().and_then(|over| motion.find(over)),
+                    ready
+                );
+                assert!(!take.shouldered() && !take.looping, "{name}");
+                // No longer than a second: the hands are not kept.
+                assert!(take.duration <= 1.0, "{name}: {}", take.duration);
+                seen.push(name);
+            }
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), 4);
+
+        let mut app = App::new();
+        app.insert_resource(motion.clone())
+            .add_message::<WeaponRaised>()
+            .add_message::<WeaponSlung>()
+            .add_systems(Update, play_way);
+        app.world_mut().spawn((Player, WHO));
+        let body = app
+            .world_mut()
+            .spawn((PlayerBody, RifleDrive::default()))
+            .id();
+        let weapon = ItemId(1);
+        let played = |app: &mut App| {
+            app.update();
+            app.world_mut()
+                .get_mut::<RifleDrive>(body)
+                .unwrap()
+                .play
+                .take()
+                .map(|take| motion.get(take).name.clone())
+        };
+        assert_eq!(played(&mut app), None);
+        app.world_mut().write_message(WeaponRaised {
+            holder: WHO,
+            weapon,
+            slot: WeaponSlot::Back,
+        });
+        assert_eq!(played(&mut app).as_deref(), Some("FromBack"));
+        app.world_mut().write_message(WeaponSlung {
+            holder: WHO,
+            weapon,
+            slot: WeaponSlot::Sling,
+        });
+        assert_eq!(played(&mut app).as_deref(), Some("Lower"));
+        // One away for the other: the one that comes up.
+        app.world_mut().write_message(WeaponSlung {
+            holder: WHO,
+            weapon,
+            slot: WeaponSlot::Back,
+        });
+        app.world_mut().write_message(WeaponRaised {
+            holder: WHO,
+            weapon,
+            slot: WeaponSlot::Sling,
+        });
+        assert_eq!(played(&mut app).as_deref(), Some("Raise"));
+        // Somebody else's weapon is nothing to the player.
+        app.world_mut().write_message(WeaponRaised {
+            holder: Holder(7),
+            weapon,
+            slot: WeaponSlot::Sling,
+        });
+        assert_eq!(played(&mut app), None);
+    }
 
     struct Bench {
         items: Items,
