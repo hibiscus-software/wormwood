@@ -134,6 +134,73 @@ three takes, which the game varies each time it plays one. The relay tick
 (V36) and the wiper sweeps (V38) are cut from one take each. See
 `docs/decisions/0050-vehicle-audio.md`.
 
+| ID | Sound | Handoff | Format |
+| --- | --- | --- | --- |
+| B01 | BRN-180: shot, close | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B02 | BRN-180: shot, mechanical layer | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B03 | BRN-180: shot tail, open field | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B04 | BRN-180: shot tail, forest | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B05 | BRN-180: shot, 150 to 400 m away | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B06 | BRN-180: shot, beyond 600 m | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B07 | BRN-180: burst tail overlay | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B08 | BRN-180: suppressed shot, close | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B09 | BRN-180: suppressed shot, 50 to 200 m | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B10 | BRN-180: suppressed tail | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B11 | BRN-180: first-round pop, suppressed | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B12 | Bullet: supersonic crack passing close | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B13 | Bullet: supersonic crack, 2 to 4 m off | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B14 | Bullet: subsonic bullet passing | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B15 | Bullet: ricochet | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B16 | Impact: soil | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B17 | Impact: wood | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B18 | Impact: concrete or brick | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B19 | Impact: sheet steel | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B20 | Impact: thick steel | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B21 | Impact: glass | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B22 | Impact: water | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B23 | Impact: flesh | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B24 | Spent case on hard ground | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B25 | Spent case on soil or grass | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B26 | BRN-180: dry fire | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B27 | BRN-180: selector lever | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B28 | BRN-180: charging handle pulled back | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B29 | BRN-180: charging handle let go, bolt home | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B30 | BRN-180: bolt locks back on empty | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B31 | BRN-180: bolt release | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B32 | BRN-180: magazine released and pulled out | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B33 | BRN-180: magazine pushed in and seated | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B34 | BRN-180: magazine dropped on the ground | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B35 | BRN-180: magazine pouch, stow and draw | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B36A | BRN-180: stock folded | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B36B | BRN-180: stock unfolded | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B37 | BRN-180: stock length lever and slide | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B38A | BRN-180: rifle raised | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B38B | BRN-180: rifle lowered | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B39A | BRN-180: rifle to the back | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B39B | BRN-180: rifle from the back | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B40 | BRN-180: aim, into and out of the shoulder | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B41 | BRN-180: movement rattle | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B42 | Ammunition: round pressed into a magazine | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B43 | Ammunition: round stripped out of a magazine | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B44 | Ammunition: stripper clip of ten pushed in | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B45 | Ammunition: loose rounds handled | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B46 | Ammunition: carton opened | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B47A | Weapon part fitted | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B47B | Weapon part removed | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B48A | Suppressor screwed on | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B48B | Suppressor screwed off | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B49 | Barrel change with tools | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B50 | BRN-180: stoppage, the action stopping short | W7 | 48 kHz WAV one-shot, not yet on this machine |
+| B51 | Hot metal ticking as it cools | W7 | 48 kHz WAV one-shot, not yet on this machine |
+
+The BRN-180 set (B01 to B51, weapon handoff W7) is also **AI-generated** by
+Cody with ElevenLabs sound effects (`BRN180_Weapon_Audio.zip`, 26 December
+2026): one-shots only, the five two-way sounds with an ID each way. It had
+not been copied to the machine the handoff was built on, so its formats
+and take counts are not filled in above; `tools/fetch_audio --takes`,
+then `tools/prep_audio --stage 207`, build it. A cook-off (B52 of the
+list) plays B01. See `docs/decisions/0054-weapon-audio.md`.
+
 ## Sonniss GDC Game Audio Bundles
 
 None used yet. Files from the bundles are never committed (license). They

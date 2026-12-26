@@ -140,5 +140,89 @@
         "V46": -14.0,
         "V47": -14.0,
         "V48": -10.0,
+        // The BRN-180 (handoff W7). First values, set by the numbers and
+        // not by ear: nobody has heard them. One-shots peak at -1 dBTP,
+        // so each figure is where its sound's peak sits at its reference
+        // distance (10 m for a shot, `assets/data/weapon_audio.ron`).
+        // The close shot is 6 dB over the loudest one-shot there was
+        // (V28, the vehicle impact, -3 dB): it peaks 2 dB over full
+        // scale by itself, and the weapons' bus has a limiter for that
+        // (docs/decisions/0054-weapon-audio.md).
+        // The shot: close, its mechanical layer, the tails in the open
+        // and among trees, heard from far and from very far, the wash
+        // under a long burst.
+        "B01": 3.0,
+        "B02": -8.0,
+        "B03": -4.0,
+        "B04": -4.0,
+        "B05": 0.0,
+        "B06": -3.0,
+        "B07": -10.0,
+        // Suppressed: close, from far, its tail, the first round's pop.
+        "B08": -12.0,
+        "B09": -14.0,
+        "B10": -18.0,
+        "B11": -9.0,
+        // Bullets going by: the crack close and further off, a slow one.
+        "B12": -4.0,
+        "B13": -9.0,
+        "B14": -16.0,
+        // A ricochet, and a strike on soil, wood, masonry, sheet steel,
+        // thick steel, glass, water and flesh. The strike's energy takes
+        // up to 12 dB off these.
+        "B15": -10.0,
+        "B16": -12.0,
+        "B17": -10.0,
+        "B18": -8.0,
+        "B19": -6.0,
+        "B20": -5.0,
+        "B21": -10.0,
+        "B22": -12.0,
+        "B23": -14.0,
+        // A spent case on hard ground and on soft.
+        "B24": -24.0,
+        "B25": -30.0,
+        // Dry fire, selector, the handle back and let go, the bolt on
+        // the catch and off it.
+        "B26": -20.0,
+        "B27": -24.0,
+        "B28": -18.0,
+        "B29": -16.0,
+        "B30": -20.0,
+        "B31": -17.0,
+        // The magazine out, in, dropped, and the pouch.
+        "B32": -20.0,
+        "B33": -18.0,
+        "B34": -20.0,
+        "B35": -24.0,
+        // The stock folded and unfolded, and its length.
+        "B36A": -20.0,
+        "B36B": -20.0,
+        "B37": -24.0,
+        // The rifle raised and lowered, to the back and from it, into
+        // the shoulder, and its rattle at a run.
+        "B38A": -24.0,
+        "B38B": -24.0,
+        "B39A": -24.0,
+        "B39B": -24.0,
+        "B40": -32.0,
+        "B41": -30.0,
+        // A round into a magazine and out of one, a clip of ten, loose
+        // rounds, a carton.
+        "B42": -24.0,
+        "B43": -26.0,
+        "B44": -22.0,
+        "B45": -26.0,
+        "B46": -24.0,
+        // A part fitted and removed, the suppressor on and off, a barrel
+        // changed.
+        "B47A": -22.0,
+        "B47B": -22.0,
+        "B48A": -24.0,
+        "B48B": -24.0,
+        "B49": -18.0,
+        // A stoppage, and hot metal ticking.
+        "B50": -16.0,
+        "B51": -34.0,
     },
 )
