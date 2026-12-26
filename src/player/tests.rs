@@ -7,6 +7,7 @@
 //! Headless simulations of the character controller on the real terrain.
 
 mod far;
+mod tiles;
 
 use std::time::Duration;
 
@@ -40,6 +41,15 @@ struct Sim {
     body: BodyMeasurements,
 }
 
+/// What a simulation's ground collides with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ground {
+    /// One heightfield over the whole map.
+    Whole,
+    /// The pool of tiles round the player (`terrain::tiles`).
+    Tiles,
+}
+
 /// The two bodies the player can have: every test runs with each.
 const BODIES: [(&str, BodyMeasurements); 2] = [
     ("male", BodyMeasurements::TEST_MALE),
@@ -54,6 +64,16 @@ impl Sim {
 
     /// On a terrain, with its water if it has any.
     fn on(heightmap: Heightmap, water: Option<Water>, spawn: Vec2, body: BodyMeasurements) -> Self {
+        Self::with_ground(heightmap, water, spawn, body, Ground::Whole)
+    }
+
+    fn with_ground(
+        heightmap: Heightmap,
+        water: Option<Water>,
+        spawn: Vec2,
+        body: BodyMeasurements,
+        ground: Ground,
+    ) -> Self {
         let mut app = App::new();
         if let Some(water) = water {
             app.insert_resource(water);
@@ -85,26 +105,52 @@ impl Sim {
         .add_systems(Update, (stance::turn, lean::update).chain())
         .add_systems(FixedUpdate, fixed_systems());
 
-        app.world_mut().spawn((
-            TerrainCollider,
-            RigidBody::Static,
-            terrain::heightfield_collider(&heightmap),
-            GameLayer::terrain(),
-            Transform::from_xyz(heightmap.centre().x, 0.0, heightmap.centre().y),
-        ));
         let feet = Vec3::new(
             spawn.x,
             heightmap.height_at(spawn.x, spawn.y) + 0.05,
             spawn.y,
         );
-        app.world_mut()
-            .spawn(player_body(feet, &body, &Movement::from_repository()));
+        match ground {
+            Ground::Whole => {
+                app.world_mut().spawn((
+                    TerrainCollider,
+                    RigidBody::Static,
+                    terrain::heightfield_collider(&heightmap),
+                    GameLayer::terrain(),
+                    Transform::from_xyz(heightmap.centre().x, 0.0, heightmap.centre().y),
+                ));
+                app.world_mut()
+                    .spawn(player_body(feet, &body, &Movement::from_repository()));
+            }
+            Ground::Tiles => {
+                app.insert_resource(heightmap.clone())
+                    .insert_resource(crate::world::map::SpawnPoint(spawn));
+                terrain::tiles::build(&mut app);
+                terrain::tiles::spawn(&mut app.world_mut().commands(), &heightmap);
+                app.world_mut().flush();
+            }
+        }
         // Plugins register some resources in `finish`, which `App::run` would
         // call.
         app.finish();
         app.cleanup();
         // The first update only initialises time.
         app.update();
+        if ground == Ground::Tiles {
+            // The ground the player starts on stands before the player
+            // does, as behind the loading screen.
+            for _ in 0..600 {
+                app.update();
+                let tiles = app.world().resource::<terrain::TerrainTiles>();
+                if tiles.settled() && tiles.stand_round(spawn, 1.0) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            app.update();
+            app.world_mut()
+                .spawn(player_body(feet, &body, &Movement::from_repository()));
+        }
         Self {
             app,
             heightmap,

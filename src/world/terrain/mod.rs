@@ -4,8 +4,10 @@
  * root directory of this project.
  */
 
-//! The terrain of the chosen map (`world::map`): chunked render meshes
-//! over a single heightfield collider, covered by the blended PBR ground.
+//! The terrain of the chosen map (`world::map`): chunked render meshes,
+//! covered by the blended PBR ground, over heightfield collision: one
+//! heightfield on the generated map, a pool of tiles round whatever needs
+//! ground on a map from data (`tiles`).
 
 mod apron;
 pub mod ground;
@@ -14,6 +16,7 @@ pub mod lod;
 mod mesh;
 mod ribbons;
 pub mod surface;
+pub mod tiles;
 
 use avian3d::prelude::*;
 use bevy::{
@@ -35,6 +38,9 @@ pub use heightmap::Heightmap;
 pub use heightmap::HillParams;
 pub use lod::ChunkLevels;
 pub use surface::{Surface, SurfaceTag};
+#[cfg(test)]
+pub use tiles::HeldForGround;
+pub use tiles::{CollisionObserver, TerrainTiles};
 
 /// Cells per chunk side: 64 m chunks at the maps' 1 m spacing.
 pub const CHUNK_CELLS: usize = 64;
@@ -54,7 +60,8 @@ pub struct TerrainChunk {
 #[derive(Component, Debug)]
 pub struct Terrain;
 
-/// The single static heightfield collider covering the whole terrain.
+/// The ground's collision: the single static heightfield of the generated
+/// map, or every tile of a map from data.
 #[derive(Component, Debug)]
 pub struct TerrainCollider;
 
@@ -64,6 +71,7 @@ impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         ground::build(app);
         ribbons::build(app);
+        tiles::build(app);
         app.add_systems(Startup, spawn_terrain).add_systems(
             Update,
             lod::pick_levels.run_if(resource_exists::<Heightmap>),
@@ -193,15 +201,21 @@ fn spawn_terrain(
         apron::spawn(&mut commands, terrain, &heightmap, material, &mut meshes);
     }
 
-    let centre = heightmap.centre();
-    commands.spawn((
-        TerrainCollider,
-        Name::new("Terrain collider"),
-        RigidBody::Static,
-        heightfield_collider(&heightmap),
-        GameLayer::terrain(),
-        Transform::from_xyz(centre.x, 0.0, centre.y),
-    ));
+    // A map from data has its collision in tiles round whatever needs it
+    // (it may be any size); the generated map keeps its one heightfield.
+    if def.is_some() {
+        tiles::spawn(&mut commands, &heightmap);
+    } else {
+        let centre = heightmap.centre();
+        commands.spawn((
+            TerrainCollider,
+            Name::new("Terrain collider"),
+            RigidBody::Static,
+            heightfield_collider(&heightmap),
+            GameLayer::terrain(),
+            Transform::from_xyz(centre.x, 0.0, centre.y),
+        ));
+    }
 
     commands.insert_resource(
         def.as_ref()

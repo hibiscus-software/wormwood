@@ -192,7 +192,9 @@ pub(super) fn step(
     ground: Ground,
     mut cost: ResMut<StepCost>,
     mut told: Told,
-    mut vehicles: Query<Stepped, Without<Sleeping>>,
+    // Not one that sleeps, nor one held because its ground does not stand
+    // (`world::terrain::tiles`).
+    mut vehicles: Query<Stepped, (Without<Sleeping>, Without<RigidBodyDisabled>)>,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {

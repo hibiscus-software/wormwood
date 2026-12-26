@@ -1676,7 +1676,7 @@ fn far_run(offset: Vec2) -> FarRun {
 
 /// Handoff M5: the jeep 5 km and 32 km from the origin against the jeep
 /// at it. Positions are 32-bit, so far out the wheels' casts land on a
-/// coarser grid. Prints the figures of decision 0048
+/// coarser grid. Prints the figures of decision 0049
 /// (`cargo test far_from_the_origin -- --nocapture`).
 #[test]
 fn far_from_the_origin_the_jeep_stands_and_drives() {

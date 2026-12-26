@@ -72,7 +72,7 @@ fn measure(offset: Vec2) -> Far {
 
 /// Standing still it stays still, and it covers the same ground at every
 /// pace, at the origin and 5 km and 32 km from it. Prints the figures of
-/// decision 0048 (`cargo test far_from_the_origin -- --nocapture`).
+/// decision 0049 (`cargo test far_from_the_origin -- --nocapture`).
 #[test]
 fn far_from_the_origin_the_capsule_stands_and_walks() {
     let near = measure(Vec2::ZERO);

@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use bevy::{math::DVec3, prelude::*};
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 
 /// A square grid of height samples. A generated map is centred on the
@@ -30,6 +30,20 @@ pub struct Heightmap {
     /// World XZ of sample (col 0, row 0).
     origin: Vec2,
     heights: Arc<[f32]>,
+}
+
+/// Where a ray met the ground ([`Heightmap::cast_ray`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "handoff W4's bullets are its first user")
+)]
+pub struct GroundHit {
+    /// Metres along the ray.
+    pub distance: f32,
+    pub point: Vec3,
+    /// The normal of the triangle that was hit, pointing up.
+    pub normal: Vec3,
 }
 
 /// Noise parameters for the rolling hills.
@@ -171,6 +185,160 @@ impl Heightmap {
             .normalize()
     }
 
+    /// Casts a ray against the height data itself: where it first meets
+    /// the ground within `reach` metres, from above or from below, on the
+    /// very triangles of [`Self::height_at`] and of the collider.
+    ///
+    /// For rays that go further than the collision tiles stand
+    /// (`terrain::tiles`): a bullet, a line of sight, a sound's path.
+    /// The physics engine's own ray casts know only the ground near the
+    /// collision observers and would miss the rest without saying so.
+    /// Only the ground is here: nothing that stands on it, and nothing
+    /// outside the map's square.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "handoff W4's bullets are its first user")
+    )]
+    pub fn cast_ray(&self, from: Vec3, direction: Dir3, reach: f32) -> Option<GroundHit> {
+        let cells = (self.side - 1) as f64;
+        let spacing = f64::from(self.spacing);
+        // The ray in the grid's own measure: X and Z in cells from the
+        // first sample, Y and the distance in metres.
+        let at = DVec3::new(
+            f64::from(from.x - self.origin.x) / spacing,
+            f64::from(from.y),
+            f64::from(from.z - self.origin.y) / spacing,
+        );
+        let step = DVec3::new(
+            f64::from(direction.x) / spacing,
+            f64::from(direction.y),
+            f64::from(direction.z) / spacing,
+        );
+
+        // The stretch of the ray over the map's square.
+        let (mut enter, mut leave) = (0.0f64, f64::from(reach));
+        for (p, d) in [(at.x, step.x), (at.z, step.z)] {
+            if d.abs() < 1e-12 {
+                if !(0.0..=cells).contains(&p) {
+                    return None;
+                }
+            } else {
+                let (a, b) = ((0.0 - p) / d, (cells - p) / d);
+                enter = enter.max(a.min(b));
+                leave = leave.min(a.max(b));
+            }
+        }
+        if enter > leave {
+            return None;
+        }
+
+        // Cell by cell along it (Amanatides and Woo).
+        let begin = at + step * enter;
+        let last = self.side as i64 - 2;
+        let mut col = (begin.x.floor() as i64).clamp(0, last);
+        let mut row = (begin.z.floor() as i64).clamp(0, last);
+        // The distance at which the ray crosses the next line of the grid
+        // on each axis, and from one line to the next.
+        let next = |p: f64, d: f64, cell: i64| {
+            if d > 1e-12 {
+                (enter + ((cell + 1) as f64 - p) / d, 1.0 / d)
+            } else if d < -1e-12 {
+                (enter + (cell as f64 - p) / d, -1.0 / d)
+            } else {
+                (f64::INFINITY, f64::INFINITY)
+            }
+        };
+        let (mut next_x, across_x) = next(begin.x, step.x, col);
+        let (mut next_z, across_z) = next(begin.z, step.z, row);
+        let mut t_in = enter;
+        loop {
+            let t_out = next_x.min(next_z).min(leave);
+            if let Some(hit) = self.cast_in_cell(at, step, (col, row), (t_in, t_out)) {
+                let distance = hit.0 as f32;
+                return Some(GroundHit {
+                    distance,
+                    point: from + direction * distance,
+                    normal: hit.1,
+                });
+            }
+            if t_out >= leave {
+                return None;
+            }
+            if next_x <= next_z {
+                col += if step.x > 0.0 { 1 } else { -1 };
+                next_x += across_x;
+            } else {
+                row += if step.z > 0.0 { 1 } else { -1 };
+                next_z += across_z;
+            }
+            if !(0..=last).contains(&col) || !(0..=last).contains(&row) {
+                return None;
+            }
+            t_in = t_out;
+        }
+    }
+
+    /// Where a ray (in the grid's measure, see [`Self::cast_ray`]) meets
+    /// one of a cell's two triangles between two distances along it: the
+    /// distance, and the triangle's normal.
+    fn cast_in_cell(
+        &self,
+        at: DVec3,
+        step: DVec3,
+        (col, row): (i64, i64),
+        (t_in, t_out): (f64, f64),
+    ) -> Option<(f64, Vec3)> {
+        /// How far outside a triangle or the stretch a hit may lie, so
+        /// that a ray along an edge is not lost between two triangles.
+        const SLACK: f64 = 1e-6;
+        let (c, r) = (col as usize, row as usize);
+        let h00 = f64::from(self.sample(c, r));
+        let h01 = f64::from(self.sample(c + 1, r)); // x1, z0
+        let h10 = f64::from(self.sample(c, r + 1)); // x0, z1
+        let h11 = f64::from(self.sample(c + 1, r + 1));
+        // Nothing to find where the ray passes over the cell, or under it.
+        let (y_in, y_out) = (at.y + step.y * t_in, at.y + step.y * t_out);
+        let (low, high) = (
+            h00.min(h01).min(h10.min(h11)),
+            h00.max(h01).max(h10.max(h11)),
+        );
+        if y_in.min(y_out) > high + SLACK || y_in.max(y_out) < low - SLACK {
+            return None;
+        }
+        // Within the cell, from its (x0, z0) corner.
+        let (x, z) = (at.x - col as f64, at.z - row as f64);
+        let spacing = self.spacing;
+        // Each triangle is a plane `base + fx * along_x + fz * along_z`;
+        // the ray's height over it changes evenly along the ray.
+        let planes = [
+            (h00, h01 - h00, h10 - h00, false),
+            (h10 + h01 - h11, h11 - h10, h11 - h01, true),
+        ];
+        let mut best: Option<(f64, Vec3)> = None;
+        for (base, along_x, along_z, far_half) in planes {
+            let over = at.y - (base + x * along_x + z * along_z);
+            let rate = step.y - (step.x * along_x + step.z * along_z);
+            if rate.abs() < 1e-12 {
+                continue;
+            }
+            let t = -over / rate;
+            if t < t_in - SLACK || t > t_out + SLACK {
+                continue;
+            }
+            let (fx, fz) = (x + step.x * t, z + step.z * t);
+            let inside = if far_half {
+                fx + fz >= 1.0 - SLACK && fx <= 1.0 + SLACK && fz <= 1.0 + SLACK
+            } else {
+                fx + fz <= 1.0 + SLACK && fx >= -SLACK && fz >= -SLACK
+            };
+            if inside && best.is_none_or(|(nearest, _)| t < nearest) {
+                let normal = Vec3::new(-along_x as f32, spacing, -along_z as f32).normalize();
+                best = Some((t.max(0.0), normal));
+            }
+        }
+        best
+    }
+
     /// Terrain height at a world XZ position, clamped to the map.
     ///
     /// Each cell is split along the diagonal from (x0, z1) to (x1, z0), the
@@ -194,5 +362,70 @@ impl Heightmap {
         } else {
             h11 + (1.0 - fx) * (h10 - h11) + (1.0 - fz) * (h01 - h11)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ray dropped on the ground lands at `height_at`; a slanted one
+    /// lands where walking along it in small steps first finds the
+    /// ground; one that passes over everything, or leaves the map, finds
+    /// nothing.
+    #[test]
+    fn rays_meet_the_height_data() {
+        let heightmap = Heightmap::generate(128, 1.0, HillParams::default());
+        let (origin, size) = (heightmap.origin(), heightmap.size());
+        let count = 1000;
+        let unit = |i: usize, step: usize| (i * step % count) as f32 / count as f32;
+        for i in 0..count {
+            let xz = origin + Vec2::new(unit(i, 37), unit(i, 91)) * (size - 1.0) + 0.5;
+            let hit = heightmap
+                .cast_ray(Vec3::new(xz.x, 500.0, xz.y), Dir3::NEG_Y, 1000.0)
+                .expect("a ray straight down meets the ground");
+            let ground = heightmap.height_at(xz.x, xz.y);
+            assert!((hit.point.y - ground).abs() < 1e-3, "{xz}: {hit:?}");
+            assert!(hit.normal.y > 0.5);
+
+            // Slanted, from 30 m up.
+            let angle = unit(i, 53) * std::f32::consts::TAU;
+            let direction =
+                Dir3::new(Vec3::new(angle.cos(), -0.2 - unit(i, 11), angle.sin())).unwrap();
+            let from = Vec3::new(xz.x, ground + 30.0, xz.y);
+            let hit = heightmap.cast_ray(from, direction, 400.0);
+            let walked = (0..40_000).map(|k| k as f32 * 0.01).find(|&t| {
+                let p = from + direction * t;
+                let inside = Rect::from_corners(origin, origin + size).contains(p.xz());
+                inside && p.y <= heightmap.height_at(p.x, p.z)
+            });
+            match (hit, walked) {
+                (Some(hit), Some(walked)) => {
+                    assert!(
+                        (hit.distance - walked).abs() < 0.05,
+                        "{from} {direction:?}: {} m against {walked} m",
+                        hit.distance
+                    );
+                    let on = heightmap.height_at(hit.point.x, hit.point.z);
+                    assert!(
+                        (hit.point.y - on).abs() < 2e-3,
+                        "{hit:?} is not on the ground"
+                    );
+                }
+                (None, None) => {}
+                (hit, walked) => panic!("{from} {direction:?}: {hit:?} against {walked:?}"),
+            }
+        }
+        // Over everything.
+        let high = Vec3::new(origin.x - 10.0, 400.0, origin.y + 5.0);
+        assert_eq!(heightmap.cast_ray(high, Dir3::X, 500.0), None);
+        // Short of the ground.
+        let above = Vec3::new(0.0, heightmap.height_at(0.0, 0.0) + 5.0, 0.0);
+        assert_eq!(heightmap.cast_ray(above, Dir3::NEG_Y, 4.9), None);
+        assert!(heightmap.cast_ray(above, Dir3::NEG_Y, 5.1).is_some());
+        // From under the ground upwards.
+        let below = above - Vec3::Y * 10.0;
+        let up = heightmap.cast_ray(below, Dir3::Y, 20.0).unwrap();
+        assert!((up.distance - 5.0).abs() < 1e-3);
     }
 }

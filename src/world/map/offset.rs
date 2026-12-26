@@ -8,7 +8,7 @@
 //! its files say: `WORMWOOD_WORLD_OFFSET=<x>,<z>` displaces everything the
 //! files place (heights, rasters, roads, water, places, spawn point) by
 //! that many metres. It is there to see what 32-bit positions do far from
-//! the origin (`docs/decisions/0048-big-map-groundwork.md`).
+//! the origin (`docs/decisions/0049-big-map-groundwork.md`).
 //!
 //! The offset is applied where the files are read and nowhere else:
 //! whatever is given in a map's own coordinates in code or in a data file

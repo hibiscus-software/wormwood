@@ -19,7 +19,7 @@ use crate::{
     render::{MainCamera, RenderProgress},
     ui::menus::loader::Ready,
     world::{
-        terrain::{ChunkLevels, Heightmap, TerrainChunk, TerrainCollider},
+        terrain::{ChunkLevels, Heightmap, TerrainChunk, TerrainCollider, TerrainTiles},
         vegetation::placement::StandCells,
     },
 };
@@ -47,6 +47,7 @@ pub(super) struct World<'w, 's> {
     meshes: Res<'w, Assets<Mesh>>,
     chunks: Query<'w, 's, (&'static Mesh3d, &'static ChunkLevels), With<TerrainChunk>>,
     colliders: Query<'w, 's, (), (With<TerrainCollider>, With<Collider>)>,
+    tiles: Option<Res<'w, TerrainTiles>>,
     players: Query<'w, 's, (Entity, &'static Transform), With<Player>>,
     bodies: Query<'w, 's, (&'static ChildOf, Has<Assembled>), With<Character>>,
     cameras: Query<'w, 's, &'static Camera, With<MainCamera>>,
@@ -78,6 +79,7 @@ impl World<'_, '_> {
                 .iter()
                 .all(|(mesh, levels)| self.meshes.contains(&mesh.0) && levels.settled())
             && !self.colliders.is_empty()
+            && self.tiles.as_ref().is_none_or(|tiles| tiles.settled())
             && self.required.ready(Need::Terrain)
     }
 

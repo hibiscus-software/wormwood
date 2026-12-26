@@ -140,3 +140,59 @@ needs one of these. None is built.
 
 Recommendation: keep the walkable ground within 5 km of the origin on
 each axis and the ring for flight; if that changes, build the first.
+
+## Collision in tiles
+
+On a map from data the ground's collision is a pool of 48 heightfield
+tiles (`world::terrain::tiles`), not one heightfield over the map. A
+tile is one cell of the terrain's 64 m grid, 65 x 65 samples, the outer
+ones shared with its neighbours. `test512` keeps its single collider.
+
+- **Who the tiles stand round.** Every `CollisionObserver`: the player
+  out to 24 m (always, also in a seat), a vehicle out to 32 m while it
+  is awake, and every other dynamic body that is awake out to 8 m. A
+  camera that wants ground to collide with takes
+  `CollisionObserver::CAMERA`; no camera asks today (the capture camera
+  flies free). Where nobody is yet, the spawn point is stood round, so
+  the loading screen ends on standing ground.
+- **The radii** are the fastest speed times the time a tile takes to
+  stand, plus the reach of the body's own casts, plus margin. The time
+  allowed is a quarter of a second. Player: 7 m/s gives 2 m, casts 5 m,
+  the rest margin. Vehicle: 40 m/s gives 10 m, half a truck 4 m, the
+  camera round it 8 m, the rest margin. A square of the radius in whole
+  tiles: one to four tiles each.
+- **Build time.** A tile's collider is built in 39 to 54 microseconds
+  in a test build, on the async compute pool, and stands one to three
+  frames after it is asked for.
+- **Refilling.** Only tiles that have left every radius are freed and
+  filled for the cells that came into one; the rest are not touched
+  (tested). The pool never grows (tested). If more is asked for than
+  there is, the player comes first, then awake vehicles, then loose
+  bodies.
+- **Bodies without ground.** A dynamic body whose ground does not stand
+  within 4 m of it is taken out of the simulation where it is
+  (`HeldForGround`, Avian's `RigidBodyDisabled`) and is put back with
+  the velocity it had when its ground stands. Sleep alone is not
+  enough: Avian wakes a sleeping body when a contact under it is
+  removed. A parked jeep left for 5 s with its tile gone and come back
+  to moved 0.06 mm.
+- **Memory.** A tile holds 4,225 heights; the pool is under 1 MB
+  whatever the map's size (worked out, not measured). The single
+  heightfield of the slice held 4.2 million heights, and a 10 km map's
+  would hold 100 million.
+
+**Long rays use the height data.** The physics engine's ray and shape
+casts know the ground only near the observers and miss the rest without
+saying so. `Heightmap::cast_ray(from, direction, reach)` casts against
+the height data itself, with the collider's own split of each cell into
+two triangles, and gives distance, point and normal. Anything that may
+reach further than a tile stands (a bullet in W4, a line of sight, a
+sound's path) uses it for the ground and the physics engine for what
+stands on it. It has no caller yet.
+
+Tests: a ray down at 1,000 random points meets the tile and the height
+data within 0.03 mm; the jeep at 15 m/s over a seam is within 8 mm of
+its run on the single collider and its wheels' contact differs on one
+tick; the capsule's 250 m sprint over three seams is within 1.1 mm,
+never leaves the ground and shows no step in its height. The vehicle
+and wading tests pass unchanged.

@@ -21,7 +21,7 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use crate::physics::GameLayer;
+use crate::{physics::GameLayer, world::terrain::CollisionObserver};
 
 use super::{
     Vehicle,
@@ -124,6 +124,9 @@ fn add_body(
                 // rides in it sees the cab and the world move together at
                 // any frame rate (handoff V4).
                 TransformInterpolation,
+                // The ground's collision stands round it while it is
+                // awake (handoff M5).
+                CollisionObserver::VEHICLE,
             ));
             if let Some(chassis) = &def.chassis {
                 // The controls may have come with the vehicle: one that is

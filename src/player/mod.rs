@@ -34,7 +34,10 @@ use crate::{
     input::InputOverrideSystems,
     physics::GameLayer,
     render::MainCamera,
-    world::{map::SpawnPoint, terrain::Heightmap},
+    world::{
+        map::SpawnPoint,
+        terrain::{CollisionObserver, Heightmap},
+    },
 };
 
 pub use body::{PlayerCharacter, PlayerMeasured, measured};
@@ -54,7 +57,8 @@ pub use stance::{Facing, Lie, Posture, Stance, body_rotation};
 #[require(
     RigidBody::Kinematic,
     CustomPositionIntegration,
-    TransformInterpolation
+    TransformInterpolation,
+    CollisionObserver = CollisionObserver::PLAYER
 )]
 pub struct Player;
 
