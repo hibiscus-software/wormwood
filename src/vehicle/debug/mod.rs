@@ -15,6 +15,7 @@ pub mod checks;
 pub mod course;
 mod draw;
 mod drive;
+pub mod effects;
 pub mod panel;
 mod place;
 mod readouts;

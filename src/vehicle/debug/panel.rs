@@ -294,6 +294,7 @@ type Besides<'w> = (
     Res<'w, WearClock>,
     ResMut<'w, StepCost>,
     ResMut<'w, Desk>,
+    super::effects::Page<'w>,
 );
 
 /// The Vehicle tab: a page for each of its jobs, all on the vehicle
@@ -307,7 +308,7 @@ fn draw(
     mut defs: ResMut<Definitions>,
     heightmap: Option<Res<Heightmap>>,
     (mut panel, mut worn, mut start, mut needles, mut settings): Set,
-    (said, waived, clock, mut cost, mut desk): Besides,
+    (said, waived, clock, mut cost, mut desk, mut effects): Besides,
     pieces: Query<Entity, With<CoursePiece>>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     cameras: Query<&GlobalTransform, With<MainCamera>>,
@@ -429,6 +430,9 @@ fn draw(
                     Some(near) => sound_page(ui, &mut desk, near.entity, near.def, near.sounding),
                     None => ui.text_disabled("No vehicle"),
                 }
+            }
+            if let Some(_page) = ui.tab_item("Effects") {
+                super::effects::page(ui, &mut effects, near.as_ref().map(|near| near.def));
             }
             if let Some(_page) = ui.tab_item("Checks") {
                 let listed = list.0.get(panel.spawn).map(|&(def, _)| def);

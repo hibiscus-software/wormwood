@@ -334,6 +334,7 @@ pub fn texel(sheet: Sheet, cell: u8, p: Vec2) -> [f32; 4] {
 }
 
 /// The cells a sheet has anything in.
+#[cfg(test)]
 pub fn cells(sheet: Sheet) -> Vec<Cells> {
     match sheet {
         Sheet::Glow => vec![glow::BALL, glow::JET, glow::SPARK],
@@ -367,22 +368,26 @@ fn srgb8(linear: f32) -> u8 {
 
 /// A sheet as a texture.
 pub fn image(sheet: Sheet) -> Image {
+    image_from(|cell, p| texel(sheet, cell, p))
+}
+
+/// A sheet as a texture, of whatever `texel` has in each cell (`p`
+/// from -1 to 1 either way, up being up; linear colour).
+pub fn image_from(texel: impl Fn(u8, Vec2) -> [f32; 4]) -> Image {
     let side = GRID * CELL;
     let mut data = vec![0_u8; (side * side * 4) as usize];
-    for run in cells(sheet) {
-        for cell in run.first..run.first + run.count {
-            let (col, row) = (u32::from(cell) % GRID, u32::from(cell) / GRID);
-            for y in 0..CELL {
-                for x in 0..CELL {
-                    let p = (Vec2::new(x as f32, y as f32) + 0.5) / CELL as f32 * 2.0 - Vec2::ONE;
-                    // Up in the cell is up on the quad.
-                    let [r, g, b, a] = texel(sheet, cell, Vec2::new(p.x, -p.y));
-                    let at = (((row * CELL + y) * side + col * CELL + x) * 4) as usize;
-                    data[at] = srgb8(r);
-                    data[at + 1] = srgb8(g);
-                    data[at + 2] = srgb8(b);
-                    data[at + 3] = (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                }
+    for cell in 0..(GRID * GRID) as u8 {
+        let (col, row) = (u32::from(cell) % GRID, u32::from(cell) / GRID);
+        for y in 0..CELL {
+            for x in 0..CELL {
+                let p = (Vec2::new(x as f32, y as f32) + 0.5) / CELL as f32 * 2.0 - Vec2::ONE;
+                // Up in the cell is up on the quad.
+                let [r, g, b, a] = texel(cell, Vec2::new(p.x, -p.y));
+                let at = (((row * CELL + y) * side + col * CELL + x) * 4) as usize;
+                data[at] = srgb8(r);
+                data[at + 1] = srgb8(g);
+                data[at + 2] = srgb8(b);
+                data[at + 3] = (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
             }
         }
     }

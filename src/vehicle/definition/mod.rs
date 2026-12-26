@@ -12,6 +12,7 @@ pub mod access;
 pub mod audio;
 pub mod chassis;
 pub mod controls;
+pub mod effects;
 mod load;
 pub mod model;
 pub mod parts;
@@ -275,6 +276,10 @@ pub struct VehicleDef {
     /// the vehicle is silent.
     #[serde(default)]
     pub audio: Option<audio::AudioDef>,
+    /// What it leaves in the air and on the ground (handoff V10,
+    /// `vehicle::effects`). Without it the vehicle has no effects.
+    #[serde(default)]
+    pub effects: Option<effects::EffectsDef>,
     /// The file this was read from, for writing tuned numbers back.
     #[serde(skip)]
     pub source: std::path::PathBuf,

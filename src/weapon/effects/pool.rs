@@ -105,6 +105,9 @@ pub struct Particle {
     pub drag: f32,
     pub gravity: f32,
     pub wind: f32,
+    /// What made it, for whoever counts its quads by kind; nothing here
+    /// reads it.
+    pub tag: u8,
 }
 
 impl Default for Particle {
@@ -131,6 +134,7 @@ impl Default for Particle {
             drag: 0.0,
             gravity: 0.0,
             wind: 0.0,
+            tag: 0,
         }
     }
 }
@@ -240,6 +244,11 @@ impl Pool {
 
     pub fn clear(&mut self) {
         self.list.clear();
+    }
+
+    /// Takes out those `keep` does not want.
+    pub fn retain(&mut self, keep: impl FnMut(&Particle) -> bool) {
+        self.list.retain(keep);
     }
 }
 

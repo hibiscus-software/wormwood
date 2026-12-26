@@ -9,6 +9,7 @@ mod audio;
 mod character;
 mod core;
 mod debug;
+mod effects;
 mod input;
 mod inventory;
 mod physics;

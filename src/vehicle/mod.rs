@@ -22,6 +22,7 @@ pub mod dash;
 pub mod debug;
 pub mod definition;
 pub mod dynamics;
+pub mod effects;
 pub mod lod;
 pub mod parts;
 pub mod pose;
@@ -60,6 +61,7 @@ impl Plugin for VehiclePlugin {
         wear::build(app);
         controls::build(app);
         dash::build(app);
+        effects::build(app);
         debug::build(app);
     }
 }
