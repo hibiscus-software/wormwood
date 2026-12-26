@@ -60,6 +60,9 @@ standing in for the Tysna bridge until the real one is built. See
 | Right mouse       | Aim the weapon in the hands: held, or a toggle (Settings, Controls, Mouse and lean). Settings, Controls, Weapons rebinds it to a key or another mouse button. Sprinting and being off the ground lower it |
 | Left mouse        | The trigger of the weapon in the hands (rebindable on the same page). Aiming or not: not aiming, the rifle comes up to a point-fire hold for the shot. Not while a screen is open, the left hand is off the rifle, the handle is being worked or at a sprint |
 | T                 | Work the charging handle of the weapon in the hands (rebindable) |
+| R                 | Reload the weapon in the hands: the fullest magazine carried goes in, the old one is put away. On a double feed that is known, clears it (rebindable) |
+| Y                 | Fast reload: the old magazine is let fall |
+| U / I             | Check the magazine / look into the chamber (on the Checked readout, the look names a stoppage) |
 | B                 | Fire selector of the weapon in the hands: Safe, Semi, Auto and round again |
 | J / K             | Fold or unfold the stock / draw it out or push it in |
 | Tab               | Open or close the Gear screen; Esc also closes it. The world keeps running |

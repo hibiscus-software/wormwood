@@ -230,22 +230,108 @@ None of the handoff's values was changed. Added, all estimates:
 - The estimate's shares (0.8, 0.3) and the three rounds after which a
   count is forgotten are constants in `inventory::ammo`.
 
-## Step 4 is not done
+## Step 4: reloads and checks (handoff W4b, 2026-12-26)
 
-Handoff 12c's commits were not on `main` when steps 1, 2, 3, 5 and 6
-were finished (2026-12-25): no record of it and none of its takes
-(`MagCheck`, `ChamberCheck`, `BoltRelease`, `BoltBackHold`). As the
-handoff says, the work stopped there. What step 4 finds waiting:
+Step 4 waited for handoff 12c's takes (record 0058) and was done after
+W5 and W6. The W4 handoff itself is not in the repository, so what it
+said of reloads beyond W4b's own text is inferred here and marked so.
 
-- `fire::WorkAction { weapon, ask }` with `Ask::{Press, Release,
-  Charge, PullBack, LetGo, BoltRelease}`: the trigger key writes the
-  first two; a take writes the others at its events (`PullBack` and
-  `LetGo` are the two halves of `Charge`).
-- A magazine comes out and goes in with `fitting::remove` and
-  `fitting::fit`; the action reads the well each time it is worked.
-- A check is `Items::set_known` on the magazine (with its count) and
-  on the weapon (the chamber), as the Weapon tab's button does.
-- `MagazineOut` and `MagazineIn` are still to be defined, and the
-  magazine catch's part state to be driven.
-- The weapon is fired wherever it is `Location::Raised`; step 4 should
-  also ask that it is fully up and that the hands are free.
+- **Where.** `weapon::reload` is the job: no ECS, no input, no
+  animation. `plan` lays the takes end to end with what happens at
+  their events (read from `player_motion.ron` when the job is planned),
+  `Job::step` moves it on, `Job::act` does one thing to the inventory
+  and says what to tell. `player::weapon::reload` reads the keys, plays
+  the takes on the body and sends the messages. Nothing was added to
+  `src/inventory/`: a magazine comes off and goes on with
+  `modding::commit` (which gives it a place) or, let fall, with
+  `fitting::remove` and `Items::drops`.
+- **Messages.** `MagazineOut`, `MagazineIn`, `MagazineDropped`,
+  `PouchStowed`, `PouchDrawn` (the five names W7's `Cue::WAITING` has).
+  The asks of the action go as `fire::WorkAction`; a look into the
+  chamber as `faults::ChamberLooked`.
+- **The catch.** The magazine's own `seat` state (which moves the
+  receiver's release with it) is set `Out` at the take's `release` and
+  `Seated` again when the magazine is off, reseated, or the job is cut
+  short.
+- **Events used.** Magazine off at `detach`, put away at `retain`; the
+  new one in the hand at `receive`, seated at `seat`; `PullBack` at
+  `rear` (the same moment as `eject`), `LetGo` at `bolt_forward`;
+  `BoltRelease` at `press`; the looks at `look`; the trigger free at
+  the last take's `grip`.
+- **Keys** (Weapons page, rebindable): R reload, Y fast reload, U check
+  magazine, I check chamber. R is also "turn the item", which is live
+  only in the Gear screen; I is the key and starter, live only in the
+  driving seat. A job starts only where the trigger could be pressed
+  (weapon all the way up, no screen open, no sprint, no hand off the
+  rifle) and while it runs the trigger, the aim, the selector, the
+  stock keys and the Charge key wait. A sprint or the weapon going away
+  cuts it short; the take gives way over `cut_s` (0.2 s).
+- **Magazine choice** (inferred): of the loose magazines the holder
+  carries that fit the well and have a round in them, the fullest;
+  between equals the nearer to hand (pockets, special slots, pack, in
+  cell order). A reload is refused when none is carried ("No loaded
+  magazine") or none is fuller than the one fitted ("No fuller
+  magazine"). The old magazine goes where `modding` puts a removed
+  part: pockets, then the worn pack, then the ground. A fast reload
+  lets it fall.
+- **Bolt on the catch.** `MagIn` is played until the left hand lets go
+  of the magazine (1.1 s of it) and `BoltRelease` from where its hand
+  leaves the handguard (0.1 s), so the hand goes from the magazine to
+  the catch. A bolt that is forward on an empty chamber is not charged
+  by the reload: that is the T key.
+- **Chamber check.** `ChamberCheck` draws the bolt 0.33 of its travel
+  (`Cycle` draws it all the way), so nothing is asked of the action and
+  the round stays. The take's own `eject` event is not acted on.
+- **Double feed.** Known (`Exact`, or looked into on `Checked`), the
+  reload key is one job: `MagOut` to `detach`, `Cycle` once for each
+  round still under the bolt, `MagIn` from 0.25 s before `seat` with
+  the same magazine, `Cycle`. `StoppageCleared` comes with the second
+  pull (W6's rule), not at the job's end. The fast key drops the
+  magazine and seats the fullest other with the whole of `MagIn`. Not
+  known, the key changes the magazine and the stoppage stays. Cut
+  short, the weapon is in a W6 state (magazine in with two rounds
+  wedged; magazine off with two, one or none) and the key again goes
+  on from there.
+- **Stand-ins.** There is no take with a magazine held in the hand
+  while the handle is worked: the magazine is given a place in the
+  inventory at `detach` and the hand is the `Cycle` take's. `Cycle`
+  follows itself without a crossfade (one clip cannot be at two
+  moments). There are no prone, foregrip or mag-in-hand handling takes;
+  the standing takes play in every stance. `StockAdjust` is not played
+  (a take per part is the modelling agent's to make).
+- **The stuck bolt.** `held::carry` gives the bolt to the hand from the
+  moment a take has it further back than the stoppage holds it
+  (`stuck::drawn_past`): in `Cycle` that is 0.73 to 0.77 s, before
+  `rear` at 0.9 s, where the stovepiped case leaves.
+- **Pacing.** `assets/data/weapon_handling.ron`: a rate by take name
+  (`fast` for a fast reload's own), `blend_s` 0.1 between the takes of a
+  job. The rifle layer could not play a take at a rate: `RifleDrive`
+  gained `play_as: PlayAs { rate, from, blend }` and `stop`.
+
+  | Path | As made | Shipped |
+  |---|---|---|
+  | Reload (`MagOut` 1.4 to `retain`, `MagIn` 1.4) | 2.90 s | 2.07 s |
+  | Reload, bolt on the catch (+ `BoltRelease` 1.6) | 3.63 s | 2.49 s |
+  | Fast reload (`MagOutDrop` 1.3, `MagIn` 1.5) | 2.67 s | 1.89 s |
+  | Fast reload, bolt on the catch | 3.40 s | 2.32 s |
+  | Charge (`Cycle` 1.6) | 1.60 s | 1.00 s |
+  | Check chamber (`ChamberCheck` 1.25) | 2.00 s | 1.60 s |
+  | Check magazine (`MagCheck` 1.3) | 2.93 s | 2.26 s |
+  | Clear a double feed | 6.25 s | 4.04 s |
+  | Clear a double feed, fast | 6.80 s | 4.37 s |
+
+- **Hands.** At every event of the seven takes, on both bodies,
+  standing and crouched, each hand that is on the rifle is on its grip
+  to 0.0 mm, but for the female's left hand as it comes back to the
+  handguard at `grip`: 11.8 to 13.3 mm short (the arm 0058 names). A
+  faster take is at the same pose at its event, so the rate does not
+  change these.
+- **Sprint.** With the rifle up, a sprint mixes the `SprintHold` take
+  (`_Bare` with no foregrip) into the holds over
+  `weapon_sway.ron`'s `sprint_offset.blend_s` (now 0.2 s), and the
+  first-person placement goes to where that take has the rifle in the
+  hands; the placement from the view that stood in for it is gone. An
+  interrupted reload goes there.
+- **First person.** The rifle stays where the view's low ready has it
+  through a job (W5's placement), so the takes' cant of the rifle is
+  seen on the body and not from the eyes.

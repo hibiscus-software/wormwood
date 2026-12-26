@@ -237,7 +237,9 @@ stage and take precedence over any tool default.
 - With a weapon in the hands (the same keys, rebindable): B the fire
   selector, J and K the stock's hinge and length, T the charging handle
   (T is the range lever only in the driving seat), the left mouse
-  button the trigger. The folding sights
+  button the trigger, R reload, Y fast reload, U check magazine, I
+  check chamber (R turns an item only in the Gear screen; I is the key
+  and starter only in the driving seat). The folding sights
   have no keys: they stand while no optic is fitted (`weapon::sights`). The right mouse button aims (held, or a toggle by
   `Settings.controls.aim_toggle`); it is rebindable on the Weapons
   page, to a key or a mouse button (`core::Bind`).
