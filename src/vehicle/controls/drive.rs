@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use super::{
     AtTheWheel, Cab, HandbrakeReleased, HandbrakeSet, Operate, Said, SwitchClicked,
     TransferShifted, auto, gate, hands,
-    operate::{Seen, operate},
+    operate::{Seen, key_blocked, operate},
 };
 use crate::{
     core::Settings,
@@ -250,8 +250,11 @@ pub(super) fn drive(
     }
 
     // The key and the horn.
+    let blocked = key_blocked(&Seen { def, state, panels });
     if keys.key && data.ignition.requires_key {
         cab.refuse(data.ignition.no_key.clone(), now);
+    } else if let Some(refusal) = blocked.filter(|_| keys.key && !state.running) {
+        cab.refuse(refusal.to_owned(), now);
     } else {
         (next.ignition, next.starter) = cab.hand.step(
             (next.ignition, state.running),

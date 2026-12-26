@@ -333,6 +333,22 @@ fn pose_running_gear(
         if let Some(part) = def.rig.steering_wheel {
             next.set_part(def, part, gear.steer * 180.0 * chassis.steering.wheel_turns);
         }
+        // The balance beams: each tilts as its side's two wheels stand
+        // apart. Turned about its own X, a beam's rear end goes down.
+        if let Some(bogie) = &chassis.bogie {
+            let (ahead, behind) = (&chassis.axles[bogie.axles.0], &chassis.axles[bogie.axles.1]);
+            let sides = [
+                (&bogie.beams.0, ahead.left, behind.left),
+                (&bogie.beams.1, ahead.right, behind.right),
+            ];
+            for (beam, front, rear) in sides {
+                let apart = gear.wheels[front].travel - gear.wheels[rear].travel;
+                let tilt = (0.5 * apart / bogie.arm).clamp(-1.0, 1.0).asin();
+                if let Some(part) = def.parts.iter().position(|part| &part.node == beam) {
+                    next.set_part(def, part, tilt.to_degrees());
+                }
+            }
+        }
         if *pose != next {
             *pose = next;
         }

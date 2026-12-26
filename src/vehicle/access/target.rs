@@ -50,7 +50,11 @@ pub struct Found<'a> {
 }
 
 /// A seat is reached from outside through a door at least this far open.
-const WAY_IN: f32 = 0.5;
+pub const WAY_IN: f32 = 0.5;
+/// Someone stands aboard, in reach of a seat's place there, when their
+/// eyes are this far above its floor and within this of it, metres.
+const ABOARD_EYE: f32 = 0.8;
+const ABOARD_REACH: f32 = 4.0;
 
 /// A look, in the vehicle's frame.
 #[derive(Clone, Copy, Debug)]
@@ -89,13 +93,18 @@ fn enters(origin: Vec3, direction: Vec3, centre: Vec3, radius: f32) -> Option<f3
     }
 }
 
-/// Whether a seat can be reached at all by someone outside: one of its
-/// doors stands open.
-fn way_in(def: &VehicleDef, panels: &Panels, seat: usize) -> bool {
-    def.access.seats[seat]
-        .doors
+/// Whether a seat can be reached at all by someone not in a seat, whose
+/// eyes are at `from`: one of its doors stands open, or they stand
+/// aboard where it is got into (a bed, handoff VT1).
+fn way_in(def: &VehicleDef, panels: &Panels, seat: usize, from: Vec3) -> bool {
+    let seat = &def.access.seats[seat];
+    seat.doors
         .iter()
-        .any(|&(panel, _)| panels.fraction(panel) >= WAY_IN)
+        .zip(&seat.kinds)
+        .any(|(&(panel, stand), kind)| match kind.floor {
+            Some(floor) => from.y > floor + ABOARD_EYE && from.xz().distance(stand) < ABOARD_REACH,
+            None => panels.fraction(panel) >= WAY_IN,
+        })
 }
 
 /// The interaction a look rests on and how far off it is: the nearest of
@@ -157,7 +166,9 @@ pub fn resolve(vehicle: &Found, look: &Look) -> Option<(usize, f32)> {
                 });
                 if look.seat.is_none()
                     && seats.clone().next().is_some()
-                    && !seats.clone().any(|seat| way_in(def, panels, seat))
+                    && !seats
+                        .clone()
+                        .any(|seat| way_in(def, panels, seat, look.origin))
                 {
                     continue;
                 }
@@ -316,7 +327,7 @@ fn one(
             Some(Offered {
                 deed: Deed::Toggle(panel),
                 verb: verb.clone(),
-                blocked: panels.refusal(def, panel, way).map(str::to_owned),
+                blocked: panels.barred(def, panel, way, occupants).map(str::to_owned),
             })
         }
         (ActionDef::Sit { .. }, ActionRig::Sit(to)) => occupants.is_free(to).then(|| Offered {
@@ -327,7 +338,7 @@ fn one(
                 "Get in"
             }
             .to_owned(),
-            blocked: None,
+            blocked: panels.seat_refusal(def, to).map(str::to_owned),
         }),
         (ActionDef::Use { verbs, .. }, ActionRig::Use(control)) => {
             let (controls, state) = controls?;
@@ -788,6 +799,120 @@ mod tests {
             );
             assert_eq!(by_key, by_hand);
             assert_ne!(by_key, jeep.controls);
+        }
+    }
+
+    /// The GAZ-66's cab (handoff VT1) tilts only shut and empty, and
+    /// tilted it has no doors to open, no seats to take and no key to
+    /// turn; each refusal says why.
+    #[test]
+    fn a_tilting_cab_moves_only_shut_and_empty() {
+        crate::vehicle::tests::on_vehicle("gaz66", || {
+            let mut truck = jeep();
+            let def = truck.def;
+            let (cab, door) = (def.panel("cab").unwrap(), def.panel("door_fl").unwrap());
+            let driver = def.seat("driver").unwrap();
+            truck.open("door_fl");
+            assert_eq!(
+                truck.panels.toggle_with(def, cab, &truck.seats),
+                Err("Close the doors first")
+            );
+            assert_eq!(truck.verbs("cab", None), ["Tilt the cab"]);
+            let offer = offered(&truck.found(), truck.interaction("cab"), None).remove(0);
+            assert_eq!(offer.blocked.as_deref(), Some("Close the doors first"));
+            truck.panels.0[door].set(false);
+            truck.panels.0[door].step(100.0, 1.0);
+            let who = World::new().spawn_empty().id();
+            assert!(truck.seats.take(driver, who, 80.0));
+            assert_eq!(
+                truck.panels.toggle_with(def, cab, &truck.seats),
+                Err("Someone is in the cab")
+            );
+            // The key turns with the cab down.
+            let turn = |truck: &Jeep| {
+                let seen = crate::vehicle::controls::operate::Seen {
+                    def,
+                    state: &truck.state,
+                    panels: &truck.panels,
+                };
+                let mut controls = VehicleControls::default();
+                crate::vehicle::controls::operate::operate(
+                    crate::vehicle::controls::operate::Operate::Ignition,
+                    &mut controls,
+                    &seen,
+                )
+                .map(|_| controls.ignition)
+            };
+            assert_eq!(turn(&truck), Ok(true));
+            assert!(truck.seats.leave(who));
+            assert_eq!(truck.panels.toggle_with(def, cab, &truck.seats), Ok(()));
+            truck.panels.0[cab].step(100.0, 1.0);
+            assert_eq!(
+                truck.panels.toggle_with(def, door, &truck.seats),
+                Err("Cab is tilted")
+            );
+            assert_eq!(
+                truck.panels.seat_refusal(def, driver),
+                Some("Cab is tilted")
+            );
+            assert_eq!(turn(&truck), Err("Cab is tilted".to_owned()));
+            // Under it the engine is worked on: the lowered cab hides it.
+            assert_eq!(truck.verbs("cab", None), ["Lower the cab"]);
+            // Down again it is as it was.
+            assert_eq!(truck.panels.toggle_with(def, cab, &truck.seats), Ok(()));
+            truck.panels.0[cab].step(100.0, 1.0);
+            assert_eq!(truck.panels.seat_refusal(def, driver), None);
+            assert_eq!(truck.panels.toggle_with(def, door, &truck.seats), Ok(()));
+        });
+    }
+
+    /// The benches of both trucks' beds: a bench folds only empty, a
+    /// folded one seats nobody, and its seats are got into from the bed
+    /// or over a lowered tailgate and by no door.
+    #[test]
+    fn a_bed_seats_its_riders_on_benches_that_fold_empty() {
+        for (id, seats) in [("gaz66", 8), ("ural4320", 12)] {
+            crate::vehicle::tests::on_vehicle(id, || {
+                let mut truck = jeep();
+                let def = truck.def;
+                let bench = def.panel("bench_l").unwrap();
+                let gate = def.panel("tailgate").unwrap();
+                let first = def.seat("bench_1").unwrap();
+                let benches = (1..=seats)
+                    .filter(|at| def.seat(&format!("bench_{at}")).is_some())
+                    .count();
+                assert_eq!(benches, seats, "{id}");
+                assert!(def.seat(&format!("bench_{}", seats + 1)).is_none());
+                let rig = &def.access.seats[first];
+                let floor = rig.kinds[0].floor.expect("the first way is the bed's");
+                assert!(!rig.kinds[1].opens && rig.kinds[1].floor.is_none());
+                assert_eq!((rig.doors[0].0, rig.doors[1].0), (gate, gate));
+                let aboard = Vec3::new(0.0, floor + 1.6, rig.doors[0].1.y);
+                let behind = Vec3::new(0.0, 1.65, rig.doors[1].1.y);
+                // From the ground the shut tailgate is no way in; lowered
+                // it is. From the bed there is one either way.
+                assert!(!way_in(def, &truck.panels, first, behind), "{id}");
+                assert!(way_in(def, &truck.panels, first, aboard), "{id}");
+                truck.open("tailgate");
+                assert!(way_in(def, &truck.panels, first, behind), "{id}");
+                // Someone on the bench: it does not fold.
+                let who = World::new().spawn_empty().id();
+                assert!(truck.seats.take(first, who, 80.0));
+                assert_eq!(
+                    truck.panels.toggle_with(def, bench, &truck.seats),
+                    Err("Someone is sitting on it")
+                );
+                assert!(truck.seats.leave(who));
+                assert_eq!(truck.panels.toggle_with(def, bench, &truck.seats), Ok(()));
+                truck.panels.0[bench].step(100.0, 1.0);
+                assert_eq!(
+                    truck.panels.seat_refusal(def, first),
+                    Some("Bench is folded")
+                );
+                // The other side's bench is still down.
+                let across = def.seat(&format!("bench_{seats}")).unwrap();
+                assert_eq!(truck.panels.seat_refusal(def, across), None);
+            });
         }
     }
 }

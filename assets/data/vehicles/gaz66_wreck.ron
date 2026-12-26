@@ -1,0 +1,106 @@
+// GAZ-66 wreck (`src/vehicle/definition`, handoff VT1): static salvage,
+// burnt or rusted. Same frame as the live truck; the hull sits 0.314 m
+// lower, on its rims. It is placed in the world by handoff V11; here it
+// only spawns from the panel.
+(
+    id: "gaz66_wreck",
+    name: "GAZ-66 wreck",
+    body: Static,
+    finishes: [
+        (
+            id: "burnt",
+            name: "Burnt",
+            levels: [
+                "models/vehicles/gaz66_wreck/VEH_GAZ66_WRECK.gltf",
+                "models/vehicles/gaz66_wreck/VEH_GAZ66_WRECK_LOD1.gltf",
+                "models/vehicles/gaz66_wreck/VEH_GAZ66_WRECK_LOD2.gltf",
+            ],
+            textures: ["textures/vehicles/gaz66_wreck/Textures_Wreck"],
+        ),
+        (
+            id: "rusted",
+            name: "Rusted",
+            levels: [
+                "models/vehicles/gaz66_wreck/VEH_GAZ66_WRECK_RUSTED.gltf",
+                "models/vehicles/gaz66_wreck/VEH_GAZ66_WRECK_RUSTED_LOD1.gltf",
+                "models/vehicles/gaz66_wreck/VEH_GAZ66_WRECK_RUSTED_LOD2.gltf",
+            ],
+            textures: ["textures/vehicles/gaz66_wreck/Textures_Rusted"],
+        ),
+    ],
+    level_distances: [35.0, 100.0],
+    shadows: [Always, Always, Never],
+    // Stripped and burnt out: no cover, glass, seats or tyres.
+    mass_kg: 2300.0,
+    centre_of_mass: (0.0, 0.7, -0.36),
+    inertia_box: (2.32, 2.1, 5.65),
+    inertia_scale: (1.0, 1.0, 1.0),
+    // The cab still tilts, with its hulls; the tailgate hangs where it
+    // fell.
+    parts: [
+        (node: "cab", axis: X, range: (-42.0, 0.0)),
+        (node: "cab_stay", axis: X, range: (-0.46, 0.0)),
+        (node: "cab_stay_upper", axis: X, range: (-69.19, 0.0)),
+        (node: "spare_carrier", axis: Z, range: (-157.0, 0.0)),
+    ],
+    // The five wheels can each be hidden (taken).
+    nodes: [
+        "body", "wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr",
+        "wheel_spare", "tailgate", "battery_lid",
+    ],
+    sockets: [
+        "socket_battery", "socket_radiator",
+        "socket_plug_1", "socket_plug_2", "socket_plug_3", "socket_plug_4",
+        "socket_plug_5", "socket_plug_6", "socket_plug_7", "socket_plug_8",
+        "socket_fuel_l", "socket_fuel_r",
+        "socket_jack", "socket_roll", "socket_wheel_brace",
+        "socket_jack_fl", "socket_jack_fr", "socket_jack_rl", "socket_jack_rr",
+        "socket_cargo",
+    ],
+    collision: [
+        "col_body_frame", "col_body_front", "col_body_transfer",
+        "col_body_motor", "col_body_locker", "col_body_tank_l",
+        "col_body_tank_r", "col_body_carrier",
+        "col_cab_roof", "col_cab_front", "col_cab_back", "col_cab_core",
+        "col_cab_sill_l", "col_cab_side_l", "col_cab_sill_r",
+        "col_cab_side_r", "col_cab_door_l",
+        "col_floor_cargo", "col_platform_l", "col_platform_r",
+        "col_platform_front", "col_platform_wheelbox_l",
+        "col_platform_wheelbox_r", "col_platform_bench_l",
+        "col_platform_bench_r", "col_tailgate",
+    ],
+    panels: [
+        (
+            id: "cab",
+            motion: Parts([
+                (part: "cab", closed: 0.0, open: -42.0),
+                (part: "cab_stay", closed: 0.0, open: -0.46),
+                (part: "cab_stay_upper", closed: 0.0, open: -69.19),
+            ]),
+            seconds: 3.0,
+            sweep: Some("col_cab_front"),
+        ),
+        (
+            id: "spare_carrier",
+            motion: Parts([(part: "spare_carrier", closed: 0.0, open: -157.0)]),
+            seconds: 2.5,
+            sweep: Some("col_body_carrier"),
+        ),
+    ],
+    interactions: [
+        (
+            id: "cab",
+            kind: "hood",
+            name: "Cab",
+            target: Shape("col_cab_front"),
+            actions: [Toggle(panel: "cab", open: "Tilt the cab", close: "Lower the cab")],
+        ),
+        (
+            id: "spare_carrier",
+            kind: "carrier",
+            name: "Spare wheel",
+            target: Shape("col_body_carrier"),
+            actions: [Toggle(panel: "spare_carrier", open: "Lower", close: "Raise")],
+        ),
+    ],
+)

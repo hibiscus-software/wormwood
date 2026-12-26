@@ -22,6 +22,8 @@ use std::{fmt::Write as _, time::Duration};
 use avian3d::prelude::*;
 use bevy::{mesh::MeshPlugin, prelude::*, time::TimeUpdateStrategy};
 
+mod trucks;
+
 use super::course::{SOAKED, jeep};
 use crate::{
     core::Settings,
@@ -120,6 +122,8 @@ struct Sample {
     brake: f32,
     gear: i32,
     rpm: f32,
+    /// Radians, the right side down.
+    roll: f32,
     wheels: [WheelSample; 4],
 }
 
@@ -236,7 +240,8 @@ impl Rig {
         let world = app.world_mut();
         let def = {
             let defs = world.resource::<Definitions>();
-            defs.get(defs.find("uaz469").unwrap()).clone()
+            defs.get(defs.find(super::course::VEHICLE.get()).unwrap())
+                .clone()
         };
         let chassis = def.chassis.clone().unwrap();
         let driver = world.spawn_empty().id();
@@ -335,6 +340,7 @@ impl Rig {
             brake: controls.brake,
             gear: state.gear.number(),
             rpm: state.rpm,
+            roll: gear.roll,
             wheels,
         }
     }
@@ -578,6 +584,8 @@ pub(super) struct Outcome {
     /// Times the yaw swung over to the other side after the release.
     pub overshoots: u32,
     pub spun: bool,
+    /// The most it leant, degrees.
+    pub peak_roll: f32,
     /// Whatever else the test measured.
     pub more: String,
 }
@@ -592,6 +600,7 @@ impl Outcome {
         for sample in log.iter().filter(|sample| sample.time > from) {
             outcome.peak_yaw = outcome.peak_yaw.max(sample.yaw_rate.abs().to_degrees());
             outcome.peak_slip = outcome.peak_slip.max(sample.slip_deg().abs());
+            outcome.peak_roll = outcome.peak_roll.max(sample.roll.abs().to_degrees());
             if sample.time <= released {
                 continue;
             }

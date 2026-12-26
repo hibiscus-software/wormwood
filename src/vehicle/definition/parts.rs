@@ -95,6 +95,11 @@ pub struct JackDef {
     pub height: f32,
     /// Millimetres the corner's weight sinks it.
     pub sag_mm: f32,
+    /// The model's own lifting points, one node for each road wheel in
+    /// the wheels' order: the jack stands under these, and `inset` and
+    /// `height` are not read (handoff VT1).
+    #[serde(default)]
+    pub points: Vec<String>,
 }
 
 /// What is poured, and how fast, litres a second.
@@ -154,6 +159,9 @@ pub struct FittingsRig {
     pub slots: Vec<SlotRig>,
     /// The panel the list of parts is shown under.
     pub status_panel: Option<usize>,
+    /// Where the jack stands under each wheel's corner, in the
+    /// vehicle's frame, where the model says.
+    pub jack_points: Vec<Vec3>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -236,15 +244,27 @@ impl VehicleDef {
         let status_panel = self
             .panel(&status.panel)
             .ok_or_else(|| format!("fittings: no panel {}", status.panel))?;
+        let points = &fittings.jack.points;
+        if !points.is_empty() && points.len() != self.wheels.nodes.len() {
+            return Err("fittings: the jack needs a lifting point for each wheel".to_owned());
+        }
+        let jack_points = points
+            .iter()
+            .map(|name| Ok(self.model.to_root(node(name)?, |_, rest| *rest).translation))
+            .collect::<Result<_, String>>()?;
         Ok(FittingsRig {
             slots,
             status_panel: Some(status_panel),
+            jack_points,
         })
     }
 
     /// Where the jack stands under a wheel's corner, in the vehicle's
     /// frame.
     pub fn jack_point(&self, wheel: usize) -> Vec3 {
+        if let Some(point) = self.rig.fittings.jack_points.get(wheel) {
+            return *point;
+        }
         let centre = self.rig.wheel_centres[wheel];
         let jack = self.fittings.as_ref().map(|fittings| &fittings.jack);
         let (inset, height) = jack.map_or((0.0, 0.0), |jack| (jack.inset, jack.height));

@@ -126,6 +126,9 @@ impl VitalsRules {
         );
         assert!(
             rules.carry.light_kg < rules.carry.heavy_kg
+                && rules.carry.heavy_kg < rules.carry.most_kg
+                && rules.carry.crawl > 0.0
+                && rules.carry.crawl <= rules.carry.slowest
                 && (0.0..=1.0).contains(&rules.carry.slowest)
                 && rules.carry.slowest > 0.0,
             "{VITALS_FILE}: carrying slows the walk between two rising weights"

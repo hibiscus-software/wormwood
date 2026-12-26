@@ -65,25 +65,11 @@ pub enum Driven {
 pub struct Bogie {
     /// Indices into the chassis's axles, the one ahead first.
     pub axles: (usize, usize),
-    /// The beams' nodes, left and right: each turns about its own X as
-    /// its side's wheels stand apart.
+    /// The beams' nodes, left and right, each one of the definition's
+    /// `parts` about X: it is turned as its side's wheels stand apart.
     pub beams: (String, String),
     /// From the pivot to either axle, metres.
     pub arm: f32,
-    /// Nodes that stay pointed at a place on another as the axles move:
-    /// the rods and shafts between frame and axles.
-    #[serde(default)]
-    pub links: Vec<Link>,
-}
-
-/// A node kept pointed at a point of another node.
-#[derive(Deserialize, Clone, Debug, PartialEq)]
-pub struct Link {
-    pub node: String,
-    /// The node it points at, and the point in that node's frame.
-    pub at: String,
-    #[serde(default)]
-    pub point: (f32, f32, f32),
 }
 
 /// A rigid axle: two of the definition's wheels on one beam.
@@ -252,7 +238,7 @@ pub struct Chassis {
     /// Front first: two or more, the first of them steered.
     pub axles: Vec<Axle>,
     /// A pair of them on balance beams.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::present")]
     pub bogie: Option<Bogie>,
     pub steering: Steering,
     pub brakes: Brakes,

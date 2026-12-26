@@ -530,6 +530,7 @@ fn parse(text: &str) -> Vec<(f32, Command)> {
                 match words.next() {
                     None => None,
                     Some("petrol") => Some(Fluid::Petrol),
+                    Some("diesel") => Some(Fluid::Diesel),
                     Some("water") => Some(Fluid::Water),
                     Some("oil") => Some(Fluid::Oil),
                     _ => panic!("{SCRIPT_ENV_VAR}: no such fluid in {line:?}"),

@@ -15,7 +15,7 @@ use crate::{
     character::skeleton::BodyMeasurements,
     physics::GameLayer,
     player::{BodyShape, Form, Movement},
-    vehicle::{Definitions, Vehicle, body::VehicleCollider},
+    vehicle::{Definitions, Panels, Vehicle, access::WAY_IN, body::VehicleCollider},
 };
 
 /// The ground is looked for from this far above the vehicle's own ground
@@ -49,25 +49,53 @@ pub(super) fn find(
     spatial: SpatialQuery,
     defs: Res<Definitions>,
     movement: Res<Movement>,
-    vehicles: Query<(&Vehicle, &Transform)>,
+    vehicles: Query<(&Vehicle, &Transform, &Panels)>,
     bodies: Query<&BodyMeasurements>,
     hulls: Query<(), With<VehicleCollider>>,
 ) -> Option<(usize, Vec3)> {
-    let (data, place) = vehicles.get(vehicle).ok()?;
+    let (data, place, panels) = vehicles.get(vehicle).ok()?;
     let measurements = bodies.get(who).ok()?;
-    let standing = BodyShape::new(
-        &movement,
-        measurements,
-        Form::Upright {
-            height: movement.capsule_height(measurements, 0.0),
-        },
-    )
-    .collider();
+    let body = |stance: f32| {
+        BodyShape::new(
+            &movement,
+            measurements,
+            Form::Upright {
+                height: movement.capsule_height(measurements, stance),
+            },
+        )
+        .collider()
+    };
+    let (standing, crouched) = (body(0.0), body(1.0));
     let filter =
         SpatialQueryFilter::from_mask(GameLayer::player_query_mask()).with_excluded_entities([who]);
     let into = place.compute_affine().inverse();
     let def = defs.get(data.def);
-    first_free(&def.access.seats.get(seat)?.doors, start, |stand| {
+    let rig = def.access.seats.get(seat)?;
+    // The ways are tried in order, one call each.
+    let mut way = start;
+    first_free(&rig.doors, start, |stand| {
+        let (panel, _) = rig.doors[way];
+        let kind = rig.kinds[way];
+        way += 1;
+        if let Some(floor) = kind.floor {
+            // Aboard: on the vehicle's own floor, upright where there
+            // is the height for it and crouched where there is not
+            // (under a bed's cover).
+            let feet = place.transform_point(Vec3::new(stand.x, floor, stand.y));
+            let at = feet + place.rotation * Vec3::Y * CLEAR_OF_GROUND;
+            return [&standing, &crouched]
+                .into_iter()
+                .any(|shape| {
+                    spatial
+                        .shape_intersections(shape, at, place.rotation, &filter)
+                        .is_empty()
+                })
+                .then(|| into.transform_point3(feet));
+        }
+        // A way that does not open by itself is one only while open.
+        if !kind.opens && panels.fraction(panel) < WAY_IN {
+            return None;
+        }
         let above = place.transform_point(Vec3::new(stand.x, 0.0, stand.y)) + Vec3::Y * PROBE_UP;
         let hit = spatial.cast_ray(above, Dir3::NEG_Y, PROBE_UP + PROBE_DOWN, true, &filter)?;
         // Not onto a vehicle, not onto a bank.
@@ -85,6 +113,37 @@ pub(super) fn find(
             .is_empty()
             .then(|| into.transform_point3(feet))
     })
+}
+
+/// Whether someone has the room to stand upright with their feet at
+/// `feet`.
+pub(super) fn upright(
+    In((who, feet)): In<(Entity, Vec3)>,
+    spatial: SpatialQuery,
+    movement: Res<Movement>,
+    bodies: Query<&BodyMeasurements>,
+) -> bool {
+    let Ok(measurements) = bodies.get(who) else {
+        return true;
+    };
+    let standing = BodyShape::new(
+        &movement,
+        measurements,
+        Form::Upright {
+            height: movement.capsule_height(measurements, 0.0),
+        },
+    )
+    .collider();
+    let filter =
+        SpatialQueryFilter::from_mask(GameLayer::player_query_mask()).with_excluded_entities([who]);
+    spatial
+        .shape_intersections(
+            &standing,
+            feet + Vec3::Y * CLEAR_OF_GROUND,
+            Quat::IDENTITY,
+            &filter,
+        )
+        .is_empty()
 }
 
 #[cfg(test)]

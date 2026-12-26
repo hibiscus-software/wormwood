@@ -42,7 +42,7 @@ pub use lod::{LevelRig, VehicleLod};
 pub use parts::{Fitout, Parts, PartsState, Preset};
 pub use pose::VehiclePose;
 pub use powertrain::{AutoClutch, Drivetrain, EngineState};
-pub use spawn::{Vehicle, spawn_vehicle, vehicle};
+pub use spawn::{Omitted, Vehicle, spawn_vehicle, vehicle};
 
 pub struct VehiclePlugin;
 

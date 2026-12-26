@@ -53,8 +53,14 @@ impl Act for PartAct {
             Deed::Toggle(panel) => {
                 let def = world.get::<Vehicle>(self.vehicle).ok_or(String::new())?.def;
                 world.resource_scope(|world, defs: Mut<Definitions>| {
+                    let occupants = world
+                        .get::<Occupants>(self.vehicle)
+                        .cloned()
+                        .ok_or(String::new())?;
                     let mut panels = world.get_mut::<Panels>(self.vehicle).ok_or(String::new())?;
-                    panels.toggle(defs.get(def), panel).map_err(str::to_owned)
+                    panels
+                        .toggle_with(defs.get(def), panel, &occupants)
+                        .map_err(str::to_owned)
                 })
             }
             Deed::Sit(to) => seat::board(world, who, self.vehicle, to),

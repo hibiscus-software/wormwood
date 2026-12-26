@@ -682,6 +682,7 @@ fn light_lenses(
                     alive
                         && match more.get(glass.lamp - MORE).map(|group| group.by) {
                             Some(LitBy::Lights) => cab.head > 0,
+                            Some(LitBy::Bright) => cab.head > 1,
                             Some(LitBy::Brake) => cab.tail == 2,
                             Some(LitBy::Reverse) => engine.ignition && engine.gear == Gear::Reverse,
                             Some(LitBy::Nothing) | None => false,

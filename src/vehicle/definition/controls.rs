@@ -129,6 +129,15 @@ pub struct Gate {
     pub auto_dwell_s: f32,
 }
 
+/// A panel that must be shut for something to be done, and what the
+/// prompt says while it is not.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Blocked {
+    pub panel: String,
+    pub refusal: String,
+}
+
 /// The ignition switch.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -140,6 +149,10 @@ pub struct Ignition {
     /// the prompt then says.
     pub requires_key: bool,
     pub no_key: String,
+    /// The key does not turn on, and the starter does not turn, while
+    /// one of these panels is at all open: a tilted cab (handoff VT1).
+    #[serde(default)]
+    pub blocked: Vec<Blocked>,
 }
 
 /// A lamp that lights the world: a cone from a node.
@@ -238,6 +251,8 @@ pub struct Lamps {
 pub enum LitBy {
     /// The lights' switch, at either of its lit states.
     Lights,
+    /// The lights' switch at main beam.
+    Bright,
     /// The brake pedal.
     Brake,
     /// Reverse gear, with the key on.
@@ -367,6 +382,9 @@ pub struct ControlsRig {
     pub wipers: Vec<usize>,
     /// The panel that stops the wipers.
     pub blocked_by: Option<usize>,
+    /// The panels that must be shut for the key to turn, each with its
+    /// refusal.
+    pub key_blocked: Vec<(usize, String)>,
     /// The nodes of the headlamps, the tail lamps and the dashboard's
     /// lamp, in the model.
     pub head: Vec<usize>,
@@ -431,6 +449,17 @@ impl ControlsRig {
                 .map(node)
                 .collect::<Result<_, _>>()?,
             dash: node(&controls.lamps.dash)?,
+            key_blocked: controls
+                .ignition
+                .blocked
+                .iter()
+                .map(|blocked| {
+                    let panel = def.panel(&blocked.panel).ok_or_else(|| {
+                        format!("the key names panel {}, which is not one", blocked.panel)
+                    })?;
+                    Ok((panel, blocked.refusal.clone()))
+                })
+                .collect::<Result<_, String>>()?,
         })
     }
 }

@@ -26,6 +26,12 @@ pub struct Vehicle {
     pub finish: usize,
 }
 
+/// The options a vehicle was spawned without: a bit for each of its
+/// definition's `options` (handoff VT1). It comes with the vehicle, as
+/// the fit-out does; one without the component has them all.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Omitted(pub u32);
+
 /// A vehicle of this definition and finish, placed at `at`.
 pub fn vehicle(defs: &Definitions, def: DefId, finish: usize, at: Transform) -> impl Bundle {
     let definition = defs.get(def);

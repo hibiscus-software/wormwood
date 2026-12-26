@@ -352,6 +352,15 @@ const ACCEL_SHIFT_UP: f32 = 3800.0;
 const SHIFT_UP_EASY: f32 = 2600.0;
 const SHIFT_DOWN: f32 = 1100.0;
 const SHIFT_EVERY: f32 = 0.8;
+/// The shift points above are those of an engine limited at this speed,
+/// rpm; another engine's are in proportion to its own limit (handoff
+/// VT1).
+const SHIFTS_AT_LIMIT: f32 = 4500.0;
+
+/// A shift point for this chassis's engine.
+fn shift_at(chassis: &Chassis, rpm: f32) -> f32 {
+    rpm * chassis.powertrain.engine.limit_rpm / SHIFTS_AT_LIMIT
+}
 
 /// How far to either side of the cones the slalom's line swings, how far
 /// before the first cone a run starts, and how far ahead the driver aims.
@@ -476,17 +485,20 @@ impl CheckRun {
             return lever;
         }
         let rpm = engine::rpm(drivetrain.ratio(chassis, lever) * speed / radius);
-        let up = if throttle > 0.7 {
-            self.shift_up
-        } else {
-            SHIFT_UP_EASY
-        };
+        let up = shift_at(
+            chassis,
+            if throttle > 0.7 {
+                self.shift_up
+            } else {
+                SHIFT_UP_EASY
+            },
+        );
         // First has no synchromesh: it is taken again only at a crawl.
         let crawl = 0.8 * chassis.powertrain.gearbox.crash_speed;
         let down = if lever == Gear::Second {
             speed < crawl
         } else {
-            rpm < SHIFT_DOWN
+            rpm < shift_at(chassis, SHIFT_DOWN)
         };
         let wanted = if rpm > up && lever != chassis.powertrain.gearbox.top() {
             lever.stepped(1)
@@ -530,6 +542,12 @@ pub struct StartCheck {
     /// Seconds the vehicle is first held at the check's station (a film
     /// waits for the model to be in the picture).
     pub hold: f32,
+    /// The vehicle it is run on (handoff VT1); the first that can drive
+    /// if none is named or it is gone.
+    pub on: Option<Entity>,
+    /// What is made for it where no vehicle can drive; the first
+    /// definition that can, in the order of the files, if none is named.
+    pub make: Option<super::super::DefId>,
 }
 
 /// A vehicle held still at a check's station until the check starts.
@@ -1836,14 +1854,20 @@ pub fn start_asked(
     if pieces.is_empty() {
         course::spawn(&mut commands, &mut meshes, &mut materials);
     }
-    let found = vehicles.iter().next();
+    let (on, make) = (asked.on.take(), asked.make.take());
+    let found = on
+        .and_then(|on| vehicles.get(on).ok())
+        .or_else(|| vehicles.iter().next());
     let (entity, def, asleep) = match found {
         Some((entity, vehicle, asleep)) => (entity, vehicle.def, asleep),
         None => {
-            let Some(def) = defs
-                .iter()
-                .find(|(_, def)| def.chassis.is_some())
-                .map(|(id, _)| id)
+            let Some(def) = make
+                .filter(|&def| defs.get(def).chassis.is_some())
+                .or_else(|| {
+                    defs.iter()
+                        .find(|(_, def)| def.chassis.is_some())
+                        .map(|(id, _)| id)
+                })
             else {
                 return;
             };

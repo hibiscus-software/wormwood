@@ -317,7 +317,7 @@ pub struct Powertrain {
     /// How many tanks of `fuel.tank_l` there are: one or two.
     #[serde(default = "two")]
     pub tanks: usize,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub cold_start: Option<ColdStart>,
 }
 
@@ -405,7 +405,7 @@ pub struct Dash {
     #[serde(default, deserialize_with = "present")]
     pub high_beam: Option<Lamp>,
     /// The rev counter, where the dashboard has one: rpm.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub tacho: Option<Needle>,
     /// Needles of things that are not simulated, each held at one angle
     /// (degrees of its part): a tyre or air pressure that is as it

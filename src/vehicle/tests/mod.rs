@@ -14,6 +14,7 @@ mod engine;
 mod ground;
 mod handling;
 mod pull;
+mod trucks;
 mod wear;
 
 use std::time::Duration;
@@ -33,10 +34,17 @@ use crate::vehicle::debug::checks;
 use crate::world::terrain::{Surface, SurfaceTag};
 
 /// The UAZ-469's definition, loaded once for the tests that only read
-/// it.
+/// it; inside [`on_vehicle`], that vehicle's.
 pub(crate) fn jeep_def() -> &'static super::VehicleDef {
     static DEFS: std::sync::OnceLock<Definitions> = std::sync::OnceLock::new();
-    uaz(DEFS.get_or_init(Definitions::load))
+    let defs = DEFS.get_or_init(Definitions::load);
+    defs.get(defs.find(course::VEHICLE.get()).expect("it is defined"))
+}
+
+/// Runs what was written for the jeep on another vehicle (handoff VT1):
+/// the tests' rigs and [`jeep_def`] take it while `run` lasts.
+pub(crate) fn on_vehicle<T>(vehicle: &'static str, run: impl FnOnce() -> T) -> T {
+    course::of(vehicle, run)
 }
 
 /// The wreck's.
@@ -215,7 +223,7 @@ impl Sim {
             app.world_mut().entity_mut(slab).insert(SurfaceTag(surface));
         }
         let defs = app.world().resource::<Definitions>();
-        let def = defs.find("uaz469").unwrap();
+        let def = defs.find(course::VEHICLE.get()).unwrap();
         let turned = Quat::from_rotation_y(yaw.to_radians());
         let at = Transform::from_translation(tilt * Vec3::Y * height).with_rotation(tilt * turned);
         let bundle = vehicle(defs, def, 0, at);

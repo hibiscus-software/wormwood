@@ -134,6 +134,33 @@ pub(super) fn check(def: &VehicleDef) -> Result<(), String> {
             return Err(format!("{id}: node {name} holds no collision shape"));
         }
     }
+    if def.options.len() > u32::BITS as usize {
+        return Err(format!("{id} has more options than a spawn can name"));
+    }
+    for option in &def.options {
+        for name in &option.nodes {
+            if !def.model.has(name) {
+                return Err(format!("{id}: the model has no node {name} (option)"));
+            }
+        }
+        for name in &option.collision {
+            if !def.collision.contains(name) {
+                return Err(format!(
+                    "{id}: option {} names {name}, which is no collision shape",
+                    option.id
+                ));
+            }
+        }
+        if option
+            .baked_from
+            .is_some_and(|level| level == 0 || level >= def.levels())
+        {
+            return Err(format!(
+                "{id}: option {} is baked from a level it has not",
+                option.id
+            ));
+        }
+    }
     for part in &def.parts {
         if part.range.0 > part.range.1 {
             return Err(format!("{id}: part {} has its range backwards", part.node));
