@@ -9,7 +9,9 @@
 // is the original delivery, `Second` the regenerated `REDO` set; numbers are
 // 1-based in file-name order). `keep_low` exempts a sound from the rumble
 // high-pass. `single_onset` sets aside one-shot takes with more than one
-// event, except takes `approved` by ear.
+// event, except takes `approved` by ear. `own_length` closes a loop's first
+// take on itself at its own length; `cut` makes a one-shot take of each
+// window (seconds from, to) of each take.
 //
 // Sonniss GDC bundle files are never committed (their licence forbids
 // redistributing the raw sounds); they are listed under `sonniss` by bundle
@@ -83,6 +85,63 @@
         (id: "S01", name: "Snowfall, still air", kind: Loop, category: "weather/snow", stage: 9),
         (id: "S02", name: "Blizzard", kind: Loop, category: "weather/snow", stage: 9),
         (id: "S03", name: "Thaw: meltwater dripping", kind: Loop, category: "weather/snow", stage: 9),
+        // The UAZ-469 (vehicle handoff V9, here stage 109). Cody's third
+        // delivery: one folder of takes, 48 kHz and 16-bit, converted
+        // from MP3 (`fetch_audio --takes`). Every loop keeps the length of
+        // its Primary take, picked here by its place in file-name order;
+        // one-shots use every take delivered.
+        (id: "V01", name: "UAZ-469: starter cranking", kind: Loop, category: "vehicle/uaz469", stage: 109, keep_low: true, own_length: true),
+        (id: "V02", name: "UAZ-469: weak battery crank", kind: Loop, category: "vehicle/uaz469", stage: 109, keep_low: true, own_length: true),
+        (id: "V03", name: "UAZ-469: dead battery click", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V04", name: "UAZ-469: engine catches", kind: OneShot, category: "vehicle/uaz469", stage: 109, keep_low: true),
+        (id: "V05", name: "UAZ-469: engine idle", kind: Loop, category: "vehicle/uaz469", stage: 109, keep_low: true, own_length: true),
+        (id: "V06", name: "UAZ-469: engine low revs", kind: Loop, category: "vehicle/uaz469", stage: 109, keep_low: true, own_length: true),
+        (id: "V07", name: "UAZ-469: engine mid revs", kind: Loop, category: "vehicle/uaz469", stage: 109, keep_low: true, own_length: true),
+        (id: "V08", name: "UAZ-469: engine high revs", kind: Loop, category: "vehicle/uaz469", stage: 109, keep_low: true, own_length: true),
+        (id: "V09", name: "UAZ-469: engine overrun", kind: Loop, category: "vehicle/uaz469", stage: 109, keep_low: true, own_length: true),
+        (id: "V10", name: "UAZ-469: engine shut down", kind: OneShot, category: "vehicle/uaz469", stage: 109, keep_low: true),
+        (id: "V11", name: "UAZ-469: engine stall", kind: OneShot, category: "vehicle/uaz469", stage: 109, keep_low: true),
+        (id: "V12", name: "UAZ-469: overheating", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 1)])),
+        (id: "V13", name: "UAZ-469: backfire", kind: OneShot, category: "vehicle/uaz469", stage: 109, keep_low: true),
+        (id: "V14", name: "UAZ-469: gear change", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V15", name: "UAZ-469: gear grind", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V16", name: "UAZ-469: transfer lever", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V17", name: "UAZ-469: handbrake on", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V18", name: "UAZ-469: handbrake release", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V19", name: "UAZ-469: drum brake squeal", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 2)])),
+        (id: "V20", name: "UAZ-469: suspension bump", kind: OneShot, category: "vehicle/uaz469", stage: 109, keep_low: true),
+        (id: "V21", name: "UAZ-469: body rattle", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 1)])),
+        (id: "V22", name: "UAZ-469: canvas flap", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 2)])),
+        (id: "V23", name: "UAZ-469: tyres on tarmac", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true),
+        (id: "V24", name: "UAZ-469: tyres on gravel", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 2)])),
+        (id: "V25", name: "UAZ-469: tyres on grass", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 1)])),
+        (id: "V26", name: "UAZ-469: tyres in mud", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 2)])),
+        (id: "V27", name: "UAZ-469: tyre skid", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true),
+        (id: "V28", name: "UAZ-469: vehicle impact", kind: OneShot, category: "vehicle/uaz469", stage: 109, keep_low: true),
+        (id: "V29", name: "UAZ-469: door open", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V30", name: "UAZ-469: door close", kind: OneShot, category: "vehicle/uaz469", stage: 109, keep_low: true),
+        (id: "V31", name: "UAZ-469: hood open", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V32", name: "UAZ-469: hood close", kind: OneShot, category: "vehicle/uaz469", stage: 109, keep_low: true),
+        (id: "V33", name: "UAZ-469: tailgate drop", kind: OneShot, category: "vehicle/uaz469", stage: 109, keep_low: true),
+        (id: "V34", name: "UAZ-469: tailgate lift", kind: OneShot, category: "vehicle/uaz469", stage: 109, keep_low: true),
+        (id: "V35", name: "UAZ-469: horn", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 1)])),
+        // The relay's take ticks once a second: three of its ticks, to be
+        // played one for each tick of the lamps.
+        (id: "V36", name: "UAZ-469: indicator relay tick", kind: OneShot, category: "vehicle/uaz469", stage: 109, takes: Pick([(First, 2)]), cut: [(0.44, 0.86), (2.44, 2.94), (4.44, 4.86)]),
+        (id: "V37", name: "UAZ-469: dashboard switch", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        // The wipers' take sweeps every 0.8 s, unevenly, and the jeep's
+        // every 0.67 s: four of its sweeps, one played for each sweep.
+        (id: "V38", name: "UAZ-469: wiper sweep", kind: OneShot, category: "vehicle/uaz469", stage: 109, takes: Pick([(First, 2)]), cut: [(0.30, 1.10), (1.12, 1.90), (1.90, 2.70), (2.72, 3.50)]),
+        (id: "V39", name: "UAZ-469: ignition key", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V40", name: "UAZ-469: fuel cap", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V41", name: "UAZ-469: getting in seat", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V42", name: "UAZ-469: wrench work", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 1)])),
+        (id: "V43", name: "UAZ-469: wheel nuts", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 2)])),
+        (id: "V44", name: "UAZ-469: jack", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 1)])),
+        (id: "V45", name: "UAZ-469: fuel pour", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 1)])),
+        (id: "V46", name: "UAZ-469: coolant pour", kind: Loop, category: "vehicle/uaz469", stage: 109, own_length: true, takes: Pick([(First, 2)])),
+        (id: "V47", name: "UAZ-469: battery fitting", kind: OneShot, category: "vehicle/uaz469", stage: 109),
+        (id: "V48", name: "UAZ-469: wheel onto hub", kind: OneShot, category: "vehicle/uaz469", stage: 109, keep_low: true),
     ],
     sonniss: [],
 )
