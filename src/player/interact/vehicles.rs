@@ -14,12 +14,15 @@ use std::sync::Arc;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use super::{Act, Candidates, InteractTuning, Offer, Subject, Target, work};
+use super::{Act, Candidates, InteractTuning, Offer, OpenGear, Subject, Target, work};
 use crate::{
     input::PointerFree,
     inventory::{
         Definitions as ItemDefs, Items,
+        actions::hand_over,
         instance::Holder,
+        placement::Reject,
+        storage::Ground,
         world::{HolderPose, Rules, WorldItem},
     },
     physics::GameLayer,
@@ -28,9 +31,13 @@ use crate::{
         Definitions, EngineState, Occupants, Panels, Parts, Vehicle, VehicleControls, VehiclePose,
         access::{Deed, Found, Look, offered, resolve},
         body::{VehicleBody, VehicleCollider},
+        cargo::{self, Hold},
         controls::operate_in_world,
         definition::access::TargetRig,
-        parts::{Handy, Job, ToolsWaived, work::lying_near},
+        parts::{
+            Handy, Job, ToolsWaived,
+            work::{in_vehicle, lying_near},
+        },
     },
 };
 
@@ -66,7 +73,61 @@ impl Act for PartAct {
             Deed::Sit(to) => seat::board(world, who, self.vehicle, to),
             Deed::Use(what) => operate_in_world(world, self.vehicle, what),
             Deed::Work(job) => work::begin(world, who, self.vehicle, job),
+            Deed::Cargo => {
+                let holder = *world.get::<Holder>(who).ok_or(String::new())?;
+                if !world
+                    .resource_mut::<Items>()
+                    .open_store(holder, cargo::store_of(self.vehicle))
+                {
+                    return Err(String::new());
+                }
+                world.write_message(OpenGear);
+                Ok(())
+            }
+            Deed::Load | Deed::Stow(_) | Deed::Unstow(_) => self.carry(world, who),
         }
+    }
+}
+
+impl PartAct {
+    /// Puts what is carried into the vehicle, or takes a tool out of
+    /// its place: without the screen.
+    fn carry(&self, world: &mut World, who: Entity) -> Result<(), String> {
+        let none = String::new;
+        let holder = *world.get::<Holder>(who).ok_or_else(none)?;
+        let ground = world.get::<Ground>(who).ok_or_else(none)?.clone();
+        let def = world.get::<Vehicle>(self.vehicle).ok_or_else(none)?.def;
+        let store = cargo::store_of(self.vehicle);
+        world.resource_scope(|world, mut items: Mut<Items>| {
+            let defs = world.resource::<Definitions>();
+            let item_defs = world.resource::<ItemDefs>();
+            let data = defs.get(def).cargo.as_ref().ok_or_else(none)?;
+            let said = |why: Reject| why.text().to_owned();
+            match self.deed {
+                Deed::Load => {
+                    let id = items.in_hands(holder).ok_or_else(none)?;
+                    items
+                        .stow(item_defs, id, store, &data.open_compartments())
+                        .map(|_| ())
+                        .map_err(said)
+                }
+                Deed::Stow(place) => {
+                    let id =
+                        cargo::tool_for(&items, item_defs, holder, data, place).ok_or_else(none)?;
+                    items
+                        .stow(item_defs, id, store, &[data.stow_compartment(place)])
+                        .map(|_| ())
+                        .map_err(said)
+                }
+                Deed::Unstow(place) => {
+                    let id = cargo::stowed_in(&items, store, data, place).ok_or_else(none)?;
+                    hand_over(&mut items, item_defs, &ground, holder, id)
+                        .map(|_| ())
+                        .ok_or_else(none)
+                }
+                _ => Err(none()),
+            }
+        })
     }
 }
 
@@ -90,6 +151,7 @@ type Looked<'a> = (
     &'a VehicleBody,
     Option<(&'a VehicleControls, &'a EngineState)>,
     Option<&'a Parts>,
+    Option<&'a LinearVelocity>,
 );
 
 /// Looks at the vehicles near by. On foot the look's first hit names the
@@ -137,7 +199,9 @@ pub(in crate::player) fn look_at(
         near: &near,
         waived: waived.0,
     };
-    for (entity, vehicle, place, pose_of, panels, occupants, body, controls, parts) in &vehicles {
+    for (entity, vehicle, place, pose_of, panels, occupants, body, controls, parts, velocity) in
+        &vehicles
+    {
         let seat = seated
             .filter(|seated| seated.vehicle == entity)
             .map(|seated| seated.seat);
@@ -187,6 +251,25 @@ pub(in crate::player) fn look_at(
             blocked_at: hit.map_or(f32::INFINITY, |hit| hit.distance),
             seat,
         };
+        // The tools this vehicle carries are to hand for work on it.
+        let with_its_own: Vec<_> = near
+            .iter()
+            .copied()
+            .chain(in_vehicle(&items, entity))
+            .collect();
+        let hand = Handy {
+            near: &with_its_own,
+            ..hand
+        };
+        let hold = Hold::of(
+            def,
+            &items,
+            &item_defs,
+            entity,
+            *holder,
+            look.origin,
+            velocity.map_or(0.0, |velocity| velocity.0.length() * 3.6),
+        );
         let found = Found {
             def,
             pose: pose_of,
@@ -194,6 +277,7 @@ pub(in crate::player) fn look_at(
             occupants,
             controls,
             parts: parts.map(|parts| (parts, &hand)),
+            cargo: hold.as_ref(),
         };
         let Some((interaction, distance)) = resolve(&found, &look) else {
             continue;
@@ -221,6 +305,11 @@ pub(in crate::player) fn look_at(
                             Job::Jack { up, .. } => format!("jack {up}"),
                             other => format!("{other:?}"),
                         },
+                        Deed::Cargo => "cargo".to_owned(),
+                        Deed::Load => "load".to_owned(),
+                        // Putting a tool in its place and taking it out
+                        // are one line.
+                        Deed::Stow(_) | Deed::Unstow(_) => "stow".to_owned(),
                     },
                     verb: offer.verb,
                     blocked: offer.blocked,

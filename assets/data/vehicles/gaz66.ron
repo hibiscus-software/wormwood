@@ -438,7 +438,40 @@
             kind: "tailgate",
             name: "Tailgate",
             target: Shape("col_tailgate"),
-            actions: [Toggle(panel: "tailgate", open: "Lower", close: "Raise")],
+            actions: [Toggle(panel: "tailgate", open: "Lower", close: "Raise"), Cargo],
+        ),
+        // The cargo and the stowed tools (handoff V8).
+        (
+            id: "cargo",
+            kind: "cargo",
+            name: "Cargo",
+            target: Sphere(node: "socket_cargo", radius: 0.35),
+            actions: [Cargo],
+            when: [Outside],
+        ),
+        (
+            id: "stow_jack",
+            kind: "tool",
+            name: "Jack",
+            target: Sphere(node: "socket_jack", radius: 0.12),
+            actions: [Stow(place: "jack")],
+            when: [Outside],
+        ),
+        (
+            id: "stow_tool_roll",
+            kind: "tool",
+            name: "Tool roll",
+            target: Sphere(node: "socket_roll", radius: 0.12),
+            actions: [Stow(place: "tool_roll")],
+            when: [Outside],
+        ),
+        (
+            id: "stow_wheel_wrench",
+            kind: "tool",
+            name: "Wheel wrench",
+            target: Sphere(node: "socket_wheel_brace", radius: 0.12),
+            actions: [Stow(place: "wheel_wrench")],
+            when: [Outside],
         ),
         (
             id: "bench_l",
@@ -705,6 +738,40 @@
             when: [Seats(["driver", "passenger"])],
         ),
     ],
+    // What it carries (handoff V8, `vehicle::cargo`; decision 0059). The
+    // compartment takes anything up to the payload; each place for a
+    // tool takes that tool, is drawn at its socket and is not counted.
+    // The tools lie at the front of the bed, under no lid. Whoever stands on
+    // the bed gets at the cargo whatever the tailgate does.
+    cargo: Some((
+        socket: "socket_cargo",
+        payload_kg: 2000.0,
+        panel: Some("tailgate"),
+        floor: 0.986,
+        reach: 3.5,
+        still_below_kmh: 5.0,
+        compartments: [(name: "Bed", cells: (18, 14))],
+        stowage: [
+            (
+                id: "jack",
+                name: "Jack",
+                socket: "socket_jack",
+                takes: ["VEH_TOOL_JACK"],
+            ),
+            (
+                id: "tool_roll",
+                name: "Tool roll",
+                socket: "socket_roll",
+                takes: ["VEH_TOOL_WRENCH_SET"],
+            ),
+            (
+                id: "wheel_wrench",
+                name: "Wheel wrench",
+                socket: "socket_wheel_brace",
+                takes: ["VEH_TOOL_LUG_WRENCH"],
+            ),
+        ],
+    )),
     // As the jeep's, with what this truck's parts weigh. The engine's
     // parts are under the cab; the battery is in the locker behind it.
     // The eight plugs are two boxed sets, one a bank. The jack goes

@@ -172,6 +172,7 @@ impl Scene {
             occupants: &self.seats,
             controls: Some((&self.controls, &self.state)),
             parts: Some((&self.parts, &hand)),
+            cargo: None,
         };
         let (at, _) = resolve(&found, look)?;
         Some((at, offered(&found, at, look.seat)))

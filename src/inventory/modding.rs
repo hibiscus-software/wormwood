@@ -366,6 +366,10 @@ pub fn place_name(view: &View, id: ItemId) -> String {
             .get(item)
             .map_or_else(String::new, |pack| view.defs.get(pack.def).label.clone()),
         Some((Grid::Ground, ..)) => "Ground".to_owned(),
+        Some((Grid::Store { store, .. }, ..)) => view
+            .items
+            .store(store)
+            .map_or_else(String::new, |found| found.name.clone()),
         None => String::new(),
     }
 }

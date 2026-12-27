@@ -81,6 +81,18 @@ const SINK_TIME: f32 = 0.15;
 /// corrects in a step.
 const HOLD_SPEED: f32 = 0.6;
 const HOLD_DRIFT: f32 = 0.15;
+/// The hold sideways pushes at the ground, under the centre of mass, so
+/// it rolls the body as well as stopping it: the contact answers a push
+/// as a mass smaller than the one on the wheel, by one and the mass
+/// times that height squared over the inertia in roll (1.9 for the jeep
+/// with its driver, 2.1 for the empty trucks, 2.7 and 3.1 for the trucks
+/// with their full loads high on the bed). With the suspension's own
+/// answer to the roll, past about 2.4 the two overshoot further each
+/// step: a full truck shook where it stood, its tyres at their grip
+/// from side to side sixty times a second, and never slept (handoff V8).
+/// Up to this much the hold is as it was; beyond it, it is eased by the
+/// square of the excess.
+const HOLD_STEADY: f32 = 2.15;
 /// An engine that turns keeps its body awake. Its shake is not modelled,
 /// so a force too small to matter (newtons) says so to the physics.
 const AWAKE: f32 = 1e-3;
@@ -192,6 +204,8 @@ type Stepped<'a> = (
     &'a PartsState,
     &'a AutoClutch,
     &'a ComputedCenterOfMass,
+    &'a ComputedMass,
+    &'a ComputedAngularInertia,
     Forces,
 );
 
@@ -223,6 +237,8 @@ pub(super) fn step(
         supplies,
         auto,
         balance,
+        body_mass,
+        body_inertia,
         mut forces,
     ) in &mut vehicles
     {
@@ -770,6 +786,15 @@ pub(super) fn step(
         let pull = |mass: f32, speed: f32, drift: f32| {
             mass * (-HOLD_SPEED * speed - HOLD_DRIFT * drift / dt) / dt
         };
+        // How much of the hold sideways a contact at `point` can take
+        // (`HOLD_STEADY`).
+        let in_roll = (body_inertia.inverse_tensor() * Vec3::Z).z;
+        let centre = at + turn * balance.0;
+        let steady = |point: Vec3| {
+            let height = (centre - point).dot(up);
+            let answers = 1.0 + body_mass.value() * height * height * in_roll;
+            (HOLD_STEADY / answers).min(1.0).powi(2)
+        };
         // For each standing wheel: the force asked, and the force held.
         let mut asks: Vec<Option<(f32, f32)>> = (0..gear.wheels.len())
             .map(|at_wheel| {
@@ -810,7 +835,7 @@ pub(super) fn step(
             let point = tread.landing.point;
             let anchor = gear.wheels[at_wheel].anchor.unwrap_or(point);
             let across = (point - anchor).dot(tread.aside);
-            let side = pull(loads[at_wheel] / GRAVITY, tread.sideways, across);
+            let side = steady(point) * pull(loads[at_wheel] / GRAVITY, tread.sideways, across);
             let grip = tread.grip.lat.peak * tread.scale * loads[at_wheel];
             let both = held.hypot(side);
             if both > grip {
@@ -861,7 +886,7 @@ pub(super) fn step(
                 let anchor = *wheel.anchor.get_or_insert(point);
                 let drift = point - anchor;
                 let (mut along, mut across) = (drift.dot(ahead), drift.dot(aside));
-                let mut held_side = pull(mass, side_speed, across);
+                let mut held_side = steady(point) * pull(mass, side_speed, across);
                 let most = tread.grip.lat.peak * tread.scale * load;
                 let held_push = if let Some((asked, held)) = asks[at_wheel] {
                     // Short of what was asked the tyre slips: the grip

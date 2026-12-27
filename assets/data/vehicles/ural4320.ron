@@ -494,7 +494,40 @@
             kind: "tailgate",
             name: "Tailgate",
             target: Shape("col_tailgate"),
-            actions: [Toggle(panel: "tailgate", open: "Lower", close: "Raise")],
+            actions: [Toggle(panel: "tailgate", open: "Lower", close: "Raise"), Cargo],
+        ),
+        // The cargo and the stowed tools (handoff V8).
+        (
+            id: "cargo",
+            kind: "cargo",
+            name: "Cargo",
+            target: Sphere(node: "socket_cargo", radius: 0.35),
+            actions: [Cargo],
+            when: [Outside],
+        ),
+        (
+            id: "stow_jack",
+            kind: "tool",
+            name: "Jack",
+            target: Sphere(node: "socket_jack", radius: 0.12),
+            actions: [Stow(place: "jack")],
+            when: [Outside],
+        ),
+        (
+            id: "stow_tool_roll",
+            kind: "tool",
+            name: "Tool roll",
+            target: Sphere(node: "socket_roll", radius: 0.12),
+            actions: [Stow(place: "tool_roll")],
+            when: [Outside],
+        ),
+        (
+            id: "stow_wheel_wrench",
+            kind: "tool",
+            name: "Wheel wrench",
+            target: Sphere(node: "socket_wheel_brace", radius: 0.12),
+            actions: [Stow(place: "wheel_wrench")],
+            when: [Outside],
         ),
         (
             id: "bench_l",
@@ -791,6 +824,46 @@
             when: [Seats(["driver"])],
         ),
     ],
+    // What it carries (handoff V8, `vehicle::cargo`; decision 0059). The
+    // compartment takes anything up to the payload; each place for a
+    // tool takes that tool, is drawn at its socket and is not counted.
+    // The tools are in the tool case, got at while its lid is open; each lies
+    // where the hull's `itemOffsetLocal` puts it.
+    cargo: Some((
+        socket: "socket_cargo",
+        payload_kg: 5000.0,
+        panel: Some("tailgate"),
+        floor: 1.482,
+        reach: 4.0,
+        still_below_kmh: 5.0,
+        compartments: [(name: "Bed", cells: (20, 16))],
+        stowage: [
+            (
+                id: "jack",
+                name: "Jack",
+                socket: "socket_jack",
+                takes: ["VEH_TOOL_JACK"],
+                panel: Some("toolbox_lid"),
+                offset: (0.0743918, 0.00259315, 0.00968633),
+            ),
+            (
+                id: "tool_roll",
+                name: "Tool roll",
+                socket: "socket_roll",
+                takes: ["VEH_TOOL_WRENCH_SET"],
+                panel: Some("toolbox_lid"),
+                offset: (0.02642155, 0.00079315, -0.10099084),
+            ),
+            (
+                id: "wheel_wrench",
+                name: "Wheel wrench",
+                socket: "socket_wheel_brace",
+                takes: ["VEH_TOOL_LUG_WRENCH"],
+                panel: Some("toolbox_lid"),
+                offset: (-0.09596254, 0.00579315, 0.02971101),
+            ),
+        ],
+    )),
     // As the jeep's, with what this truck's parts weigh. It takes two
     // heavy batteries, in series for 24 V: both must be in for anything
     // electric, and the weaker one is what the starter has. No plugs:

@@ -403,7 +403,7 @@ pub fn fullest(view: &View, weapon: ItemId, but: Option<ItemId>) -> Option<ItemI
                 Grid::Pocket(_, pocket) => (0, pocket),
                 Grid::Special(_, slot) => (1, slot),
                 Grid::Pack { compartment, .. } => (2, compartment),
-                Grid::Ground => return None,
+                Grid::Ground | Grid::Store { .. } => return None,
             };
             Some((std::cmp::Reverse(item.rounds.len()), near, y, x, item.id))
         })

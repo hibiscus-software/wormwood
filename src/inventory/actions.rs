@@ -338,6 +338,20 @@ pub fn receive(
     }
 }
 
+/// Hands a holder an instance that is somewhere a holder does not reach
+/// by the screen (a tool in its place on a vehicle): as [`receive`]
+/// does.
+pub fn hand_over(
+    items: &mut Items,
+    defs: &Definitions,
+    ground: &Ground,
+    holder: Holder,
+    id: ItemId,
+) -> Option<Received> {
+    let instance = items.take(id)?;
+    receive(items, defs, ground, holder, instance)
+}
+
 /// Does an action, working out where things go again first: places found
 /// when the list was made may be stale.
 pub fn commit(

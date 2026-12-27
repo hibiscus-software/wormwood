@@ -19,7 +19,7 @@ use super::{
     ammo,
     defs::Definitions,
     instance::{Holder, ItemId, Items, Location, WeaponSlot, turned},
-    storage::{Grid, Ground, View, overlap},
+    storage::{Grid, Ground, StoreId, View, overlap},
 };
 
 /// Why a move, or an action, cannot be done. The text is shown as it is.
@@ -81,6 +81,10 @@ pub enum Reject {
     /// The stack or the carton has none left.
     NoRounds,
     StackFull,
+    /// It would put a store over what it carries (handoff V8).
+    TooHeavy,
+    /// A store has no place free for it.
+    NoRoom,
 }
 
 impl Reject {
@@ -125,6 +129,8 @@ impl Reject {
             Self::MagazineEmpty => "Magazine empty",
             Self::NoRounds => "No rounds",
             Self::StackFull => "Stack full",
+            Self::TooHeavy => "Too heavy",
+            Self::NoRoom => "No room",
         }
     }
 }
@@ -162,6 +168,12 @@ pub fn validate(view: &View, moves: &[Move]) -> Result<(), Reject> {
     let mut mount_claimed = false;
     let mut slots_claimed: Vec<WeaponSlot> = Vec::new();
     let mut claimed: Vec<(Grid, (i32, i32, i32, i32))> = Vec::new();
+    // What the batch adds to each store's counted compartments, kg.
+    let mut loads: Vec<(StoreId, f32)> = Vec::new();
+    let mut load = |store: StoreId, kg: f32| match loads.iter_mut().find(|(at, _)| *at == store) {
+        Some((_, total)) => *total += kg,
+        None => loads.push((store, kg)),
+    };
     for m in moves {
         let Some(item) = view.items.get(m.id) else {
             return Err(Reject::OutOfReach);
@@ -174,6 +186,25 @@ pub fn validate(view: &View, moves: &[Move]) -> Result<(), Reject> {
             return Err(Reject::Fitted);
         }
         let (w, h) = turned(view.items.size(view.defs, m.id), m.turns);
+        // It leaves the store it is in, or goes into one: what it weighs
+        // goes off the one and onto the other.
+        let from = match item.loc {
+            Location::Cell(grid, ..) => view.items.counted(grid),
+            _ => None,
+        };
+        let into = match m.to {
+            Dest::Cell(grid, ..) => view.items.counted(grid),
+            _ => None,
+        };
+        if from != into {
+            let kg = view.items.loaded_weight(view.defs, m.id);
+            if let Some(store) = from {
+                load(store, -kg);
+            }
+            if let Some(store) = into {
+                load(store, kg);
+            }
+        }
         match m.to {
             Dest::Worn => {
                 if !def.is_pack() {
@@ -202,11 +233,19 @@ pub fn validate(view: &View, moves: &[Move]) -> Result<(), Reject> {
                 if !view.can_see(grid) {
                     return Err(Reject::OutOfReach);
                 }
-                if def.is_pack() && grid != Grid::Ground {
+                if def.is_pack() && !grid.takes_anything() {
                     return Err(Reject::BagInside);
                 }
-                if !def.stows() && grid != Grid::Ground {
+                if !def.stows() && !grid.takes_anything() {
                     return Err(Reject::CarryOnly);
+                }
+                if let Grid::Store { store, compartment } = grid
+                    && !view
+                        .items
+                        .store(store)
+                        .is_some_and(|found| found.takes(compartment, item.def))
+                {
+                    return Err(Reject::WrongSlot);
                 }
                 if let Grid::Pack { item, .. } = grid
                     && moving.contains(&item)
@@ -238,6 +277,12 @@ pub fn validate(view: &View, moves: &[Move]) -> Result<(), Reject> {
                 }
                 claimed.push((grid, rect));
             }
+        }
+    }
+    for (store, added) in loads {
+        let limit = view.items.store(store).map_or(0.0, |found| found.limit_kg);
+        if added > 0.0 && view.items.store_weight(view.defs, store, true) + added > limit + 1e-3 {
+            return Err(Reject::TooHeavy);
         }
     }
     Ok(())

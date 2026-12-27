@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use super::{
     defs::{Charges, DefId, Definitions, Fluid},
     fitting,
-    storage::Grid,
+    storage::{Grid, store::Stores},
 };
 
 /// The identity of one instance. Never reused in a session.
@@ -164,6 +164,8 @@ pub struct Items {
     /// states and the value it has now. For whoever tells the rest of
     /// the game (`weapon::WeaponPartMoved`).
     pub moved: Vec<(ItemId, u8, u8)>,
+    /// The stores that are not items (`storage::store`).
+    pub(super) stores: Stores,
 }
 
 impl Items {
@@ -217,6 +219,29 @@ impl Items {
         let taken = self.items.remove(&id)?;
         self.quick.retain(|_, linked| *linked != id);
         Some(taken)
+    }
+
+    /// Takes an instance out of the game for good with all that is
+    /// inside it and all that is fitted to it, and to those: for a store
+    /// that goes with what is in it. Says how many instances went.
+    pub(super) fn delete_whole(&mut self, id: ItemId) -> usize {
+        let mut going = vec![id];
+        let mut at = 0;
+        while let Some(&next) = going.get(at) {
+            let more: Vec<ItemId> = self
+                .inside(next)
+                .chain(self.fitted_to(next))
+                .map(|item| item.id)
+                .filter(|id| !going.contains(id))
+                .collect();
+            going.extend(more);
+            at += 1;
+        }
+        for id in &going {
+            self.items.remove(id);
+        }
+        self.quick.retain(|_, linked| !going.contains(linked));
+        going.len()
     }
 
     /// Unmakes an instance that was only just made and is nowhere yet.

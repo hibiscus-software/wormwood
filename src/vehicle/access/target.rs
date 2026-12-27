@@ -14,6 +14,7 @@ use bevy::prelude::*;
 use super::{
     super::{
         EngineState, VehicleControls,
+        cargo::{self, Hold},
         controls::{
             Operate,
             operate::{Seen, operate},
@@ -47,6 +48,9 @@ pub struct Found<'a> {
     /// What is fitted to it, and what whoever looks has to hand: both or
     /// no work on its parts is offered.
     pub parts: Option<(&'a Parts, &'a Handy<'a>)>,
+    /// Its cargo as whoever looks finds it (handoff V8); without it
+    /// nothing of the cargo is offered.
+    pub cargo: Option<&'a Hold>,
 }
 
 /// A seat is reached from outside through a door at least this far open.
@@ -145,14 +149,9 @@ pub fn resolve(vehicle: &Found, look: &Look) -> Option<(usize, f32)> {
     // hood) is reached past the body's hulls, which are coarse there
     // and do not move with the lid, and before the lid itself.
     let bared = |actions: &[ActionRig]| {
-        actions.iter().any(|action| {
-            let panel = match *action {
-                ActionRig::Slot(slot) => def.rig.fittings.slots[slot].panel,
-                ActionRig::Fill(_, panel) => panel,
-                _ => None,
-            };
-            panel.is_some_and(|panel| panels.0[panel].is_open())
-        })
+        actions
+            .iter()
+            .any(|action| under(def, action).is_some_and(|panel| panels.0[panel].is_open()))
     };
     // The best so far, and its rank: what is under an open lid first,
     // then what the look goes through before what it only passes within
@@ -260,6 +259,31 @@ pub enum Deed {
     Use(Operate),
     /// Work on its parts: fit, remove, jack, pour.
     Work(Job),
+    /// Open its cargo on the Gear screen (handoff V8).
+    Cargo,
+    /// Put what is carried in both hands into its cargo.
+    Load,
+    /// Put a tool that is carried into this place for one, or take the
+    /// tool that is there.
+    Stow(usize),
+    Unstow(usize),
+}
+
+/// The lid an action's thing lies under: a part's, a filler's, a stowed
+/// tool's, and the tailgate the cargo is behind.
+fn under(def: &VehicleDef, action: &ActionRig) -> Option<usize> {
+    match *action {
+        ActionRig::Slot(slot) => def.rig.fittings.slots[slot].panel,
+        ActionRig::Fill(_, panel) => panel,
+        ActionRig::Stow(place) => def.rig.cargo.stowage[place].1,
+        // A tailgate that lies open at rest is not a lid to shut.
+        ActionRig::Cargo => def
+            .rig
+            .cargo
+            .panel
+            .filter(|_| def.cargo.as_ref().is_some_and(|cargo| !cargo.lies_open)),
+        _ => None,
+    }
 }
 
 /// The state a control is in, as its verbs are listed, and what using it
@@ -303,6 +327,7 @@ pub fn offered(vehicle: &Found, interaction: usize, seat: Option<usize>) -> Vec<
         panels,
         controls,
         parts,
+        cargo: hold,
         ..
     } = *vehicle;
     let work = |lines: Vec<Line>| {
@@ -363,6 +388,49 @@ pub fn offered(vehicle: &Found, interaction: usize, seat: Option<usize>) -> Vec<
                 }
                 work(lines).collect()
             }
+            (ActionDef::Cargo, ActionRig::Cargo) => {
+                let Some(hold) = hold else {
+                    return Vec::new();
+                };
+                let blocked = cargo::barred(def, panels, hold.eye, hold.speed_kmh);
+                let mut lines = Vec::new();
+                // What is carried in both hands goes in first.
+                if let Some(why) = hold.carried {
+                    lines.push(Offered {
+                        deed: Deed::Load,
+                        verb: "Load".to_owned(),
+                        blocked: blocked.clone().or(why.map(str::to_owned)),
+                    });
+                }
+                lines.push(Offered {
+                    deed: Deed::Cargo,
+                    verb: "Cargo".to_owned(),
+                    blocked,
+                });
+                lines
+            }
+            (ActionDef::Stow { .. }, ActionRig::Stow(place)) => {
+                let (Some(hold), Some(data)) = (hold, &def.cargo) else {
+                    return Vec::new();
+                };
+                if !open(def.rig.cargo.stowage[place].1) {
+                    return Vec::new();
+                }
+                let name = lower_first(&data.stowage[place].name);
+                match hold.places.get(place) {
+                    Some((true, _)) => vec![Offered {
+                        deed: Deed::Unstow(place),
+                        verb: format!("Take {name}"),
+                        blocked: None,
+                    }],
+                    Some((false, true)) => vec![Offered {
+                        deed: Deed::Stow(place),
+                        verb: format!("Stow {name}"),
+                        blocked: None,
+                    }],
+                    _ => Vec::new(),
+                }
+            }
             _ => one(action, rig, vehicle, seat).into_iter().collect(),
         })
         .collect();
@@ -371,12 +439,7 @@ pub fn offered(vehicle: &Found, interaction: usize, seat: Option<usize>) -> Vec<
     // VT1c).
     if !lines.is_empty() {
         for rig in &def.access.interactions[interaction].1 {
-            let panel = match *rig {
-                ActionRig::Slot(slot) => def.rig.fittings.slots[slot].panel,
-                ActionRig::Fill(_, panel) => panel,
-                _ => None,
-            };
-            let Some(panel) = panel.filter(|&panel| panels.0[panel].is_open()) else {
+            let Some(panel) = under(def, rig).filter(|&panel| panels.0[panel].is_open()) else {
                 continue;
             };
             if lines.iter().any(|line| line.deed == Deed::Toggle(panel)) {
@@ -543,6 +606,7 @@ mod tests {
                 occupants: &self.seats,
                 controls: Some((&self.controls, &self.state)),
                 parts: None,
+                cargo: None,
             }
         }
 
@@ -792,7 +856,13 @@ mod tests {
             Panels::closed(def),
             Occupants::empty(def),
         );
-        assert_eq!(def.interactions.len(), 3);
+        // Its own three; the cargo and the three places for tools are
+        // every vehicle's (handoff V8).
+        let own = def
+            .interactions
+            .iter()
+            .filter(|interaction| !["cargo", "tool"].contains(&interaction.kind.as_str()));
+        assert_eq!(own.count(), 3);
         let gate = def.collision.iter().position(|s| s == "col_body_gate");
         let look = Look {
             origin: Vec3::new(0.0, 1.0, 3.0),
@@ -819,6 +889,7 @@ mod tests {
                 occupants: &seats,
                 controls: None,
                 parts: None,
+                cargo: None,
             };
             resolve(&found, look).unwrap().0
         };
@@ -837,6 +908,7 @@ mod tests {
                 occupants: &seats,
                 controls: None,
                 parts: None,
+                cargo: None,
             };
             offered(&vehicle, found, None)
         };

@@ -106,7 +106,75 @@
             kind: "tailgate",
             name: "Tailgate",
             target: Shape("col_body_gate"),
-            actions: [Toggle(panel: "tailgate", open: "Open", close: "Close")],
+            actions: [Toggle(panel: "tailgate", open: "Open", close: "Close"), Cargo],
+        ),
+        // The cargo and the stowed tools (handoff V8).
+        (
+            id: "cargo",
+            kind: "cargo",
+            name: "Cargo",
+            target: Sphere(node: "socket_cargo", radius: 0.35),
+            actions: [Cargo],
+            when: [Outside],
+        ),
+        (
+            id: "stow_jack",
+            kind: "tool",
+            name: "Jack",
+            target: Sphere(node: "socket_jack", radius: 0.12),
+            actions: [Stow(place: "jack")],
+            when: [Outside],
+        ),
+        (
+            id: "stow_tool_roll",
+            kind: "tool",
+            name: "Tool roll",
+            target: Sphere(node: "socket_roll", radius: 0.12),
+            actions: [Stow(place: "tool_roll")],
+            when: [Outside],
+        ),
+        (
+            id: "stow_wheel_wrench",
+            kind: "tool",
+            name: "Wheel wrench",
+            target: Sphere(node: "socket_jack_b", radius: 0.12),
+            actions: [Stow(place: "wheel_wrench")],
+            when: [Outside],
         ),
     ],
+    // What it carries (handoff V8, `vehicle::cargo`; decision 0059). The
+    // compartment takes anything up to the payload; each place for a
+    // tool takes that tool, is drawn at its socket and is not counted.
+    // A wreck starts empty; what is in it is placed (handoff V11).
+    cargo: Some((
+        socket: "socket_cargo",
+        payload_kg: 600.0,
+        panel: Some("tailgate"),
+        reach: 2.5,
+        still_below_kmh: 5.0,
+        compartments: [(name: "Cargo", cells: (10, 8))],
+        stowage: [
+            (
+                id: "jack",
+                name: "Jack",
+                socket: "socket_jack",
+                takes: ["VEH_TOOL_JACK"],
+                panel: Some("tailgate"),
+            ),
+            (
+                id: "tool_roll",
+                name: "Tool roll",
+                socket: "socket_roll",
+                takes: ["VEH_TOOL_WRENCH_SET"],
+                panel: Some("tailgate"),
+            ),
+            (
+                id: "wheel_wrench",
+                name: "Wheel wrench",
+                socket: "socket_jack_b",
+                takes: ["VEH_TOOL_LUG_WRENCH"],
+                panel: Some("tailgate"),
+            ),
+        ],
+    )),
 )

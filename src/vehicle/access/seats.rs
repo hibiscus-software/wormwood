@@ -14,6 +14,7 @@ use bevy::prelude::*;
 
 use super::super::{
     Vehicle,
+    cargo::Cargo,
     definition::{Definitions, VehicleDef},
     parts::{Parts, part_loads},
 };
@@ -147,29 +148,37 @@ type Laden<'a> = (
     &'a Vehicle,
     &'a Occupants,
     Option<&'a Parts>,
+    Option<&'a Cargo>,
     &'a mut Mass,
     &'a mut CenterOfMass,
     &'a mut AngularInertia,
 );
 
-/// Who is aboard has changed, or what is fitted and poured in.
-type Reladen = Or<(Changed<Occupants>, Changed<Parts>)>;
+/// Who is aboard has changed, or what is fitted and poured in, or what
+/// is carried.
+type Reladen = Or<(Changed<Occupants>, Changed<Parts>, Changed<Cargo>)>;
 
-/// Gives the body the mass of whoever is aboard and of what is fitted
-/// to it and poured into it, when either changes.
-pub(super) fn carry(
+/// Gives the body the mass of whoever is aboard, of what is fitted to
+/// it and poured into it and of what it carries (handoff V8), when any
+/// of them changes.
+pub(in crate::vehicle) fn carry(
     mut commands: Commands,
     defs: Res<Definitions>,
     mut vehicles: Query<Laden, Reladen>,
 ) {
-    for (entity, vehicle, occupants, parts, mut mass, mut centre, mut inertia) in &mut vehicles {
+    for (entity, vehicle, occupants, parts, cargo, mut mass, mut centre, mut inertia) in
+        &mut vehicles
+    {
         let def = defs.get(vehicle.def);
         let fitted = parts
             .map(|parts| part_loads(def, parts))
             .unwrap_or_default();
+        let carried = cargo.map_or(&[][..], |cargo| &cargo.loads[..]);
         let body = loaded(
             def,
-            occupant_loads(def, occupants).chain(fitted.iter().copied()),
+            occupant_loads(def, occupants)
+                .chain(fitted.iter().copied())
+                .chain(carried.iter().copied()),
         );
         if mass.0 == body.mass && centre.0 == body.centre {
             continue;

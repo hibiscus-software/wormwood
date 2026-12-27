@@ -175,6 +175,8 @@ pub(super) fn check(def: &VehicleDef) -> Result<(), String> {
         .map_err(|reason| format!("{id}: {reason}"))?;
     def.fittings_rig()
         .map_err(|reason| format!("{id}: {reason}"))?;
+    def.cargo_rig()
+        .map_err(|reason| format!("{id}: {reason}"))?;
     def.check_audio()
         .map_err(|reason| format!("{id}: {reason}"))?;
     def.check_effects()

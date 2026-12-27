@@ -12,10 +12,12 @@
 //! by hand (`controls`). See `docs/decisions/0026-vehicle-import.md`,
 //! `0027-suspension-tyres.md`, `0028-engine-gears.md`,
 //! `0029-interaction-seats.md` and `0030-driving-controls.md`; what of it
-//! is fitted by hand and poured in (`parts`), `0031-carry-parts.md`.
+//! is fitted by hand and poured in (`parts`), `0031-carry-parts.md`; what
+//! it carries (`cargo`), `0059-cargo.md`.
 
 pub mod access;
 pub mod body;
+pub mod cargo;
 pub mod clips;
 pub mod controls;
 pub mod dash;
@@ -58,6 +60,7 @@ impl Plugin for VehiclePlugin {
         dynamics::build(app);
         powertrain::build(app);
         parts::build(app);
+        cargo::build(app);
         wear::build(app);
         controls::build(app);
         dash::build(app);

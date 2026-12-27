@@ -17,6 +17,9 @@ use super::{
 };
 
 pub mod quick;
+pub mod store;
+
+pub use store::{Compartment, Store, StoreId};
 
 /// A holder has two pockets, drawn as one row of four cells.
 pub const POCKETS: u8 = 2;
@@ -38,6 +41,20 @@ pub enum Grid {
     },
     /// What lies in the world within a holder's reach.
     Ground,
+    /// A compartment of a store that is not an item (a vehicle's cargo,
+    /// handoff V8), counted in the store's order.
+    Store {
+        store: StoreId,
+        compartment: u8,
+    },
+}
+
+impl Grid {
+    /// It takes things no pocket or pack does: a pack, with what is in
+    /// it, and what is only carried in both hands.
+    pub fn takes_anything(self) -> bool {
+        matches!(self, Self::Ground | Self::Store { .. })
+    }
 }
 
 /// The world items within a holder's reach and the Ground cell each one
@@ -159,6 +176,12 @@ impl View<'_> {
                 def.compartments().nth(usize::from(compartment))
             }
             Grid::Ground => Some(GROUND_SIZE),
+            Grid::Store { store, compartment } => self
+                .items
+                .store(store)?
+                .compartments
+                .get(usize::from(compartment))
+                .map(|compartment| compartment.size),
         }
     }
 
@@ -202,11 +225,12 @@ impl View<'_> {
         }
         let root = self.items.root(id);
         self.carried(id)
-            || (self
-                .items
-                .get(root)
-                .is_some_and(|root| root.loc == Location::World)
-                && self.ground.contains(root))
+            || match self.items.get(root).map(|root| root.loc) {
+                Some(Location::World) => self.ground.contains(root),
+                // In a store the holder has open, and not under a lid.
+                Some(Location::Cell(grid @ Grid::Store { .. }, ..)) => self.can_see(grid),
+                _ => false,
+            }
     }
 
     /// Whether the holder can put things in a grid.
@@ -217,6 +241,13 @@ impl View<'_> {
             }
             Grid::Pack { item, .. } => self.reach(item) && self.dims(grid).is_some(),
             Grid::Ground => true,
+            Grid::Store { store, compartment } => self.items.store(store).is_some_and(|found| {
+                found.is_open_to(self.holder)
+                    && found
+                        .compartments
+                        .get(usize::from(compartment))
+                        .is_some_and(|compartment| !compartment.shut)
+            }),
         }
     }
 
@@ -270,7 +301,8 @@ impl View<'_> {
 
     /// The first place in `grids`, in order, where the instance fits as it
     /// is turned, leaving `ignore` out of the way. A pack only goes on the
-    /// ground.
+    /// ground or into a store; into a store nothing goes that it does not
+    /// take or that would put it over its limit.
     pub fn room(
         &self,
         id: ItemId,
@@ -283,7 +315,15 @@ impl View<'_> {
                 .items
                 .get(id)
                 .is_some_and(|item| self.defs.get(item.def).stows());
-            if (self.is_pack(id) || !stows) && grid != Grid::Ground {
+            if (self.is_pack(id) || !stows) && !grid.takes_anything() {
+                continue;
+            }
+            if let Grid::Store { store, compartment } = grid
+                && self
+                    .items
+                    .place_in_store(self.defs, id, store, &[compartment])
+                    .is_err()
+            {
                 continue;
             }
             let Some(dims) = self.dims(grid) else {

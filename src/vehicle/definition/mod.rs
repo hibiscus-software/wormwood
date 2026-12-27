@@ -10,6 +10,7 @@
 
 pub mod access;
 pub mod audio;
+pub mod cargo;
 pub mod chassis;
 pub mod controls;
 pub mod effects;
@@ -109,6 +110,8 @@ pub struct ModelRig {
     pub dampers: Vec<DamperRig>,
     /// Where what the fittings name is.
     pub fittings: parts::FittingsRig,
+    /// Where what the cargo names is.
+    pub cargo: cargo::CargoRig,
 }
 
 /// A damper in two halves, each aimed at the other's eye.
@@ -278,6 +281,10 @@ pub struct VehicleDef {
     /// V6, `parts`).
     #[serde(default)]
     pub fittings: Option<parts::Fittings>,
+    /// What it carries: its compartments and the places its tools are
+    /// stowed (handoff V8, `cargo`). Without it nothing goes in.
+    #[serde(default)]
+    pub cargo: Option<cargo::CargoDef>,
     /// The running gear: what a dynamic body on wheels stands and drives
     /// on.
     #[serde(default)]
@@ -418,6 +425,7 @@ impl VehicleDef {
                 })
                 .collect(),
             fittings: self.fittings_rig().unwrap_or_default(),
+            cargo: self.cargo_rig().unwrap_or_default(),
         };
         self.access = self.access_rig().unwrap_or_default();
     }

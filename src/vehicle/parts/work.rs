@@ -18,7 +18,7 @@ use crate::inventory::{
     actions::{hands_take, receive},
     defs::Fluid,
     instance::{Contents, Holder, Instance, ItemId, Location},
-    storage::Ground,
+    storage::{Grid, Ground},
     world::WorldItem,
 };
 
@@ -128,7 +128,9 @@ pub struct Handy<'a> {
     pub items: &'a Items,
     pub defs: &'a ItemDefs,
     pub holder: Holder,
-    /// What lies within the tools' reach, nearest first.
+    /// What lies within the tools' reach, nearest first, and then what
+    /// is in the cargo and the tool places of the vehicle worked on
+    /// (handoff V8).
     pub near: &'a [ItemId],
     /// Every tool counts as to hand.
     pub waived: bool,
@@ -136,7 +138,7 @@ pub struct Handy<'a> {
 
 impl<'a> Handy<'a> {
     /// The tool of this definition: looked for in the grids, then in the
-    /// hands, then on the ground near by.
+    /// hands, then on the ground near by, then in the vehicle.
     pub fn tool(&self, id: &str) -> Option<ItemId> {
         let def = self.defs.find(id)?;
         let carried = |hands: bool| {
@@ -148,9 +150,13 @@ impl<'a> Handy<'a> {
         };
         carried(false).or_else(|| carried(true)).or_else(|| {
             self.near.iter().copied().find(|id| {
-                self.items
-                    .get(*id)
-                    .is_some_and(|item| item.def == def && item.loc == Location::World)
+                self.items.get(*id).is_some_and(|item| {
+                    item.def == def
+                        && matches!(
+                            item.loc,
+                            Location::World | Location::Cell(Grid::Store { .. }, ..)
+                        )
+                })
             })
         })
     }
@@ -813,6 +819,15 @@ pub fn advance(
     }
 }
 
+/// What is in a vehicle's cargo and its places for tools: it is to hand
+/// for work on that vehicle, wherever whoever works carries nothing
+/// (handoff V8).
+pub fn in_vehicle(items: &Items, vehicle: Entity) -> impl Iterator<Item = ItemId> + '_ {
+    items
+        .in_store(crate::vehicle::cargo::store_of(vehicle))
+        .map(|(_, id)| id)
+}
+
 /// What lies within `reach` of `at`, nearest first.
 pub fn lying_near<'a>(
     lying: impl Iterator<Item = (&'a WorldItem, &'a Transform)>,
@@ -855,7 +870,10 @@ pub fn work(
         .map_or(0.0, |fittings| fittings.tool_reach);
     let near = {
         let mut lying = world.query::<(&WorldItem, &Transform)>();
-        lying_near(lying.iter(world), at, reach)
+        let mut near = lying_near(lying.iter(world), at, reach);
+        // The tools the vehicle carries are to hand for work on it.
+        near.extend(in_vehicle(world.resource::<Items>(), vehicle));
+        near
     };
     let mut events = Vec::new();
     let step = world.resource_scope(|world, mut items: Mut<Items>| {

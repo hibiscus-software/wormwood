@@ -22,6 +22,7 @@ use std::{fmt::Write as _, time::Duration};
 use avian3d::prelude::*;
 use bevy::{mesh::MeshPlugin, prelude::*, time::TimeUpdateStrategy};
 
+mod cargo;
 mod trucks;
 
 use super::course::{SOAKED, jeep};

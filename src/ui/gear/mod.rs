@@ -43,7 +43,7 @@ use crate::{
     },
     player::{
         Player,
-        interact::OpenGear,
+        interact::{OpenGear, PLAYER_HOLDER},
         rounds::{HandleRounds, Handling},
         vitals::{
             VitalsRules,
@@ -82,6 +82,9 @@ pub struct Gear {
     inspectors: Vec<inspect::Inspector>,
     /// The open contents windows, front last.
     bags: Vec<windows::Bag>,
+    /// The cargo's window was there when the screen was last worked: one
+    /// that has gone since was closed by hand (`windows::sync_cargo`).
+    cargo_shown: bool,
     /// The window held by its title bar, and where on it.
     moving: Option<(ItemId, Vec2)>,
     /// The item the menu or the inspector asked to have used.
@@ -277,6 +280,7 @@ fn toggle(
     mut pointer: ResMut<PointerFree>,
     mut hud: ResMut<HudHidden>,
     mut canvas: ResMut<Canvas>,
+    items: Option<ResMut<Items>>,
 ) {
     let paused = pause.is_some_and(|state| *state.get() == PauseState::Paused);
     let mut open = gear.open;
@@ -308,6 +312,13 @@ fn toggle(
             gear.confirm = None;
             gear.inspectors.clear();
             gear.bags.clear();
+            gear.cargo_shown = false;
+            // The screen shut is the cargo shut.
+            if let Some(mut items) = items
+                && items.store_open_to(PLAYER_HOLDER).is_some()
+            {
+                items.close_store(PLAYER_HOLDER, None);
+            }
             gear.moving = None;
             if let Some(modding) = gear.modding.take() {
                 gear.news.push(modding::News::Closed(modding.root));
@@ -711,7 +722,19 @@ fn work(gear: &mut Gear, input: &GearInput, reach: &mut hand::Reach, now: f32) {
         // A window goes when its pack is out of reach.
         let view = reach.view();
         gear.bags
-            .retain(|bag| view.reach(bag.id) && view.is_pack(bag.id));
+            .retain(|bag| bag.id == windows::CARGO || (view.reach(bag.id) && view.is_pack(bag.id)));
+    }
+    // The cargo's window is there while a store is open to the holder;
+    // closed by hand, it shuts the store. A store shut on the holder
+    // says why.
+    let open = reach.items.store_open_to(reach.holder).is_some();
+    if windows::sync_cargo(&mut gear.bags, open, gear.cargo_shown) {
+        reach.items.close_store(reach.holder, None);
+        reach.changed = true;
+    }
+    gear.cargo_shown = gear.bags.iter().any(|bag| bag.id == windows::CARGO);
+    for why in reach.items.take_shut_on(reach.holder) {
+        gear.hand.tell(why, now);
     }
     if let Some(confirm) = gear.confirm.clone() {
         match confirm.act(&reach.view(), input) {

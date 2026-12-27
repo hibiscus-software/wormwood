@@ -25,6 +25,8 @@
 //!   and puts it on with no tools and no item, sets the fluids, and puts
 //!   the kit on the ground.
 //! - Wear (V7, `wear`).
+//! - Cargo (V8, `cargo::debug`): what it carries and weighs, filled to a
+//!   weight and emptied, and each stowed tool put in and taken out.
 //! - Checks (V2, V3): the test course, and the checks run on it with
 //!   what they measured.
 //! - Tune: every number of the chassis, a group at a time, and writing
@@ -63,6 +65,10 @@ use super::{
         AutoClutch, Cab, DefId, Definitions, Drivetrain, EngineState, Fitout, LevelRig, Occupants,
         Omitted, Panels, Parts, Preset, RunningGear, Vehicle, VehicleControls, VehicleDef,
         VehicleLod, VehiclePose,
+        cargo::{
+            Ballast, Cargo,
+            debug::{CargoPanel, page as cargo_page, set_tool},
+        },
         controls::{Operate, operate_in_world},
         dash::DashTest,
         definition::{
@@ -252,6 +258,7 @@ type Target<'a> = (
         Option<&'a Cab>,
         Option<(&'a Panels, &'a Occupants)>,
         Option<&'a Sounding>,
+        (Option<&'a Cargo>, Option<&'a Ballast>),
     ),
 );
 
@@ -276,6 +283,8 @@ struct Near<'a> {
     aboard: Option<(&'a Panels, &'a Occupants)>,
     /// What it sounds like (the Sound page).
     sounding: Option<&'a Sounding>,
+    /// What it carries (the Cargo page).
+    cargo: (Option<&'a Cargo>, Option<&'a Ballast>),
 }
 
 /// What the tab sets besides the vehicle.
@@ -295,6 +304,11 @@ type Besides<'w> = (
     ResMut<'w, StepCost>,
     ResMut<'w, Desk>,
     super::effects::Page<'w>,
+    (
+        ResMut<'w, CargoPanel>,
+        Option<Res<'w, Items>>,
+        Option<Res<'w, ItemDefs>>,
+    ),
 );
 
 /// The Vehicle tab: a page for each of its jobs, all on the vehicle
@@ -308,7 +322,7 @@ fn draw(
     mut defs: ResMut<Definitions>,
     heightmap: Option<Res<Heightmap>>,
     (mut panel, mut worn, mut start, mut needles, mut settings): Set,
-    (said, waived, clock, mut cost, mut desk, mut effects): Besides,
+    (said, waived, clock, mut cost, mut desk, mut effects, mut carried): Besides,
     pieces: Query<Entity, With<CoursePiece>>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     cameras: Query<&GlobalTransform, With<MainCamera>>,
@@ -338,7 +352,7 @@ fn draw(
             let ((entity, vehicle, place, asleep), changed, shown) =
                 vehicles.get_mut(entity).ok()?;
             let (lod, pose, controls, gear, parts) = changed;
-            let (run, train, cab, aboard, sounding) = shown;
+            let (run, train, cab, aboard, sounding, cargo) = shown;
             tuned_of = Some((entity, vehicle.def));
             Some(Near {
                 entity,
@@ -357,6 +371,7 @@ fn draw(
                 cab,
                 aboard,
                 sounding,
+                cargo,
             })
         });
         shell::tab(&mut context, &open, OpenPanel::Vehicle, |ui| {
@@ -423,6 +438,19 @@ fn draw(
                     ),
                     Some(_) => ui.text_disabled("The nearest vehicle does not wear."),
                     None => ui.text_disabled("No vehicle"),
+                }
+            }
+            if let Some(_page) = ui.tab_item("Cargo") {
+                match (&near, &carried.1, &carried.2) {
+                    (Some(near), Some(items), Some(item_defs)) => cargo_page(
+                        ui,
+                        &mut commands,
+                        &mut carried.0,
+                        (near.entity, near.def),
+                        near.cargo,
+                        (items, item_defs),
+                    ),
+                    _ => ui.text_disabled("No vehicle"),
                 }
             }
             if let Some(_page) = ui.tab_item("Sound") {
@@ -968,6 +996,20 @@ fn parts_page(ui: &Ui, commands: &mut Commands, near: &mut Near, waived: bool) {
         if ui.button(name) {
             **parts = Parts::new(def, preset);
             changed = true;
+            // Complete it has its tools, bare it has none.
+            let complete = *preset == Preset::Complete;
+            commands.queue(move |world: &mut World| {
+                let Some(def) = world.get::<Vehicle>(entity).map(|vehicle| vehicle.def) else {
+                    return;
+                };
+                world.resource_scope(|world, mut items: Mut<Items>| {
+                    let def = world.resource::<Definitions>().get(def);
+                    let item_defs = world.resource::<ItemDefs>();
+                    for place in 0..def.cargo.as_ref().map_or(0, |cargo| cargo.stowage.len()) {
+                        set_tool(&mut items, item_defs, def, entity, place, complete);
+                    }
+                });
+            });
         }
     }
     let mut needed = !waived;

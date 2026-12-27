@@ -74,6 +74,20 @@ thread_local! {
         const { std::cell::Cell::new("uaz469") };
 }
 
+thread_local! {
+    /// The cargo the next rigs' and runs' vehicles carry, kg, at the
+    /// cargo's socket (handoff V8).
+    pub(super) static LOAD: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// Runs `run` with its rigs and checks carrying `kg` of cargo.
+pub(super) fn laden<T>(kg: f32, run: impl FnOnce() -> T) -> T {
+    LOAD.set(kg);
+    let out = run();
+    LOAD.set(0.0);
+    out
+}
+
 /// Runs `run` with its rigs and checks made of the named vehicle.
 pub(super) fn of<T>(vehicle: &'static str, run: impl FnOnce() -> T) -> T {
     VEHICLE.set(vehicle);
@@ -88,7 +102,19 @@ pub(super) fn jeep(app: &mut App, at: Transform) -> Entity {
     let defs = app.world().resource::<Definitions>();
     let def = defs.find(VEHICLE.get()).unwrap();
     let bundle = vehicle(defs, def, 0, at);
-    app.world_mut().spawn(bundle).id()
+    let kg = LOAD.get();
+    let cargo = (kg > 0.0).then(|| crate::vehicle::cargo::Cargo {
+        store: crate::vehicle::cargo::store_of(Entity::PLACEHOLDER),
+        kg,
+        loads: vec![(defs.get(def).rig.cargo.at, kg)],
+        stowed: Vec::new(),
+        open: false,
+    });
+    let entity = app.world_mut().spawn(bundle).id();
+    if let Some(cargo) = cargo {
+        app.world_mut().entity_mut(entity).insert(cargo);
+    }
+    entity
 }
 
 /// Soaked: rain on wet ground.

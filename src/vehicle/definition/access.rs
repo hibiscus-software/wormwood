@@ -217,6 +217,12 @@ pub enum ActionDef {
         #[serde(default)]
         panel: Option<String>,
     },
+    /// Opens the cargo on the Gear screen, or loads what is carried in
+    /// both hands into it (handoff V8).
+    Cargo,
+    /// Puts a tool in one of the cargo's places for one, or takes it
+    /// out.
+    Stow { place: String },
 }
 
 /// When a target is offered at all.
@@ -356,6 +362,9 @@ pub enum ActionRig {
     Slot(usize),
     Jack(usize),
     Fill(Reservoir, Option<usize>),
+    Cargo,
+    /// Index into the cargo's `stowage`.
+    Stow(usize),
 }
 
 /// Where everything the access data names is.
@@ -563,6 +572,20 @@ impl VehicleDef {
                             },
                         )
                     }
+                    ActionDef::Cargo => {
+                        if self.cargo.is_none() {
+                            return Err(format!("{by} opens the cargo, but there is no `cargo`"));
+                        }
+                        ActionRig::Cargo
+                    }
+                    ActionDef::Stow { place } => ActionRig::Stow(
+                        self.cargo
+                            .as_ref()
+                            .and_then(|cargo| cargo.stow(place))
+                            .ok_or_else(|| {
+                                format!("{by} names stowage {place}, which is not one")
+                            })?,
+                    ),
                 });
             }
             for condition in &def.when {
