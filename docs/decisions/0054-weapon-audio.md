@@ -15,6 +15,15 @@ at startup which IDs are not built and plays the rest. Every gain is a
 first value set by the figures. What only an ear can judge is the list
 at the end.
 
+**Built since (26 December 2026).** `BRN180_Weapon_Audio.zip` was copied
+in with `fetch_audio --takes` (its `wav/` folder) and built with
+`prep_audio --stage 207`: 179 takes, all 56 IDs, 36 MB under
+`assets/audio/weapon/`, not committed. There are no loops, so `make_loop`
+has nothing to do. Still not heard. Most sounds have fewer takes than the
+list asked for (three is usual, B11 and B26 two), and the delivery's own
+notes call B01, B08, B11, B17, B19 and the tails B03 and B04 weak: those
+are the first to replace with recordings.
+
 ## Where things are
 
 - `audio::weapon::book`: what has been asked for and what of it plays.
